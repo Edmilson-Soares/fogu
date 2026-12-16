@@ -19,18 +19,18 @@ extern fn fogu_text_repeat(s: str, n: int)
 extern fn fogu_text_slice(s: str, from: int, to: int)
 extern fn fogu_text_pad(s: str, n: int, by: str, start: int)
 extern fn fogu_bytes_problem(): *u8
-extern fn fogu_bytes_decode(s: str, encoding: str): usize
-extern fn fogu_bytes_text(b: usize, encoding: str): *u8
-extern fn fogu_bytes_clear(b: usize)
-extern fn fogu_bytes_fill(b: usize, v: int)
-extern fn fogu_bytes_slice(b: usize, from: int, to: int): usize
-extern fn fogu_bytes_find(b: usize, part: usize, from: int): int
-extern fn fogu_bytes_starts(b: usize, part: usize): int
-extern fn fogu_bytes_ends(b: usize, part: usize): int
-extern fn fogu_bytes_read(b: usize, at: int, size: int, signed: int, big: int): int
-extern fn fogu_bytes_write(b: usize, at: int, size: int, signed: int, v: int, big: int)
-extern fn fogu_bytes_read_float(b: usize, at: int, size: int, big: int): float
-extern fn fogu_bytes_write_float(b: usize, at: int, size: int, v: float, big: int)
+extern fn fogu_bytes_decode(s: str, encoding: str): u64
+extern fn fogu_bytes_text(b: u64, encoding: str): *u8
+extern fn fogu_bytes_clear(b: u64)
+extern fn fogu_bytes_fill(b: u64, v: int)
+extern fn fogu_bytes_slice(b: u64, from: int, to: int): u64
+extern fn fogu_bytes_find(b: u64, part: u64, from: int): int
+extern fn fogu_bytes_starts(b: u64, part: u64): int
+extern fn fogu_bytes_ends(b: u64, part: u64): int
+extern fn fogu_bytes_read(b: u64, at: int, size: int, signed: int, big: int): int
+extern fn fogu_bytes_write(b: u64, at: int, size: int, signed: int, v: int, big: int)
+extern fn fogu_bytes_read_float(b: u64, at: int, size: int, big: int): float
+extern fn fogu_bytes_write_float(b: u64, at: int, size: int, v: float, big: int)
 extern fn fogu_text_begin()
 extern fn fogu_text_add(s: str)
 

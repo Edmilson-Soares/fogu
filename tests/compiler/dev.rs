@@ -26,7 +26,7 @@ fn app(name: &str) -> Scratch {
     std::fs::create_dir_all(dir.path("src")).unwrap();
     dir.write("fogu.toml", "name = \"app\"\n[scripts]\nshow = \"fogu run --\"\none = 'fogu -p \"1 + 1\"'\n");
     dir.write("src/main.fg", SHOW);
-    dir.write(".env", "FOGU_T_A=\"from the file\"\nBE_T_B=b\n");
+    dir.write(".env", "FOGU_T_A=\"from the file\"\nFOGU_T_B=b\n");
     dir
 }
 
