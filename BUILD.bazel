@@ -30,6 +30,7 @@ rust_test(
     args = [suite],
     data = [":fogu"] + glob(["tests/m*/**", "tests/std/**"]),
     env = {"FOGU": "$(rootpath :fogu)", "FOGU_MEMCHECK": "1"},
+    timeout = "eternal", # std runs for minutes, and longer where other builds run too
 ) for suite in ["m1", "m2", "m3", "m4", "m5", "std"]]
 
 # these tests read the examples, the bench programs and the programs of m1 to m5 relative to the root (runfiles)
