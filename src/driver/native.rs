@@ -1,9 +1,9 @@
-//! `[link]` in `fogu.toml`: libraries of other languages, for the functions declared with `extern fn`.
+//! `link` in `fogu.json`: libraries of other languages, for the functions declared with `extern fn`.
 //!
 //! What is compiled stays in `build/.native/<target>/<package>/<name>/` of the project that is being
 //! built, also for its packages: the store of packages never changes.
 
-use super::packages;
+use super::packages::{self, Installed};
 use super::project::{self, Project, MANIFEST};
 use super::target::{System, Target};
 use super::toolchain::Toolchain;
@@ -34,10 +34,10 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
     // no project has this name: its executable is also in `build`
     let folder = project.root.join("build/.native").join(name);
     let mut args = Vec::new();
-    let build = |owner: &Project, downloaded: bool, args: &mut Vec<String>| {
+    let build = |owner: &Project, stored: bool, args: &mut Vec<String>| {
         for (name, source) in &owner.link {
-            let b = Builder { compiler, target, ready, downloaded, root: &owner.root, out: folder.join(&owner.name).join(name) };
-            let more = b.library(name, source).map_err(|e| format!("{}: [link] {name}: {e}", owner.root.join(MANIFEST).display()))?;
+            let b = Builder { compiler, target, ready, stored, root: &owner.root, out: folder.join(&owner.name).join(name) };
+            let more = b.library(name, source).map_err(|e| format!("{}: \"link\": {name}: {e}", owner.root.join(MANIFEST).display()))?;
             args.extend(more);
         }
         Ok::<(), String>(())
@@ -49,20 +49,20 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
     }
     build(&own, false, &mut args)?;
     let packages = packages::installed(&project)?;
-    if let Some(name) = allowed.iter().find(|n| !packages.iter().any(|(p, ..)| p == **n)) {
-        return Err(format!("{}: [link] {name}: there is no package with this name", project.root.join(MANIFEST).display()));
+    if let Some(name) = allowed.iter().find(|n| !packages.iter().any(|p| p.name == ***n)) {
+        return Err(format!("{}: \"link\": {name}: there is no package with this name", project.root.join(MANIFEST).display()));
     }
-    for (name, folder, downloaded) in packages {
+    for Installed { name, folder, downloaded, stored } in packages {
         let Some(mut package) = project::read(&folder)?.filter(|p| !p.link.is_empty()) else { continue };
         if downloaded && !allowed.contains(&&name) {
             return Err(format!(
-                "the package '{name}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    [link]\n    {name} = \"package\"\n"
+                "the package '{name}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{name}\": \"package\" }}\n"
             ));
         }
         // the authorisations of a package are for nobody
         package.link.retain(|_, source| source != "package");
         package.name = name;
-        build(&package, downloaded, &mut args)?;
+        build(&package, stored, &mut args)?;
     }
     Ok(args)
 }
@@ -71,8 +71,9 @@ struct Builder<'a> {
     compiler: &'a Toolchain,
     target: Option<&'a Target>,
     ready: bool,
-    downloaded: bool,
-    /// The folder with the `fogu.toml`.
+    /// The folder is a copy, in the store of packages.
+    stored: bool,
+    /// The folder with the `fogu.json`.
     root: &'a Path,
     out: PathBuf,
 }
@@ -85,7 +86,7 @@ impl Builder<'_> {
         if !source.starts_with("./") && !source.starts_with("../") {
             return Err(format!("unknown source '{source}': use \"./folder\", \"./file.c\", \"./library.a\", \"system\" or \"package\""));
         }
-        if self.downloaded && Path::new(source).components().any(|c| c == Component::ParentDir) {
+        if self.stored && Path::new(source).components().any(|c| c == Component::ParentDir) {
             return Err("a package cannot use files outside it".into());
         }
         let path = self.root.join(source);
@@ -216,7 +217,7 @@ impl Builder<'_> {
         let mut command = Command::new("cargo");
         command.args(["rustc", "--release", "--lib", "--crate-type", "staticlib", "--message-format=json-render-diagnostics"]);
         command.arg("--target-dir").arg(self.out.join("cargo")).current_dir(folder);
-        if self.downloaded {
+        if self.stored {
             command.arg("--locked"); // its folder does not change
         }
         if let Some(triple) = triple {
@@ -322,12 +323,12 @@ pub fn prepare(input: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Without `[link]`, here or in a package, a program only uses the C library and nothing is compiled.
+/// Without `link`, here or in a package, a program only uses the C library and nothing is compiled.
 fn has_libraries(input: &Path) -> bool {
     let Ok(input) = super::canonicalize(input) else { return false };
     let Ok(Some(project)) = project::find(input.parent().unwrap_or(&input)) else { return false };
     let packages = packages::installed(&project).unwrap_or_default();
-    !project.link.is_empty() || packages.iter().any(|(_, folder, _)| matches!(project::read(folder), Ok(Some(p)) if !p.link.is_empty()))
+    !project.link.is_empty() || packages.iter().any(|p| matches!(project::read(&p.folder), Ok(Some(p)) if !p.link.is_empty()))
 }
 
 /// The C names in strings, because a header may already declare them with another type.
@@ -359,7 +360,7 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
     unsafe {
         let library = dlopen(path.as_ptr(), NOW);
         if library.is_null() {
-            return Err(format!("cannot load the libraries of [link]: {}", CStr::from_ptr(dlerror()).to_string_lossy()));
+            return Err(format!("cannot load the libraries of \"link\": {}", CStr::from_ptr(dlerror()).to_string_lossy()));
         }
         let (table, flush) = (dlsym(library, c"fogu_native_functions".as_ptr()), dlsym(library, c"fogu_native_flush".as_ptr()));
         Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize })
@@ -380,7 +381,7 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
     unsafe {
         let module = LoadLibraryW(path.as_ptr());
         if module.is_null() {
-            return Err(format!("cannot load the libraries of [link]: {}", std::io::Error::last_os_error()));
+            return Err(format!("cannot load the libraries of \"link\": {}", std::io::Error::last_os_error()));
         }
         let (table, flush) = (GetProcAddress(module, c"fogu_native_functions".as_ptr()), GetProcAddress(module, c"fogu_native_flush".as_ptr()));
         Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize, file: library.to_path_buf() })

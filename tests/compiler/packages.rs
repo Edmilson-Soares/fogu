@@ -6,19 +6,22 @@ use super::*;
 struct World {
     dir: Scratch,
     fogu: PathBuf,
+    /// Where the packages without a repository are; without one, nothing answers.
+    server: Option<String>,
 }
 
 impl World {
     fn new(tag: &str) -> World {
         let dir = Scratch::new(tag);
-        let w = World { fogu: fogu::driver::canonicalize(Path::new(FOGU)).unwrap(), dir };
+        let w = World { fogu: fogu::driver::canonicalize(Path::new(FOGU)).unwrap(), dir, server: None };
         w.ok("", &["new", "app"]);
+        std::fs::create_dir(w.dir.path("app/src")).unwrap();
         w
     }
 
     fn fogu(&self, at: &str, args: &[&str]) -> Output {
         let home = self.dir.path("home");
-        Command::new(&self.fogu).args(args).current_dir(self.dir.path(at)).env("FOGU_HOME", home).output().unwrap()
+        Command::new(&self.fogu).args(args).current_dir(self.dir.path(at)).env("FOGU_HOME", home).env("FOGU_SERVER", self.server.as_deref().unwrap_or("http://127.0.0.1:1")).env_remove("FOGU_LIBS").output().unwrap()
     }
 
     fn ok(&self, at: &str, args: &[&str]) -> String {
@@ -54,10 +57,11 @@ impl World {
         std::fs::read_to_string(self.dir.path(file)).unwrap()
     }
 
-    /// A new commit of the package `name`, whose `version()` gives `text`.
+    /// A new commit of the package `name`, whose `version()` gives `text`. `dependencies`: the inside of the object.
     fn publish(&self, name: &str, text: &str, tag: Option<&str>, dependencies: &str) -> String {
         let new = !self.dir.path(name).join(".git").exists();
-        self.write(&format!("{name}/fogu.toml"), &format!("name = \"{name}\"\nentry = \"src/lib.fg\"\n{dependencies}"));
+        let version = tag.unwrap_or("v0.1.0").trim_start_matches('v');
+        self.write(&format!("{name}/fogu.json"), &format!("{{\"name\": \"{name}\", \"version\": \"{version}\", \"license\": \"MIT\", \"entry\": \"src/lib.fg\", \"dependencies\": {{{dependencies}}}}}"));
         self.write(&format!("{name}/src/lib.fg"), &format!("export fn version(): str {{ return \"{text}\" }}\n"));
         if new {
             self.git(name, &["init", "-q", "-b", "main"]);
@@ -77,7 +81,7 @@ impl World {
     }
 
     fn main(&self, text: &str) {
-        self.write("app/src/main.fg", text);
+        self.write("app/main.fg", text);
     }
 }
 
@@ -122,34 +126,64 @@ fn git_packages() {
 
     assert!(w.ok("app", &["update"]).contains("~ greet"));
     assert_eq!(w.ok("app", &["jit"]), "1.3.0\n");
-    assert!(w.ok("app", &["list"]).contains("#semver:^1.0.0"));
+    let listed = w.ok("app", &["list"]);
+    assert!(listed.contains("greet@1.3.0 (") && listed.contains("#semver:^1.0.0"), "{listed}");
 
     w.ok("app", &["remove", "greet"]);
-    assert!(!w.read("app/fogu.toml").contains("greet =") && !w.read("app/fogu.lock").contains("[greet]"));
+    assert!(!w.read("app/fogu.json").contains("greet") && !w.read("app/fogu.lock").contains("greet"));
     w.fails("app", &["jit"], "package 'greet' not found");
-    w.fails("app", &["remove", "greet"], "'greet' is not in fogu.toml");
+    w.fails("app", &["remove", "greet"], "'greet' is not in fogu.json");
 }
 
 #[test]
 fn the_store_and_the_lock_are_verified() {
     let w = World::new("packages_verify");
-    w.publish("greet", "one", None, "");
+    let commit = w.publish("greet", "one", None, "");
     w.ok("app", &["add", &w.url("greet")]);
-    let store = w.dir.path("home/packages");
-    let folder = std::fs::read_dir(&store).unwrap().next().unwrap().unwrap().path();
-    assert!(!folder.join(".git").exists());
+    let folder = w.dir.path(&format!("home/fogu_modules/greet@{}", &commit[..12]));
+    assert!(folder.is_dir() && !folder.join(".git").exists());
+    assert!(w.ok("app", &["audit"]).contains("ok    greet@0.1.0  MIT\n1 package(s), 0 problem(s)"));
     std::fs::write(folder.join("src/lib.fg"), "export fn version(): str { return \"changed\" }\n").unwrap();
-    w.fails("app", &["install"], "'greet' was changed in the store");
+    w.fails("app", &["install"], "or was changed in the store: delete ");
+    let o = w.fogu("app", &["audit", "--json"]);
+    assert!(code(&o) == 1 && stdout(&o).contains("\"problem\": \"its files changed"), "{}", stdout(&o));
     std::fs::remove_dir_all(&folder).unwrap();
+    assert!(stdout(&w.fogu("app", &["audit"])).contains("FAIL  greet@0.1.0  not installed"));
 
     let lock = w.read("app/fogu.lock");
-    let sum = lock.lines().find_map(|l| l.strip_prefix("sha256 = ")).unwrap().to_string();
-    w.write("app/fogu.lock", &lock.replace(&sum, &format!("\"{}\"", "0".repeat(64))));
+    let at = lock.find("sha256-").unwrap() + 7;
+    w.write("app/fogu.lock", &lock.replace(&lock[at..at + 64], &"0".repeat(64)));
     w.fails("app", &["install"], "'greet' is not what fogu.lock says");
-    assert_eq!(std::fs::read_dir(&store).unwrap().count(), 0, "nothing is left in the store");
+    assert!(!w.dir.path("home/.tmp").exists(), "nothing temporary is left");
 
-    w.write("app/fogu.lock", "");
+    w.write("app/fogu.lock", "{}");
     w.fails("app", &["install", "--frozen"], "fogu.lock is out of date");
+    w.write("app/fogu.lock", "[greet]\nsource = \"a/b\"\n");
+    w.fails("app", &["install"], "delete the file and run 'fogu install'");
+    w.write("app/fogu.lock", &lock.replace(&commit, "../../../../../etc"));
+    w.fails("app", &["install"], "invalid entry 'greet'");
+}
+
+/// The text that Fogu 0.8.9 writes, also for the checksum.
+#[test]
+fn the_lock_of_0_8() {
+    let w = World::new("packages_lock");
+    w.write("lib/fogu.json", "{\"name\": \"lib\", \"version\": \"0.3.0\"}\n");
+    w.write("lib/main.fg", "export fn hi(): str { return \"hi\" }\n");
+    w.write("lib/node_modules/x.fg", "not copied\n");
+    w.ok("app", &["add", "../lib"]);
+    let folder = fogu::driver::canonicalize(&w.dir.path("lib")).unwrap().display().to_string().replace('\\', "\\\\");
+    const SUM: &str = "df2ca444bf7a78470d167d711c4b958c635df61fd3670641a2d981f2f5189464";
+    let expected = format!(
+        "{{\n  \"lockfileVersion\": 1,\n  \"packages\": {{\n    \"lib\": {{\n      \"spec\": \"file:../lib\",\n      \"resolved\": \"{folder}\",\n      \"commit\": \"{SUM}\",\n      \"version\": \"0.3.0\",\n      \"integrity\": \"sha256-{SUM}\"\n    }}\n  }}\n}}\n"
+    );
+    assert_eq!(w.read("app/fogu.lock"), expected);
+    assert!(w.dir.path(&format!("home/fogu_modules/lib@{}", &SUM[..12])).join("main.fg").is_file());
+    // in another machine the folder is in another place
+    w.write("app/fogu.lock", &expected.replace(&folder, "/other/lib"));
+    w.ok("app", &["install", "--frozen"]);
+    w.main("import { hi } from \"lib\"\nfn main() { print(hi()) }\n");
+    assert_eq!(w.ok("app", &["run"]), "hi\n");
 }
 
 #[test]
@@ -157,7 +191,7 @@ fn packages_of_packages() {
     let w = World::new("packages_transitive");
     w.publish("base", "base 1", None, "");
     let base = w.url("base");
-    w.publish("middle", "middle", None, &format!("\n[dependencies]\nbase = \"{base}\"\n"));
+    w.publish("middle", "middle", None, &format!("\"base\": \"{base}\""));
     w.write("middle/src/lib.fg", "import * as base from \"base\"\nimport { half } from \"./more\"\nexport fn all(): String { return `middle ${half(4)}, ${base.version()}` }\n");
     w.write("middle/src/more.fg", "export fn half(n: int): int { return n / 2 }\n");
     w.git("middle", &["add", "."]);
@@ -165,40 +199,156 @@ fn packages_of_packages() {
     w.ok("app", &["add", &w.url("middle")]);
     w.main("import { all } from \"middle\"\nimport { half } from \"middle/src/more\"\nfn main() { print(all(), half(10)) }\n");
     assert_eq!(w.ok("app", &["jit"]), "middle 2, base 1 5\n");
-    assert!(w.ok("app", &["list"]).contains("[indirect]"));
+    assert!(w.ok("app", &["list"]).contains("[for middle]"));
 
-    // two different packages with the same name
+    // two different packages with the same name: the project decides, and then the first one that asks
     w.ok("", &["new", "--lib", "other"]);
-    w.write("wants/fogu.toml", "name = \"wants\"\nentry = \"lib.fg\"\n[dependencies]\nbase = \"../other\"\n");
-    w.write("wants/lib.fg", "");
-    w.fails("app", &["add", "../wants"], "two different packages are called 'base'");
-    // the project decides
-    w.ok("app", &["add", &base, "../wants"]);
+    w.write("wants/fogu.json", r#"{ "dependencies": { "base": "file:../other" } }"#);
+    w.write("wants/main.fg", "");
+    let o = w.fogu("app", &["add", "../wants"]);
+    assert!(code(&o) == 0 && stderr(&o).contains("warning: 'wants' asks for base from file:../other; git+file:"), "{}", stderr(&o));
     assert_eq!(w.ok("app", &["jit"]), "middle 2, base 1 5\n");
+
+    // what a package from git has in a folder stays in the computer of its author
+    w.publish("broken", "x", None, "\"base\": \"file:../other\"");
+    w.fails("app", &["add", &w.url("broken")], "which the package does not bring with it\n  (a dependency of 'broken')");
 }
 
 #[test]
 fn local_packages() {
     let w = World::new("packages_local");
     w.ok("app", &["new", "my-lib", "--lib"]);
-    assert_eq!(w.read("app/my-lib/fogu.toml"), "name = \"my-lib\"\nversion = \"0.1.0\"\nentry = \"src/lib.fg\"\n");
     w.ok("app/my-lib", &["check"]);
+    assert!(w.ok("app/my-lib", &["test"]).contains("1 passed, 0 failed"));
     w.fails("app/my-lib", &["run"], "'my-lib' is a library");
-    // the path is relative to the current folder, and be.toml has it relative to the project
+    // the path is relative to the current folder, and fogu.json has it relative to the project
     let added = w.ok("app/src", &["add", "../my-lib"]);
     assert!(added.contains("import * as my_lib from \"my-lib\""), "{added}");
-    assert!(w.read("app/fogu.toml").ends_with("[dependencies]\nmy-lib = \"./my-lib\"\n"), "{}", w.read("app/fogu.toml"));
+    assert!(w.read("app/fogu.json").contains("\"my-lib\": \"file:./my-lib\""), "{}", w.read("app/fogu.json"));
     w.main("import * as my_lib from \"my-lib\"\nfn main() { print(my_lib.greet(\"Ana\")) }\n");
     assert_eq!(w.ok("app", &["jit"]), "Hello, Ana!\n");
-    // in place: a change is seen without installing
-    w.write("app/my-lib/src/lib.fg", "export fn greet(name: str): String { return String(name) }\n");
+    // a copy: a change needs `fogu update`
+    let changed = "export fn greet(name: str): String { return String(name) }\n";
+    w.write("app/my-lib/lib.fg", changed);
+    assert_eq!(w.ok("app", &["jit"]), "Hello, Ana!\n");
+    w.fails("app", &["install"], "the local package 'my-lib' changed since it was installed: run 'fogu update my-lib'");
+    w.ok("app", &["update", "my-lib"]);
     assert_eq!(w.ok("app", &["jit"]), "Ana\n");
 
-    w.write("app/my-lib/src/lib.fg", "import { x } from \"../../src/secret\"\nexport fn greet(name: str): String { return String(name) }\n");
+    // in place: a change is seen without installing
+    w.ok("app", &["add", "link:./my-lib"]);
+    assert!(w.read("app/fogu.lock").contains("\"commit\": \"link\""));
+    w.write("app/my-lib/lib.fg", &changed.replace("String(name)", "`<${name}>`"));
+    assert_eq!(w.ok("app", &["jit"]), "<Ana>\n");
+
+    w.write("app/my-lib/lib.fg", &format!("import {{ x }} from \"../src/secret\"\n{changed}"));
     w.write("app/src/secret.fg", "export const x = 1\n");
-    w.fails("app", &["check"], "'../../src/secret' is outside the package");
+    w.fails("app", &["check"], "'../src/secret' is outside the package");
     w.main("import * as s from \"my-lib/../src/secret\"\nfn main() { }\n");
     w.fails("app", &["check"], "is outside the package");
+}
+
+/// Without `fogu.json`, an archive, the copies in the project, `libs/` and the packages of the user.
+#[test]
+fn other_places() {
+    let w = World::new("packages_places");
+    let lib = |folder: &str, text: &str| w.write(&format!("{folder}/main.fg"), &format!("export fn name(): str {{ return \"{text}\" }}\n"));
+    let uses = "import { name } from \"plain\"\nfn main() { print(name()) }\n";
+    lib("plain", "plain");
+    w.write("plain/tools/say.fg", "import * as process from \"fogu:process\"\nfn main() { print(process.args) }\n");
+    w.main(uses);
+    w.ok("app", &["add", "../plain"]);
+    assert_eq!(w.ok("app", &["run"]), "plain\n");
+    w.ok("app", &["remove", "plain"]);
+
+    lib("pack/plain", "archive");
+    let o = Command::new("tar").args(["-czf", "plain.tar.gz", "-C", "pack", "plain"]).current_dir(w.dir.path("")).output().unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    w.ok("app", &["add", "../plain.tar.gz"]);
+    assert_eq!(w.ok("app", &["run"]), "archive\n");
+    lib("app/fogu_modules/plain", "own copy");
+    assert_eq!(w.ok("app", &["run"]), "own copy\n");
+    std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
+    w.ok("app", &["remove", "plain"]);
+
+    // for a file that is in no project
+    w.write("alone/a.fg", uses);
+    w.fails("alone", &["a.fg"], "package 'plain' not found");
+    w.fails("alone", &["list", "-g"], "there are no global packages");
+    w.ok("alone", &["add", "-g", "../plain"]);
+    assert_eq!(w.ok("alone", &["a.fg"]), "plain\n");
+    assert!(w.read("home/fogu.json").contains("\"name\": \"global\"") && w.ok("app", &["list", "-g"]).starts_with("plain ("));
+    lib("libs/plain", "libs");
+    w.write("libs/plain/fogu.json", "{}");
+    assert_eq!(w.ok("alone", &["a.fg"]), "libs\n");
+
+    // a program of a package
+    w.ok("alone", &["add", "-g", "tool@../plain"]);
+    assert_eq!(w.ok("alone", &["tool/tools/say.fg", "a", "-b"]), "[a, -b]\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_archive_stays_in_its_folder() {
+    let w = World::new("packages_links");
+    w.write("pack/bad/main.fg", "");
+    std::os::unix::fs::symlink("../../secret", w.dir.path("pack/bad/out")).unwrap();
+    let o = Command::new("tar").args(["-czf", "bad.tar.gz", "-C", "pack", "bad"]).current_dir(w.dir.path("")).output().unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    w.fails("app", &["add", "../bad.tar.gz"], "the link out goes out of the package");
+}
+
+/// A server of this computer, with what that of Fogu 0.8 answers.
+#[test]
+fn packages_of_the_server() {
+    use std::io::{Read, Write};
+    let mut w = World::new("packages_server");
+    for version in ["0.1.0", "0.2.0"] {
+        w.write("pack/mcu/fogu.json", &format!("{{\"name\": \"mcu\", \"version\": \"{version}\"}}"));
+        w.write("pack/mcu/main.fg", &format!("export fn version(): str {{ return \"{version}\" }}\n"));
+        let file = format!("{version}.tar.gz");
+        let o = Command::new("tar").args(["-czf", &file, "-C", "pack", "mcu"]).current_dir(w.dir.path("")).output().unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let folder = w.dir.path("");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            let mut part = [0; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut part).unwrap();
+                request.extend(&part[..n]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let asked = request.split(' ').nth(1).unwrap();
+            let (status, body) = match asked.strip_prefix("/libs/mcu/") {
+                Some(file) => ("200 OK", std::fs::read(folder.join(file)).unwrap()),
+                None if asked == "/api/libs/mcu" => ("200 OK", br#"{"latest": "0.2.0", "versions": [{"version": "0.2.0"}, {"version": "0.1.0"}]}"#.to_vec()),
+                None => ("404 Not Found", Vec::new()),
+            };
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    w.server = Some(server.clone());
+    w.main("import { version } from \"mcu\"\nfn main() { print(version()) }\n");
+    w.ok("app", &["add", "mcu"]);
+    assert_eq!(w.ok("app", &["run"]), "0.2.0\n");
+    assert!(w.read("app/fogu.json").contains(&format!("\"mcu\": \"{server}/libs/mcu/0.2.0.tar.gz\"")));
+    w.ok("app", &["add", "mcu@0.1.0"]);
+    assert_eq!(w.ok("app", &["run"]), "0.1.0\n");
+    w.fails("app", &["add", "mcu@9.0.0"], "'mcu' has no version 9.0.0");
+    w.fails("app", &["add", "other"], "there is no package 'other'");
+
+    // the archive is another one, and the store is empty
+    std::fs::remove_dir_all(w.dir.path("home")).unwrap();
+    w.ok("app", &["install"]);
+    std::fs::remove_dir_all(w.dir.path("home")).unwrap();
+    std::fs::copy(w.dir.path("0.2.0.tar.gz"), w.dir.path("0.1.0.tar.gz")).unwrap();
+    w.fails("app", &["install"], "'mcu' is not what fogu.lock says: the archive");
 }
 
 #[test]
@@ -206,11 +356,13 @@ fn package_mistakes() {
     let w = World::new("packages_errors");
     w.fails("", &["add", "./app"], "this is not a project");
     w.fails("app", &["add"], "usage: fogu add");
-    w.fails("app", &["add", "greet"], "there is no package registry");
-    w.fails("app", &["add", "../missing"], "there is no folder");
+    w.fails("app", &["add", "greet"], "there is no package 'greet'");
+    w.fails("app", &["add", "../missing"], "'missing': ");
     w.fails("app", &["add", "app@../other"], "'app' is the name of this project");
     std::fs::create_dir(w.dir.path("plain")).unwrap();
-    w.fails("app", &["add", "../plain"], "'plain' is not a Fogu package: it has no fogu.toml");
+    w.fails("app", &["add", "../plain"], "'plain' is not a Fogu package: it has neither fogu.json nor main.fg");
+    w.write("plain/be.toml", "name = \"plain\"\n");
+    w.fails("app", &["add", "../plain"], "be.toml: the project file is now fogu.json");
     w.fails("app", &["install", "greet"], "usage: fogu install");
     w.fails("app", &["update", "greet"], "'greet' is not installed");
     assert!(!w.dir.path("app/fogu.lock").exists());
@@ -233,16 +385,16 @@ impl World {
 #[test]
 fn links_c() {
     let w = World::new("native_c");
-    let manifest = |link: &str| w.write("app/fogu.toml", &format!("name = \"app\"\n[link]\n{link}\n"));
+    let manifest = |source: &str| w.write("app/fogu.json", &format!("{{ \"name\": \"app\", \"link\": {{ \"add\": \"{source}\" }} }}"));
     w.write("app/src/add.fg", ADD);
-    w.write("app/src/main.fg", "import { add } from \"./add\"\nfn main() { print(add(2, 3)) }\n");
+    w.write("app/main.fg", "import { add } from \"./src/add\"\nfn main() { print(add(2, 3)) }\n");
     w.write("app/c/add.c", ADD_C);
     w.write("app/c/add.h", "#define EXTRA 0\n");
 
-    manifest("add = \"./c\"");
+    manifest("./c");
     w.prints("app", "5\n");
     w.ok("app", &["build"]);
-    manifest("add = \"./c/add.c\"");
+    manifest("./c/add.c");
     w.prints("app", "5\n");
     // a header that changes compiles the file again
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -251,16 +403,16 @@ fn links_c() {
     w.write("app/tests/a.test.fg", "import { equal } from \"fogu:test\"\nimport { add } from \"../src/add\"\nfn test_one() { equal(add(1, 1), 3) }\nfn test_two() { equal(add(2, 2), 5) }\n");
     assert!(w.ok("app", &["test"]).contains("2 passed, 0 failed"));
 
-    manifest("add = \"./other\"");
-    w.fails("app", &["run"], "[link] add:");
-    manifest("add = \"libadd\"");
+    manifest("./other");
+    w.fails("app", &["run"], "\"link\": add:");
+    manifest("libadd");
     w.fails("app", &["run"], "unknown source 'libadd'");
-    manifest("add = \"./src\"");
+    manifest("./src");
     w.fails("app", &["run"], "no Cargo.toml, go.mod or .c files");
-    manifest("add = \"package\"");
+    manifest("package");
     w.fails("app", &["run"], "there is no package with this name");
     w.write("app/empty/x.c", "int unused;\n");
-    manifest("add = \"./empty\"");
+    manifest("./empty");
     for mode in [&["build", "run"][..], &["run"]] {
         w.fails("app", mode, "no library has a function");
     }
@@ -272,30 +424,32 @@ fn links_c() {
 fn links_the_c_of_a_package_if_the_project_allows_it() {
     let w = World::new("native_package");
     let main = "import { add } from \"sum\"\nfn main() { print(add(2, 3)) }\n";
-    for (file, text) in [("fogu.toml", "name = \"sum\"\nentry = \"src/lib.fg\"\n[link]\nadd = \"./c\"\n"), ("src/lib.fg", ADD), ("c/add.c", ADD_C), ("c/add.h", "#define EXTRA 0\n")] {
+    for (file, text) in [("fogu.json", r#"{ "name": "sum", "entry": "src/lib.fg", "link": { "add": "./c" } }"#), ("src/lib.fg", ADD), ("c/add.c", ADD_C), ("c/add.h", "#define EXTRA 0\n")] {
         w.write(&format!("sum/{file}"), text);
     }
     w.git("sum", &["init", "-q"]);
     w.git("sum", &["add", "."]);
     w.git("sum", &["commit", "-qm", "one"]);
-    w.write("app/src/main.fg", main);
+    w.write("app/main.fg", main);
     let folder = w.dir.path("sum").display().to_string().replace('\\', "/");
     let url = if folder.starts_with('/') { format!("git+file://{folder}") } else { format!("git+file:///{folder}") };
     w.ok("app", &["add", &format!("sum@{url}")]);
-    let manifest = w.read("app/fogu.toml");
+    let manifest = w.read("app/fogu.json");
 
     for mode in ["run", "jit", "build"] {
         w.fails("app", &[mode], "the package 'sum' has native code");
     }
-    w.write("app/fogu.toml", &format!("{manifest}\n[link]\nsum = \"package\"\n"));
+    w.write("app/fogu.json", &manifest.replacen('{', "{ \"link\": { \"sum\": \"package\" },", 1));
     w.prints("app", "5\n");
     // the store did not change
     w.ok("app", &["install", "--frozen"]);
 
     // a local folder is code of the same person
-    w.write("app/fogu.toml", "name = \"app\"\n[dependencies]\nsum = \"../sum\"\n");
-    w.ok("app", &["install"]);
-    w.prints("app", "5\n");
+    for source in ["file:../sum", "link:../sum"] {
+        w.write("app/fogu.json", &format!("{{ \"dependencies\": {{ \"sum\": \"{source}\" }} }}"));
+        w.ok("app", &["install"]);
+        w.prints("app", "5\n");
+    }
 }
 
 /// Only where the languages are installed.
@@ -313,7 +467,7 @@ fn links_zig_and_go() {
         assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
         stdout(&o).replace('\r', "")
     };
-    w.write("app/src/main.fg", "extern fn native_add(a: int, b: int): int\nfn main() { unsafe { print(native_add(2, 3)) } }\n");
+    w.write("app/main.fg", "extern fn native_add(a: int, b: int): int\nfn main() { unsafe { print(native_add(2, 3)) } }\n");
     w.write("app/add.zig", "export fn native_add(a: i64, b: i64) i64 {\n    return a + b;\n}\n");
     w.write("app/go/go.mod", "module add\n\ngo 1.21\n");
     w.write("app/go/add.go", "package main\n\nimport \"C\"\n\n//export native_add\nfunc native_add(a int64, b int64) int64 { return a + b }\n\nfunc main() {}\n");
@@ -322,7 +476,7 @@ fn links_zig_and_go() {
             eprintln!("skipped: no {program} here");
             continue;
         }
-        w.write("app/fogu.toml", &format!("name = \"app\"\n[link]\nadd = \"{source}\"\n"));
+        w.write("app/fogu.json", &format!("{{ \"link\": {{ \"add\": \"{source}\" }} }}"));
         for mode in [&["build", "run"][..], &["run"]] {
             assert_eq!(fogu(mode), "5\n", "{program} {mode:?}");
         }
