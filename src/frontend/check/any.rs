@@ -1,11 +1,12 @@
 //! `any` in the checker: what goes in and out of it, and its operations, which are calls of the runtime.
 
+use super::super::cores::{statements, Part};
 use super::*;
 
-/// Can a value of this type be part of an `any`, or come out of one?
+/// Can a value of this type be part of an `any`?
 pub(super) fn convertible(t: Type) -> bool {
     match t {
-        Type::Struct(..) | Type::Chan(_) | Type::Ref(..) | Type::Ptr(..) | Type::Fallible(_) | Type::Unit => false,
+        Type::Ref(..) | Type::Ptr(..) | Type::Fallible(_) | Type::Unit => false,
         Type::Optional(t) | Type::List(t) | Type::Array(t, _) => convertible(*t),
         Type::Map(k, v) => *k == Type::String && convertible(*v),
         Type::Fn(f) => {
@@ -13,7 +14,25 @@ pub(super) fn convertible(t: Type) -> bool {
                 Type::Fallible(t) => *t,
                 t => t,
             };
-            f.params.iter().all(|t| convertible(*t)) && (ret == Type::Unit || convertible(ret))
+            f.params.iter().all(|t| extractable(*t)) && (ret == Type::Unit || convertible(ret))
+        }
+        _ => true,
+    }
+}
+
+/// Can it come out of one? A struct only as a reference: it stays there.
+pub(super) fn extractable(t: Type) -> bool {
+    match t {
+        Type::Ref(_, t) => matches!(*t, Type::Struct(..)),
+        Type::Struct(..) | Type::Ptr(..) | Type::Fallible(_) | Type::Unit | Type::Unknown => false,
+        Type::Optional(t) | Type::List(t) | Type::Array(t, _) => !matches!(*t, Type::Ref(..)) && extractable(*t),
+        Type::Map(k, v) => *k == Type::String && extractable(*v),
+        Type::Fn(f) => {
+            let ret = match f.ret {
+                Type::Fallible(t) => *t,
+                t => t,
+            };
+            f.params.iter().all(|t| convertible(*t)) && (ret == Type::Unit || (extractable(ret) && ret != Type::Str))
         }
         _ => true,
     }
@@ -44,8 +63,7 @@ pub(super) fn into_any(e: TExpr, span: Span) -> R<TExpr> {
         _ => e,
     };
     if !convertible(e.ty) {
-        let d = Diagnostic::new(format!("a value of type {} cannot be part of an any", e.ty.name()), span);
-        return Err(if matches!(e.ty, Type::Struct(..)) { d.with_note("make a map with its fields: { x: p.x }") } else { d });
+        return fail(format!("a value of type {} cannot be part of an any", e.ty.name()), span);
     }
     Ok(TExpr { kind: TKind::ToAny(Box::new(e)), ty: Type::Any, span })
 }
@@ -55,8 +73,11 @@ pub(super) fn from_any(e: TExpr, want: Type, span: Span) -> R<TExpr> {
     let made = |ty| TExpr { kind: TKind::FromAny(Box::new(e.clone())), ty, span };
     match want {
         Type::Str => Ok(made(Type::String)),
-        Type::Ref(false, t) if convertible(*t) => Ok(TExpr { kind: TKind::TempRef(Box::new(made(*t))), ty: want, span }),
-        t if convertible(t) => Ok(made(t)),
+        Type::Ref(_, t) if matches!(*t, Type::Struct(..)) => Ok(made(want)),
+        Type::Ref(false, t) if extractable(*t) => Ok(TExpr { kind: TKind::TempRef(Box::new(made(*t))), ty: want, span }),
+        t if extractable(t) => Ok(made(t)),
+        Type::Struct(..) => Err(Diagnostic::new(format!("type mismatch: expected {}, got any", want.name()), span)
+            .with_note(format!("the struct stays in the any: take a reference to it, '&{0}' or '&mut {0}'", want.name()))),
         _ => fail(format!("type mismatch: expected {}, got any", want.name()), span),
     }
 }
@@ -64,7 +85,7 @@ pub(super) fn from_any(e: TExpr, want: Type, span: Span) -> R<TExpr> {
 /// A function that takes or gives an `any` where the same one with other types is expected, or the opposite.
 pub(super) fn adapted(e: &TExpr, want: Type, span: Span) -> Option<R<TExpr>> {
     let (Type::Fn(a), Type::Fn(b)) = (e.ty, want) else { return None };
-    if a.params.len() != b.params.len() || !convertible(e.ty) || !convertible(want) || !(has_any(e.ty) || has_any(want)) {
+    if a.params.len() != b.params.len() || !convertible(e.ty) || !extractable(want) || !(has_any(e.ty) || has_any(want)) {
         return None;
     }
     Some(into_any(e.clone(), span).and_then(|e| from_any(e, want, span)))
@@ -95,7 +116,7 @@ pub(super) fn chained(e: &Expr) -> Option<&Expr> {
     }
 }
 
-fn number(v: i64, span: Span) -> TExpr {
+pub(super) fn number(v: i64, span: Span) -> TExpr {
     TExpr { kind: TKind::Int(v), ty: Type::Int, span }
 }
 fn text(s: &str, span: Span) -> TExpr {
@@ -214,10 +235,39 @@ impl Checker<'_> {
         }
         let ExprKind::Var(name) = &root.kind else { return };
         if let Some(Var { ty, decl: Some(decl), .. }) = self.variable(fr, name) {
-            if matches!(ty, Type::List(_) | Type::Map(..)) && convertible(ty) {
+            if matches!(ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) && convertible(ty) {
                 self.promote(decl, Type::Any);
             }
         }
+    }
+
+    pub(super) fn loosen_variable(&mut self, fr: &Frame, e: &Expr) {
+        if matches!(e.kind, ExprKind::Var(_)) {
+            self.loosen(fr, e);
+        }
+    }
+
+    /// `typeof(v) == "list"`: also the name that the type has in Fogu 0.8 is correct.
+    pub(super) fn is_kind(&mut self, fr: &mut Frame, asked: &Expr, v: &Expr, name: &str, op: BinOp, span: Span) -> R<TExpr> {
+        self.examine(v);
+        let found = self.value(fr, v)?.ty;
+        let kind = match found.inner_ref() {
+            Type::List(_) | Type::Array(..) => "list",
+            Type::Map(..) => "map",
+            Type::Struct(..) => "struct",
+            Type::Chan(_) => "chan",
+            Type::Fn(_) => "fn",
+            Type::Bytes => "buffer",
+            t if t.is_text() => "str",
+            t if t.is_int() => "int",
+            t if t.is_float() => "float",
+            _ => "",
+        };
+        if kind == name {
+            return Ok(TExpr { kind: TKind::Bool(op == BinOp::Eq), ty: Type::Bool, span });
+        }
+        let asked = self.value(fr, asked)?;
+        self.binary(op, asked, text(name, span), span)
     }
 
     /// The variable of this declaration is of type `to`, and the program is checked again.
@@ -345,7 +395,7 @@ impl Checker<'_> {
                     Some(made) => made?,
                     None => self.value(fr, v)?,
                 };
-                // an `any` has no structs nor channels: this one is a map of the language
+                // a reference or a pointer: this one is a map of the language
                 if !convertible(v.ty) {
                     ty = Type::Unknown;
                     break;
@@ -367,10 +417,77 @@ impl Checker<'_> {
 
     /// `v`, which is `e`, as part of an `any`. The list of a variable is then in two places: it is an `any` too.
     fn inside(&mut self, fr: &Frame, e: &Expr, v: TExpr) -> R<TExpr> {
-        if matches!(e.kind, ExprKind::Var(_)) {
-            self.loosen(fr, e);
-        }
+        self.share(fr, e, v.ty)?;
         into_any(v, e.span)
+    }
+
+    /// The variable `e` is about to have a second name: it is an `any` too, if nothing says its type.
+    pub(super) fn share(&mut self, fr: &Frame, e: &Expr, ty: Type) -> R<()> {
+        let ExprKind::Var(name) = &e.kind else { return Ok(()) };
+        self.loosen(fr, e);
+        let given = matches!(ty, Type::Ref(_, t) if t.is_compound());
+        if given && self.variable(fr, name).is_some_and(|v| v.inferred) {
+            // the function is checked again with this parameter as an `any`
+            self.examine(e);
+            return fail(format!("'{name}' is only borrowed here, and an any keeps what it has"), e.span);
+        }
+        Ok(())
+    }
+
+    /// The structs that are in an `any` somewhere in the program, and their methods, which any part of it may call.
+    pub(super) fn classes(&mut self, main: &[TStmt]) -> HashMap<u32, Class> {
+        fn structs(t: Type, all: &[StructInfo], found: &mut Vec<u32>) {
+            match t {
+                Type::Struct(i, _) if !found.contains(&i) => {
+                    found.push(i);
+                    all[i as usize].fields.iter().for_each(|f| structs(f.1, all, found));
+                }
+                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) => structs(*t, all, found),
+                Type::Fn(f) => {
+                    let ret = if let Type::Fallible(t) = f.ret { *t } else { f.ret };
+                    structs(ret, all, found);
+                }
+                _ => {}
+            }
+        }
+        let mut classes = HashMap::new();
+        let mut found = Vec::new();
+        let infos = self.structs.clone();
+        let mut see = |body: &[TStmt], found: &mut Vec<u32>| {
+            statements(body, &mut |part| {
+                if let Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) = part {
+                    structs(e.ty, &infos, found);
+                }
+            });
+        };
+        see(main, &mut found);
+        let mut looked = 0;
+        loop {
+            while looked < self.functions.len() {
+                see(&self.functions[looked].body, &mut found);
+                looked += 1;
+            }
+            let Some(&id) = found.iter().find(|i| !classes.contains_key(*i)) else { return classes };
+            let info = &infos[id as usize];
+            let mut methods: Vec<_> = info.methods.iter().map(|(name, &(f, mutable))| (name.clone(), f, mutable)).collect();
+            methods.sort();
+            let mut class = Class { fields: info.fields.iter().map(|f| f.0.clone()).collect(), methods: Vec::new() };
+            for (name, f, mutable) in methods {
+                let params = self.prog.functions[f].params.clone();
+                let types = params.iter().skip(1).map(|p| p.ty.as_ref().map_or(Ok(Type::Any), |t| annotation(t, &self.names)));
+                let Ok(mut types) = types.collect::<R<Vec<_>>>() else { continue };
+                types.insert(0, Type::Ref(mutable, intern(Type::Struct(id, info.name))));
+                let callable = types.iter().skip(1).all(|t| extractable(*t));
+                // what only works with other types has an error when it is called
+                if let Some((function, _)) = callable.then(|| self.instantiate(f, types, params[0].span).ok()).flatten() {
+                    let value = if let Type::Fallible(t) = self.functions[function].ret { *t } else { self.functions[function].ret };
+                    if value == Type::Unit || convertible(value) {
+                        class.methods.push(Method { name, function, mutable });
+                    }
+                }
+            }
+            classes.insert(id, class);
+        }
     }
 
     /// A list or a map where an `any` is expected.
@@ -492,7 +609,7 @@ impl Checker<'_> {
         let (local, held) = hidden(fr, span);
         let mut inits = Vec::new();
         for (field, ty, default) in &fields {
-            if !convertible(*ty) {
+            if !extractable(*ty) {
                 return fail(format!("'{name}' cannot come from a map that is only known when the program runs: '{field}' is {}", ty.name()), span);
             }
             let key = text(field, span);

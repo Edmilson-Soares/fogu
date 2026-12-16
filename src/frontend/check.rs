@@ -533,6 +533,23 @@ pub struct TProgram {
     pub externs: Vec<TExtern>,
     /// Types of the fields of each struct.
     pub structs: Vec<Vec<Type>>,
+    /// The structs that are in an `any` somewhere.
+    pub classes: HashMap<u32, Class>,
+}
+
+/// What can be done with a struct that is in an `any`.
+#[derive(Debug, Clone)]
+pub struct Class {
+    pub fields: Vec<String>,
+    pub methods: Vec<Method>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Method {
+    pub name: String,
+    pub function: usize,
+    /// Changes the struct.
+    pub mutable: bool,
 }
 
 type R<T> = Result<T, Diagnostic>;
@@ -550,6 +567,8 @@ struct Var {
     decl: Option<Span>,
     /// Declared with `const`.
     constant: bool,
+    /// A parameter without a type.
+    inferred: bool,
 }
 
 /// State of the function being checked.
@@ -740,6 +759,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             }
             Err(e) => return Err(e),
         };
+        let classes = c.classes(&main.body);
         let next: HashMap<_, _> = c.instances.iter().map(|(k, &i)| (k.clone(), c.functions[i].ret)).collect();
         if next == hints && c.promoted.len() == promoted.len() {
             if let Some((k, _)) = next.iter().find(|(_, t)| matches!(t, Type::Unknown | Type::Fallible(Type::Unknown))) {
@@ -747,7 +767,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 return fail(format!("cannot infer the return type of '{}': annotate it", f.name), f.span);
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
-            return Ok(TProgram { closures: c.closures.into_values().collect(), functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs });
+            return Ok(TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs });
         }
         hints = next;
         promoted = c.promoted;
@@ -787,7 +807,11 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 return fail(format!("duplicate field '{}'", f.name), f.span);
             }
             let ty = match (&f.ty, &f.default) {
-                (Some(t), _) => annotation(t, names)?,
+                (Some(t), _) => match annotation(t, names)? {
+                    // the struct owns its text
+                    Type::Str => Type::String,
+                    t => t,
+                },
                 (None, Some(d)) => match &d.kind {
                     ExprKind::Int(_) => Type::Int,
                     ExprKind::Neg(a) if matches!(a.kind, ExprKind::Int(_)) => Type::Int,
@@ -801,8 +825,8 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 (None, None) => Type::Any,
             };
             match ty {
-                Type::Str | Type::Ref(..) | Type::Unknown => {
-                    return fail(format!("a field cannot be {}: use String or another owned type", ty.name()), f.span)
+                Type::Ref(..) | Type::Unknown => {
+                    return fail(format!("a field cannot be {}: use an owned type", ty.name()), f.span)
                 }
                 // only structs already declared: no recursion, no infinite size
                 Type::Struct(j, n) if j as usize >= i => {
@@ -1251,7 +1275,7 @@ fn split(e: TExpr) -> TExpr {
 /// The `any` of a `const` never changes, also through another variable.
 fn frozen(place: Place, span: Span) -> TStmt {
     let load = TExpr { kind: TKind::Load(place), ty: Type::Any, span };
-    TStmt::Expr(any::any_call("freeze", vec![load], Type::Unit, span))
+    TStmt::Expr(any::any_call("freeze", vec![load, any::number(matches!(place, Place::Global(_)).into(), span)], Type::Unit, span))
 }
 
 /// Value that accompanies an error.
@@ -1566,7 +1590,7 @@ impl<'a> Checker<'a> {
             fr.locals.push((p.name.clone(), *ty));
             self.note(&p.name, p.span, *ty);
             // what it keeps is a copy: to change it would do nothing outside
-            fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false });
+            fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false, inferred: p.ty.is_none() });
         }
         let outside = std::mem::take(&mut self.examined);
         let mut body = self.stmts(&mut fr, &f.body)?;
@@ -1664,13 +1688,13 @@ impl<'a> Checker<'a> {
             if !mutable {
                 self.fixed.insert(self.globals.len() - 1);
             }
-            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable });
+            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable, inferred: false });
             place
         } else {
             fr.locals.push((name.to_string(), ty));
             Place::Local(fr.locals.len() - 1)
         };
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable, inferred: false });
         self.note(name, span, ty);
         Ok(place)
     }
@@ -1941,6 +1965,10 @@ impl<'a> Checker<'a> {
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
                         let v = self.value(fr, init)?;
+                        if matches!(v.ty, Type::List(_) | Type::Map(..)) {
+                            // `let b = a`: in Fogu 0.8 the two are the same list
+                            self.loosen_variable(fr, init);
+                        }
                         match promote {
                             Some(to) => self.value_as(fr, init, to)?,
                             None => v,
@@ -1963,7 +1991,7 @@ impl<'a> Checker<'a> {
                 if matches!((vty, place), (Type::Ref(..), Place::Global(_))) {
                     return fail("a reference cannot be a variable that functions use", s.span);
                 }
-                if want.is_none() && *mutable {
+                if want.is_none() {
                     let var = fr.scopes.last_mut().unwrap().get_mut(name).unwrap();
                     var.decl = Some(s.span);
                     if let Some(g) = self.global_names.get_mut(name) {
@@ -2035,6 +2063,9 @@ impl<'a> Checker<'a> {
                     return fail(format!("a reference cannot be reassigned; write *{name} to change the target"), s.span);
                 }
                 let may_promote = var.ty == Type::Str && var.decl.is_some();
+                if matches!(var.ty, Type::List(_) | Type::Map(..)) {
+                    self.loosen_variable(fr, value);
+                }
                 let v = match op {
                     Some(op) => {
                         let lhs = self.value(fr, &Expr { kind: ExprKind::Var(name.clone()), span: s.span })?;
@@ -2284,7 +2315,7 @@ impl<'a> Checker<'a> {
                 if var != "_" {
                     fr.locals.push((var.clone(), ity));
                     let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None, constant: false });
+                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None, constant: false, inferred: false });
                     inner.push(TStmt::Store(place, load(counter)));
                 }
                 // the loop variable belongs to each iteration
@@ -2402,6 +2433,11 @@ impl<'a> Checker<'a> {
         }
         if let Some(made) = self.options(fr, e, want) {
             return made;
+        }
+        if want == Type::Any && matches!(e.kind, ExprKind::Var(_)) {
+            let v = self.value(fr, e)?;
+            self.share(fr, e, v.ty)?;
+            return coerce(v, want, e.span);
         }
         if want == Type::Any {
             if let Some(made) = self.any_literal(fr, e) {
@@ -2546,6 +2582,7 @@ impl<'a> Checker<'a> {
         let c = self.value(fr, e)?;
         match c.ty {
             Type::Chan(t) => Ok((c, *t)),
+            Type::Any => Ok((any::from_any(c, Type::Chan(&Type::Any), e.span)?, Type::Any)),
             t => fail(format!("expected a channel, got {}", t.name()), e.span),
         }
     }
@@ -2657,7 +2694,7 @@ impl<'a> Checker<'a> {
                     let name = var.as_deref().filter(|n| *n != "_").unwrap_or("$received");
                     fr.locals.push((name.to_string(), ty));
                     let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false });
+                    fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false, inferred: false });
                     TOp::Receive(c, place)
                 }
                 SelectOp::Send { channel, value } => {
@@ -3056,6 +3093,7 @@ impl<'a> Checker<'a> {
         }
         if name == "remove" {
             if matches!(ty, Type::Ref(false, _)) {
+                self.examine(object);
                 return fail("cannot 'remove' through a read-only reference", span);
             }
             if !matches!(ty, Type::Ref(..)) {
@@ -3119,6 +3157,7 @@ impl<'a> Checker<'a> {
                 return fail("an array has a fixed length: use a list to push or pop", span);
             }
             if matches!(ty, Type::Ref(false, _)) {
+                self.examine(object);
                 return fail(format!("cannot '{name}' through a read-only reference"), span);
             }
             if !matches!(ty, Type::Ref(..)) {
@@ -3196,7 +3235,10 @@ impl<'a> Checker<'a> {
         if changes {
             match ty {
                 Type::Ref(true, _) => {}
-                Type::Ref(..) => return fail(format!("cannot '{name}' through a read-only reference"), span),
+                Type::Ref(..) => {
+                    self.examine(object);
+                    return fail(format!("cannot '{name}' through a read-only reference"), span);
+                }
                 _ => self.writable(fr, object)?,
             }
         }
@@ -3390,7 +3432,7 @@ impl<'a> Checker<'a> {
         let mut hold = |fr: &mut Frame, name: &str, v: TExpr| {
             let (ty, place) = (v.ty, Place::Local(fr.locals.len()));
             fr.locals.push((name.into(), ty));
-            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: false });
+            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: false, inferred: false });
             out.push(TStmt::Store(place, v));
             temporaries.push(place);
             TExpr { kind: TKind::Load(place), ty, span }
@@ -3432,7 +3474,7 @@ impl<'a> Checker<'a> {
                 let ty = value.ty;
                 let place = Place::Local(fr.locals.len());
                 fr.locals.push((name.to_string(), ty));
-                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false });
+                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false, inferred: false });
                 inner.push(TStmt::Store(place, value));
             }
         };
@@ -3509,7 +3551,7 @@ impl<'a> Checker<'a> {
         let ty = channel.ty;
         let held = Place::Local(fr.locals.len());
         fr.locals.push(("$chan".into(), ty));
-        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None, constant: false });
+        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None, constant: false, inferred: false });
         out.push(TStmt::Store(held, channel));
 
         fr.scopes.push(HashMap::new());
@@ -3518,7 +3560,7 @@ impl<'a> Checker<'a> {
         let slot = fr.locals.len();
         fr.locals.push((name.to_string(), item_ty));
         let item = Place::Local(slot);
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None, constant: false });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None, constant: false, inferred: false });
         fr.narrowed.insert(slot);
         let load = |p, ty| TExpr { kind: TKind::Load(p), ty, span };
         let receive = TExpr { kind: TKind::Recv(Box::new(load(held, ty))), ty: item_ty, span };
@@ -3546,13 +3588,16 @@ impl<'a> Checker<'a> {
     }
 
     /// `e` can be changed: the root is a `let` or a `&mut` reference.
-    fn writable(&self, fr: &Frame, e: &Expr) -> R<()> {
+    fn writable(&mut self, fr: &Frame, e: &Expr) -> R<()> {
         match &e.kind {
             ExprKind::Var(n) => {
                 let var = self.lookup(fr, n, e.span)?;
                 match var.ty {
                     Type::Ref(true, _) => Ok(()),
-                    Type::Ref(false, _) => fail(format!("cannot change a struct through '{n}', which is read-only"), e.span),
+                    Type::Ref(false, _) => {
+                        self.examine(e);
+                        fail(format!("cannot change a struct through '{n}', which is read-only"), e.span)
+                    }
                     // a loop variable, or what a function keeps, is the same value as outside
                     Type::Any if !var.constant => Ok(()),
                     _ if !var.mutable => fail(format!("cannot change the constant '{n}'"), e.span),
@@ -3687,6 +3732,7 @@ impl<'a> Checker<'a> {
         };
         let this = if through_ref {
             if mutable && !matches!(receiver.ty, Type::Ref(true, _)) {
+                self.examine(object);
                 return fail(format!("'{name}' changes the struct, but the reference is read-only"), span);
             }
             let mut r = receiver;
@@ -3981,6 +4027,15 @@ impl<'a> Checker<'a> {
             ExprKind::Binary(op, a, b) => {
                 if matches!(b.kind, ExprKind::Nil) {
                     self.examine(a);
+                }
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    for (asked, name) in [(a, b), (b, a)] {
+                        if let (ExprKind::Call(f, args), ExprKind::Str(name)) = (&asked.kind, &name.kind) {
+                            if f == "typeof" && args.len() == 1 {
+                                return self.is_kind(fr, asked, &args[0], name, *op, span);
+                            }
+                        }
+                    }
                 }
                 let nil = matches!(a.kind, ExprKind::Nil) || matches!(b.kind, ExprKind::Nil);
                 let (a, b) = if nil {

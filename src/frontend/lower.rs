@@ -90,6 +90,7 @@ struct Module_ {
     fields: Vec<Vec<Type>>,
     /// What each type has for `any`.
     conversions: HashMap<(any::Conversion, Type), usize>,
+    classes: HashMap<u32, Class>,
     free: super::cores::Free,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
@@ -146,6 +147,7 @@ pub fn lower(p: &TProgram) -> Module {
         copies: HashMap::new(),
         fields: p.structs.clone(),
         conversions: HashMap::new(),
+        classes: p.classes.clone(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
@@ -1449,7 +1451,9 @@ impl FnLower<'_> {
 
     /// Frees the value of `e` if it is temporary text, after it is used.
     fn release(&mut self, e: &TExpr, v: Value) {
-        if let TKind::TempRef(inner) = &e.kind {
+        if matches!((&e.kind, e.ty), (TKind::FromAny(_), Type::Ref(..))) {
+            self.rt("fogu_any_returned", &[Ty::I64], Ty::Unit, vec![v]);
+        } else if let TKind::TempRef(inner) = &e.kind {
             let object = self.peek(inner.ty, v.clone());
             self.free(inner.ty, object);
             self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);

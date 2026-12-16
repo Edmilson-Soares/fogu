@@ -72,6 +72,16 @@ pub unsafe extern "C" fn fogu_any_method(v: Any, name: Str, args: i64) -> Any {
             }
         }
     }
+    if let Value::Struct(o) = read(v) {
+        return struct_method(v, o, name, args).unwrap_or_else(|| {
+            // a field with a function
+            let field = fogu_any_field(v, name);
+            let Value::Function(f) = read(field) else { no_member(o, "method", name) };
+            let result = call(f, args);
+            fogu_any_release(field);
+            result
+        });
+    }
     let written = String::from_utf8_lossy(text::bytes(name));
     let method = snake(&written);
     let args = Args { method: &written, all: args };

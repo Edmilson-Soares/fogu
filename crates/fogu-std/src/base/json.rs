@@ -415,6 +415,8 @@ unsafe fn write_value(v: Any, depth: Option<usize>, level: usize, out: &mut Vec<
         Value::Text(s) => write_text(bytes(s), out),
         Value::Error(_) => write_text(b"<error>", out),
         Value::Function(_) => write_text(b"<fn>", out),
+        Value::Struct(_) => write_text(b"<struct>", out),
+        Value::Channel(_) => write_text(b"<chan>", out),
         Value::Bytes(b) => {
             let all: Vec<String> = view(b).iter().map(u8::to_string).collect();
             out.extend_from_slice(format!("[{}]", all.join(",")).as_bytes());

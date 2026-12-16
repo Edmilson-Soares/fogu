@@ -1,6 +1,6 @@
 //! `any`: a value whose type is known only here. One word: an int of 63 bits (`...1`), `nil`, `false`,
 //! `true`, or the address of a `Node` with the rest. A node is shared with a number of references, which is
-//! atomic only for what a `const` froze: no other node is ever in two cores (`frontend/cores.rs`). A value
+//! atomic only for what a global `const` froze: no other node is ever in two cores (`frontend/cores.rs`). A value
 //! inside itself is freed by `cycles.rs`. Lists and maps are those of the language,
 //! `list<any>` and `map<str, any>`; the keys of a map are seen in alphabetical order.
 //!
@@ -9,6 +9,7 @@
 
 pub mod cycles;
 
+use crate::per_thread;
 use super::bytes::{self, fogu_bytes_copy, fogu_bytes_free};
 use super::list::{self, fogu_list_free, fogu_list_grow, fogu_list_new, items};
 use super::map::{self, fogu_map_find, fogu_map_free, fogu_map_new, fogu_map_put};
@@ -29,11 +30,22 @@ const TRUE: Any = 10;
 
 pub struct Node {
     references: AtomicI64,
-    /// A value that a `const` has never changes again.
-    frozen: bool,
+    /// Why it never changes again.
+    frozen: Frozen,
     /// Its place in the list of `cycles.rs`, from 1, or 0.
     suspect: u32,
     value: Value,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Frozen {
+    No,
+    /// A `const` has it.
+    Const,
+    /// A `const` that functions use: several cores may have it.
+    Global,
+    /// What the typed field of a struct has: to change this would not change the field.
+    Copy,
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +63,8 @@ pub enum Value {
     Pair(i64),
     Map(i64),
     Function(*mut Function),
+    Struct(*mut Object),
+    Channel(*mut Object),
 }
 
 /// A function that takes and gives `any`.
@@ -60,8 +74,36 @@ pub struct Function {
     /// The object and the address of `arity` arguments, which it takes.
     call: extern "C" fn(i64, i64) -> Any,
     end: extern "C" fn(i64),
-    /// Calls `fogu_any_seen` with each `any` that the object keeps.
+    /// Calls `fogu_any_seen` with the place of each `any` that the object keeps.
     see: extern "C" fn(i64),
+}
+
+/// A struct or a channel of the program: what it is, and functions that the compiler made for its type.
+pub struct Object {
+    /// The methods receive its address.
+    handle: i64,
+    /// The name of the type.
+    name: Str,
+    /// "b,a": the order is that of `access`.
+    fields: Str,
+    /// "add:1:m,sum:0:": the name, the number of arguments, and if it changes the struct; in the order of `call`.
+    methods: Str,
+    /// Gives a field, or changes it if the last argument, which it takes, is not 0.
+    access: extern "C" fn(i64, i64, Any) -> Any,
+    /// The address of the handle, the method and the address of the arguments, which it takes.
+    call: extern "C" fn(i64, i64, i64) -> Any,
+    end: extern "C" fn(i64),
+    see: extern "C" fn(i64),
+}
+
+impl Object {
+    unsafe fn fields<'a>(&self) -> impl Iterator<Item = &'a [u8]> {
+        text::bytes(self.fields).split(|c| *c == b',').filter(|f| !f.is_empty())
+    }
+
+    unsafe fn field(&self, name: Str) -> Option<i64> {
+        self.fields().position(|f| f == text::bytes(name)).map(|k| k as i64)
+    }
 }
 
 impl Value {
@@ -78,6 +120,8 @@ impl Value {
             Value::Pair(_) => "tuple",
             Value::Map(_) => "map",
             Value::Function(_) => "fn",
+            Value::Struct(_) => "struct",
+            Value::Channel(_) => "chan",
         }
     }
 
@@ -85,6 +129,9 @@ impl Value {
         !matches!(self, Value::Nil | Value::Bool(false))
     }
 }
+
+// structs that the program has a reference to
+per_thread! { static BORROWED: Vec<Any> = Vec::new(); }
 
 fn node(v: Any) -> *mut Node {
     if v & 7 == 0 { v as *mut Node } else { null_mut() }
@@ -112,7 +159,7 @@ pub unsafe fn make(v: Value) -> Any {
         _ => {}
     }
     let n: *mut Node = value(size_of::<Node>()).cast();
-    n.write(Node { references: AtomicI64::new(1), frozen: false, suspect: 0, value: v });
+    n.write(Node { references: AtomicI64::new(1), frozen: Frozen::No, suspect: 0, value: v });
     n as Any
 }
 
@@ -147,7 +194,7 @@ pub unsafe fn put(map: i64, key: Str, v: Any) {
 
 unsafe fn count(n: *mut Node, by: i64) -> i64 {
     let references = &(*n).references;
-    if (*n).frozen && several() {
+    if (*n).frozen == Frozen::Global && several() {
         return references.fetch_add(by, AcqRel) + by;
     }
     let left = references.load(Relaxed) + by;
@@ -199,6 +246,10 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
                     ((*f).end)((*f).object);
                     drop_value(f);
                 }
+                Value::Struct(o) | Value::Channel(o) => {
+                    ((*o).end)((*o).handle);
+                    drop_value(o);
+                }
                 Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {}
             }
             drop_value(n);
@@ -209,14 +260,18 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
 
 /// What a `const` receives never changes again, nor what is inside.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_any_freeze(v: Any) {
+pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
+    let wanted = if global != 0 { Frozen::Global } else { Frozen::Const };
     let mut pending = vec![v];
     while let Some(v) = pending.pop() {
         let n = node(v);
-        if !n.is_null() && !(*n).frozen {
+        if !n.is_null() && !matches!((*n).frozen, f if f == wanted || f == Frozen::Global) {
             cycles::forget(n);
-            (*n).frozen = true;
-            inside((*n).value, &mut |place| pending.push(*place));
+            (*n).frozen = wanted;
+            match (*n).value {
+                Value::Struct(o) => cycles::seen((*o).see, (*o).handle).into_iter().for_each(|place| pending.push(*place)),
+                value => inside(value, &mut |place| pending.push(*place)),
+            }
         }
     }
 }
@@ -239,15 +294,17 @@ pub unsafe fn shallow(v: Any) -> Any {
         }
         Value::Float(f) => make(Value::Float(f)),
         Value::Int(i) => make(Value::Int(i)),
-        Value::Nil | Value::Bool(_) | Value::Function(_) => retain(v),
+        Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) => retain(v),
     }
 }
 
 /// The list or map `v` is about to change.
 pub unsafe fn change(v: Any) {
     let n = node(v);
-    if !n.is_null() && (*n).frozen {
-        die("cannot change a value held by a const");
+    match if n.is_null() { Frozen::No } else { (*n).frozen } {
+        Frozen::No => {}
+        Frozen::Const | Frozen::Global => die("cannot change a value held by a const"),
+        Frozen::Copy => die("cannot change this copy of a field that has a type: change the field in a method of its struct"),
     }
 }
 
@@ -314,6 +371,40 @@ pub unsafe extern "C" fn fogu_any_function(object: i64, arity: i64, call: i64, e
     f.write(Function { object, arity, call, end, see });
     make(Value::Function(f))
 }
+/// Takes the handle of a struct; `name`, `fields` and `methods` are constants, and the rest are the addresses
+/// of functions, as `Object` says.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_struct(handle: i64, name: Str, fields: Str, methods: Str, access: i64, call: i64, end: i64, see: i64) -> Any {
+    use std::mem::transmute;
+    let o: *mut Object = value(size_of::<Object>()).cast();
+    let (access, call) = (transmute(access as usize), transmute(call as usize));
+    let (end, see) = (transmute(end as usize), transmute(see as usize));
+    o.write(Object { handle, name, fields, methods, access, call, end, see });
+    make(Value::Struct(o))
+}
+/// Takes a channel. `name`: "chan<int>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_channel(handle: i64, name: Str, end: i64) -> Any {
+    // it has no fields nor methods
+    extern "C" fn access(_: i64, _: i64, _: Any) -> Any {
+        NIL
+    }
+    extern "C" fn see(_: i64) {}
+    let (access, see) = (access as *const () as i64, see as *const () as i64);
+    let v = fogu_any_struct(handle, name, c"".as_ptr(), c"".as_ptr(), access, access, end, see);
+    if let Value::Struct(o) = read(v) {
+        (*node(v)).value = Value::Channel(o);
+    }
+    v
+}
+/// Takes what a typed field has, as a copy.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_copy(v: Any) -> Any {
+    if !node(v).is_null() {
+        (*node(v)).frozen = Frozen::Copy;
+    }
+    v
+}
 /// `return value, error`.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_pair(v: Any, error: Any) -> Any {
@@ -322,9 +413,21 @@ pub unsafe extern "C" fn fogu_any_pair(v: Any, error: Any) -> Any {
 
 // ---- from any ----
 
+/// The name of a type as the program has it: the compiler adds the module, `Point$m1`.
+unsafe fn shown(name: Str) -> Vec<u8> {
+    let mut parts = text::bytes(name).split(|c| *c == b'$');
+    let mut out = parts.next().unwrap_or_default().to_vec();
+    parts.for_each(|p| out.extend(p.strip_prefix(b"m").unwrap_or(p).iter().skip_while(|c| c.is_ascii_digit())));
+    out
+}
+
 /// The end of the program: the value is not what `wanted` says.
 fn mismatch(wanted: Str, v: Value) -> ! {
-    die([&b"type mismatch: expected "[..], unsafe { text::bytes(wanted) }, b", got ", v.name().as_bytes()].concat())
+    let got = match v {
+        Value::Struct(o) | Value::Channel(o) => unsafe { shown((*o).name) },
+        _ => v.name().into(),
+    };
+    die([&b"type mismatch: expected "[..], &unsafe { shown(wanted) }, b", got ", &got].concat())
 }
 
 /// From `lo` to `hi`.
@@ -393,6 +496,36 @@ pub unsafe extern "C" fn fogu_any_to_array(v: Any, length: i64, wanted: Str) -> 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_to_map(v: Any, wanted: Str) -> i64 {
     if let Value::Map(m) = read(v) { m } else { mismatch(wanted, read(v)) }
+}
+/// The address of the handle of a struct `wanted`, for a reference; `fogu_any_returned` ends it.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_borrow(v: Any, changes: i64, wanted: Str) -> i64 {
+    match read(v) {
+        Value::Struct(o) if text::bytes((*o).name) == text::bytes(wanted) => {
+            if changes != 0 {
+                change(v);
+            }
+            BORROWED.get().push(retain(v));
+            &raw mut (*o).handle as i64
+        }
+        other => mismatch(wanted, other),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_returned(address: i64) {
+    let same = |v: &Any| matches!(read(*v), Value::Struct(o) if &raw mut (*o).handle as i64 == address);
+    if let Some(i) = BORROWED.get().iter().rposition(same) {
+        let v = BORROWED.get().remove(i);
+        fogu_any_release(v);
+    }
+}
+/// The channel of a value, `wanted`: "chan<any>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_channel(v: Any, wanted: Str) -> i64 {
+    match read(v) {
+        Value::Channel(o) if text::bytes((*o).name) == text::bytes(wanted) => (*o).handle,
+        other => mismatch(wanted, other),
+    }
 }
 /// A function that can be called with `count` arguments, as a new reference to `v`.
 #[no_mangle]
@@ -499,6 +632,24 @@ unsafe fn write_inside(v: Any, open: &mut Vec<Any>, out: &mut Vec<u8>) {
         Value::Error(s) => out.extend_from_slice(&[b"error: ", text::bytes(s)].concat()),
         Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
         Value::Function(_) => out.extend_from_slice(b"<fn>"),
+        Value::Channel(_) => out.extend_from_slice(b"<chan>"),
+        Value::Struct(o) if again => out.extend_from_slice(&[&shown((*o).name)[..], b"{...}"].concat()),
+        Value::Struct(o) => {
+            open.push(v);
+            out.extend(shown((*o).name));
+            out.push(b'{');
+            let mut fields: Vec<_> = (*o).fields().zip(0..).collect();
+            fields.sort();
+            for (i, (name, k)) in fields.into_iter().enumerate() {
+                separate(out, i);
+                out.extend_from_slice(&[name, b": "].concat());
+                let field = ((*o).access)((*o).handle, k, 0);
+                write_inside(field, open, out);
+                fogu_any_release(field);
+            }
+            out.push(b'}');
+            open.pop();
+        }
         Value::List(l) | Value::Pair(l) => {
             open.push(v);
             out.push(b'[');
@@ -538,6 +689,8 @@ pub unsafe extern "C" fn fogu_any_typeof(v: Any) -> Str {
         Value::Pair(_) => c"tuple",
         Value::Map(_) => c"map",
         Value::Function(_) => c"fn",
+        Value::Struct(_) => c"struct",
+        Value::Channel(_) => c"chan",
     }
     .as_ptr()
 }
@@ -590,6 +743,13 @@ unsafe fn equal_inside(a: Any, b: Any, open: &mut Vec<(Any, Any)>) -> bool {
             open.pop();
             same
         }
+        (Struct(o), Struct(_)) => {
+            let result = struct_method(a, o, c"equals".as_ptr(), &[b]);
+            let same = result.is_some_and(|v| read(v).truthy());
+            result.into_iter().for_each(|v| fogu_any_release(v));
+            same
+        }
+        (Channel(x), Channel(y)) => (*x).handle == (*y).handle,
         _ => false,
     }
 }
@@ -690,6 +850,32 @@ pub unsafe extern "C" fn fogu_any_len(v: Any) -> i64 {
     }
 }
 
+/// A struct only has what its declaration says.
+pub unsafe fn no_member(o: *mut Object, what: &str, name: Str) -> ! {
+    die([what.as_bytes(), b" '", text::bytes(name), b"' does not exist on '", &shown((*o).name), b"'"].concat())
+}
+
+/// Calls a method of a struct, if it has it.
+pub unsafe fn struct_method(v: Any, o: *mut Object, name: Str, args: &[Any]) -> Option<Any> {
+    for (k, method) in text::bytes((*o).methods).split(|c| *c == b',').enumerate() {
+        let mut parts = method.split(|c| *c == b':');
+        if parts.next() != Some(text::bytes(name)) {
+            continue;
+        }
+        let wants = parts.next().and_then(|n| std::str::from_utf8(n).ok()?.parse().ok()).unwrap_or(0);
+        if parts.next() == Some(b"m") {
+            change(v);
+        }
+        let args = arguments(args, wants);
+        // it may be the last one that has the struct
+        retain(v);
+        let result = ((*o).call)(&raw mut (*o).handle as i64, k as i64, args.as_ptr() as i64);
+        fogu_any_release(v);
+        return Some(result);
+    }
+    None
+}
+
 /// `v.name`; a map without the key gives `nil`.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
@@ -698,6 +884,10 @@ pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
             let found = fogu_map_find(m, name as i64) as *const Any;
             if found.is_null() { NIL } else { retain(*found) }
         }
+        Value::Struct(o) => match (*o).field(name) {
+            Some(k) => ((*o).access)((*o).handle, k, 0),
+            None => no_member(o, "field", name),
+        },
         Value::Error(s) if text::bytes(name) == b"message" => make(Value::Text(fogu_str_copy(s))),
         v => die([b"access '.", text::bytes(name), b"' not applicable to '", v.name().as_bytes(), b"'"].concat()),
     }
@@ -714,7 +904,7 @@ pub unsafe extern "C" fn fogu_any_options(v: Any, name: Str, fields: Str) -> Any
     };
     let known = || text::bytes(fields).split(|c| *c == b',').map(|f| f.trim_ascii());
     if let Some((key, _)) = sorted(m).into_iter().find(|(key, _)| !known().any(|f| f == text::bytes(*key))) {
-        die([b"'", text::bytes(name), b"' has no field '", text::bytes(key), b"'; it has: ", text::bytes(fields)].concat());
+        die([&b"'"[..], &shown(name), b"' has no field '", text::bytes(key), b"'; it has: ", text::bytes(fields)].concat());
     }
     retain(v)
 }
@@ -725,7 +915,7 @@ pub unsafe extern "C" fn fogu_any_has(v: Any, name: Str) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_option(v: Any, name: Str, whole: Str) -> Any {
     if fogu_any_has(v, name) == 0 {
-        die([b"'", text::bytes(name), b"' of '", text::bytes(whole), b"' is missing, and it has no default value"].concat());
+        die([&b"'"[..], text::bytes(name), b"' of '", &shown(whole), b"' is missing, and it has no default value"].concat());
     }
     fogu_any_field(v, name)
 }
@@ -733,6 +923,13 @@ pub unsafe extern "C" fn fogu_any_option(v: Any, name: Str, whole: Str) -> Any {
 /// `v.name = x`.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_set_field(v: Any, name: Str, x: Any) {
+    if let Value::Struct(o) = read(v) {
+        change(v);
+        let Some(k) = (*o).field(name) else { no_member(o, "field", name) };
+        // 0 is the sign to read
+        ((*o).access)((*o).handle, k, if x == 0 { NIL } else { retain(x) });
+        return;
+    }
     let Value::Map(m) = read(v) else {
         die([b"cannot set the field '", text::bytes(name), b"' of '", read(v).name().as_bytes(), b"'"].concat())
     };
@@ -812,14 +1009,18 @@ pub unsafe extern "C" fn fogu_any_firsts(v: Any) -> i64 {
 
 // ---- calls ----
 
-/// Calls `f`; as in Fogu 0.8, the arguments that are missing are `nil`, and one too many is an error.
-pub unsafe fn call(f: *mut Function, args: &[Any]) -> Any {
-    let wants = (*f).arity as usize;
+/// The arguments, for who takes them: those that are missing are `nil`, and one too many is an error.
+unsafe fn arguments(args: &[Any], wants: usize) -> Vec<Any> {
     if args.len() > wants {
         die(format!("this function takes {wants} argument(s), got {}", args.len()));
     }
     let mut all: Vec<Any> = args.iter().map(|v| retain(*v)).collect();
     all.resize(wants, NIL);
+    all
+}
+
+pub unsafe fn call(f: *mut Function, args: &[Any]) -> Any {
+    let all = arguments(args, (*f).arity as usize);
     ((*f).call)((*f).object, all.as_ptr() as i64)
 }
 

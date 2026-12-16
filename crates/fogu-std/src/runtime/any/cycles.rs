@@ -14,13 +14,13 @@ struct State {
     /// With how many suspects it begins: more if there was a lot to follow, so that the cost is spread.
     limit: usize,
     working: bool,
-    seen: Vec<Any>,
+    seen: Vec<*mut Any>,
 }
 per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
-    if (*n).frozen || (*n).suspect != 0 || !matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_)) {
+    if (*n).frozen == Frozen::Global || (*n).suspect != 0 || !matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Struct(_)) {
         return;
     }
     let state = STATE.get();
@@ -46,10 +46,16 @@ pub unsafe fn forget(n: *mut Node) {
     }
 }
 
-/// The function that is being followed keeps `v`.
+/// What is being followed has an `any` here.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_any_seen(v: Any) {
-    STATE.get().seen.push(v);
+pub unsafe extern "C" fn fogu_any_seen(place: i64) {
+    STATE.get().seen.push(place as *mut Any);
+}
+
+/// The places of each `any` that a function or a struct keeps.
+pub unsafe fn seen(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
+    see(object);
+    std::mem::take(&mut STATE.get().seen)
 }
 
 /// The end of the program: what is left is only of interest to who looks for leaks.
@@ -64,17 +70,16 @@ pub unsafe extern "C" fn fogu_any_end() {
 unsafe fn children(n: *mut Node, see: &mut dyn FnMut(*mut Node)) {
     let mut follow = |v: Any| {
         let n = node(v);
-        let leads = !n.is_null() && matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Function(_));
-        // another core may have what is frozen
-        if leads && !((*n).frozen && several()) {
+        let leads = !n.is_null() && matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Function(_) | Value::Struct(_));
+        // another core may have those of a global
+        if leads && (*n).frozen != Frozen::Global {
             see(n);
         }
     };
-    if let Value::Function(f) = (*n).value {
-        ((*f).see)((*f).object);
-        std::mem::take(&mut STATE.get().seen).into_iter().for_each(follow);
-    } else {
-        inside((*n).value, &mut |place| follow(*place));
+    match (*n).value {
+        Value::Function(f) => seen((*f).see, (*f).object).into_iter().for_each(|place| follow(*place)),
+        Value::Struct(o) => seen((*o).see, (*o).handle).into_iter().for_each(|place| follow(*place)),
+        value => inside(value, &mut |place| follow(*place)),
     }
 }
 
@@ -120,7 +125,7 @@ unsafe fn collect() {
     state.working = false;
 }
 
-/// Takes everything out of a list or map.
+/// Takes everything out of a list or map, and each `any` out of a struct.
 pub unsafe fn empty(v: Value) {
     match v {
         Value::List(l) | Value::Pair(l) => {
@@ -133,6 +138,7 @@ pub unsafe fn empty(v: Value) {
                 fogu_any_release(*(map::fogu_map_remove(m, key as i64) as *const Any));
             }
         }
+        Value::Struct(o) => seen((*o).see, (*o).handle).into_iter().for_each(|place| fogu_any_release(place.replace(NIL))),
         _ => {}
     }
 }

@@ -15,6 +15,11 @@ pub(super) enum Conversion {
     From,
     /// Calls a function with the arguments and the result as `any`.
     Call,
+    /// Reads or changes a field of a struct, and calls its methods.
+    Access,
+    Methods,
+    /// Shows each `any` of a struct.
+    See,
 }
 
 impl FnLower<'_> {
@@ -109,7 +114,7 @@ impl FnLower<'_> {
                 let s = self.copy(Type::String, v);
                 self.wrap(Type::String, s)
             }
-            Type::String | Type::Error | Type::Bytes | Type::Fn(_) => {
+            Type::String | Type::Error | Type::Bytes | Type::Fn(_) | Type::Chan(_) | Type::Struct(..) => {
                 let own = self.copy(t, v);
                 self.wrap(t, own)
             }
@@ -152,6 +157,13 @@ impl FnLower<'_> {
                 let arity = Value::ConstInt(signature.params.len() as i64, Ty::I64);
                 return self.rt("fogu_any_function", &[Ty::I64; 5], Ty::I64, vec![v, arity, call, end, see]);
             }
+            Type::Chan(item) => {
+                let (_, end) = self.chan_function(*item);
+                let end = self.address(&end);
+                let name = self.m.string(&t.name());
+                return self.rt("fogu_any_channel", &[Ty::I64, Ty::Str, Ty::I64], Ty::I64, vec![v, name, end]);
+            }
+            Type::Struct(id, _) => return self.wrap_struct(id, t, v),
             _ => {
                 let r = self.to_any(t, v.clone());
                 if t.is_owned() {
@@ -250,6 +262,15 @@ impl FnLower<'_> {
                 }
                 object
             }
+            Type::Ref(changes, target) => {
+                let name = self.m.string(&target.name());
+                let changes = Value::ConstInt(changes.into(), Ty::I64);
+                self.rt("fogu_any_borrow", &[Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, changes, name])
+            }
+            Type::Chan(_) => {
+                let channel = self.rt("fogu_any_to_channel", &one, Ty::I64, vec![v, wanted]);
+                self.copy(t, channel)
+            }
             Type::List(_) | Type::Array(..) | Type::Map(..) => {
                 let callee = self.conversion(Conversion::From, t, vec![Ty::I64], |l| {
                     let v = Value::Param(0);
@@ -301,42 +322,118 @@ impl FnLower<'_> {
         let Type::Fn(signature) = ty else { unreachable!("a function") };
         let (callee, call) = self.closure_call(ty);
         let id = self.conversion(Conversion::Call, ty, vec![Ty::I64, Ty::I64], |l| {
-            let mut args = vec![Value::Param(0)];
-            let mut texts = Vec::new();
-            for (k, &p) in signature.params.iter().enumerate() {
-                let addr = l.field_addr(Value::Param(1), k);
-                let given = l.peek(Type::Any, addr);
-                if p == Type::Any {
-                    args.push(given);
-                    continue;
-                }
-                let v = l.from_any(p, given.clone());
-                l.free(Type::Any, given);
-                if p == Type::Str {
-                    texts.push(v.clone());
-                }
-                args.push(v);
-            }
-            let dst = (ir_ty(signature.ret) != Ty::Unit).then(|| l.temp());
-            l.emit(Inst::Call { dst, callee, name: call, args });
-            let (value, fallible) = match signature.ret {
-                Type::Fallible(t) => (*t, true),
-                t => (t, false),
-            };
-            let nil = Value::ConstInt(NIL, Ty::I64);
-            let result = dst.map_or(nil, |v| l.wrap(value, Value::Temp(v)));
-            texts.into_iter().for_each(|s| l.free(Type::String, s));
-            if !fallible {
-                return result;
-            }
-            let error = l.rt("fogu_err_take", &[], Ty::Str, vec![]);
-            let error = l.wrap(Type::Error, error);
-            let pair = l.rt("fogu_any_pair", &[Ty::I64, Ty::I64], Ty::I64, vec![result.clone(), error.clone()]);
-            l.free(Type::Any, result);
-            l.free(Type::Any, error);
-            pair
+            l.call_with(callee, call, Value::Param(0), Value::Param(1), &signature.params, signature.ret)
         });
         self.m.funcs[id].name.clone()
+    }
+
+    /// Calls `callee` with `first` and the arguments that are at `given`; its result is an `any`.
+    fn call_with(&mut self, callee: usize, name: String, first: Value, given: Value, params: &[Type], ret: Type) -> Value {
+        let mut args = vec![first];
+        let (mut texts, mut references) = (Vec::new(), Vec::new());
+        for (k, &p) in params.iter().enumerate() {
+            let addr = self.field_addr(given.clone(), k);
+            let given = self.peek(Type::Any, addr);
+            if p == Type::Any {
+                args.push(given);
+                continue;
+            }
+            let v = self.from_any(p, given.clone());
+            self.free(Type::Any, given);
+            match p {
+                Type::Str => texts.push(v.clone()),
+                Type::Ref(..) => references.push(v.clone()),
+                _ => {}
+            }
+            args.push(v);
+        }
+        let dst = (ir_ty(ret) != Ty::Unit).then(|| self.temp());
+        self.emit(Inst::Call { dst, callee, name, args });
+        let (value, fallible) = match ret {
+            Type::Fallible(t) => (*t, true),
+            t => (t, false),
+        };
+        let nil = Value::ConstInt(NIL, Ty::I64);
+        let result = dst.map_or(nil, |v| self.wrap(value, Value::Temp(v)));
+        texts.into_iter().for_each(|s| self.free(Type::String, s));
+        for v in references {
+            self.rt("fogu_any_returned", &[Ty::I64], Ty::Unit, vec![v]);
+        }
+        if !fallible {
+            return result;
+        }
+        let error = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
+        let error = self.wrap(Type::Error, error);
+        let pair = self.rt("fogu_any_pair", &[Ty::I64, Ty::I64], Ty::I64, vec![result.clone(), error.clone()]);
+        self.free(Type::Any, result);
+        self.free(Type::Any, error);
+        pair
+    }
+
+    // ---- structs ----
+
+    fn wrap_struct(&mut self, id: u32, t: Type, v: Value) -> Value {
+        let class = self.m.classes[&id].clone();
+        let types = self.m.fields[id as usize].clone();
+        let access = self.conversion(Conversion::Access, t, vec![Ty::I64; 3], |l| {
+            for (k, &field) in types.iter().enumerate() {
+                let next = l.when(Value::Param(1), k as i64);
+                let addr = l.field_addr(Value::Param(0), k);
+                let old = l.peek(field, addr.clone());
+                let read = l.cmp(CmpKind::Eq, Ty::I64, Value::Param(2), Value::ConstInt(0, Ty::I64));
+                let (reads, writes) = (l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: read, then_bb: reads, else_bb: writes });
+                l.cur = reads;
+                let mut v = l.to_any(field, old.clone());
+                if field.is_compound() {
+                    v = l.rt("fogu_any_copy", &[Ty::I64], Ty::I64, vec![v]);
+                }
+                l.terminate(Term::Ret(Some(v)));
+                l.cur = writes;
+                if matches!(field.inner(), Type::Struct(..)) {
+                    let message = l.m.string("the field of a struct that is a struct only changes in a method");
+                    l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
+                } else {
+                    let v = l.from_any(field, Value::Param(2));
+                    l.free(Type::Any, Value::Param(2));
+                    if field.is_owned() {
+                        l.free(field, old);
+                    }
+                    l.poke(field, addr, v);
+                }
+                l.terminate(Term::Ret(Some(Value::ConstInt(NIL, Ty::I64))));
+                l.cur = next;
+            }
+            Value::ConstInt(NIL, Ty::I64)
+        });
+        let methods = class.methods.clone();
+        let call = self.conversion(Conversion::Methods, t, vec![Ty::I64; 3], |l| {
+            for (k, m) in methods.iter().enumerate() {
+                let next = l.when(Value::Param(1), k as i64);
+                let (params, ret) = (l.signatures[m.function].clone(), l.returns[m.function]);
+                let name = l.names[m.function].clone();
+                let result = l.call_with(m.function, name, Value::Param(0), Value::Param(2), &params[1..], ret);
+                l.terminate(Term::Ret(Some(result)));
+                l.cur = next;
+            }
+            Value::ConstInt(NIL, Ty::I64)
+        });
+        let see = self.conversion(Conversion::See, t, vec![Ty::I64], |l| {
+            for k in (0..types.len()).filter(|k| types[*k] == Type::Any) {
+                l.show(k);
+            }
+            Value::ConstInt(NIL, Ty::I64)
+        });
+        let [access, call, see] = [access, call, see].map(|f| self.m.funcs[f].name.clone());
+        let methods: Vec<String> = class
+            .methods
+            .iter()
+            .map(|m| format!("{}:{}:{}", m.name, self.signatures[m.function].len() - 1, if m.mutable { "m" } else { "" }))
+            .collect();
+        let [name, fields, methods] = [t.name(), class.fields.join(","), methods.join(",")].map(|s| self.m.string(&s));
+        let [access, call, end, see] = [access, call, format!("$drop${id}"), see].map(|f| self.address(&f));
+        let params = [Ty::I64, Ty::Str, Ty::Str, Ty::Str, Ty::I64, Ty::I64, Ty::I64, Ty::I64];
+        self.rt("fogu_any_struct", &params, Ty::I64, vec![v, name, fields, methods, access, call, end, see])
     }
 
     /// In the function that calls the values of a type: the one that came out of an `any`.
@@ -417,8 +514,7 @@ impl FnLower<'_> {
 
     fn show(&mut self, field: usize) {
         let at = self.field_addr(Value::Param(0), field);
-        let v = self.peek(Type::Any, at);
-        self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![v]);
+        self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);
     }
 
     /// The end of `main`, before the report of what is still alive.

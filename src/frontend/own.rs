@@ -769,15 +769,17 @@ impl Func<'_> {
                 self.borrowed_mut.remove(local);
             }
             TKind::Nil => {}
+            // a list, map or struct goes inside: it is moved as in any other place
             TKind::ToAny(a) => {
-                // a list or map of a variable goes inside; what is read from a part is copied
-                let moves = a.ty.inner().is_compound() && matches!(a.kind, TKind::Load(Place::Local(_)));
+                let moves = a.ty.inner().is_compound();
                 self.expr(a, if moves { mode } else { Mode::Borrow })?;
             }
             TKind::FromAny(a) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
-            TKind::AnyCall(_, args) => {
+            TKind::AnyCall(name, args) => {
+                // the others only look at the value
+                let keeps = matches!(*name, "set_field" | "set_index" | "pair");
                 for a in args {
-                    self.expr(a, Mode::Borrow)?;
+                    self.expr(a, if keeps && matches!(a.kind, TKind::ToAny(_)) { Mode::Consume } else { Mode::Borrow })?;
                 }
             }
             TKind::Some(a) => self.expr(a, mode)?,

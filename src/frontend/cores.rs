@@ -124,7 +124,7 @@ fn has_function(t: Type) -> bool {
     }
 }
 
-enum Part<'a> {
+pub enum Part<'a> {
     Expr(&'a TExpr),
     Write(Place),
     Launch(&'a TExpr),
@@ -192,7 +192,7 @@ fn constants(p: &TProgram, keepers: &Keepers) -> HashSet<usize> {
 }
 
 /// Every expression and every write of the statements, also of what is inside them.
-fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
+pub fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
     for s in body {
         match s {
             TStmt::Store(p, e) | TStmt::Assign(p, e) => {

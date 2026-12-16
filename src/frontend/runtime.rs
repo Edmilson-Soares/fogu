@@ -42,6 +42,7 @@ symbols!(
     fogu_any_to_bool, fogu_any_to_bytes, fogu_any_to_char, fogu_any_to_error, fogu_any_to_float,
     fogu_any_to_function, fogu_any_to_int, fogu_any_to_list, fogu_any_to_map, fogu_any_to_text, fogu_any_truthy,
     fogu_any_typeof, fogu_any_uint,
+    fogu_any_struct, fogu_any_channel, fogu_any_copy, fogu_any_borrow, fogu_any_returned, fogu_any_to_channel,
     fogu_any_seen, fogu_any_end, fogu_any_options, fogu_any_option, fogu_any_has,
     // fogu:test
     fogu_test_fail,

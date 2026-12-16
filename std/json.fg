@@ -1,9 +1,9 @@
 // fogu:json - reading and writing JSON. A value is an `any`: d.user.tags[0].
 // All of it is in Rust (`base/json.rs`), also the methods that read with a path: d.text("user.tags[0]").
 
-extern fn fogu_json_parse(text: str): usize
+extern fn fogu_json_parse(text: str): u64
 extern fn fogu_json_problem(): *u8
-extern fn fogu_json_text(value: usize, pretty: int): *u8
+extern fn fogu_json_text(value: u64, pretty: int): *u8
 
 export { Json }
 
