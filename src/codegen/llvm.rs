@@ -473,7 +473,7 @@ pub fn jit_main(module: &Module<'_>, opt: u8) -> Result<i32, String> {
     jit_main_with(module, opt, None)
 }
 
-/// With the functions of the libraries of `[link]`.
+/// With the functions of the libraries of `link`.
 pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver::native::Loaded>) -> Result<i32, String> {
     Target::initialize_native(&InitializationConfig::default())?;
     #[cfg(windows)]

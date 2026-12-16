@@ -1,8 +1,0 @@
-name = "native"
-version = "0.1.0"
-entry = "src/main.fg"
-
-# functions of other languages, for `extern fn`
-[link]
-engine = "./engine" # Rust: the folder has a Cargo.toml
-shapes = "./c"      # C: every .c file of the folder

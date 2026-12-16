@@ -1,6 +1,8 @@
 //! Orchestration of the complete pipeline.
 
 pub mod cli;
+mod compile;
+mod json;
 pub mod packages;
 pub mod project;
 pub mod semver;
@@ -9,6 +11,7 @@ pub mod native;
 pub mod prebuilt;
 pub(crate) mod target;
 mod env;
+mod service;
 mod watch;
 pub mod toolchain;
 
