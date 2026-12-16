@@ -1,1 +1,1 @@
-only the program has a 'main' function
+a program is not imported: this file starts in 'main'

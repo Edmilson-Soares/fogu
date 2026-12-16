@@ -1740,6 +1740,10 @@ impl<'a> Checker<'a> {
         if self.prog.functions.iter().any(|f| f.name == name) || is_builtin(name) {
             return fail(format!("'{name}' is a function of the language: it cannot be a value"), span);
         }
+        if fr.in_function && self.prog.main.iter().any(|s| matches!(&s.kind, StmtKind::Let { name: n, .. } if n == name)) {
+            let d = Diagnostic::new(format!("'{name}' has no value yet when this function is called"), span);
+            return Err(d.with_note("call the function after the line that declares it"));
+        }
         fail(format!("undefined variable '{name}'"), span)
     }
 

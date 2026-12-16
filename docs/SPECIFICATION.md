@@ -6,9 +6,9 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 
 ## Program
 
-- Every program has a `fn main() { ... }` in the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
-- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function.
-- Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
+- The statements of the entry file run in order, and an error that reaches the top level through `?` is printed and the program exits with 1. `return` is only for functions.
+- A file with only declarations (`import`, `export`, `struct`, `extern`, `fn`, `let`, `const`) may have a `fn main() { ... }`, with no parameters and no return value: the program starts there, after the top-level variables, and nothing else calls it. With other statements, `main` is a function like the others.
+- The top level of the imported modules runs first, in import order, each module once.
 
 ## Types
 

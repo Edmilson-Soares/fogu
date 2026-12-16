@@ -88,7 +88,7 @@ class Checker implements vscode.Disposable {
     const typed = Object.keys(standard).length > 0
     const text = doc.getText()
     const file = doc.uri.fsPath
-    const args = ['check', '--json', ...(typed ? ['--types'] : []), '--stdin', ...(core.hasMain(text) ? [] : ['--lib']), file]
+    const args = ['check', '--json', ...(typed ? ['--types'] : []), '--stdin', file]
     let report: core.Report | undefined
     let info: types.Info | undefined
     try {

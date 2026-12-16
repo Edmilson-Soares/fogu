@@ -188,7 +188,7 @@ pub struct Package {
 /// Where a file starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Start<'a> {
-    /// A program.
+    /// A program: at its first statement, or in `main` if the top level only has declarations.
     Main,
     /// Nowhere: it only has declarations.
     Library,
@@ -223,14 +223,15 @@ struct Loader<'a> {
 pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut Sources) -> R<Program> {
     let entry = sources.add(file.to_string(), src.to_string());
     let mut program = parse(sources, entry)?;
-    if start != Start::Main {
+    let has_main = program.functions.iter().any(|f| f.name == "main");
+    if start != Start::Main && !program.script {
         if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
             return fail("a library has no 'main' function, and neither does a test file", f.span);
         }
     }
     let first: Vec<String> = match start {
-        Start::Main => vec!["main".into()],
-        Start::Library => Vec::new(),
+        Start::Main if has_main && !program.script => vec!["main".into()],
+        Start::Main | Start::Library => Vec::new(),
         Start::Test(name) => vec![name.into()],
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
     };
@@ -285,11 +286,10 @@ fn uses_methods(src: &str, base: usize) -> bool {
     lexer::lex_at(src, base).is_ok_and(|tokens| any(&tokens))
 }
 
-/// The program starts in `fn main()`: its body becomes the last block of the entry file.
+/// The body of the function where the program starts becomes the last block of the entry file.
 fn take_main(p: &mut Program, name: &str, base: usize) -> R<Stmt> {
     let Some(i) = p.functions.iter().position(|f| f.name == name) else {
-        return Err(Diagnostic::new(format!("this program has no '{name}' function"), Span { start: base, end: base })
-            .with_note("a program starts in 'fn main() { ... }'"));
+        return fail(format!("this file has no function '{name}'"), Span { start: base, end: base });
     };
     let f = p.functions.remove(i);
     if let Some(again) = p.functions.iter().find(|f| f.name == name) {
@@ -348,8 +348,8 @@ impl Loader<'_> {
                     let parsed = parse(self.sources, next)?;
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
-                    if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {
-                        return fail("only the program has a 'main' function: an imported module only has declarations", f.span);
+                    if let Some(f) = parsed.functions.iter().find(|f| f.name == "main" && !parsed.script) {
+                        return fail("a program is not imported: this file starts in 'main'", f.span);
                     }
                     self.seen.insert(file.clone(), None);
                     self.module(parsed, next, &file)?
@@ -457,6 +457,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         externs: Vec::new(),
         functions: Vec::new(),
         main: Vec::new(),
+        script: false,
         imports: Vec::new(),
         exports: Vec::new(),
         standard: sources.0.iter().filter(|s| stdlib::find(&s.path).is_some()).map(|s| Span::new(s.base, s.base + s.src.len())).collect(),

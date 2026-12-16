@@ -1,0 +1,5 @@
+print("main")
+import { other } from "./other"
+import * as l from "./log"
+l.log(other)
+print(l.lines)

@@ -431,8 +431,6 @@ fn errors_in_statements() {
 #[test]
 fn errors_at_the_top_level() {
     for (src, message, at) in [
-        ("print(1)", "statements go inside a function: the top level only has declarations", "print(1)"),
-        ("let a = 1\na += 1", "statements go inside a function: the top level only has declarations", "a += 1"),
         ("}", "expected an expression", "}"),
         ("fn (a) { }", "expected a name", "("),
         ("fn f { }", "expected `(`", "{"),
@@ -446,7 +444,7 @@ fn errors_at_the_top_level() {
         ("fn f()", "expected `{`", ""),
         ("fn if() { }", "`if` is a reserved word", "if"),
         ("extern fn f(a) { }", "expected `:`", ")"),
-        ("extern fn f() { }", "statements go inside a function: the top level only has declarations", "{ }"),
+        ("extern fn f() { }", "a C function has no body here", "{"),
         ("extern f()", "expected `fn` after `extern`", "f"),
         ("interface I { }", "`interface` is not supported yet", "interface"),
         ("struct S<T> { }", "generic structs are not supported yet", "<"),

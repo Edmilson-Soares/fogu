@@ -200,8 +200,10 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub externs: Vec<Extern>,
     pub functions: Vec<Function>,
-    /// Top-level `let` and `const`; in the linked program, followed by the body of `main`.
+    /// What runs at the top level; in the linked program, followed by the body of `main` if it starts there.
     pub main: Vec<Stmt>,
+    /// Its top level has more than declarations: it runs in order, and `main` is a function like the others.
+    pub script: bool,
     pub imports: Vec<Import>,
     pub exports: Vec<Export>,
     /// The text that belongs to the standard modules, in the linked program.

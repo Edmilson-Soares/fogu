@@ -1,0 +1,4 @@
+import { log } from "./log"
+log("other")
+for i in 0..2 { log("step") }
+export const other = "o"

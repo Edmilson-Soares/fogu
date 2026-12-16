@@ -22,13 +22,15 @@ pub struct Parser {
     split: HashSet<usize>,
     /// For `Program::inner_names`.
     inner_names: HashSet<String>,
+    /// How many functions are around this point: some statements are only for them.
+    functions: usize,
 }
 
 const MAX_DEPTH: usize = 200;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
-    let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new() };
+    let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new(), functions: 0 };
+    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: false, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -47,10 +49,7 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
             prog.functions.push(p.function()?);
         } else {
             let s = p.statement()?;
-            if !matches!(s.kind, StmtKind::Let { .. } | StmtKind::LetPair { .. }) {
-                return Err(Diagnostic::new("statements go inside a function: the top level only has declarations", s.span)
-                    .with_note("move this into 'fn main() { ... }'"));
-            }
+            prog.script |= !matches!(s.kind, StmtKind::Let { .. } | StmtKind::LetPair { .. });
             prog.main.push(s);
         }
     }
@@ -514,6 +513,9 @@ impl Parser {
         }
         self.expect(")")?;
         let ret = if self.eat(":") { Some(self.type_name()?) } else { None };
+        if self.is("{") {
+            return self.error("a C function has no body here");
+        }
         self.eat(";");
         Ok(Extern { name, params, ret, span: start.to(self.prev_span()) })
     }
@@ -532,7 +534,7 @@ impl Parser {
         let params = self.parameters()?;
         let ret = if self.eat(":") { Some(self.return_type()?) } else { None };
         let span = start.to(self.prev_span());
-        let body = self.block()?;
+        let body = self.function_body()?;
         Ok(Function { name, params, ret, body, short: false, span })
     }
 
@@ -565,7 +567,7 @@ impl Parser {
             let span = value.span;
             vec![Stmt { kind: StmtKind::Return(Some(value)), span }]
         } else {
-            self.block()?
+            self.function_body()?
         };
         Ok(Function { name: "fn".into(), params, ret: None, body, short, span })
     }
@@ -586,6 +588,13 @@ impl Parser {
         }
         self.expect(")")?;
         Ok(params)
+    }
+
+    fn function_body(&mut self) -> R<Vec<Stmt>> {
+        self.functions += 1;
+        let body = self.block();
+        self.functions -= 1;
+        body
     }
 
     fn block(&mut self) -> R<Vec<Stmt>> {
@@ -674,6 +683,8 @@ impl Parser {
             StmtKind::Break
         } else if self.eat_word("continue") {
             StmtKind::Continue
+        } else if self.is_word("return") && self.functions == 0 {
+            return Err(Diagnostic::new("'return' outside a function", start).with_note("'process.exit(0)' of 'fogu:process' ends a program"));
         } else if self.eat_word("return") {
             let none = self.nl() || self.is(";") || self.is("}") || self.peek() == &Tok::Eof;
             let value = if none { None } else { Some(self.expr()?) };
@@ -915,7 +926,7 @@ impl Parser {
                     out.push(match part {
                         Part::Lit(s) => Expr { kind: ExprKind::Str(s), span },
                         Part::Code(toks) => {
-                            let mut p = Parser { toks, pos: 0, depth: self.depth, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
+                            let mut p = Parser { toks, pos: 0, depth: self.depth, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new(), functions: self.functions };
                             let e = p.expr()?;
                             if p.peek() != &Tok::Eof {
                                 return p.error("`${...}` takes exactly one expression");

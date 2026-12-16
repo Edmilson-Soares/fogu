@@ -317,11 +317,18 @@ fn functions_and_calls() {
 #[test]
 fn the_program_starts_in_main() {
     rejects(&[
-        ("", "this program has no 'main' function", ""),
-        ("fn f() { }", "this program has no 'main' function", ""),
         ("fn main() { } fn main() { }", "'main' is already declared", "fn main()"),
         ("fn main(a) { }", "'main' takes no parameters", "a"),
         ("fn f() { main() } fn main() { f() }", "'main' cannot be called: the program starts there", "main()"),
+    ]);
+    // without `main`, or with statements at the top level, it runs in order
+    for src in ["", "fn f() { }", "print(1)", "fn main(a) { return a } print(main(2))", "if true { print(main()) } fn main() { return 1 }"] {
+        accepts(src);
+    }
+    rejects(&[
+        ("print(1) return", "'return' outside a function", "return"),
+        ("print(f()) let n = 1 fn f() { return n }", "'n' has no value yet when this function is called", "n"),
+        ("let a = [1] const b = a print(a)", "use of moved value 'a'", "a"),
     ]);
     // the top-level variables exist before `main` starts
     accepts("fn main() { print(f()) } fn f() { return n } const n = 2");

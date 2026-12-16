@@ -4,15 +4,17 @@ Fogu is a statically typed language with inference and ownership, without a garb
 
     source text -> tokens -> AST -> types and ownership -> Fogu IR (SSA, GVN, SCCP) -> LLVM IR -> object -> executable
 
-A program starts in `fn main()`; the top level of a file only has declarations:
+The statements of a file run in order:
 
 ```
 const name = "Fogu"
 
-fn main() {
-    print("Hello,", name)
-}
+fn greet(who) { print("Hello,", who) }
+
+greet(name)
 ```
+
+A file that only has declarations may have a `fn main()`, and then the program starts there.
 
 The language is in development. What exists today is described by milestone:
 
