@@ -377,8 +377,8 @@ impl Loader<'_> {
         let file = if is_path(spec) {
             from.parent().unwrap_or(Path::new(".")).join(spec)
         } else {
-            let (name, inner) = spec.split_once('/').map_or((spec, None), |(name, inner)| (name, Some(inner)));
-            if crate::driver::project::check_name(name).is_err() {
+            let (name, inner) = crate::driver::project::split_package(spec);
+            if !crate::driver::project::is_package_name(name) {
                 return Err(Diagnostic::new(format!("'{spec}': a module path starts with './' or '../'"), span)
                     .with_note("without them it is the name of a package"));
             }

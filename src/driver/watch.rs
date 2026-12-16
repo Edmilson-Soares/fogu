@@ -1,7 +1,7 @@
 //! `--watch`: runs again when a file of the project changes. The program runs in another `fogu`, so that nothing
 //! of it stays: each time it begins as new.
 
-use super::project;
+use super::{packages, project};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -14,14 +14,14 @@ const PATIENCE: Duration = Duration::from_secs(3);
 
 type Files = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 
-/// `.fg`, `fogu.toml` and `.env`, without hidden folders nor those of what is generated.
+/// `.fg`, `fogu.json` and `.env`, without hidden folders nor those of what is generated.
 fn look(folder: &Path, out: &mut Files) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_dir() {
-            if !name.starts_with('.') && !["build", "node_modules", "target"].contains(&&*name) {
+            if !name.starts_with('.') && !["build", "dist", packages::MODULES, "node_modules", "target"].contains(&&*name) {
                 look(&entry.path(), out);
             }
         } else if name.ends_with(".fg") || name == project::MANIFEST || name == ".env" {

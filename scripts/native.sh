@@ -1,5 +1,5 @@
 #!/bin/sh
-# The example with Rust and C (`[link]`), in every mode. It needs cargo:  scripts/native.sh [fogu]
+# The example with Rust and C (`link`), in every mode. It needs cargo:  scripts/native.sh [fogu]
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 fogu=${1:-$root/bin/fogu}

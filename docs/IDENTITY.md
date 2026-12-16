@@ -25,7 +25,7 @@ The project began as Nox and was then called BÊ, up to version 0.5.0-beta.4. On
 | `.bex` files | `.fg` |
 | `be f()` (launch a task) | `fg f()` |
 | `"be:std"` | `"fogu:std"` |
-| `be.toml`, `be.lock` | `fogu.toml`, `fogu.lock` |
+| `be.toml`, `be.lock` | `fogu.json`, `fogu.lock` |
 | `BE_CORES` and the other variables | `FOGU_CORES` |
 | `~/.be` | `~/.fogu` |
 
