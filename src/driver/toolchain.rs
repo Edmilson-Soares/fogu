@@ -130,8 +130,8 @@ impl Toolchain {
                 System::Linux if self.is_static => &[],
                 System::Linux if self.command == "zig" => &["-pthread", "-ldl", "-lunwind"],
                 System::Linux => &["-pthread", "-ldl", "-static-libgcc"],
-                System::Windows if self.command == "zig" => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lunwind"],
-                System::Windows => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"],
+                System::Windows if self.command == "zig" => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-lunwind"],
+                System::Windows => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt"],
             });
             // without the parts that the program does not use, nor the debug information of Rust
             command.args(match self.system {

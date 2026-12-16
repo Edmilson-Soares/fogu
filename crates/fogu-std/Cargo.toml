@@ -13,4 +13,6 @@ path = "src/lib.rs"
 [dependencies]
 getrandom = "0.4"
 libc = "0.2"
+# fogu:tls, with the cryptography of `ring`
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 socket2 = { version = "0.6", features = ["all"] }

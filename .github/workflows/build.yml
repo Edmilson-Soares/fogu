@@ -20,8 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          sudo apt-get update
-          sudo apt-get install -y binutils-mingw-w64-x86-64
+          # zig compiles the C of the cryptography (ring) for the other targets
+          pip install --target zig ziglang==0.17.1
+          mkdir bin && printf '#!/bin/sh\nPYTHONPATH=%s exec python3 -m ziglang "$@"\n' "$PWD/zig" > bin/zig && chmod +x bin/zig
+          export PATH="$PWD/bin:$PATH"
           rustup toolchain install stable --profile minimal && rustup default stable
           scripts/std.sh --all
       - uses: actions/upload-artifact@v7
