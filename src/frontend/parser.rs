@@ -1030,6 +1030,12 @@ impl Parser {
                 r = Expr { kind: ExprKind::Try(Box::new(r)), span: span.to(self.prev_span()) };
                 continue;
             }
+            if !call && self.is("?.") {
+                self.toks[self.pos].tok = Tok::Punct(".");
+                self.split.insert(self.pos);
+                r = Expr { kind: ExprKind::Try(Box::new(r)), span: span.to(self.prev_span()) };
+                continue;
+            }
             let group = matches!(self.toks[self.pos - 1].tok, Tok::Punct(")"));
             if self.is("(") && !self.nl() && (call || group || matches!(r.kind, ExprKind::Index(..))) {
                 chain += 1;

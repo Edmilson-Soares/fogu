@@ -1,0 +1,440 @@
+//! `any` in the IR: an integer, whose meaning only the runtime knows (`runtime/any.rs`). For each type that
+//! goes in or comes out there is a function, generated when it is needed.
+
+use super::*;
+
+pub(super) const NIL: i64 = 2;
+/// The function that shows the runtime each `any` that a function keeps.
+const SEE: &str = "$see$fn";
+/// Instead of the number of a closure: the object keeps an `any` with the function.
+const DYNAMIC: i64 = -1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Conversion {
+    To,
+    From,
+    /// Calls a function with the arguments and the result as `any`.
+    Call,
+}
+
+impl FnLower<'_> {
+    /// The function of this type; `body` writes it the first time.
+    fn conversion(&mut self, what: Conversion, t: Type, params: Vec<Ty>, body: impl FnOnce(&mut FnLower) -> Value) -> usize {
+        if let Some(&id) = self.m.conversions.get(&(what, t)) {
+            return id;
+        }
+        let id = self.m.funcs.len();
+        // registered before its body: a type may refer to itself
+        self.m.conversions.insert((what, t), id);
+        self.generate_with(&format!("$any${id}"), params, Ty::I64, |l| {
+            let result = body(l);
+            l.terminate(Term::Ret(Some(result)));
+        });
+        id
+    }
+
+    fn call_conversion(&mut self, callee: usize, v: Value) -> Value {
+        let dst = self.temp();
+        let name = self.m.funcs[callee].name.clone();
+        self.emit(Inst::Call { dst: Some(dst), callee, name, args: vec![v] });
+        Value::Temp(dst)
+    }
+
+    /// One value or another, as 64 bits or text.
+    fn choose(&mut self, c: Value, ty: Ty, yes: impl FnOnce(&mut Self) -> Value, no: impl FnOnce(&mut Self) -> Value) -> Value {
+        let slot = self.slot(ty, "$either");
+        let (a, b, end) = (self.new_block(), self.new_block(), self.new_block());
+        self.terminate(Term::CondBr { cond: c, then_bb: a, else_bb: b });
+        self.cur = a;
+        let val = yes(self);
+        self.emit(Inst::Store { slot, val });
+        self.terminate(Term::Br(end));
+        self.cur = b;
+        let val = no(self);
+        self.emit(Inst::Store { slot, val });
+        self.terminate(Term::Br(end));
+        self.cur = end;
+        self.load(slot)
+    }
+
+    fn flag(&mut self, v: Value) -> Value {
+        self.cmp(CmpKind::Ne, Ty::I64, v, Value::ConstInt(0, Ty::I64))
+    }
+
+    /// A value that the program still has, as an `any`.
+    pub(super) fn to_any(&mut self, t: Type, v: Value) -> Value {
+        match t {
+            Type::Any => self.copy(t, v),
+            // the call gave the value, and left the error apart
+            Type::Fallible(inner) => {
+                let error = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
+                let failed = self.present(Type::Error, error.clone());
+                self.choose(
+                    failed,
+                    Ty::I64,
+                    |l| {
+                        if inner.is_owned() {
+                            l.free(*inner, v.clone());
+                        }
+                        l.wrap(Type::Error, error)
+                    },
+                    |l| l.wrap(*inner, v.clone()),
+                )
+            }
+            Type::Float | Type::F32 => self.rt("fogu_any_float", &[Ty::F64], Ty::I64, vec![v]),
+            Type::Bool => {
+                let v = self.rt("__fogu_b2i", &[Ty::Bool], Ty::I64, vec![v]);
+                self.rt("fogu_any_bool", &[Ty::I64], Ty::I64, vec![v])
+            }
+            Type::Char => {
+                let s = self.convert(t, Type::String, v);
+                self.wrap(Type::String, s)
+            }
+            Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_any_uint", &[Ty::I64], Ty::I64, vec![v]),
+            Type::Int | Type::Sized(_) => self.rt("fogu_any_int", &[Ty::I64], Ty::I64, vec![v]),
+            Type::Optional(inner) => {
+                let some = self.present(t, v.clone());
+                let boxed = t.is_boxed_optional();
+                self.choose(
+                    some,
+                    Ty::I64,
+                    |l| {
+                        let v = if boxed { l.peek(*inner, v) } else { v };
+                        l.to_any(*inner, v)
+                    },
+                    |_| Value::ConstInt(NIL, Ty::I64),
+                )
+            }
+            Type::Str => {
+                let s = self.copy(Type::String, v);
+                self.wrap(Type::String, s)
+            }
+            Type::String | Type::Error | Type::Bytes | Type::Fn(_) => {
+                let own = self.copy(t, v);
+                self.wrap(t, own)
+            }
+            Type::List(_) | Type::Array(..) | Type::Map(..) => {
+                let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
+                    let from = Value::Param(0);
+                    match t {
+                        Type::Map(_, item) => {
+                            let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
+                            l.entries(from, (*item, Type::Any), new.clone(), |l, v| l.to_any(*item, v));
+                            l.wrap(Type::Map(&Type::String, &Type::Any), new)
+                        }
+                        _ => {
+                            let item = t.element().expect("a list");
+                            let new = l.elements(from, item, Type::Any, |l, v| l.to_any(item, v));
+                            l.wrap(Type::List(&Type::Any), new)
+                        }
+                    }
+                });
+                self.call_conversion(callee, v)
+            }
+            t => unreachable!("checked: {} cannot be an any", t.name()),
+        }
+    }
+
+    /// The same, of a value that nothing else has: text, bytes, and lists and maps of `any` go inside as they are.
+    pub(super) fn wrap(&mut self, t: Type, v: Value) -> Value {
+        let name = match t {
+            Type::Any => return v,
+            Type::String => "fogu_any_text",
+            Type::Error => "fogu_any_error",
+            Type::Bytes => "fogu_any_bytes",
+            Type::List(Type::Any) => "fogu_any_list",
+            Type::Map(Type::String, Type::Any) => "fogu_any_map",
+            Type::Fn(signature) => {
+                let call = self.dynamic_entry(t);
+                self.closure_drop();
+                self.closure_see();
+                let [call, end, see] = [call.as_str(), "$drop$fn", SEE].map(|f| self.address(f));
+                let arity = Value::ConstInt(signature.params.len() as i64, Ty::I64);
+                return self.rt("fogu_any_function", &[Ty::I64; 5], Ty::I64, vec![v, arity, call, end, see]);
+            }
+            _ => {
+                let r = self.to_any(t, v.clone());
+                if t.is_owned() {
+                    self.free(t, v);
+                }
+                return r;
+            }
+        };
+        self.rt(name, &[ir_ty(t)], Ty::I64, vec![v])
+    }
+
+    fn address(&mut self, function: &str) -> Value {
+        self.rt(&format!("__fogu_fnaddr.{function}"), &[], Ty::I64, vec![])
+    }
+
+    /// A new list with each element as `body` gives it.
+    fn elements(&mut self, from: Value, item: Type, to: Type, body: impl FnOnce(&mut FnLower, Value) -> Value) -> Value {
+        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+        let new = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
+        let list = new.clone();
+        self.each(from, |l, _, addr| {
+            let v = l.peek(item, addr);
+            let v = body(l, v);
+            let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+            l.poke(to, addr, v);
+        });
+        new
+    }
+
+    /// Puts in the map `new` what `from` has, with each value as `body` gives it.
+    fn entries(&mut self, from: Value, (item, to): (Type, Type), new: Value, body: impl FnOnce(&mut FnLower, Value) -> Value) {
+        self.count("fogu_map_len", from.clone(), |l, i| {
+            let key = l.map_key(from.clone(), Type::String, i.clone());
+            let raw = l.raw(Type::String, &key);
+            let addr = l.map_value_at(from, i);
+            let v = l.peek(item, addr);
+            let v = body(l, v);
+            let addr = l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![new, raw]);
+            l.poke(to, addr, v);
+        });
+    }
+
+    /// A value of type `t` with its own owner; the program ends if the `any` has something else.
+    pub(super) fn from_any(&mut self, t: Type, v: Value) -> Value {
+        let wanted = self.m.string(&t.name());
+        let one = [Ty::I64, Ty::Str];
+        match t {
+            Type::Any => self.copy(t, v),
+            Type::Float | Type::F32 => {
+                let f = self.rt("fogu_any_to_float", &one, Ty::F64, vec![v, wanted]);
+                if t == Type::F32 { self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![f]) } else { f }
+            }
+            Type::Bool => {
+                let b = self.rt("fogu_any_to_bool", &one, Ty::I64, vec![v, wanted]);
+                self.flag(b)
+            }
+            Type::Char => self.rt("fogu_any_to_char", &one, Ty::I64, vec![v, wanted]),
+            Type::Int | Type::Sized(_) => {
+                let (lo, hi) = match t {
+                    Type::Sized(IntKind::U64 | IntKind::Usize) => (0, i64::MAX),
+                    Type::Sized(k) if !k.is_whole() => (k.range().0 as i64, k.range().1 as i64),
+                    _ => (i64::MIN, i64::MAX),
+                };
+                let range = [lo, hi].map(|n| Value::ConstInt(n, Ty::I64));
+                let [lo, hi] = range;
+                self.rt("fogu_any_to_int", &[Ty::I64, Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, lo, hi, wanted])
+            }
+            Type::Str | Type::String => self.rt("fogu_any_to_text", &one, Ty::Str, vec![v, wanted]),
+            Type::Error => self.rt("fogu_any_to_error", &one, Ty::Str, vec![v, wanted]),
+            Type::Bytes => self.rt("fogu_any_to_bytes", &one, Ty::I64, vec![v, wanted]),
+            Type::Optional(inner) => {
+                let nil = self.rt("fogu_any_is_nil", &[Ty::I64], Ty::I64, vec![v.clone()]);
+                let nil = self.flag(nil);
+                self.choose(
+                    nil,
+                    ir_ty(t),
+                    |l| l.none(*inner),
+                    |l| {
+                        let v = l.from_any(*inner, v);
+                        if !t.is_boxed_optional() {
+                            return v;
+                        }
+                        let cell = l.rt("fogu_cell_new", &[], Ty::I64, vec![]);
+                        l.poke(*inner, cell.clone(), v);
+                        cell
+                    },
+                )
+            }
+            Type::Fn(signature) => {
+                let count = Value::ConstInt(signature.params.len() as i64, Ty::I64);
+                let f = self.rt("fogu_any_to_function", &[Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, count, wanted]);
+                let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(3, Ty::I64)]);
+                for (k, v) in [Value::ConstInt(DYNAMIC, Ty::I64), Value::ConstInt(1, Ty::I64), f].into_iter().enumerate() {
+                    let addr = self.field_addr(object.clone(), k);
+                    self.poke(Type::Int, addr, v);
+                }
+                object
+            }
+            Type::List(_) | Type::Array(..) | Type::Map(..) => {
+                let callee = self.conversion(Conversion::From, t, vec![Ty::I64], |l| {
+                    let v = Value::Param(0);
+                    let wanted = l.m.string(&t.name());
+                    match t {
+                        Type::Map(_, item) => {
+                            let from = l.rt("fogu_any_to_map", &one, Ty::I64, vec![v, wanted]);
+                            let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
+                            l.entries(from, (Type::Any, *item), new.clone(), |l, v| l.from_any(*item, v));
+                            new
+                        }
+                        Type::Array(item, n) => {
+                            let n = Value::ConstInt(n as i64, Ty::I64);
+                            let from = l.rt("fogu_any_to_array", &[Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, n, wanted]);
+                            l.elements(from, Type::Any, *item, |l, v| l.from_any(*item, v))
+                        }
+                        _ => {
+                            let item = t.element().expect("a list");
+                            let from = l.rt("fogu_any_to_list", &one, Ty::I64, vec![v, wanted]);
+                            l.elements(from, Type::Any, item, |l, v| l.from_any(item, v))
+                        }
+                    }
+                });
+                self.call_conversion(callee, v)
+            }
+            t => unreachable!("checked: {} does not come out of an any", t.name()),
+        }
+    }
+
+    /// `fogu_any_...`, which only looks at its arguments.
+    pub(super) fn any_call(&mut self, name: &str, args: &[TExpr], ret: Type) -> Value {
+        let mark = self.held.len();
+        let values: Vec<Value> = args.iter().map(|a| self.operand(a)).collect();
+        self.held.truncate(mark);
+        let params: Vec<Ty> = args.iter().map(|a| ir_ty(a.ty)).collect();
+        let out = if ret == Type::Bool { Ty::I64 } else { ir_ty(ret) };
+        let r = self.rt(&format!("fogu_any_{name}"), &params, out, values.clone());
+        for (a, v) in args.iter().zip(values) {
+            self.release(a, v);
+        }
+        if ret == Type::Bool { self.flag(r) } else { r }
+    }
+
+    // ---- functions ----
+
+    /// The function that the runtime calls for a value of type `ty`: it has the object and the address of
+    /// the arguments, which it takes.
+    fn dynamic_entry(&mut self, ty: Type) -> String {
+        let Type::Fn(signature) = ty else { unreachable!("a function") };
+        let (callee, call) = self.closure_call(ty);
+        let id = self.conversion(Conversion::Call, ty, vec![Ty::I64, Ty::I64], |l| {
+            let mut args = vec![Value::Param(0)];
+            let mut texts = Vec::new();
+            for (k, &p) in signature.params.iter().enumerate() {
+                let addr = l.field_addr(Value::Param(1), k);
+                let given = l.peek(Type::Any, addr);
+                if p == Type::Any {
+                    args.push(given);
+                    continue;
+                }
+                let v = l.from_any(p, given.clone());
+                l.free(Type::Any, given);
+                if p == Type::Str {
+                    texts.push(v.clone());
+                }
+                args.push(v);
+            }
+            let dst = (ir_ty(signature.ret) != Ty::Unit).then(|| l.temp());
+            l.emit(Inst::Call { dst, callee, name: call, args });
+            let (value, fallible) = match signature.ret {
+                Type::Fallible(t) => (*t, true),
+                t => (t, false),
+            };
+            let nil = Value::ConstInt(NIL, Ty::I64);
+            let result = dst.map_or(nil, |v| l.wrap(value, Value::Temp(v)));
+            texts.into_iter().for_each(|s| l.free(Type::String, s));
+            if !fallible {
+                return result;
+            }
+            let error = l.rt("fogu_err_take", &[], Ty::Str, vec![]);
+            let error = l.wrap(Type::Error, error);
+            let pair = l.rt("fogu_any_pair", &[Ty::I64, Ty::I64], Ty::I64, vec![result.clone(), error.clone()]);
+            l.free(Type::Any, result);
+            l.free(Type::Any, error);
+            pair
+        });
+        self.m.funcs[id].name.clone()
+    }
+
+    /// In the function that calls the values of a type: the one that came out of an `any`.
+    pub(super) fn call_dynamic(&mut self, signature: &FnType, number: Value) {
+        let next = self.when(number, DYNAMIC);
+        let at = self.field_addr(Value::Param(0), 2);
+        let f = self.peek(Type::Any, at);
+        let n = Value::ConstInt(signature.params.len() as i64, Ty::I64);
+        let args = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
+        for (k, &p) in signature.params.iter().enumerate() {
+            let v = self.wrap(p, Value::Param(k + 1));
+            let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![args.clone()]);
+            self.poke(Type::Any, addr, v);
+        }
+        let given = self.rt("fogu_any_call", &[Ty::I64, Ty::I64], Ty::I64, vec![f, args.clone()]);
+        self.free(Type::List(&Type::Any), args);
+        let ret = match signature.ret {
+            Type::Fallible(t) => {
+                let value = self.rt("fogu_any_split", &[Ty::I64], Ty::I64, vec![given.clone()]);
+                self.free(Type::Any, given.clone());
+                let error = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
+                let failed = self.present(Type::Error, error.clone());
+                let (bad, good) = (self.new_block(), self.new_block());
+                self.terminate(Term::CondBr { cond: failed, then_bb: bad, else_bb: good });
+                self.cur = bad;
+                self.free(Type::Any, value.clone());
+                let zero = (*t != Type::Unit).then(|| self.zero(*t));
+                self.rt("fogu_err_set", &[Ty::Str], Ty::Unit, vec![error]);
+                self.terminate(Term::Ret(zero));
+                self.cur = good;
+                self.dynamic_result(*t, value)
+            }
+            t => self.dynamic_result(t, given),
+        };
+        self.terminate(Term::Ret(ret));
+        self.cur = next;
+    }
+
+    fn dynamic_result(&mut self, t: Type, v: Value) -> Option<Value> {
+        let r = (t != Type::Unit).then(|| self.from_any(t, v.clone()));
+        self.free(Type::Any, v);
+        r
+    }
+
+    /// For the runtime to find values that are inside themselves. Of a function that is also in another place
+    /// it shows nothing: they are then alive.
+    fn closure_see(&mut self) {
+        if self.m.funcs.iter().any(|f| f.name == SEE) {
+            return;
+        }
+        self.generate(SEE, |l| {
+            l.if_some(|l| {
+                let at = l.field_addr(Value::Param(0), 1);
+                let count = l.peek(Type::Int, at);
+                let one = l.cmp(CmpKind::Eq, Ty::I64, count, Value::ConstInt(1, Ty::I64));
+                let (only, done) = (l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: one, then_bb: only, else_bb: done });
+                l.cur = only;
+                let at = l.field_addr(Value::Param(0), 0);
+                let number = l.peek(Type::Int, at);
+                for c in l.m.closures.clone().into_iter().filter(|c| c.kept.contains(&Type::Any)) {
+                    let next = l.when(number.clone(), c.function as i64);
+                    for k in (0..c.kept.len()).filter(|k| c.kept[*k] == Type::Any) {
+                        l.show(2 + k);
+                    }
+                    l.terminate(Term::Br(next));
+                    l.cur = next;
+                }
+                let next = l.when(number, DYNAMIC);
+                l.show(2);
+                l.terminate(Term::Br(next));
+                l.cur = next;
+                l.terminate(Term::Br(done));
+                l.cur = done;
+            });
+        });
+    }
+
+    fn show(&mut self, field: usize) {
+        let at = self.field_addr(Value::Param(0), field);
+        let v = self.peek(Type::Any, at);
+        self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![v]);
+    }
+
+    /// The end of `main`, before the report of what is still alive.
+    pub(super) fn end_of_any(&mut self) {
+        if self.m.externs.keys().any(|f| f.starts_with("fogu_any_")) {
+            self.rt("fogu_any_end", &[], Ty::Unit, vec![]);
+        }
+    }
+
+    /// In the function that frees a function: the `any` that it keeps.
+    pub(super) fn drop_dynamic(&mut self, number: Value) {
+        let next = self.when(number, DYNAMIC);
+        let at = self.field_addr(Value::Param(0), 2);
+        let f = self.peek(Type::Any, at);
+        self.free(Type::Any, f);
+        self.terminate(Term::Br(next));
+        self.cur = next;
+    }
+}

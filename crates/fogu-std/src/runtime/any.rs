@@ -1,0 +1,835 @@
+//! `any`: a value whose type is known only here. One word: an int of 63 bits (`...1`), `nil`, `false`,
+//! `true`, or the address of a `Node` with the rest. A node is shared with a number of references, which is
+//! atomic only for what a `const` froze: no other node is ever in two cores (`frontend/cores.rs`). A value
+//! inside itself is freed by `cycles.rs`. Lists and maps are those of the language,
+//! `list<any>` and `map<str, any>`; the keys of a map are seen in alphabetical order.
+//!
+//! The functions that the compiler calls borrow their arguments and give a new reference, except those
+//! that say `takes`.
+
+pub mod cycles;
+
+use super::bytes::{self, fogu_bytes_copy, fogu_bytes_free};
+use super::list::{self, fogu_list_free, fogu_list_grow, fogu_list_new, items};
+use super::map::{self, fogu_map_find, fogu_map_free, fogu_map_new, fogu_map_put};
+use super::memory::{drop_value, value};
+use super::number::{self, Digits};
+use super::output::{die, fogu_panic, Stream};
+use super::task::several;
+use super::text::{self, fogu_err_set, fogu_str_copy, fogu_str_drop, Str};
+use std::cmp::Ordering;
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicI64, Ordering::*};
+
+pub type Any = i64;
+
+pub const NIL: Any = 2;
+const FALSE: Any = 6;
+const TRUE: Any = 10;
+
+pub struct Node {
+    references: AtomicI64,
+    /// A value that a `const` has never changes again.
+    frozen: bool,
+    /// Its place in the list of `cycles.rs`, from 1, or 0.
+    suspect: u32,
+    value: Value,
+}
+
+#[derive(Clone, Copy)]
+pub enum Value {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(Str),
+    Bytes(i64),
+    /// Its message.
+    Error(Str),
+    List(i64),
+    /// `return value, error` of a function that gives an `any`: a list of two.
+    Pair(i64),
+    Map(i64),
+    Function(*mut Function),
+}
+
+/// A function that takes and gives `any`.
+pub struct Function {
+    object: i64,
+    arity: i64,
+    /// The object and the address of `arity` arguments, which it takes.
+    call: extern "C" fn(i64, i64) -> Any,
+    end: extern "C" fn(i64),
+    /// Calls `fogu_any_seen` with each `any` that the object keeps.
+    see: extern "C" fn(i64),
+}
+
+impl Value {
+    pub fn name(self) -> &'static str {
+        match self {
+            Value::Nil => "nil",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Text(_) => "str",
+            Value::Bytes(_) => "buffer",
+            Value::Error(_) => "error",
+            Value::List(_) => "list",
+            Value::Pair(_) => "tuple",
+            Value::Map(_) => "map",
+            Value::Function(_) => "fn",
+        }
+    }
+
+    pub fn truthy(self) -> bool {
+        !matches!(self, Value::Nil | Value::Bool(false))
+    }
+}
+
+fn node(v: Any) -> *mut Node {
+    if v & 7 == 0 { v as *mut Node } else { null_mut() }
+}
+
+pub unsafe fn read(v: Any) -> Value {
+    if v & 1 == 1 {
+        return Value::Int(v >> 1);
+    }
+    let n = node(v);
+    match v {
+        FALSE => Value::Bool(false),
+        TRUE => Value::Bool(true),
+        _ if n.is_null() => Value::Nil,
+        _ => (*n).value,
+    }
+}
+
+/// A new value, which takes what is in it.
+pub unsafe fn make(v: Value) -> Any {
+    match v {
+        Value::Nil => return NIL,
+        Value::Bool(b) => return if b { TRUE } else { FALSE },
+        Value::Int(i) if i << 1 >> 1 == i => return i << 1 | 1,
+        _ => {}
+    }
+    let n: *mut Node = value(size_of::<Node>()).cast();
+    n.write(Node { references: AtomicI64::new(1), frozen: false, suspect: 0, value: v });
+    n as Any
+}
+
+pub unsafe fn new_text(s: impl AsRef<[u8]>) -> Any {
+    make(Value::Text(text::string([s.as_ref()])))
+}
+
+/// A list that takes its elements.
+pub unsafe fn new_list(all: &[Any]) -> Any {
+    make(Value::List(raw_list(all)))
+}
+
+pub unsafe fn raw_list(all: &[Any]) -> i64 {
+    let l = fogu_list_new(all.len() as i64);
+    for v in all {
+        add(l, *v);
+    }
+    l
+}
+
+pub unsafe fn add(list: i64, v: Any) {
+    *(fogu_list_grow(list) as *mut Any) = v;
+}
+
+/// Takes the value.
+pub unsafe fn put(map: i64, key: Str, v: Any) {
+    let place = fogu_map_put(map, key as i64) as *mut Any;
+    fogu_any_release(place.replace(v));
+}
+
+// ---- references ----
+
+unsafe fn count(n: *mut Node, by: i64) -> i64 {
+    let references = &(*n).references;
+    if (*n).frozen && several() {
+        return references.fetch_add(by, AcqRel) + by;
+    }
+    let left = references.load(Relaxed) + by;
+    references.store(left, Relaxed);
+    left
+}
+
+pub unsafe fn retain(v: Any) -> Any {
+    let n = node(v);
+    if !n.is_null() {
+        count(n, 1);
+    }
+    v
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_retain(v: Any) -> Any {
+    retain(v)
+}
+
+/// The places of what is directly inside.
+pub unsafe fn inside(v: Value, see: &mut dyn FnMut(*mut Any)) {
+    match v {
+        Value::List(l) | Value::Pair(l) => items(l).iter().for_each(|v| see((v as *const Any).cast_mut())),
+        Value::Map(m) => map::entries(m).for_each(|(_, place)| see(place)),
+        _ => {}
+    }
+}
+
+/// Takes the value. What is left without references is freed without recursion.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_release(v: Any) {
+    let mut pending = Vec::new();
+    let mut next = Some(v);
+    while let Some(v) = next {
+        let n = node(v);
+        if !n.is_null() && count(n, -1) > 0 {
+            cycles::suspect(n);
+        } else if !n.is_null() {
+            cycles::forget(n);
+            let value = (*n).value;
+            inside(value, &mut |place| pending.push(*place));
+            match value {
+                Value::Text(s) | Value::Error(s) => fogu_str_drop(s),
+                Value::Bytes(b) => fogu_bytes_free(b),
+                Value::List(l) | Value::Pair(l) => fogu_list_free(l),
+                Value::Map(m) => fogu_map_free(m),
+                Value::Function(f) => {
+                    ((*f).end)((*f).object);
+                    drop_value(f);
+                }
+                Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {}
+            }
+            drop_value(n);
+        }
+        next = pending.pop();
+    }
+}
+
+/// What a `const` receives never changes again, nor what is inside.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_freeze(v: Any) {
+    let mut pending = vec![v];
+    while let Some(v) = pending.pop() {
+        let n = node(v);
+        if !n.is_null() && !(*n).frozen {
+            cycles::forget(n);
+            (*n).frozen = true;
+            inside((*n).value, &mut |place| pending.push(*place));
+        }
+    }
+}
+
+/// A value like this one, with the same values inside.
+pub unsafe fn shallow(v: Any) -> Any {
+    let copy = |l: i64| raw_list(&items(l).iter().map(|v| retain(*v)).collect::<Vec<_>>());
+    match read(v) {
+        Value::Text(s) => make(Value::Text(fogu_str_copy(s))),
+        Value::Error(s) => make(Value::Error(fogu_str_copy(s))),
+        Value::Bytes(b) => make(Value::Bytes(fogu_bytes_copy(b))),
+        Value::List(l) => make(Value::List(copy(l))),
+        Value::Pair(l) => make(Value::Pair(copy(l))),
+        Value::Map(m) => {
+            let new = fogu_map_new(1);
+            for (key, v) in map::entries(m) {
+                put(new, key, retain(*v));
+            }
+            make(Value::Map(new))
+        }
+        Value::Float(f) => make(Value::Float(f)),
+        Value::Int(i) => make(Value::Int(i)),
+        Value::Nil | Value::Bool(_) | Value::Function(_) => retain(v),
+    }
+}
+
+/// The list or map `v` is about to change.
+pub unsafe fn change(v: Any) {
+    let n = node(v);
+    if !n.is_null() && (*n).frozen {
+        die("cannot change a value held by a const");
+    }
+}
+
+/// What a map has, in the order of its keys.
+pub unsafe fn sorted(m: i64) -> Vec<(Str, *mut Any)> {
+    let mut all: Vec<_> = map::entries(m).collect();
+    all.sort_by_key(|(key, _)| text::bytes(*key));
+    all
+}
+
+// ---- to any ----
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_int(v: i64) -> Any {
+    make(Value::Int(v))
+}
+/// Of 64 bits without sign.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_uint(v: i64) -> Any {
+    if v < 0 {
+        die(format!("{} does not fit in an any, whose int is i64", v as u64));
+    }
+    make(Value::Int(v))
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_float(v: f64) -> Any {
+    make(Value::Float(v))
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_bool(v: i64) -> Any {
+    make(Value::Bool(v != 0))
+}
+/// Takes the text.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_text(s: Str) -> Any {
+    make(Value::Text(s))
+}
+/// Takes the error, which may be nil.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_error(e: Str) -> Any {
+    if e.is_null() { NIL } else { make(Value::Error(e)) }
+}
+/// Takes the bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_bytes(b: i64) -> Any {
+    make(Value::Bytes(b))
+}
+/// Takes a `list<any>`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_list(l: i64) -> Any {
+    make(Value::List(l))
+}
+/// Takes a `map<str, any>`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_map(m: i64) -> Any {
+    make(Value::Map(m))
+}
+/// Takes the object of the function. `end` drops it, and the three are addresses.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_function(object: i64, arity: i64, call: i64, end: i64, see: i64) -> Any {
+    use std::mem::transmute;
+    let f: *mut Function = value(size_of::<Function>()).cast();
+    let (call, end, see) = (transmute(call as usize), transmute(end as usize), transmute(see as usize));
+    f.write(Function { object, arity, call, end, see });
+    make(Value::Function(f))
+}
+/// `return value, error`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_pair(v: Any, error: Any) -> Any {
+    make(Value::Pair(raw_list(&[retain(v), retain(error)])))
+}
+
+// ---- from any ----
+
+/// The end of the program: the value is not what `wanted` says.
+fn mismatch(wanted: Str, v: Value) -> ! {
+    die([&b"type mismatch: expected "[..], unsafe { text::bytes(wanted) }, b", got ", v.name().as_bytes()].concat())
+}
+
+/// From `lo` to `hi`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_int(v: Any, lo: i64, hi: i64, wanted: Str) -> i64 {
+    match read(v) {
+        Value::Int(i) if (lo..=hi).contains(&i) => i,
+        Value::Int(i) => die([format!("{i} does not fit in ").as_bytes(), text::bytes(wanted), format!(" ({lo}..{hi})").as_bytes()].concat()),
+        v => mismatch(wanted, v),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_float(v: Any, wanted: Str) -> f64 {
+    match read(v) {
+        Value::Float(f) => f,
+        Value::Int(i) => i as f64,
+        v => mismatch(wanted, v),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_bool(v: Any, wanted: Str) -> i64 {
+    if let Value::Bool(b) = read(v) { b.into() } else { mismatch(wanted, read(v)) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_char(v: Any, wanted: Str) -> i64 {
+    if let Value::Text(s) = read(v) {
+        let s = String::from_utf8_lossy(text::bytes(s));
+        let mut all = s.chars();
+        if let (Some(c), None) = (all.next(), all.next()) {
+            return u32::from(c).into();
+        }
+        die(format!("'{s}' is not one character"));
+    }
+    mismatch(wanted, read(v))
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_text(v: Any, wanted: Str) -> Str {
+    if let Value::Text(s) = read(v) { fogu_str_copy(s) } else { mismatch(wanted, read(v)) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_error(v: Any, wanted: Str) -> Str {
+    match read(v) {
+        Value::Nil => null(),
+        Value::Error(s) => fogu_str_copy(s),
+        v => mismatch(wanted, v),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_bytes(v: Any, wanted: Str) -> i64 {
+    if let Value::Bytes(b) = read(v) { fogu_bytes_copy(b) } else { mismatch(wanted, read(v)) }
+}
+/// The elements, which are still of `v`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_list(v: Any, wanted: Str) -> i64 {
+    if let Value::List(l) | Value::Pair(l) = read(v) { l } else { mismatch(wanted, read(v)) }
+}
+/// The same, of an array.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_array(v: Any, length: i64, wanted: Str) -> i64 {
+    let list = fogu_any_to_list(v, wanted);
+    if items(list).len() as i64 != length {
+        die([&b"type mismatch: expected "[..], text::bytes(wanted), format!(", got a list of {}", items(list).len()).as_bytes()].concat());
+    }
+    list
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_map(v: Any, wanted: Str) -> i64 {
+    if let Value::Map(m) = read(v) { m } else { mismatch(wanted, read(v)) }
+}
+/// A function that can be called with `count` arguments, as a new reference to `v`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_function(v: Any, count: i64, wanted: Str) -> Any {
+    match read(v) {
+        Value::Function(f) if count <= (*f).arity => retain(v),
+        Value::Function(f) => die(format!("expected a function of {count} argument(s), got one of {}", (*f).arity)),
+        other => mismatch(wanted, other),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_is_nil(v: Any) -> i64 {
+    matches!(read(v), Value::Nil).into()
+}
+
+/// The two results of a function that gives an `any`: the value, and the error where a function that
+/// returns `(T, error)` leaves it.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_split(v: Any) -> Any {
+    let (v, error) = match read(v) {
+        Value::Pair(l) => (items(l)[0], read(items(l)[1])),
+        e @ Value::Error(_) => (NIL, e),
+        _ => (v, Value::Nil),
+    };
+    fogu_err_set(if let Value::Error(s) = error { fogu_str_copy(s) } else { null() });
+    retain(v)
+}
+
+// ---- conversions that the program writes: `int(x)`, `str(x)` ----
+
+fn cannot_convert(v: Any, to: &str) -> ! {
+    die(format!("cannot convert {} to {to}", unsafe { read(v) }.name()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_convert_int(v: Any) -> i64 {
+    match read(v) {
+        Value::Int(i) => i,
+        Value::Float(f) => number::fogu_float_to_int(f),
+        Value::Bool(b) => b.into(),
+        Value::Text(s) => number::fogu_str_to_int(s),
+        _ => cannot_convert(v, "int"),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_convert_float(v: Any) -> f64 {
+    match read(v) {
+        Value::Int(i) => i as f64,
+        Value::Float(f) => f,
+        Value::Text(s) => number::fogu_str_to_float(s),
+        _ => cannot_convert(v, "float"),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_convert_bytes(v: Any) -> i64 {
+    match read(v) {
+        Value::Bytes(b) => fogu_bytes_copy(b),
+        Value::Text(s) => bytes::new(text::bytes(s)),
+        Value::Int(n) => bytes::fogu_bytes_zeros(n),
+        Value::List(l) => {
+            let all: Vec<u8> = items(l).iter().map(|v| fogu_any_to_int(*v, 0, 255, c"a byte".as_ptr()) as u8).collect();
+            bytes::new(&all)
+        }
+        _ => cannot_convert(v, "bytes"),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_str(v: Any) -> Str {
+    if let Value::Text(s) = read(v) {
+        return fogu_str_copy(s);
+    }
+    let mut out = Vec::new();
+    write(v, &mut out);
+    text::string([&out])
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_print(v: Any) {
+    let mut out = Vec::new();
+    write(v, &mut out);
+    Stream::Out.write(out);
+}
+
+/// The value as `print` shows it.
+pub unsafe fn write(v: Any, out: &mut Vec<u8>) {
+    write_inside(v, &mut Vec::new(), out);
+}
+
+/// `open`: the lists and maps that this value is in.
+unsafe fn write_inside(v: Any, open: &mut Vec<Any>, out: &mut Vec<u8>) {
+    let separate = |out: &mut Vec<u8>, i: usize| {
+        if i > 0 {
+            out.extend_from_slice(b", ");
+        }
+    };
+    let again = open.contains(&v);
+    match read(v) {
+        Value::List(_) | Value::Pair(_) if again => out.extend_from_slice(b"[...]"),
+        Value::Map(_) if again => out.extend_from_slice(b"{...}"),
+        Value::Nil => out.extend_from_slice(b"nil"),
+        Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
+        Value::Int(i) => out.extend_from_slice(Digits::of(i).as_ref()),
+        Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
+        Value::Text(s) => out.extend_from_slice(text::bytes(s)),
+        Value::Error(s) => out.extend_from_slice(&[b"error: ", text::bytes(s)].concat()),
+        Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
+        Value::Function(_) => out.extend_from_slice(b"<fn>"),
+        Value::List(l) | Value::Pair(l) => {
+            open.push(v);
+            out.push(b'[');
+            for (i, v) in items(l).iter().enumerate() {
+                separate(out, i);
+                write_inside(*v, open, out);
+            }
+            out.push(b']');
+            open.pop();
+        }
+        Value::Map(m) => {
+            open.push(v);
+            out.push(b'{');
+            for (i, (key, v)) in sorted(m).into_iter().enumerate() {
+                separate(out, i);
+                out.extend_from_slice(text::bytes(key));
+                out.extend_from_slice(b": ");
+                write_inside(*v, open, out);
+            }
+            out.push(b'}');
+            open.pop();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_typeof(v: Any) -> Str {
+    match read(v) {
+        Value::Nil => c"nil",
+        Value::Bool(_) => c"bool",
+        Value::Int(_) => c"int",
+        Value::Float(_) => c"float",
+        Value::Text(_) => c"str",
+        Value::Bytes(_) => c"buffer",
+        Value::Error(_) => c"error",
+        Value::List(_) => c"list",
+        Value::Pair(_) => c"tuple",
+        Value::Map(_) => c"map",
+        Value::Function(_) => c"fn",
+    }
+    .as_ptr()
+}
+
+// ---- operators ----
+
+/// Only `false` and `nil` are not.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_truthy(v: Any) -> i64 {
+    read(v).truthy().into()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_equal(a: Any, b: Any) -> i64 {
+    equal(a, b).into()
+}
+
+pub unsafe fn equal(a: Any, b: Any) -> bool {
+    equal_inside(a, b, &mut Vec::new())
+}
+
+/// `open`: what is already being compared, which is equal if nothing else says the opposite.
+unsafe fn equal_inside(a: Any, b: Any, open: &mut Vec<(Any, Any)>) -> bool {
+    use Value::*;
+    if a == b {
+        return !matches!(read(a), Float(f) if f.is_nan());
+    }
+    match (read(a), read(b)) {
+        (Nil, Nil) => true,
+        (Int(a), Int(b)) => a == b,
+        (Float(a), Float(b)) => a == b,
+        (Int(a), Float(b)) | (Float(b), Int(a)) => a as f64 == b,
+        (Text(a), Text(b)) | (Error(a), Error(b)) => text::bytes(a) == text::bytes(b),
+        (Bytes(a), Bytes(b)) => bytes::view(a) == bytes::view(b),
+        (List(_) | Pair(_), List(_) | Pair(_)) | (Map(_), Map(_)) if open.contains(&(a, b)) => true,
+        (List(x) | Pair(x), List(y) | Pair(y)) => {
+            let (x, y) = (items(x), items(y));
+            open.push((a, b));
+            let same = x.len() == y.len() && x.iter().zip(y).all(|(a, b)| equal_inside(*a, *b, open));
+            open.pop();
+            same
+        }
+        (Map(x), Map(y)) => {
+            open.push((a, b));
+            let same = map::entries(x).len() == map::entries(y).len()
+                && map::entries(x).all(|(key, v)| {
+                    let other = fogu_map_find(y, key as i64) as *const Any;
+                    !other.is_null() && equal_inside(*v, *other, open)
+                });
+            open.pop();
+            same
+        }
+        _ => false,
+    }
+}
+
+/// `None` if one is NaN.
+pub unsafe fn order(a: Any, b: Any) -> Option<Ordering> {
+    use Value::*;
+    match (read(a), read(b)) {
+        (Int(a), Int(b)) => Some(a.cmp(&b)),
+        (Float(a), Float(b)) => a.partial_cmp(&b),
+        (Int(a), Float(b)) => (a as f64).partial_cmp(&b),
+        (Float(a), Int(b)) => a.partial_cmp(&(b as f64)),
+        (Text(a), Text(b)) => Some(text::bytes(a).cmp(text::bytes(b))),
+        (a, b) => die(format!("cannot compare '{}' with '{}'", a.name(), b.name())),
+    }
+}
+
+/// 0 `<`, 1 `<=`, 2 `>`, 3 `>=`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_compare(a: Any, b: Any, operator: i64) -> i64 {
+    let order = order(a, b);
+    order.is_some_and(|o| match operator {
+        0 => o.is_lt(),
+        1 => o.is_le(),
+        2 => o.is_gt(),
+        _ => o.is_ge(),
+    })
+    .into()
+}
+
+/// `symbol` is the first character of the operator, and `^` is the power.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
+    use Value::*;
+    let symbol = symbol as u8 as char;
+    let (x, y) = match (read(a), read(b)) {
+        (Int(a), Int(b)) => return make(Int(whole(symbol, a, b))),
+        (Float(a), Float(b)) => (a, b),
+        (Int(a), Float(b)) => (a as f64, b),
+        (Float(a), Int(b)) => (a, b as f64),
+        (Text(a), Text(b)) if symbol == '+' => return make(Text(text::fogu_str_concat(a, b))),
+        (List(a), List(b)) if symbol == '+' => {
+            let all: Vec<Any> = items(a).iter().chain(items(b)).map(|v| retain(*v)).collect();
+            return new_list(&all);
+        }
+        (a, b) => {
+            let symbol = if symbol == '^' { "**".into() } else { symbol.to_string() };
+            die(format!("operator '{symbol}' not applicable between '{}' and '{}'", a.name(), b.name()))
+        }
+    };
+    make(Float(match symbol {
+        '+' => x + y,
+        '-' => x - y,
+        '*' => x * y,
+        '/' => x / y,
+        '%' => number::fogu_fmod(x, y),
+        _ => number::fogu_fpow(x, y),
+    }))
+}
+
+fn whole(symbol: char, a: i64, b: i64) -> i64 {
+    if matches!(symbol, '/' | '%') && b == 0 {
+        fogu_panic(0);
+    }
+    let result = match symbol {
+        '+' => a.checked_add(b),
+        '-' => a.checked_sub(b),
+        '*' => a.checked_mul(b),
+        '/' => a.checked_div(b),
+        '%' => Some(a.wrapping_rem(b)),
+        _ => Some(number::fogu_ipow(a, b)),
+    };
+    result.unwrap_or_else(|| {
+        fogu_panic(1);
+        0
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_negative(v: Any) -> Any {
+    match read(v) {
+        Value::Int(i) => make(Value::Int(whole('-', 0, i))),
+        Value::Float(f) => make(Value::Float(-f)),
+        v => die(format!("operator '-' not applicable to '{}'", v.name())),
+    }
+}
+
+// ---- parts ----
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_len(v: Any) -> i64 {
+    match read(v) {
+        Value::Text(s) => text::fogu_str_len(s),
+        Value::List(l) | Value::Pair(l) => items(l).len() as i64,
+        Value::Map(m) => map::entries(m).len() as i64,
+        Value::Bytes(b) => bytes::view(b).len() as i64,
+        v => die(format!("'len' does not take {}", v.name())),
+    }
+}
+
+/// `v.name`; a map without the key gives `nil`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
+    match read(v) {
+        Value::Map(m) => {
+            let found = fogu_map_find(m, name as i64) as *const Any;
+            if found.is_null() { NIL } else { retain(*found) }
+        }
+        Value::Error(s) if text::bytes(name) == b"message" => make(Value::Text(fogu_str_copy(s))),
+        v => die([b"access '.", text::bytes(name), b"' not applicable to '", v.name().as_bytes(), b"'"].concat()),
+    }
+}
+// ---- a map that becomes a struct ----
+
+/// A map, or `nil` for an empty one, whose keys are all in `fields`: "a, b".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_options(v: Any, name: Str, fields: Str) -> Any {
+    let m = match read(v) {
+        Value::Nil => return NIL,
+        Value::Map(m) => m,
+        other => mismatch(name, other),
+    };
+    let known = || text::bytes(fields).split(|c| *c == b',').map(|f| f.trim_ascii());
+    if let Some((key, _)) = sorted(m).into_iter().find(|(key, _)| !known().any(|f| f == text::bytes(*key))) {
+        die([b"'", text::bytes(name), b"' has no field '", text::bytes(key), b"'; it has: ", text::bytes(fields)].concat());
+    }
+    retain(v)
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_has(v: Any, name: Str) -> i64 {
+    matches!(read(v), Value::Map(m) if fogu_map_find(m, name as i64) != 0).into()
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_option(v: Any, name: Str, whole: Str) -> Any {
+    if fogu_any_has(v, name) == 0 {
+        die([b"'", text::bytes(name), b"' of '", text::bytes(whole), b"' is missing, and it has no default value"].concat());
+    }
+    fogu_any_field(v, name)
+}
+
+/// `v.name = x`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_set_field(v: Any, name: Str, x: Any) {
+    let Value::Map(m) = read(v) else {
+        die([b"cannot set the field '", text::bytes(name), b"' of '", read(v).name().as_bytes(), b"'"].concat())
+    };
+    change(v);
+    put(m, name, retain(x));
+}
+
+/// The position in something with `length`; a negative one counts from the end.
+fn position(i: i64, length: usize) -> usize {
+    let k = if i < 0 { i + length as i64 } else { i };
+    if k as u64 >= length as u64 {
+        die(format!("index {i} out of bounds (length {length})"));
+    }
+    k as usize
+}
+
+/// `v[key]`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_index(v: Any, key: Any) -> Any {
+    match (read(v), read(key)) {
+        (Value::Map(_), Value::Text(name)) => fogu_any_field(v, name),
+        (Value::List(l) | Value::Pair(l), Value::Int(i)) => retain(items(l)[position(i, items(l).len())]),
+        (Value::Bytes(b), Value::Int(i)) => make(Value::Int(bytes::fogu_bytes_get(b, i))),
+        (Value::Text(s), Value::Int(i)) => {
+            let all: Vec<char> = String::from_utf8_lossy(text::bytes(s)).chars().collect();
+            new_text(all[position(i, all.len())].to_string())
+        }
+        (v, key) => die(format!("cannot index '{}' with '{}'", v.name(), key.name())),
+    }
+}
+/// `v[key] = x`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_set_index(v: Any, key: Any, x: Any) {
+    match (read(v), read(key)) {
+        (Value::Map(_), Value::Text(name)) => fogu_any_set_field(v, name, x),
+        (Value::List(l), Value::Int(i)) => {
+            change(v);
+            let place = (&raw const items(l)[position(i, items(l).len())]).cast_mut();
+            fogu_any_release(place.replace(retain(x)));
+        }
+        (Value::Bytes(b), Value::Int(i)) => {
+            change(v);
+            bytes::fogu_bytes_set(b, i, fogu_any_to_int(x, 0, 255, c"a byte".as_ptr()));
+        }
+        (v, key) => die(format!("cannot set an index '{}' of '{}'", key.name(), v.name())),
+    }
+}
+
+/// What `for x in v` goes through, as a new `list<any>`: elements, characters, or the keys of a map.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_items(v: Any) -> i64 {
+    let all: Vec<Any> = match read(v) {
+        Value::List(l) | Value::Pair(l) => items(l).iter().map(|v| retain(*v)).collect(),
+        Value::Map(m) => sorted(m).iter().map(|(key, _)| new_text(text::bytes(*key))).collect(),
+        Value::Text(s) => String::from_utf8_lossy(text::bytes(s)).chars().map(|c| new_text(c.to_string())).collect(),
+        Value::Bytes(b) => bytes::view(b).iter().map(|b| make(Value::Int((*b).into()))).collect(),
+        v => die(format!("cannot go through a value of type '{}'", v.name())),
+    };
+    raw_list(&all)
+}
+/// The second of `for a, b in v`: the same, but the values of a map.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_seconds(v: Any) -> i64 {
+    if let Value::Map(m) = read(v) {
+        return raw_list(&sorted(m).iter().map(|(_, v)| retain(**v)).collect::<Vec<_>>());
+    }
+    fogu_any_items(v)
+}
+/// The first of `for a, b in v`: the positions, or the keys of a map.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_firsts(v: Any) -> i64 {
+    if let Value::Map(_) = read(v) {
+        return fogu_any_items(v);
+    }
+    raw_list(&(0..fogu_any_len(v)).map(|i| make(Value::Int(i))).collect::<Vec<_>>())
+}
+
+// ---- calls ----
+
+/// Calls `f`; as in Fogu 0.8, the arguments that are missing are `nil`, and one too many is an error.
+pub unsafe fn call(f: *mut Function, args: &[Any]) -> Any {
+    let wants = (*f).arity as usize;
+    if args.len() > wants {
+        die(format!("this function takes {wants} argument(s), got {}", args.len()));
+    }
+    let mut all: Vec<Any> = args.iter().map(|v| retain(*v)).collect();
+    all.resize(wants, NIL);
+    ((*f).call)((*f).object, all.as_ptr() as i64)
+}
+
+/// `f(args)`, with the arguments in a `list<any>`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_call(f: Any, args: i64) -> Any {
+    let Value::Function(target) = read(f) else { die(format!("a value of type '{}' cannot be called", read(f).name())) };
+    // the function may change the variable that it came from
+    retain(f);
+    let result = call(target, items(args));
+    fogu_any_release(f);
+    result
+}

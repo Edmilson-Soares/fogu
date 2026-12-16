@@ -4,6 +4,8 @@
 //! globals are calls to `__fogu_*` functions, which the backend generates inline; since they
 //! are calls, the Fogu IR passes never remove or fold them.
 
+mod any;
+
 use super::ast::BinOp;
 use super::check::*;
 
@@ -30,7 +32,7 @@ fn code(t: Type) -> &'static str {
         Type::Bool => "b",
         Type::Str | Type::String | Type::Error => "s",
         Type::Fallible(t) => code(*t),
-        Type::Chan(_) | Type::Fn(_) => "i64",
+        Type::Chan(_) | Type::Fn(_) | Type::Any => "i64",
         Type::Optional(inner) if inner.is_owned() => code(*inner),
         Type::Optional(_) => "i64",
         Type::Ref(..) | Type::Ptr(..) => "p",
@@ -61,7 +63,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) | Type::Any => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -86,6 +88,8 @@ struct Module_ {
     /// The functions that copy structs, lists and maps, and the fields of each struct.
     copies: HashMap<Type, usize>,
     fields: Vec<Vec<Type>>,
+    /// What each type has for `any`.
+    conversions: HashMap<(any::Conversion, Type), usize>,
     free: super::cores::Free,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
@@ -141,6 +145,7 @@ pub fn lower(p: &TProgram) -> Module {
         map_drops: HashMap::new(),
         copies: HashMap::new(),
         fields: p.structs.clone(),
+        conversions: HashMap::new(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
@@ -259,6 +264,7 @@ pub fn lower(p: &TProgram) -> Module {
         }
         l.stmts(&tf.body);
         if is_main {
+            l.end_of_any();
             l.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         }
         let end = if is_main {
@@ -558,6 +564,7 @@ impl FnLower<'_> {
 
     /// `main` ends: the process exits with 0.
     fn end_main(&mut self) {
+        self.end_of_any();
         self.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         self.terminate(Term::Ret(Some(Value::ConstInt(0, Ty::I32))));
     }
@@ -635,6 +642,9 @@ impl FnLower<'_> {
                 let (callee, name) = self.map_function(t, false);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
+            Type::Any => {
+                self.rt("fogu_any_release", &[Ty::I64], Ty::Unit, vec![v]);
+            }
             Type::Bytes => {
                 self.rt("fogu_bytes_free", &[Ty::I64], Ty::Unit, vec![v]);
             }
@@ -651,7 +661,7 @@ impl FnLower<'_> {
             Type::Optional(_) => self.rt("fogu_opt_copy", &[Ty::I64], Ty::I64, vec![v]),
             Type::String | Type::Error => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
             Type::Bytes => self.rt("fogu_bytes_copy", &[Ty::I64], Ty::I64, vec![v]),
-            Type::Chan(_) | Type::Fn(_) => {
+            t if t.is_shared() => {
                 self.share(t, v.clone());
                 v
             }
@@ -902,7 +912,7 @@ impl FnLower<'_> {
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| t.is_owned())) {
-                    let next = l.when(number.clone(), c.function);
+                    let next = l.when(number.clone(), c.function as i64);
                     for (k, t) in c.kept.iter().enumerate().filter(|(_, t)| t.is_owned()) {
                         let addr = l.field_addr(Value::Param(0), 2 + k);
                         let v = l.peek(*t, addr);
@@ -910,6 +920,9 @@ impl FnLower<'_> {
                     }
                     l.terminate(Term::Br(next));
                     l.cur = next;
+                }
+                if l.m.free.dynamic {
+                    l.drop_dynamic(number);
                 }
                 l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
                 l.terminate(Term::Br(done));
@@ -919,8 +932,8 @@ impl FnLower<'_> {
     }
 
     /// Goes on only for the closure of `function`; gives the block for the others.
-    fn when(&mut self, number: Value, function: usize) -> BlockId {
-        let same = self.cmp(CmpKind::Eq, Ty::I64, number, Value::ConstInt(function as i64, Ty::I64));
+    fn when(&mut self, number: Value, function: i64) -> BlockId {
+        let same = self.cmp(CmpKind::Eq, Ty::I64, number, Value::ConstInt(function, Ty::I64));
         let (then_bb, else_bb) = (self.new_block(), self.new_block());
         self.terminate(Term::CondBr { cond: same, then_bb, else_bb });
         self.cur = then_bb;
@@ -943,7 +956,7 @@ impl FnLower<'_> {
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.ty == ty) {
-                    let next = l.when(number.clone(), c.function);
+                    let next = l.when(number.clone(), c.function as i64);
                     let wants = l.signatures[c.function].clone();
                     let mut args = Vec::new();
                     for (k, (t, want)) in c.kept.iter().zip(wants).enumerate() {
@@ -961,6 +974,9 @@ impl FnLower<'_> {
                     l.terminate(Term::Ret(dst.map(Value::Temp)));
                     l.cur = next;
                 }
+                if l.m.free.dynamic {
+                    l.call_dynamic(signature, number);
+                }
             });
             let message = l.m.string("this function was never given a value");
             l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
@@ -971,7 +987,9 @@ impl FnLower<'_> {
 
     /// One more reference to a channel or a function.
     fn share(&mut self, t: Type, v: Value) {
-        if matches!(t, Type::Chan(_)) {
+        if t == Type::Any {
+            self.rt("fogu_any_retain", &[Ty::I64], Ty::I64, vec![v]);
+        } else if matches!(t, Type::Chan(_)) {
             self.rt("fogu_chan_retain", &[Ty::I64], Ty::I64, vec![v]);
         } else {
             let callee = self.closure_copy();
@@ -1312,6 +1330,9 @@ impl FnLower<'_> {
 
     /// Copy of a value read from a map (text has to be duplicated).
     fn copied(&mut self, t: Type, v: Value) -> Value {
+        if t.is_shared() {
+            return self.copy(t, v);
+        }
         if t == Type::String {
             self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![v])
         } else {
@@ -1374,6 +1395,7 @@ impl FnLower<'_> {
                 self.cur = end;
                 Value::Unit
             }
+            Type::Any => self.rt("fogu_any_print", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Bytes => self.rt("fogu_print_bytes", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Error => self.rt("fogu_print_error", &[Ty::Str], Ty::Unit, vec![v]),
             Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
@@ -1575,8 +1597,26 @@ impl FnLower<'_> {
         match &e.kind {
             TKind::Nil => match e.ty {
                 Type::Optional(inner) => self.none(*inner),
+                Type::Any => Value::ConstInt(any::NIL, Ty::I64),
                 _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
             },
+            TKind::ToAny(a) => {
+                let v = self.expr(a);
+                if is_place(a) { self.to_any(a.ty, v) } else { self.wrap(a.ty, v) }
+            }
+            TKind::FromAny(a) => {
+                let v = self.expr(a);
+                let r = self.from_any(e.ty, v.clone());
+                self.release(a, v);
+                r
+            }
+            TKind::Split(a) => {
+                let v = self.expr(a);
+                let r = self.rt("fogu_any_split", &[Ty::I64], Ty::I64, vec![v.clone()]);
+                self.release(a, v);
+                r
+            }
+            TKind::AnyCall(name, args) => self.any_call(name, args, e.ty),
             TKind::Some(a) => {
                 let v = self.expr(a);
                 if !e.ty.is_boxed_optional() {
@@ -2052,6 +2092,9 @@ impl FnLower<'_> {
             return self.rt("fogu_str_from_ptr", &[Ty::I64], Ty::Str, vec![v]);
         }
         match (from, to) {
+            (Any, String) => return self.rt("fogu_any_str", &[Ty::I64], Ty::Str, vec![v]),
+            // the handles that `fogu_handle` and `fogu_own_any` give to the native side
+            (Any, _) | (_, Any) => return v,
             (Bytes, _) => return v,
             (Sized(IntKind::Usize), Bytes) => return v,
             (t, Bytes) if t.is_text() => return self.rt("fogu_bytes_from_text", &[Ty::Str], Ty::I64, vec![v]),
@@ -2149,6 +2192,11 @@ impl FnLower<'_> {
             _ => "pow",
         };
         match ty {
+            Type::Any => {
+                let same = self.rt("fogu_any_equal", &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                let wanted = if op == Eq { CmpKind::Ne } else { CmpKind::Eq };
+                self.cmp(wanted, Ty::I64, same, Value::ConstInt(0, Ty::I64))
+            }
             Type::Bytes => {
                 let same = self.rt("fogu_bytes_equal", &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
                 let wanted = if op == Eq { CmpKind::Ne } else { CmpKind::Eq };
