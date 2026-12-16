@@ -25,6 +25,8 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:password", source: include_str!("../../std/password.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:json", source: include_str!("../../std/json.fg"), prefix: "fogu_json_" },
     Module { name: "fogu:jwt", source: include_str!("../../std/jwt.fg"), prefix: "fogu_crypto_" },
+    Module { name: "fogu:log", source: include_str!("../../std/log.fg"), prefix: "fogu_log_" },
+    Module { name: "fogu:csv", source: include_str!("../../std/csv.fg"), prefix: "fogu_csv_" },
     Module { name: "fogu:http", source: include_str!("../../std/http.fg"), prefix: "fogu_http_" },
     Module { name: "fogu:net", source: include_str!("../../std/net.fg"), prefix: "fogu_net_" },
     Module { name: "fogu:net/tcp", source: include_str!("../../std/net/tcp.fg"), prefix: "fogu_net_" },

@@ -1,0 +1,146 @@
+// fogu:csv - tables as text. Every cell is text. What splits it is in Rust (`base/csv.rs`).
+
+import * as fs from "fogu:fs"
+
+extern fn fogu_csv_parse(text: str, delimiter: str): int
+extern fn fogu_csv_problem(): *u8
+extern fn fogu_csv_line(row: int): int
+extern fn fogu_csv_size(row: int): int
+extern fn fogu_csv_cell(row: int, i: int): *u8
+extern fn fogu_csv_forget()
+extern fn fogu_csv_start()
+extern fn fogu_csv_add(cell: str, i: int, count: int, delimiter: str)
+extern fn fogu_csv_out(): *u8
+
+export struct Format {
+    delimiter: String = ""          // "": a comma to write; to read, what the first line has
+    trim: bool = false              // without the spaces around each cell
+    columns: list<String> = []      // to write, in this order; if empty, all
+
+    new(delimiter: str) { self.delimiter = String(delimiter) }
+
+    // The first row has the names. A row with fewer cells has "" in the others.
+    parse(text: str): (list<map<String, String>>, error) {
+        const count = start(text, self.delimiter)?
+        let names: list<String> = []
+        let found: list<map<String, String>> = []
+        for r in 0..count {
+            const cells = row(r, self.trim)
+            if r == 0 {
+                names = unique(&cells)
+                continue
+            }
+            if len(cells) > len(names) {
+                unsafe { return nil, error(`csv: line ${fogu_csv_line(r)} has ${len(cells)} cells, and the first one has ${len(names)}`) }
+            }
+            let named: map<String, String> = {}
+            for i in 0..len(names) { named[names[i]] = String(i < len(cells) ? cells[i] : "") }
+            found.push(named)
+        }
+        unsafe { fogu_csv_forget() }
+        return found, nil
+    }
+
+    // Every row as a list, also the first one.
+    rows(text: str): (list<list<String>>, error) {
+        const count = start(text, self.delimiter)?
+        let found: list<list<String>> = []
+        for r in 0..count { found.push(row(r, self.trim)) }
+        unsafe { fogu_csv_forget() }
+        return found, nil
+    }
+
+    // Lines that end in "\n"; the first one has the names.
+    stringify(rows: &list<map<String, String>>): String {
+        let names: list<String> = []
+        for name in self.columns { names.push(String(name)) }
+        if len(names) == 0 { names = every(rows) }
+        if len(names) == 0 { return String("") }
+        unsafe {
+            fogu_csv_start()
+            for i in 0..len(names) { fogu_csv_add(names[i], i, len(names), self.delimiter) }
+            for r in 0..len(rows) {
+                for i in 0..len(names) {
+                    fogu_csv_add(rows[r].has(names[i]) ? rows[r][names[i]] : "", i, len(names), self.delimiter)
+                }
+            }
+            return String(fogu_csv_out())
+        }
+    }
+
+    stringifyRows(rows: &list<list<String>>): String {
+        unsafe {
+            fogu_csv_start()
+            for r in 0..len(rows) {
+                if len(rows[r]) == 0 { fogu_csv_add("", 0, 1, self.delimiter) }
+                for i in 0..len(rows[r]) { fogu_csv_add(rows[r][i], i, len(rows[r]), self.delimiter) }
+            }
+            return String(fogu_csv_out())
+        }
+    }
+
+    read(path: str): (list<map<String, String>>, error) {
+        const text = fs.readText(path)?
+        return self.parse(text)?, nil
+    }
+    write(path: str, rows: &list<map<String, String>>) {
+        fs.writeText(path, self.stringify(rows))?
+        return nil, nil
+    }
+}
+
+// How many rows the text has.
+fn start(text: str, delimiter: str): (int, error) {
+    unsafe {
+        const count = fogu_csv_parse(text, delimiter)
+        if count < 0 { return 0, error(String(fogu_csv_problem())) }
+        return count, nil
+    }
+}
+
+fn row(r: int, trim: bool): list<String> {
+    let cells: list<String> = []
+    unsafe {
+        for i in 0..fogu_csv_size(r) {
+            const cell = String(fogu_csv_cell(r, i))
+            cells.push(trim ? cell.trim() : String(cell))
+        }
+    }
+    return cells
+}
+
+// A name that comes again is `name_2`.
+fn unique(cells: &list<String>): list<String> {
+    let names: list<String> = []
+    let seen: map<String, bool> = {}
+    for cell in cells {
+        let name = String(cell)
+        let n = 2
+        while seen.has(name) {
+            name = `${cell}_${n}`
+            n += 1
+        }
+        seen[name] = true
+        names.push(String(name))
+    }
+    return names
+}
+
+// The names that any of the rows has.
+fn every(rows: &list<map<String, String>>): list<String> {
+    let seen: map<String, bool> = {}
+    for r in 0..len(rows) {
+        for name in rows[r].keys() { seen[name] = true }
+    }
+    return seen.keys()
+}
+
+export fn parse(text: str): (list<map<String, String>>, error) { return new Format("").parse(text)?, nil }
+export fn rows(text: str): (list<list<String>>, error) { return new Format("").rows(text)?, nil }
+export fn stringify(rows: &list<map<String, String>>): String { return new Format("").stringify(rows) }
+export fn stringifyRows(rows: &list<list<String>>): String { return new Format("").stringifyRows(rows) }
+export fn read(path: str): (list<map<String, String>>, error) { return new Format("").read(path)?, nil }
+export fn write(path: str, rows: &list<map<String, String>>) {
+    new Format("").write(path, rows)?
+    return nil, nil
+}

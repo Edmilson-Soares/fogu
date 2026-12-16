@@ -2,14 +2,16 @@
 // Only what a program uses goes into it.
 
 import * as crypto from "fogu:crypto"
+import * as csv from "fogu:csv"
 import * as http from "fogu:http"
 import * as io from "fogu:io"
 import * as json from "fogu:json"
 import * as jwt from "fogu:jwt"
+import * as log from "fogu:log"
 import * as math from "fogu:math"
 import * as net from "fogu:net"
 import * as password from "fogu:password"
 import * as signal from "fogu:signal"
 import * as time from "fogu:time"
 
-export { crypto, http, io, json, jwt, math, net, password, signal, time }
+export { crypto, csv, http, io, json, jwt, log, math, net, password, signal, time }

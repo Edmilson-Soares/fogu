@@ -64,6 +64,11 @@ symbols!(
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
     fogu_json_step_index, fogu_json_step_is_index, fogu_json_step_name, fogu_json_stop, fogu_json_token,
+    // fogu:csv
+    fogu_csv_add, fogu_csv_cell, fogu_csv_forget, fogu_csv_line, fogu_csv_out, fogu_csv_parse, fogu_csv_problem, fogu_csv_size, fogu_csv_start,
+    // fogu:log
+    fogu_log_field, fogu_log_format, fogu_log_level, fogu_log_output, fogu_log_problem, fogu_log_set_level, fogu_log_time,
+    fogu_log_write,
     // fogu:net
     fogu_net_accept, fogu_net_address, fogu_net_bind, fogu_net_close, fogu_net_connect, fogu_net_finish, fogu_net_is_open,
     fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,

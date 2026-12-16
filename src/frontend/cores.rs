@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 /// The native functions whose state belongs to each core, or has locks. The modules with files, processes
 /// and signals are not here, nor is what the program declares in C.
-const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_crypto_", "fogu_io_print"];
+const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_crypto_", "fogu_log_", "fogu_csv_", "fogu_io_print"];
 
 #[derive(Default)]
 struct Reach {

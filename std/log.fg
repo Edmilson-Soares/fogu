@@ -1,0 +1,64 @@
+// fogu:log - lines about what the program does, to stderr, stdout or a file. What needs the system is in
+// Rust (`system/log.rs`). The level comes from FOGU_LOG, and the format from FOGU_LOG_FORMAT.
+
+extern fn fogu_log_level(): int
+extern fn fogu_log_set_level(level: str)
+extern fn fogu_log_format(format: str)
+extern fn fogu_log_time(show: int)
+extern fn fogu_log_output(to: str): int
+extern fn fogu_log_problem(): *u8
+extern fn fogu_log_field(name: str, value: str)
+extern fn fogu_log_write(level: int, message: str)
+
+const LEVELS = ["trace", "debug", "info", "warn", "error", "off"]
+
+// "trace", "debug", "info", "warn", "error" or "off": what is below it is not written.
+export fn level(): String { unsafe { return String(LEVELS[fogu_log_level()]) } }
+export fn setLevel(level: str) { unsafe { fogu_log_set_level(level) } }
+
+// "text" or "json".
+export fn setFormat(format: str) { unsafe { fogu_log_format(format) } }
+
+// Does each line start with the date?
+export fn setTime(show: bool) { unsafe { fogu_log_time(show ? 1 : 0) } }
+
+// "stderr", "stdout" or the path of a file, where the lines are added.
+export fn setOutput(to: str) {
+    unsafe { if fogu_log_output(to) == 0 { return nil, error("log: " + String(fogu_log_problem())) } }
+    return nil, nil
+}
+
+// Writes lines with some fields: log.child(&{ module: "db" }).info("connected").
+export struct Logger {
+    fields: map<String, String> = {}
+
+    // With these fields too. The last one with a name is the one that counts.
+    child(fields: &map<String, String>): Logger {
+        let l = new Logger()
+        for name in self.fields.keys() { l.fields[name] = String(self.fields[name]) }
+        for name in fields.keys() { l.fields[name] = String(fields[name]) }
+        return l
+    }
+    trace(message: str) { write(0, message, &self.fields) }
+    debug(message: str) { write(1, message, &self.fields) }
+    info(message: str) { write(2, message, &self.fields) }
+    warn(message: str) { write(3, message, &self.fields) }
+    error(message: str) { write(4, message, &self.fields) }
+}
+
+fn write(level: int, message: str, fields: &map<String, String>) {
+    unsafe {
+        if level < fogu_log_level() { return }
+        for name in fields.keys() { fogu_log_field(name, fields[name]) }
+        fogu_log_write(level, message)
+    }
+}
+
+export fn child(fields: &map<String, String>): Logger { return new Logger().child(fields) }
+export fn trace(message: str) { new Logger().trace(message) }
+export fn debug(message: str) { new Logger().debug(message) }
+export fn info(message: str) { new Logger().info(message) }
+export fn warn(message: str) { new Logger().warn(message) }
+
+fn problem(message: str) { new Logger().error(message) }
+export { problem as error }

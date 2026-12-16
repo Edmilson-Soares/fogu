@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `crypto` `http` `io` `json` `jwt` `math` `net` `password` `signal` `time` |
+| `fogu:std` | `crypto` `csv` `http` `io` `json` `jwt` `log` `math` `net` `password` `signal` `time` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -128,6 +128,58 @@ fn main() {
 - A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
 
 Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. In Fogu 0.8 a secret accepts HS256, HS384 and HS512 alike; here, only the one that was chosen.
+
+## `fogu:log`
+
+```
+import * as log from "fogu:log"
+
+fn main() {
+    log.info("server started")
+    const db = log.child(&{ module: "db" })
+    db.warn("slow query")           // 2026-11-04T12:00:00.000Z WARN  slow query module=db
+}
+```
+
+| | |
+|---|---|
+| `trace` `debug` `info` `warn` `error` `(message)` | a line, if the level lets it |
+| `child(&fields)` | a `Logger` with the same functions, also `child`, which adds the fields (`map<String, String>`) to each line, in the order of their names |
+| `setLevel(level)` `level()` | `trace` `debug` `info` `warn` `error` `off`. Until a program says it, that of `FOGU_LOG`, or `info` |
+| `setFormat(format)` | `text` or `json`, an object in each line. Until a program says it, `json` if `FOGU_LOG_FORMAT` is `json` |
+| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
+| `setTime(show)` | whether the lines start with the date, in UTC |
+
+- What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`.
+- In JSON a field named `time`, `level` or `msg` is `fields.time`, `fields.level` or `fields.msg`.
+- The lines have colours in a terminal, except on Windows or with `NO_COLOR`.
+- Any task may write, in any core: the lines do not mix. If a file can no longer be written, the program goes on.
+
+Differences from Fogu 0.8: the fields are text, also in JSON, and only `child` takes them: `log.child(&{ ms: `${ms}` }).info("done")`. An unknown level or format ends the program.
+
+## `fogu:csv`
+
+```
+import * as csv from "fogu:csv"
+
+fn main() {
+    const people = csv.parse("name;age\nAna;30\nBob;25\n")?
+    print(people[0]["name"])
+    print(csv.stringify(&people))
+}
+```
+
+| | |
+|---|---|
+| `parse(text)` `read(path)` | `(list<map<String, String>>, error)`: the first row has the names. A row with fewer cells has `""` in the others; one with more is an error |
+| `rows(text)` | `(list<list<String>>, error)`: every row, also the first one |
+| `stringify(&rows)` `write(path, &rows)` | the names that any row has, and then the rows |
+| `stringifyRows(&rows)` | of a list of lists |
+| `new Format(delimiter)` | the same functions, with another delimiter (`""` to guess it), `trim` (the spaces around each cell) and `columns` (which ones to write, and their order) |
+
+To read, the delimiter is the one of `,` `;` tab and `|` that the first line has more times, and to write, a comma. A cell in quotes may have delimiters, lines and quotes (twice). Empty lines and the mark that Excel writes at the start do not count; a name that comes again is `name_2`.
+
+Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cell)` make numbers of them, and end the program if they are not one), a missing one is `""` and not `nil`, and the options are those of a `Format`.
 
 ## `fogu:math`
 
