@@ -18,6 +18,8 @@ While one is missing, nothing new is added beyond what the version already has b
 
 Not only who wrote the code or the tests. A result counts when it can be repeated: it has the command, the version of the compiler (commit), the system, the processor, the configuration and what came out. The CI runs what it can on machines that nobody prepared by hand.
 
+A failure of the program, a timeout and a machine without resources are three different results, and are written down as such: a slow test on a busy machine says nothing about the program, and a timeout is not a pass.
+
 ## Betas
 
 A version with a suffix, such as 0.9.0-beta.1, is for trying. It may have limits and experimental parts, and its notes say which. It may not have a **known critical defect**: points 1 and 2 hold for it as they do for a final version, and so does point 5. It is a pre-release on GitHub, and is not for programs that matter.
