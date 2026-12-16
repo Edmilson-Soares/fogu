@@ -15,12 +15,12 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 libc = "0.2"
 socket2 = { version = "0.6", features = ["all"] }
 # fogu:crypto, fogu:password and fogu:jwt: only Rust, for every target
-aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
-argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
-bcrypt = { version = "0.19", default-features = false, features = ["alloc"] }
-chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
+bcrypt = { version = "0.19", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "pem", "pkcs8", "zeroize"] }
-hmac = "0.13"
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
 md-5 = { version = "0.11", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa", "pem", "pkcs8"] }
 p384 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa", "pem", "pkcs8"] }
@@ -32,3 +32,4 @@ sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 subtle = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false, features = ["std", "v5", "v7"] }
 x509-cert = { version = "0.3", default-features = false, features = ["pem"] }
+zeroize = { version = "1", features = ["alloc"] }

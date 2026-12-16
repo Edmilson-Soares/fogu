@@ -13,7 +13,7 @@ extern fn fogu_io_read_bytes(path: str): int
 extern fn fogu_io_data(): u64
 extern fn fogu_io_write(path: str, data: u64, append: int): int
 extern fn fogu_io_fsync(path: str): int
-extern fn fogu_io_write_atomic(path: str, data: u64): int
+extern fn fogu_io_write_atomic(path: str, data: u64, private: int): int
 extern fn fogu_io_list(path: str): int
 extern fn fogu_io_mkdir(path: str): int
 extern fn fogu_io_remove(path: str): int
@@ -94,7 +94,13 @@ export fn sync(path: str) {
 
 // Like writeText, but the file has the old text or the new one, never a part, even if the power goes.
 export fn writeAtomic(path: str, data: &bytes) {
-    unsafe { check(fogu_io_write_atomic(path, fogu_handle(data)))? }
+    unsafe { check(fogu_io_write_atomic(path, fogu_handle(data), 0))? }
+    return nil, nil
+}
+
+// The same, and if the file is new only its user can read it (on Windows, what the folder says).
+export fn writePrivate(path: str, data: &bytes) {
+    unsafe { check(fogu_io_write_atomic(path, fogu_handle(data), 1))? }
     return nil, nil
 }
 

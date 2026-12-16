@@ -140,14 +140,21 @@ pub unsafe extern "C" fn fogu_io_split_lines() {
     *ITEMS.get() = TEXT.get().0.split_inclusive(|c| *c == b'\n').map(line).collect();
 }
 
-fn write(p: &[u8], data: &[u8], append: bool) -> Done {
+/// `private`: if it is new, only its user can read it.
+fn write(p: &[u8], data: &[u8], append: bool, private: bool) -> Done {
     let mut options = OpenOptions::new();
     options.create(true).append(append).write(true).truncate(!append);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     options.open(path(p)).and_then(|mut f| f.write_all(data)).at(p)
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_write(p: Str, data: i64, append: i64) -> i64 {
-    tell(write(bytes(p), view(data), append != 0))
+    tell(write(bytes(p), view(data), append != 0, false))
 }
 
 /// What was written to the file, or the names in the folder, are on the disk when it returns.
@@ -182,7 +189,7 @@ pub unsafe extern "C" fn fogu_io_fsync(p: Str) -> i64 {
 }
 
 /// The file has the old text or the new one, never a part: also if the power goes.
-fn write_atomic(p: &[u8], data: &[u8]) -> Done {
+fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
     static COUNT: Global<u32> = Global::new(0);
     let start = p.iter().rposition(|c| is_slash(*c) || (cfg!(windows) && *c == b':')).map_or(0, |n| n + 1);
     let (folder, file) = p.split_at(start);
@@ -197,7 +204,7 @@ fn write_atomic(p: &[u8], data: &[u8]) -> Done {
     // in the same folder, or the rename would be a copy
     let temporary = [folder, b".", file, format!(".{}-{count}.tmp", std::process::id()).as_bytes()].concat();
     let replace = || {
-        write(&temporary, data, false)?;
+        write(&temporary, data, false, private)?;
         #[cfg(unix)]
         if let Ok(old) = fs::metadata(path(p)) {
             let _ = fs::set_permissions(path(&temporary), old.permissions());
@@ -212,8 +219,8 @@ fn write_atomic(p: &[u8], data: &[u8]) -> Done {
     sync(if folder.is_empty() { b"." } else { folder })
 }
 #[no_mangle]
-pub unsafe extern "C" fn fogu_io_write_atomic(p: Str, data: i64) -> i64 {
-    tell(write_atomic(bytes(p), view(data)))
+pub unsafe extern "C" fn fogu_io_write_atomic(p: Str, data: i64, private: i64) -> i64 {
+    tell(write_atomic(bytes(p), view(data), private != 0))
 }
 
 fn names(p: &[u8]) -> Done<Vec<Vec<u8>>> {

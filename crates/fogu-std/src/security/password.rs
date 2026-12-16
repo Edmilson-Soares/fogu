@@ -13,10 +13,12 @@ use hmac::Hmac;
 use pbkdf2::Pbkdf2;
 use scrypt::Scrypt;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 /// bcrypt does not look at what comes after.
 const BCRYPT_LONGEST: usize = 72;
 const LENGTH: usize = 32;
+const SCRYPT_P: u32 = 64;
 
 /// An algorithm with what makes it slow.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,24 +47,37 @@ impl Cost {
         }
     }
 
+    /// In bytes.
+    fn memory(self) -> u64 {
+        match self {
+            Cost::Argon2 { memory, .. } => u64::from(memory) * 1024,
+            // the table and the blocks, which go together with `p`
+            Cost::Scrypt { log_n, r, p } => {
+                let blocks = 1u64.checked_shl(log_n.into()).unwrap_or(u64::MAX).saturating_add(p.into());
+                blocks.saturating_mul(128 * u64::from(r))
+            }
+            _ => 0,
+        }
+    }
+
     /// A hash may come from outside: without a limit, one could take all the memory or hours. These are
     /// far above what anyone recommends.
-    fn limit(self) -> Result<(), &'static str> {
+    fn limit(self) -> Result<(), String> {
+        let most = job::most_memory();
+        if self.memory() > most {
+            return Err(format!("{} with more than {} MiB of memory", self.name(), most >> 20));
+        }
+        self.work().map_err(String::from)
+    }
+
+    fn work(self) -> Result<(), &'static str> {
         const GIB: u64 = 1 << 30;
         match self {
-            Cost::Argon2 { memory, .. } if u64::from(memory) > 2 * GIB / 1024 => Err("argon2 with more than 2 GiB of memory"),
-            Cost::Argon2 { memory, time, .. } if u64::from(memory) * u64::from(time) > 8 * GIB / 1024 => Err("argon2 with memory * time above 8 GiB"),
+            Cost::Argon2 { time, .. } if self.memory().saturating_mul(time.into()) > 8 * GIB => Err("argon2 with memory * time above 8 GiB"),
             Cost::Bcrypt { cost } if cost > 20 => Err("bcrypt with a cost above 20"),
-            Cost::Scrypt { log_n, r, p } => {
-                let memory = (128u128 << log_n) * u128::from(r);
-                if memory > u128::from(2 * GIB) {
-                    Err("scrypt with more than 2 GiB of memory")
-                } else if memory * u128::from(p) > u128::from(8 * GIB) {
-                    Err("scrypt with 128 * n * r * p above 8 GiB")
-                } else {
-                    Ok(())
-                }
-            }
+            Cost::Scrypt { log_n: 0, .. } => Err("scrypt with n = 1"),
+            Cost::Scrypt { p, .. } if p > SCRYPT_P => Err("scrypt with p above 64"),
+            Cost::Scrypt { p, .. } if self.memory().saturating_mul(p.into()) > 8 * GIB => Err("scrypt with 128 * r * (n + p) * p above 8 GiB"),
             Cost::Pbkdf2 { iterations, .. } if iterations > 20_000_000 => Err("pbkdf2 with more than 20000000 iterations"),
             _ => Ok(()),
         }
@@ -104,7 +119,7 @@ fn wanted(algorithm: &str, a: i64, b: i64, c: i64) -> Cost {
             if !n.is_power_of_two() {
                 die(format!("password: 'n' is a power of two, not {n}"));
             }
-            Cost::Scrypt { log_n: n.trailing_zeros() as u8, r: number("r", b, 1, 1 << 20), p: number("p", c, 1, 1 << 20) }
+            Cost::Scrypt { log_n: n.trailing_zeros() as u8, r: number("r", b, 1, 1 << 20), p: number("p", c, 1, SCRYPT_P) }
         }
         "pbkdf2-sha256" | "pbkdf2-sha512" => Cost::Pbkdf2 { sha512: algorithm.ends_with("512"), iterations: number("iterations", a, 1000, u32::MAX) },
         _ => die(format!("password: unknown algorithm '{algorithm}': it is argon2id, argon2i, argon2d, bcrypt, scrypt, pbkdf2-sha256 or pbkdf2-sha512")),
@@ -115,9 +130,10 @@ fn wanted(algorithm: &str, a: i64, b: i64, c: i64) -> Cost {
     cost
 }
 
-/// With a pepper, what is hashed is its HMAC with the password, which also makes it short.
-fn secret(password: &[u8], pepper: &[u8]) -> Vec<u8> {
-    if pepper.is_empty() { password.to_vec() } else { to_base64(&hmac::<Hmac<Sha256>>(pepper, password), false) }
+/// With a pepper, what is hashed is its HMAC with the password, which also makes it short. Without one,
+/// it is empty: the module does not take an empty pepper.
+fn secret(password: &[u8], pepper: &[u8]) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(if pepper.is_empty() { password.to_vec() } else { to_base64(&hmac::<Hmac<Sha256>>(pepper, password), false) })
 }
 
 fn hash(secret: &[u8], cost: Cost) -> Result<String, String> {
@@ -146,7 +162,7 @@ fn hash(secret: &[u8], cost: Cost) -> Result<String, String> {
 fn read(stored: &str) -> Result<Stored, String> {
     let wrong = |why: String| format!("not a valid password hash ({why})");
     let found = if stored.starts_with("$2") { read_bcrypt(stored) } else { read_phc(stored) }.map_err(wrong)?;
-    found.cost.limit().map_err(|why| wrong(why.into()))?;
+    found.cost.limit().map_err(wrong)?;
     Ok(found)
 }
 
@@ -182,8 +198,7 @@ fn read_phc(stored: &str) -> Result<Stored, String> {
 }
 
 /// The comparison takes the same time wherever the difference is.
-fn verify(secret: &[u8], stored: &str) -> Result<bool, String> {
-    let cost = read(stored)?.cost;
+fn verify(secret: &[u8], stored: &str, cost: Cost) -> Result<bool, String> {
     if let Cost::Bcrypt { .. } = cost {
         // the end of a longer one would not count, and it would match another password
         return if secret.len() > BCRYPT_LONGEST { Ok(false) } else { bcrypt::verify(secret, stored).map_err(|e| e.to_string()) };
@@ -201,19 +216,31 @@ fn verify(secret: &[u8], stored: &str) -> Result<bool, String> {
     }
 }
 
+/// What the hashes that are being made may take together, in KiB.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_crypto_password_memory(kib: i64) {
+    if !u64::try_from(kib).is_ok_and(|kib| job::set_most_memory(kib.saturating_mul(1024))) {
+        die(format!("password.limitMemory: {kib} KiB is not between 1 and the limit of the system"));
+    }
+}
+
 /// `a`, `b` and `c` are the numbers of the algorithm, in the order of `Cost`.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_password_hash(password: i64, pepper: i64, algorithm: Str, a: i64, b: i64, c: i64) -> i64 {
     let cost = wanted(&words(algorithm), a, b, c);
     let secret = secret(view(password), view(pepper));
-    job::start(move || hash(&secret, cost).map(String::into_bytes).map_err(|why| format!("password.hash: {why}")))
+    job::start(cost.memory(), move || hash(&secret, cost).map(String::into_bytes).map_err(|why| format!("password.hash: {why}")))
 }
 
 /// The job gives one byte: 1 if it is the password.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_password_verify(password: i64, pepper: i64, stored: Str) -> i64 {
     let (secret, stored) = (secret(view(password), view(pepper)), words(stored).into_owned());
-    job::start(move || verify(&secret, &stored).map(|right| vec![u8::from(right)]).map_err(|why| format!("password.verify: {why}")))
+    let what = |why| format!("password.verify: {why}");
+    match read(&stored) {
+        Ok(found) => job::start(found.cost.memory(), move || verify(&secret, &stored, found.cost).map(|right| vec![u8::from(right)]).map_err(what)),
+        Err(why) => job::ready(Err(what(why))),
+    }
 }
 
 /// 1 if it should be made again with these options, 0 if not, -1 if it is not a hash.
@@ -294,4 +321,28 @@ pub unsafe extern "C" fn fogu_crypto_password_phrase(count: i64) -> i64 {
     let list: Vec<&str> = include_str!("words.txt").split_whitespace().collect();
     let chosen: Vec<&str> = (0..count).map(|_| list[below(list.len() as u64) as usize]).collect();
     give(Ok(chosen.join("-")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_too_much_is_not_tried() {
+        const END: &str = "$aM15713r3Xsvxbi31lqr1Q$nFNh2CVHVjNldFVKDHDlm4CbdRSCdEBsjjJxD+iCs5E";
+        for (params, right) in [
+            ("ln=10,r=8,p=1", true),
+            ("ln=10,r=8,p=64", true),
+            ("ln=10,r=8,p=65", false),
+            ("ln=0,r=1,p=67108864", false),
+            ("ln=0,r=1,p=1", false),
+            ("ln=1,r=16777216,p=1", false),
+            ("ln=63,r=1,p=1", false),
+            ("ln=64,r=1,p=1", false),
+            ("ln=22,r=8,p=1", false),
+        ] {
+            assert_eq!(read(&format!("$scrypt${params}{END}")).is_ok(), right, "{params}");
+        }
+        assert_eq!(Cost::Scrypt { log_n: 17, r: 8, p: 1 }.memory(), 1024 * (131072 + 1));
+    }
 }

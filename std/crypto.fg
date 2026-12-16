@@ -81,14 +81,14 @@ export fn decryptBytes(box: str, key: str): (bytes, error) {
 // How many bytes it wrote.
 export fn encryptFile(from: str, to: str, key: str): (int, error) {
     const data = sealed(fs.readBytes(from)?, key, "encryptFile")
-    fs.writeBytes(to, data)?
+    fs.writeAtomic(to, data)?
     return len(data), nil
 }
 
-// If it fails, nothing is written.
+// If it fails, `to` stays as it was. A new file can only be read by its user.
 export fn decryptFile(from: str, to: str, key: str): (int, error) {
     const data = opened(fs.readBytes(from)?, key, "decryptFile")?
-    fs.writeBytes(to, data)?
+    fs.writePrivate(to, data)?
     return len(data), nil
 }
 
@@ -106,8 +106,8 @@ fn opened(data: &bytes, key: str, what: str): (bytes, error) {
 
 // ---- encryption with a key of bytes: "aes-128-gcm", "aes-256-gcm" or "chacha20-poly1305"
 
-// The result has the nonce, which is new each time, the data and the tag. `extra` is not inside it, but
-// `open` needs the same.
+// The result has the nonce, which is random, the data and the tag. `extra` is not inside it, but
+// `open` needs the same. One key serves for 2^32 messages at most.
 export fn seal(cipher: str, key: &bytes, data: &bytes, extra: &bytes): (bytes, error) {
     unsafe { return job.data(fogu_crypto_seal(cipher, fogu_handle(key), fogu_handle(data), fogu_handle(extra)))?, nil }
 }

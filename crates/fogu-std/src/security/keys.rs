@@ -282,7 +282,7 @@ pub unsafe extern "C" fn fogu_crypto_generate(algorithm: Str) -> i64 {
 }
 
 unsafe fn generate_rsa(bits: usize) -> i64 {
-    job::start(move || {
+    job::start(0, move || {
         let key = rsa::PrivateKey::new(&mut SysRng, bits).map_err(|e| format!("crypto.generateKeyPair: {e}"))?;
         Ok(Private::Rsa(Box::new(key)).pem().into_bytes())
     })

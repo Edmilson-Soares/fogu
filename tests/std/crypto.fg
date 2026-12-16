@@ -11,6 +11,10 @@ const P384 = "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECkzI5g
 const SHORT = "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDPJeIH3IYlTsFx+q0xYAojPyt5\nr3dMFE5hxPFzV0xXzbhOUb/rt3uUQS29pvVx+YA03GlwMd5DpOisimq/u7nBj9Sm\nQJpYWipI3kB8ndQ7XBDlS1vJYP3vG3HSd2AAYy9ZNTwSd6mtGsTrNYhqrQX2anBJ\ntlA5+ngNLwGFZAvgJQIDAQAB\n-----END PUBLIC KEY-----"
 const RS256 = "hwgAz37EH+ZmLua9Z6Jm2Zg6FDujtzAOUU4smyTo4DS7aFQOFpQnQu52a7AVrY6RwluYuxC3goJ+2VtVHt81EVHTAXptnpSWiJWJsfmBkSCNtSJ3G7TmG87USIZ3JLWorqNxaFIpnDpwst5zua1/xBSFimDIjPSTYUEBj92LBa1Qt2/Ju9EfjnVzNWepL9iJI3wyFre56jQcIiB/RjgdQdsMbMtRY9Q63bZE6BUTE4FKkBPQ0cT+4xdMsvYkQVyAN8foz7GTDi8OIITupDtnAafJKNp/RXhwPjWQpN9T04NZ4OcVAy6+kXGyLWIfHImgBdepyUkl995r5vrxNT9OOA=="
 const PS256 = "UdlKXNOuGS8qNHBsh5Sf70r6hp1YKbEmvHlnxyqp1kzR3+4NLnWif13+Zix+f30TXSwfL+lKsHDvBQHFukTu9loGa9vueBVOx1kduo5oIAI9l2l6DPLfuD2c1sEQgTMnrFdXzmEyiTHNjNglG/3EKqSa7YWbG5Eom38HMzvYXhmqub9mbHY42ADQ1bXv0HqWZGqAIAaAuvo/ubyAdFVadMSjPqUwmhQjFY2ImbqXXEz++eFU9q3p17tVGgvejYEINVWpCmlZ6XwsEwOZfza1DLvTcwGaZSCyEW9Bs01FkE73dsMDbyT8dq9jW8gKJ7RFZBojy/ap7GX83JkNYnMEOA=="
+const RS384 = "Jg3FFxjHtNFVieYAeUsvpAGn8JgKryZQtduC8AVnZYLec0wfzznUvocVZ+5gsFb0Q7wnJ+K884Wj6bgYUxE+Ng/VIocn6J7kxaVIsSIPARwhUxljj4sqGUPSFy//ujH2sVXWSpXeIfOYFqIWr7xZ5/MAaSl0l50/1t/RFEdBS1rMbXsmENyH/ghvkw30SeuRS4VA7Mj9iNldNBoV7oqNlL3NinMkEsNkkUAnPSaJDVJqklX4Qgg35eNzodMaVE3hWoEyjpKUft5PdQoDOaXzSX5HxrggANswWMDu3rn1dNEfwaBvJnja6vPGxxzlr5gw/OfUnseqCnPh2M8ilucyxA=="
+const RS512 = "oSvCSZyBBvE5vcdOz8kR9rdvc/LyRE7cY9IS+JYr34MHlYsawsEog3RjeDMM00VCNl+k9g8fd1w8WfgYZO0/Z5KAAXT4oDnByCuyqm9ar8ZGepI+Kak+aqrTFGIUZNmXQ1e4+FXc3FNvQsAYOFTtqJVp4/XxHEMF21/pwEx5lpvfjjW4sRnyHr2YD0SD8jHTbdWTjejl8cHrijWLFTUD01tMg1yo4pmwL5dSefGa6nKqcbDyGbN1OE7JLVagUt+2fqfPw+G0yE1r9c+XN68iac5chYSakRaY9Ve24GJ8OL62U54tk3szUMtuF6wjgx8Y1AdjmxhUqlzVqOqQMztyfQ=="
+const PS384 = "S4+OTITXCDxUTZtbjvRGVVSkbVqc8Jq3KcggkYFbwuRGohtyc0KQY/u7t5Rz7lCHogyNtKwU+ZF3v6aunUfFeeDq5IDbYrGP7X6aZOuKA/jiwBI4Vw5QYZH7UiTCVHJIfkz4fcZSuznvWmKA4Z94rpvcLizMOR3/AVc00fkz209BOYgLuNcRj0NsDBA7NLD3Al5ZEsAlBXw4pPKT8pTn9S8XKw/tA9hKXIaLUBSlO1CHkK9YEi0WNUuT1n+TDAIuIrAKuqxJ64nZBryDVxhatw8ns2SLAfkZ+W5034fG/81gNBk5I6wZSUzJEYgMI7Vqxm2ZPKbUAViRbp79ldyCPA=="
+const PS512 = "UCEFVD491bDjCdqTbYfcirOY1fRqKbodi0JtKY9IyqdOsguXY1z/XLzuxTr5dURWOXXfTI6qP/FGJY0Qqn+4KWrnwZ0jLhpxfFpfM3PKGDebnphrPFyoH/HxuIsub8UcVt4asikbctqSKn9/zIIoIgWo7aLuqfhH7IZl4bWJh26tHFZChFuSgVA3s5WuwQtROLYGEzHGI8l6DWdRpjMOcMNd72XB3uN27JikTN4oLvadXLWpoMc8NMjG613vnmY2h95aT1Q1X+2pgoG2QSQu3PaSC4UYneys0RFhcW485IDL+6kTdHLMy2Iy7tPqhChVe4Da2d71X12LpP44vGgJzQ=="
 const ES256 = "MEQCICw58Me9WUi7HKzvOH598c2H0FY8skWgCJVb9NVV1xe3AiACUxS/nCAxHWSXt83dY+1Go25/Fyz1HDkFJ2UCeOnH1w=="
 const ES384 = "MGYCMQCzW1ZuF2A3r5YUgLIhhbYMddk4/8EJYEKDUT9sOrQmWwCNtBHwrzn68kqFpdeyxTgCMQDBsO6O9S/ZFsf8kDeN4x7+kATRjYsGITI4zsp30ynKlClo5SsvVg44zirripuvIEU="
 
@@ -83,6 +87,16 @@ fn boxes() {
     print(e2)
     const data, e3 = crypto.decryptBytes(binary, KEY)
     if !e3 { print(data) }
+    // every byte counts: the version, the salt, the nonce, the data and the tag
+    const whole, e4 = bytes(box, "base64")
+    if !e4 {
+        for at in [0, 1, 16, 17, 29, -1] {
+            let other = whole.clone()
+            other[at] = other[at] == 1 ? 3 : 1
+            const _, e5 = crypto.decrypt(other.base64(), KEY)
+            print(at, e5)
+        }
+    }
     for bad in ["AAAA", "a$", ""] {
         const _, e = crypto.decrypt(bad, "x")
         print(e)
@@ -98,6 +112,13 @@ fn files() {
     const _, wrong = crypto.decryptFile(box, path + ".out", "cd".repeat(32))
     print(wrong, fs.exists(path + ".out"))
     print(crypto.decryptFile(box, path, KEY)?, fs.readBytes(path)?)
+    // onto itself, and where nothing can be written
+    crypto.encryptFile(path, path, KEY)?
+    print(len(fs.readBytes(path)?), crypto.decryptFile(path, path, KEY)?, fs.readBytes(path)?)
+    const _, e1 = crypto.decryptFile(box, path + "-none/out", KEY)
+    const _, e2 = crypto.encryptFile(path, path + "-none/out", KEY)
+    const _, e3 = crypto.decryptFile(path, box, KEY)
+    print(e1 != nil, e2 != nil, e3, crypto.decryptFile(box, path, KEY)?)
     fs.remove(path)?
     fs.remove(box)?
     const _, missing = crypto.hashFile("sha256", path)
@@ -116,7 +137,11 @@ fn check(algorithm: str, key: str, signature: str) {
 fn signatures() {
     check("RS256", RSA, RS256)?
     check("RS256", CERTIFICATE, RS256)?
+    check("RS384", RSA, RS384)?
+    check("RS512", RSA, RS512)?
     check("PS256", RSA, PS256)?
+    check("PS384", RSA, PS384)?
+    check("PS512", RSA, PS512)?
     check("ES256", P256, ES256)?
     check("ES384", P384, ES384)?
     // RFC 8037: a key and a signature of Ed25519

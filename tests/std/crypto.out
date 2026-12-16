@@ -29,16 +29,28 @@ olá nil true
 with a password nil
 error: crypto: the data is not text: use decryptBytes
 <2 bytes: 00 ff>
+0 error: crypto.decrypt: wrong key or corrupted data
+1 error: crypto.decrypt: wrong key or corrupted data
+16 error: crypto.decrypt: wrong key or corrupted data
+17 error: crypto.decrypt: wrong key or corrupted data
+29 error: crypto.decrypt: wrong key or corrupted data
+-1 error: crypto.decrypt: wrong key or corrupted data
 error: crypto.decrypt: the data was not made by crypto.encrypt or crypto.encryptFile
 error: crypto.decrypt: the data is not valid base64
 error: crypto.decrypt: the data was not made by crypto.encrypt or crypto.encryptFile
 3d1f57c984978ef98a18378c8166c1cb8ede02c03eeb6aee7e2f121dfeee3e56 49 false
 error: crypto.decryptFile: wrong key or corrupted data false
 4 <4 bytes: 00 01 02 ff>
+49 4 <4 bytes: 00 01 02 ff>
+true true error: crypto.decryptFile: the data was not made by crypto.encrypt or crypto.encryptFile 4
 true
 RS256 true false
 RS256 true false
+RS384 true false
+RS512 true false
 PS256 true false
+PS384 true false
+PS512 true false
 ES256 true false
 ES384 true false
 true

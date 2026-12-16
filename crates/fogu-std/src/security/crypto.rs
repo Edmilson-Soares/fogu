@@ -12,6 +12,7 @@ use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 /// `$make!(Hash)` with the hash of that name.
 macro_rules! with_hash {
@@ -40,10 +41,13 @@ pub unsafe extern "C" fn fogu_crypto_hash(algorithm: Str, data: i64) -> i64 {
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_hmac(algorithm: Str, key: i64, data: i64) -> i64 {
-    let (name, data) = (words(algorithm), view(data));
+    let (name, key, data) = (words(algorithm), view(key), view(data));
+    if key.is_empty() {
+        die("crypto.hmac: the key is empty");
+    }
     macro_rules! code {
         ($hash:ty) => {
-            hmac::<Hmac<$hash>>(view(key), data)
+            hmac::<Hmac<$hash>>(key, data)
         };
     }
     give(Ok(with_hash!("crypto.hmac", name, code)))
@@ -58,7 +62,7 @@ pub fn hmac<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
 /// The time does not say where they differ; the length is not a secret.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_equal(a: i64, b: i64) -> i64 {
-    i64::from(bool::from((*view(a)).ct_eq(view(b))))
+    i64::from(bool::from(view(a).ct_eq(view(b))))
 }
 
 // ---- random ----
@@ -114,7 +118,7 @@ fn with_cipher<R>(name: &str, key: &[u8], aes128: impl FnOnce(Aes128Gcm) -> R, a
     done.map_err(|_| format!("crypto: the key of {name} has {} bytes, not {}", if name == "aes-128-gcm" { 16 } else { 32 }, key.len()))
 }
 
-/// The nonce is new each time, so that a key is never used twice with the same one.
+/// The nonce is random: with 2^32 messages for one key, the chance that two have the same is 2^-33.
 fn seal<C: Aead>(cipher: &C, msg: &[u8], aad: &[u8]) -> Vec<u8> {
     let nonce: [u8; NONCE] = random();
     let own = Nonce::<C>::try_from(&nonce[..]).expect("12 bytes");
@@ -129,65 +133,82 @@ fn open<C: Aead>(cipher: &C, sealed: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_seal(cipher: Str, key: i64, data: i64, extra: i64) -> i64 {
-    let (data, extra) = (&*view(data), &*view(extra));
+    let (data, extra) = (view(data), view(extra));
     give(with_cipher(&words(cipher), view(key), |c| seal(&c, data, extra), |c| seal(&c, data, extra), |c| seal(&c, data, extra)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_open(cipher: Str, key: i64, sealed: i64, extra: i64) -> i64 {
-    let (sealed, extra) = (&*view(sealed), &*view(extra));
+    let (sealed, extra) = (view(sealed), view(extra));
     let opened = with_cipher(&words(cipher), view(key), |c| open(&c, sealed, extra), |c| open(&c, sealed, extra), |c| open(&c, sealed, extra));
     give(opened.and_then(|data| data.ok_or_else(|| "crypto.open: wrong key or altered data".into())))
 }
 
-// ---- encryption with a password, in the format of Fogu 0.8: version | salt | what `seal` gives ----
+// ---- encryption with a password: version | salt | what `seal` gives ----
 
-const VERSION: u8 = 1;
+/// The version and the salt are the extra data.
+const VERSION: u8 = 2;
+/// That of Fogu 0.8, without extra data: it is only read.
+const OLD_VERSION: u8 = 1;
 const SALT: usize = 16;
 
 /// 64 hexadecimal digits are the key itself.
-fn whole_key(secret: &str) -> Option<[u8; 32]> {
-    let digits: Vec<u8> = secret.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
-    (digits.len() == 64).then(|| std::array::from_fn(|i| digits[2 * i] << 4 | digits[2 * i + 1]))
+fn whole_key(secret: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let digits: Zeroizing<Vec<u8>> = Zeroizing::new(secret.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?);
+    (digits.len() == 64).then(|| Zeroizing::new(std::array::from_fn(|i| digits[2 * i] << 4 | digits[2 * i + 1])))
 }
 
 /// What is not a key is a password: Argon2id, with the parameters of OWASP.
-fn cipher_of(secret: &str, salt: &[u8]) -> Aes256Gcm {
-    let key = whole_key(secret).unwrap_or_else(|| {
-        let mut key = [0; 32];
-        argon2::Argon2::default().hash_password_into(secret.as_bytes(), salt, &mut key).expect("a salt of 16 bytes");
-        key
-    });
-    Aes256Gcm::new(&key.into())
+fn cipher_of(secret: &str, salt: &[u8]) -> Result<Aes256Gcm, String> {
+    let key = match whole_key(secret) {
+        Some(key) => key,
+        None => {
+            let mut key = Zeroizing::new([0; 32]);
+            argon2::Argon2::default().hash_password_into(secret.as_bytes(), salt, &mut *key).map_err(|e| e.to_string())?;
+            key
+        }
+    };
+    Aes256Gcm::new_from_slice(&*key).map_err(|e| e.to_string())
+}
+
+/// What a password needs.
+const MEMORY: u64 = argon2::Params::DEFAULT_M_COST as u64 * 1024;
+
+/// An empty one is a mistake of the program, such as a variable that nobody set.
+unsafe fn secret_of(secret: Str, what: Str) -> Zeroizing<String> {
+    let secret = words(secret);
+    if secret.is_empty() {
+        die(format!("crypto.{}: the key is empty", words(what)));
+    }
+    Zeroizing::new(secret.into_owned())
 }
 
 /// `what`: the name of the function in the messages.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_encrypt(data: i64, secret: Str, what: Str) -> i64 {
-    let (data, secret) = (view(data).to_vec(), words(secret).into_owned());
-    if secret.is_empty() {
-        die(format!("crypto.{}: the key is empty", words(what)));
-    }
+    let (data, secret, what) = (Zeroizing::new(view(data).to_vec()), secret_of(secret, what), words(what).into_owned());
     let quick = whole_key(&secret).is_some();
     let work = move || {
-        let salt: [u8; SALT] = random();
-        Ok([&[VERSION], &salt[..], &seal(&cipher_of(&secret, &salt), &data, &[])].concat())
+        let start = [&[VERSION][..], &random::<SALT>()].concat();
+        let cipher = cipher_of(&secret, &start[1..]).map_err(|why| format!("crypto.{what}: {why}"))?;
+        Ok([&start[..], &seal(&cipher, &data, &start)].concat())
     };
-    if quick { job::ready(work()) } else { job::start(work) }
+    if quick { job::ready(work()) } else { job::start(MEMORY, work) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_decrypt(sealed: i64, secret: Str, what: Str) -> i64 {
-    let (sealed, secret, what) = (view(sealed).to_vec(), words(secret).into_owned(), words(what).into_owned());
-    if sealed.len() < 1 + SALT + NONCE + TAG || sealed[0] != VERSION {
+    let (sealed, secret, what) = (view(sealed).to_vec(), secret_of(secret, what), words(what).into_owned());
+    if sealed.len() < 1 + SALT + NONCE + TAG || ![VERSION, OLD_VERSION].contains(&sealed[0]) {
         return job::ready(Err(format!("crypto.{what}: the data was not made by crypto.encrypt or crypto.encryptFile")));
     }
     let quick = whole_key(&secret).is_some();
     let work = move || {
-        let (salt, rest) = sealed[1..].split_at(SALT);
-        open(&cipher_of(&secret, salt), rest, &[]).ok_or_else(|| format!("crypto.{what}: wrong key or corrupted data"))
+        let (start, rest) = sealed.split_at(1 + SALT);
+        let cipher = cipher_of(&secret, &start[1..]).map_err(|why| format!("crypto.{what}: {why}"))?;
+        open(&cipher, rest, if start[0] == VERSION { start } else { &[] }).ok_or_else(|| format!("crypto.{what}: wrong key or corrupted data"))
     };
-    if quick { job::ready(work()) } else { job::start(work) }
+    if quick { job::ready(work()) } else { job::start(MEMORY, work) }
 }
 
 #[cfg(test)]
@@ -206,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_key_or_a_password() {
-        assert_eq!(whole_key(&"0f".repeat(32)), Some([15; 32]));
+        assert_eq!(whole_key(&"0f".repeat(32)).as_deref(), Some(&[15; 32]));
         assert_eq!(whole_key(&"0f".repeat(31)), None);
         assert_eq!(whole_key(&"zz".repeat(32)), None);
         assert_eq!(whole_key(&"é".repeat(64)), None);

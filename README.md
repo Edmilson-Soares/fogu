@@ -23,7 +23,7 @@ The language is in development. What exists today is described by milestone:
 | `docs/M3.md` | structs, lists, maps, errors, optionals, functions as values |
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
-| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
+| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:crypto`, `fogu:password`, `fogu:test` |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, and code in C, Rust, Zig or Go (`[link]`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.

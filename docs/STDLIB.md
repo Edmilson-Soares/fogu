@@ -135,6 +135,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 |---|---|
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
+| `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says) |
 | `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
@@ -212,12 +213,12 @@ The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system
 | | |
 |---|---|
 | `hash(algorithm, data)` `hashBytes(algorithm, data)` `hashFile(algorithm, path)` | in hexadecimal, or bytes: `hashBytes(...).base64()`. `sha256`, `sha384`, `sha512`, and for old data `sha1` and `md5`, which are not safe |
-| `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms |
+| `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms. An empty key ends the program: it is a variable that nobody set |
 | `equal(a, b)` | in a time that does not say where they differ, for tokens and codes |
 | `randomBytes(n)` `randomHex(n)` `randomInt(min, max)` | from the system, for keys; `randomInt` includes both ends |
-| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. A wrong key or altered data is an error. Fogu 0.8 reads the same format |
-| `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, nothing is written |
-| `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 bytes, new each time), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same |
+| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. A wrong key or altered data is an error. It reads what Fogu 0.8 wrote, but 0.8 does not read what this one writes: here the salt is authenticated too |
+| `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, `to` stays as it was, and it can be the same file. What `decryptFile` creates can only be read by its user, as with `fs.writePrivate` |
+| `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 random bytes), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same. Use a key for 2^32 messages at most: with more, two could have the same nonce, which breaks it |
 | `generateKeyPair(algorithm)` | `KeyPair`: `algorithm`, `privateKey` and `publicKey`, in PEM. `ed25519`, `p256`, `p384`, `rsa` (2048 bits), `rsa-3072`, `rsa-4096` |
 | `sign(algorithm, privateKey, data)` | `(bytes, error)`. `RS256` `RS384` `RS512` `PS256` `PS384` `PS512` `ES256` `ES384` `EdDSA`; of ECDSA it is `r` and `s` |
 | `verify(algorithm, key, data, signature)` | `(bool, error)`. `key` is a public key, a certificate (only its key: nothing else of it is checked) or a private key; the signature is bytes, and that of ECDSA can also be in DER, as OpenSSL writes it. The error is a key that does not serve, such as RSA with less than 2048 bits |
@@ -226,7 +227,7 @@ The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system
 | `hex(data)` `base64(data)` `base64url(data)` `fromHex(text)` `fromBase64(text)` | the last two are for text; for any bytes, `bytes(text, "base64")` |
 | `hashPassword(pw)` `verifyPassword(pw, hash)` | those of `fogu:password` |
 
-An unknown algorithm or an empty key ends the program. What takes long (a password, the primes of RSA) has a thread of its own, and the other tasks go on.
+An unknown algorithm or an empty key ends the program. What takes long (a password, the primes of RSA) goes to other threads, and the other tasks go on. The native side erases its copies of keys and passwords, but not the texts of the program.
 
 ### Differences from Fogu 0.8
 
@@ -246,15 +247,17 @@ fn main() {
 | | |
 |---|---|
 | `hash(pw)` | Argon2id with the parameters of OWASP and a random salt |
-| `verify(pw, hash)` | `(bool, error)`, with a hash of any of the algorithms, also from other programs. A text that is not a hash, or one that would take all the memory or hours, is an error |
+| `verify(pw, hash)` | `(bool, error)`, with a hash of any of the algorithms, also from other programs. A text that is not a hash, or one above the limits below, is an error |
 | `needsRehash(hash)` | `(bool, error)`: it is weaker than those of `hash`. After a login, store a new one |
 | `info(hash)` | `(Info, error)`: `algorithm`, `version`, its parameters and `length` |
 | `new Hasher(algorithm)` | `hash(pw)` (here with an error), `verify` and `needsRehash` with other options. `algorithms` has the names: `argon2id` `argon2i` `argon2d` (`memory` in KiB, `time`, `parallelism`), `bcrypt` (`cost`, 12), `scrypt` (`n`, `r`, `p`), `pbkdf2-sha256` and `pbkdf2-sha512` (`iterations`) |
-| `h.pepper` | a secret kept outside the database, needed again to verify |
+| `h.pepper` | a secret kept outside the database, needed again to verify; `nil` for none. An empty one is an error |
+| `limitMemory(kib)` | what all the hashes that are being made may take together |
 | `generate(length)` `new Generator()` | a new password; `lower`, `upper`, `digits` and `symbols` are the characters to use, `""` for none, and `excludeAmbiguous` leaves out `Il1O0o` |
-| `passphrase(words)` | words of a list, with `-`: about 10 bits each |
+| `passphrase(words)` | words of a list, with `-`: about 10 bits each. 5 for an account, where each attempt is slow; 7 or more for the key of something encrypted |
 
-- Each hash is made in a thread of its own, as many at a time as there are cores: a server goes on answering while it verifies a login.
+- The hashes are made in as many threads as there are cores, and the next ones wait: a server goes on answering while it verifies many logins.
+- The memory of all of them together is limited to 2 GiB, or 256 MiB in a 32-bit system. `limitMemory` makes it less: a machine with little memory, or a container, needs it, because a hash that comes from outside may ask for all that the limit allows. Also refused: `memory * time` above 8 GiB, scrypt with `n` = 1, `p` above 64 or 8 GiB of work, a bcrypt cost above 20, and more than 20 million iterations.
 - bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
 
 Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
