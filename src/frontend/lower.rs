@@ -2053,7 +2053,7 @@ impl FnLower<'_> {
         }
         match (from, to) {
             (Bytes, _) => return v,
-            (Sized(IntKind::Usize), Bytes) => return v,
+            (Sized(IntKind::U64), Bytes) => return v,
             (t, Bytes) if t.is_text() => return self.rt("fogu_bytes_from_text", &[Ty::Str], Ty::I64, vec![v]),
             (Int, Bytes) => return self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![v]),
             (_, Bytes) => return self.rt("fogu_bytes_from_list", &[Ty::I64], Ty::I64, vec![v]),

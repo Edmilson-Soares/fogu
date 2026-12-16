@@ -18,7 +18,7 @@ USAGE:
     fogu add <source>...                      add packages to the project (also: fogu get)
     fogu remove <name>...                     remove packages from the project
     fogu install [--frozen]                   install the packages of fogu.toml (--frozen: fogu.lock must not change)
-    fogu update [name]...                     move to the latest versions that be.toml allows
+    fogu update [name]...                     move to the latest versions that fogu.toml allows
     fogu list                                 the packages of the project
     fogu <file.fg> [args]                    run it at once, in memory (JIT): no file is written and no C
                                             compiler is needed
