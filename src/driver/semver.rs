@@ -86,6 +86,16 @@ impl Range {
         if text.trim().is_empty() {
             return None;
         }
+        if text.trim() == "latest" {
+            return Range::parse("*");
+        }
+        // `>= 1.2.0` is `>=1.2.0`
+        let mut text = text.to_string();
+        for sign in ["<", ">", "=", "^", "~"] {
+            while text.contains(&format!("{sign} ")) {
+                text = text.replace(&format!("{sign} "), sign);
+            }
+        }
         for part in text.split_whitespace() {
             // `v1.2.0` is the name of a tag, not a range
             if part.trim_start_matches(['<', '>', '=', '^', '~']).starts_with('v') {
@@ -100,7 +110,10 @@ impl Range {
     fn part(&mut self, part: &str) -> Option<()> {
         for (sign, bound) in [(">=", Bound::AtLeast), ("<=", Bound::AtMost), (">", Bound::Greater), ("<", Bound::Less), ("=", Bound::Equal)] {
             if let Some(version) = part.strip_prefix(sign) {
-                self.bounds.push((bound, Version::parse(version)?));
+                // `>=1.2` is `>=1.2.0`
+                let missing = 2usize.saturating_sub(version.matches('.').count());
+                let version = Version::parse(version).or_else(|| Version::parse(&format!("{version}{}", ".0".repeat(missing))))?;
+                self.bounds.push((bound, version));
                 return Some(());
             }
         }
@@ -201,6 +214,8 @@ mod tests {
             ("1.2.*", &["1.2.0", "1.2.8"], &["1.3.0"]),
             ("*", &["0.0.1", "9.0.0"], &["1.0.0-rc.1"]),
             (">=1.0.0 <2.0.0", &["1.0.0", "1.9.9"], &["2.0.0", "0.9.0"]),
+            (">= 1.2 < 2", &["1.2.0", "1.9.9"], &["2.0.0", "1.1.9"]),
+            ("latest", &["0.0.1", "9.0.0"], &["1.0.0-rc.1"]),
             (">1.0.0 <=1.5.0", &["1.5.0"], &["1.0.0", "1.5.1"]),
             ("^1.0.0-rc.1", &["1.0.0-rc.2", "1.0.0"], &["1.0.0-beta", "2.0.0-rc.1"]),
         ] {
@@ -208,7 +223,7 @@ mod tests {
             yes.iter().for_each(|x| assert!(r.contains(&v(x)), "{range} contains {x}"));
             no.iter().for_each(|x| assert!(!r.contains(&v(x)), "{range} does not contain {x}"));
         }
-        for bad in ["", "main", "v1.x", "v1.2.0", "^v1.2.0", "1.x.2", "^", "^main", ">=1", "1.2.3.4", "18446744073709551615.x"] {
+        for bad in ["", "main", "v1.x", "v1.2.0", "^v1.2.0", "1.x.2", "^", "^main", ">=", ">=1.x", ">=1-rc", "1.2.3.4", "18446744073709551615.x"] {
             assert_eq!(Range::parse(bad), None, "{bad}");
         }
     }

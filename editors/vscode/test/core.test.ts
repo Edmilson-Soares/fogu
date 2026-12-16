@@ -59,7 +59,11 @@ test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler 
   assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.fg', 2, 11, 18])
   const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
   execFileSync(fogu, ['new', 'app'], { cwd: root })
-  assert.equal(core.entryOf(core.projectOf(join(root, 'app/src/other.fg'))!), join(root, 'app/src/main.fg'))
+  assert.equal(core.entryOf(core.projectOf(join(root, 'app/src/other.fg'))!), join(root, 'app/main.fg'))
+  writeFileSync(join(root, 'app/fogu.json'), '{ "entry": "src/b.fg" }')
+  assert.equal(core.entryOf(join(root, 'app')), join(root, 'app/src/b.fg'))
+  writeFileSync(join(root, 'app/fogu.json'), '{ "entry": ')
+  assert.equal(core.entryOf(join(root, 'app')), join(root, 'app/main.fg'))
 })
 
 test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
