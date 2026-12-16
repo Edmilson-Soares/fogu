@@ -1,6 +1,0 @@
-import math from "be:math"
-
-fn main() {
-    print("before")
-    print(math.squareRoot(4.0))
-}

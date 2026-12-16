@@ -1,0 +1,9 @@
+fn down(n: int): int { if n == 0 { return 0 } const here = [n] return down(n - 1) + here[0] }
+fn task(n: int, out: chan<int>) { out <- down(n) }
+
+fn main() {
+    const out = chan<int>()
+    fg task(1000, out)
+    print(<-out)
+    select { case <-timeout(5ms): }
+}

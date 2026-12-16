@@ -1,0 +1,3 @@
+extern fn fogu_math_sqrt(x: float): float
+
+fn main() { }

@@ -1,0 +1,10 @@
+const c = chan<int>()
+fn closer() { close(c) }
+fn sender() { c <- 1 }
+
+fn main() {
+    fg sender()
+    fg closer()
+    const w = chan<int>()
+    print(<-w)
+}

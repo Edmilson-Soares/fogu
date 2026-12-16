@@ -1,0 +1,19 @@
+fn w(c: chan<int>, n) { print("start", n) c <- n print("sent", n) }
+
+fn main() {
+    const c: chan<int> = chan()
+    fg w(c, 1)
+    fg w(c, 2)
+    print("main")
+    print(<-c)
+    print(<-c)
+    const b = chan<int>(2)
+    b <- 1
+    b <- 2
+    close(b)
+    close(b)
+    print(len(b), <-b, <-b, <-b)
+    const d = chan<int>()
+    select { case v = <-d: print(v) case <-timeout(5ms): print("timeout") }
+    select { case v = <-d: print(v) default: print("default") }
+}

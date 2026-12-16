@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compiles crates/be-std for the targets of `be build` and leaves prebuilt/std.pack, which goes inside the compiler.
+# Compiles crates/fogu-std for the targets of `fogu build` and leaves prebuilt/std.pack, which goes inside the compiler.
 # usage: scripts/std.sh          this machine and the other targets that rustup has
 #        scripts/std.sh --host   only this machine, which is quicker
 #        scripts/std.sh --all    every target, as in the downloads (rustup adds what is missing)
@@ -29,25 +29,25 @@ fi
 export MACOSX_DEPLOYMENT_TARGET=11.0
 set --
 for t in $targets; do
-    out=target/be-std/$t/std
+    out=target/fogu-std/$t/std
     flags=
-    library=$out/libbe_std.a
+    library=$out/libfogu_std.a
     case $t in
       # the index of the libraries of the system: MinGW has a program for it, and zig too
       *-windows-gnu)
         if ! command -v x86_64-w64-mingw32-dlltool >/dev/null; then
             command -v zig >/dev/null || { echo "std.sh: $t needs zig or MinGW" >&2; exit 1; }
-            mkdir -p target/be-std
-            printf '#!/bin/sh\nexec zig dlltool "$@"\n' > target/be-std/dlltool
-            chmod +x target/be-std/dlltool
+            mkdir -p target/fogu-std
+            printf '#!/bin/sh\nexec zig dlltool "$@"\n' > target/fogu-std/dlltool
+            chmod +x target/fogu-std/dlltool
             # also for the libraries that this one uses
-            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/target/be-std/dlltool"
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/target/fogu-std/dlltool"
         fi ;;
       *-musl|*-musleabihf) set -- "$@" "$t/libunwind.a=$(rustc --print sysroot)/lib/rustlib/$t/lib/self-contained/libunwind.a" ;;
-      *-msvc) flags="-C target-feature=+crt-static" library=$out/be_std.lib ;;
+      *-msvc) flags="-C target-feature=+crt-static" library=$out/fogu_std.lib ;;
     esac
-    cargo rustc --locked -q -p be-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/be-std -- $flags
-    set -- "$@" "$t/libbe_std.a=$library"
+    cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std -- $flags
+    set -- "$@" "$t/libfogu_std.a=$library"
 done
 mkdir -p prebuilt
-cargo run --locked -q --release -p std-pack --target-dir target/be-std -- prebuilt/std.pack "$@"
+cargo run --locked -q --release -p std-pack --target-dir target/fogu-std -- prebuilt/std.pack "$@"

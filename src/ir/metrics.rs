@@ -1,4 +1,4 @@
-//! Simple BÊ IR metrics (to compare before/after the optimisations).
+//! Simple Fogu IR metrics (to compare before/after the optimisations).
 
 use super::*;
 use std::fmt;

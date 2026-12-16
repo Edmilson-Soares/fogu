@@ -1,0 +1,5 @@
+fn main() {
+    const b = bytes("ab")
+    const c = b
+    print(b, c)
+}

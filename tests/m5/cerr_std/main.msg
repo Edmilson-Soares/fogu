@@ -1,1 +1,1 @@
-the standard module 'be:nothing' is not available yet
+the standard module 'fogu:nothing' is not available yet

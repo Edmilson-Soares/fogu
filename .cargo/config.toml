@@ -1,6 +1,6 @@
 [env]
 LLVM_SYS_191_PREFIX = { value = ".toolchain/llvm", relative = true }
 
-# as the official LLVM: be.exe does not need the C++ runtime of Visual Studio installed
+# as the official LLVM: fogu.exe does not need the C++ runtime of Visual Studio installed
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

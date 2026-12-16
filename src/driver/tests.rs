@@ -1,4 +1,4 @@
-//! `be test`: runs the functions `test_*` of the files `*.test.bex`.
+//! `fogu test`: runs the functions `test_*` of the files `*.test.fg`.
 //!
 //! Each test is a program of its own, in another process: its body takes the place of `main`. A failure,
 //! a runtime error or a test that does not end says nothing about the others.
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: be test [file or folder]... [-t text] [--timeout 30s]";
+const USAGE: &str = "usage: fogu test [file or folder]... [-t text] [--timeout 30s]";
 
 struct Options {
     paths: Vec<PathBuf>,
@@ -87,10 +87,10 @@ fn tests_of(file: &str) -> Result<Vec<String>, String> {
     Ok(frontend::function_names(&src).into_iter().filter(|n| n.starts_with(TEST_PREFIX)).collect())
 }
 
-fn run_one(be: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
+fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
     let start = Instant::now();
     let failed = |text: String| (Outcome::Failed(text), start.elapsed());
-    let mut command = Command::new(be);
+    let mut command = Command::new(fogu);
     command.args(["jit", "--test", &test.name]).arg(&test.file);
     let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child {
@@ -135,7 +135,7 @@ fn run_one(be: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
     }
 }
 
-/// `be test`: whether everything passed.
+/// `fogu test`: whether everything passed.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let mut options = parse(args)?;
     if options.paths.is_empty() {
@@ -191,17 +191,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
 /// Runs the tests at the same time and shows them in order; returns how many failed.
 fn run_all(tests: &[Test], timeout: Duration) -> Result<usize, String> {
-    let be = std::env::current_exe().map_err(|e| e.to_string())?;
+    let fogu = std::env::current_exe().map_err(|e| e.to_string())?;
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(tests.len());
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
     let mut failed = 0;
     std::thread::scope(|s| {
         for _ in 0..workers {
-            let (send, next, be) = (send.clone(), &next, &be);
+            let (send, next, fogu) = (send.clone(), &next, &fogu);
             s.spawn(move || {
                 while let Some((i, test)) = { let i = next.fetch_add(1, Ordering::Relaxed); tests.get(i).map(|t| (i, t)) } {
-                    let _ = send.send((i, run_one(be, test, timeout)));
+                    let _ = send.send((i, run_one(fogu, test, timeout)));
                 }
             });
         }

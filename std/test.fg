@@ -1,0 +1,49 @@
+// fogu:test - expectations for the tests that `fogu test` runs. The first one that fails ends its test.
+// The compiler fills in `at`, the file and line of the call: it is not written in the program.
+
+extern fn fogu_test_fail(message: str)
+
+export fn fail(message: str, at: str) {
+    unsafe { fogu_test_fail(`${at}: ${message}`) }
+}
+
+export fn isTrue(condition: bool, at: str) {
+    if !condition { fail("expected true, got false", at) }
+}
+
+export fn isFalse(condition: bool, at: str) {
+    if condition { fail("expected false, got true", at) }
+}
+
+// Numbers, text, bool and char. Lists have `equalLists`.
+export fn equal(actual, expected, at: str) {
+    if actual != expected { fail(`expected ${expected}, got ${actual}`, at) }
+}
+
+export fn notEqual(actual, unwanted, at: str) {
+    if actual == unwanted { fail(`expected something other than ${unwanted}`, at) }
+}
+
+// For float: the difference is at most `tolerance`.
+export fn near(actual: float, expected: float, tolerance: float, at: str) {
+    const difference = actual - expected
+    if !(difference <= tolerance && -difference <= tolerance) && actual != expected {
+        fail(`expected ${expected} within ${tolerance}, got ${actual}`, at)
+    }
+}
+
+export fn equalLists(actual, expected, at: str) {
+    if len(actual) != len(expected) { fail(`expected ${len(expected)} elements, got ${len(actual)}`, at) }
+    for i in 0..len(actual) {
+        if actual[i] != expected[i] { fail(`at index ${i}: expected ${expected[i]}, got ${actual[i]}`, at) }
+    }
+}
+
+// Errors and optionals.
+export fn isNil(value, at: str) {
+    if value != nil { fail("expected nil, got a value", at) }
+}
+
+export fn notNil(value, at: str) {
+    if value == nil { fail("expected a value, got nil", at) }
+}

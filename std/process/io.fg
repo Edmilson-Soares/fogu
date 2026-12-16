@@ -1,0 +1,7 @@
+// fogu:process/io - the three streams of the program.
+
+import * as stdin from "fogu:process/stdin"
+import * as stdout from "fogu:process/stdout"
+import * as stderr from "fogu:process/stderr"
+
+export { stdin, stdout, stderr }

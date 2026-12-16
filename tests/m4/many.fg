@@ -1,0 +1,10 @@
+fn add(c: chan<int>, i: int) { c <- i }
+
+fn main() {
+    const c: chan<int> = chan()
+    for i in 0..2000 { fg add(c, i) }
+    let sum = 0
+    for i in 0..2000 { sum += (<-c) ?? 0 }
+    print(sum)
+    select { case <-timeout(5ms): }
+}

@@ -1,75 +1,75 @@
 {
-  "name": "be-lang",
-  "displayName": "BÊ",
-  "description": "BÊ language support: highlighting, errors while typing (be check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
-  "version": "0.3.1",
+  "name": "fogu-lang",
+  "displayName": "Fogu",
+  "description": "Fogu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
+  "version": "0.9.0",
   "publisher": "microaitec",
   "license": "MIT",
   "icon": "images/icon.png",
-  "repository": { "type": "git", "url": "https://github.com/Edmilson-Soares/be.git", "directory": "editors/vscode" },
+  "repository": { "type": "git", "url": "https://github.com/Edmilson-Soares/fogu.git", "directory": "editors/vscode" },
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages", "Snippets", "Linters"],
-  "keywords": ["be", "bex", "language"],
+  "keywords": ["fogu", "fg", "language"],
   "extensionKind": ["workspace"],
   "main": "./dist/extension.js",
-  "activationEvents": ["workspaceContains:be.toml"],
+  "activationEvents": ["workspaceContains:fogu.toml"],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": "limited", "description": "The be executable only runs in trusted workspaces.", "restrictedConfigurations": ["be.path"] },
+    "untrustedWorkspaces": { "supported": "limited", "description": "The fogu executable only runs in trusted workspaces.", "restrictedConfigurations": ["fogu.path"] },
     "virtualWorkspaces": { "supported": "limited", "description": "Errors and running need the files on disk." }
   },
   "contributes": {
     "languages": [
       {
-        "id": "be",
-        "aliases": ["BÊ", "be"],
-        "extensions": [".bex"],
+        "id": "fogu",
+        "aliases": ["Fogu", "fogu"],
+        "extensions": [".fg"],
         "configuration": "./language-configuration.json",
         "icon": { "light": "./images/file.svg", "dark": "./images/file.svg" }
       }
     ],
     "grammars": [
-      { "language": "be", "scopeName": "source.be", "path": "./syntaxes/be.tmLanguage.json" },
+      { "language": "fogu", "scopeName": "source.fogu", "path": "./syntaxes/fogu.tmLanguage.json" },
       {
-        "scopeName": "markdown.be.codeblock",
+        "scopeName": "markdown.fogu.codeblock",
         "path": "./syntaxes/markdown.tmLanguage.json",
         "injectTo": ["text.html.markdown"],
-        "embeddedLanguages": { "meta.embedded.block.be": "be" }
+        "embeddedLanguages": { "meta.embedded.block.fogu": "fogu" }
       }
     ],
-    "snippets": [{ "language": "be", "path": "./snippets/be.json" }],
+    "snippets": [{ "language": "fogu", "path": "./snippets/fogu.json" }],
     "configuration": {
-      "title": "BÊ",
+      "title": "Fogu",
       "properties": {
-        "be.path": {
+        "fogu.path": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Path of the `be` executable. Empty: `be` from the `PATH`, or `~/.be/bin/be`."
+          "markdownDescription": "Path of the `fogu` executable. Empty: `fogu` from the `PATH`, or `~/.fogu/bin/fogu`."
         },
-        "be.check": {
+        "fogu.check": {
           "type": "string",
           "enum": ["type", "save", "off"],
           "default": "type",
           "enumDescriptions": ["While typing, also before saving", "When a file is opened or saved", "Never"],
-          "description": "When to look for errors with 'be check'."
+          "description": "When to look for errors with 'fogu check'."
         }
       }
     },
     "commands": [
-      { "command": "be.run", "title": "Run", "category": "BÊ", "icon": "$(play)" },
-      { "command": "be.build", "title": "Build Executable", "category": "BÊ" },
-      { "command": "be.buildRun", "title": "Build Executable and Run", "category": "BÊ" },
-      { "command": "be.test", "title": "Run All Tests", "category": "BÊ" },
-      { "command": "be.newProject", "title": "New Project...", "category": "BÊ" },
-      { "command": "be.addPackage", "title": "Add Package...", "category": "BÊ" },
-      { "command": "be.installPackages", "title": "Install Packages", "category": "BÊ" }
+      { "command": "fogu.run", "title": "Run", "category": "Fogu", "icon": "$(play)" },
+      { "command": "fogu.build", "title": "Build Executable", "category": "Fogu" },
+      { "command": "fogu.buildRun", "title": "Build Executable and Run", "category": "Fogu" },
+      { "command": "fogu.test", "title": "Run All Tests", "category": "Fogu" },
+      { "command": "fogu.newProject", "title": "New Project...", "category": "Fogu" },
+      { "command": "fogu.addPackage", "title": "Add Package...", "category": "Fogu" },
+      { "command": "fogu.installPackages", "title": "Install Packages", "category": "Fogu" }
     ],
     "menus": {
-      "editor/title/run": [{ "command": "be.run", "when": "resourceLangId == be && resourceScheme == file", "group": "navigation" }],
+      "editor/title/run": [{ "command": "fogu.run", "when": "resourceLangId == fogu && resourceScheme == file", "group": "navigation" }],
       "commandPalette": [
-        { "command": "be.run", "when": "resourceLangId == be" },
-        { "command": "be.build", "when": "resourceLangId == be" },
-        { "command": "be.buildRun", "when": "resourceLangId == be" }
+        { "command": "fogu.run", "when": "resourceLangId == fogu" },
+        { "command": "fogu.build", "when": "resourceLangId == fogu" },
+        { "command": "fogu.buildRun", "when": "resourceLangId == fogu" }
       ]
     }
   },
@@ -77,7 +77,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test/*.test.ts",
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20 --minify",
-    "package": "npm run typecheck && npm test && npm run build && vsce package --no-dependencies -o be-lang.vsix"
+    "package": "npm run typecheck && npm test && npm run build && vsce package --no-dependencies -o fogu-lang.vsix"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -1,5 +1,0 @@
-import * as json from "be:json"
-fn main() {
-    let o = json.object()
-    o.push(json.ofInt(1))
-}

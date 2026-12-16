@@ -1,8 +1,8 @@
 use super::*;
-use be::frontend::lexer::{lex, Part, Tok, Tok::*};
+use fogu::frontend::lexer::{lex, Part, Tok, Tok::*};
 
 fn kinds(src: &str) -> Vec<Tok> {
-    let tokens = lex(src).unwrap_or_else(|d| panic!("{}", d.render("t.bex", src)));
+    let tokens = lex(src).unwrap_or_else(|d| panic!("{}", d.render("t.fg", src)));
     let (end, rest) = tokens.split_last().unwrap();
     assert_eq!((&end.tok, end.span.start, end.span.end), (&Eof, src.len(), src.len()), "{src}");
     rest.iter().map(|t| t.tok.clone()).collect()

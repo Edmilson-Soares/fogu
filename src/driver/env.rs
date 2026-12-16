@@ -55,16 +55,16 @@ fn parse(text: &str) -> Result<Vec<(String, String)>, String> {
     Ok(all)
 }
 
-/// The names that a script received from `.env`, separated by commas: a `be` inside it reads them again, as the
+/// The names that a script received from `.env`, separated by commas: a `fogu` inside it reads them again, as the
 /// file may have changed.
-pub const FROM_FILE: &str = "BE_FROM_DOTENV";
+pub const FROM_FILE: &str = "FOGU_FROM_DOTENV";
 
-/// What `.env` adds for a program in `folder`; with `BE_DOTENV=0`, nothing. The last one with a name counts.
+/// What `.env` adds for a program in `folder`; with `FOGU_DOTENV=0`, nothing. The last one with a name counts.
 pub fn load(folder: &Path) -> Result<Vec<(String, String)>, String> {
     let ours = std::env::var(FROM_FILE).unwrap_or_default();
     // the program does not see it
     std::env::remove_var(FROM_FILE);
-    if std::env::var_os("BE_DOTENV").is_some_and(|v| v == "0") {
+    if std::env::var_os("FOGU_DOTENV").is_some_and(|v| v == "0") {
         return Ok(Vec::new());
     }
     let root = project::root_of(folder)?;

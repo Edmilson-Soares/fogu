@@ -1,0 +1,8 @@
+// fogu:io - everything outside the program, in one import: io.fs, io.path, io.process and io.system.
+
+import * as fs from "fogu:fs"
+import * as path from "fogu:path"
+import * as process from "fogu:process"
+import * as system from "fogu:system"
+
+export { fs, path, process, system }

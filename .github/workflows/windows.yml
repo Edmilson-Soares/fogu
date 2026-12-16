@@ -16,7 +16,7 @@ jobs:
         shell: bash
     env:
       CARGO_BUILD_TARGET: x86_64-pc-windows-msvc # explicit, or llvm-sys looks for static system libraries
-      BE_STD: --ready # build.yml makes it
+      FOGU_STD: --ready # build.yml makes it
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -50,8 +50,8 @@ jobs:
         run: |
           gcc -dumpmachine; clang -dumpmachine
           status=0
-          BE_CC=gcc scripts/smoke.sh target/x86_64-pc-windows-msvc/release/be.exe || status=1
-          BE_CC=clang scripts/smoke.sh target/x86_64-pc-windows-msvc/release/be.exe || status=1
+          FOGU_CC=gcc scripts/smoke.sh target/x86_64-pc-windows-msvc/release/fogu.exe || status=1
+          FOGU_CC=clang scripts/smoke.sh target/x86_64-pc-windows-msvc/release/fogu.exe || status=1
           exit $status
 
       - name: Test
@@ -59,15 +59,15 @@ jobs:
 
       - name: Test the standard modules
         if: success() || failure()
-        run: BE=$PWD/target/x86_64-pc-windows-msvc/release/be.exe sh tests/std/run.sh
+        run: FOGU=$PWD/target/x86_64-pc-windows-msvc/release/fogu.exe sh tests/std/run.sh
 
       - name: A project with Rust and C, with MinGW and with clang
         if: success() || failure()
         run: |
           rustup target add x86_64-pc-windows-gnu
           status=0
-          BE_CC=gcc scripts/native.sh target/x86_64-pc-windows-msvc/release/be.exe || status=1
-          BE_CC=clang scripts/native.sh target/x86_64-pc-windows-msvc/release/be.exe || status=1
+          FOGU_CC=gcc scripts/native.sh target/x86_64-pc-windows-msvc/release/fogu.exe || status=1
+          FOGU_CC=clang scripts/native.sh target/x86_64-pc-windows-msvc/release/fogu.exe || status=1
           exit $status
 
       - name: Package
@@ -75,6 +75,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: be-windows-x86_64
+          name: fogu-windows-x86_64
           path: dist/*
           if-no-files-found: error

@@ -1,7 +1,7 @@
-//! BÊ: an experimental compiler.
+//! Fogu: an experimental compiler.
 //!
 //! Pipeline: source text -> tokens -> AST -> semantic analysis (typed AST)
-//! -> BÊ IR -> LLVM IR (Inkwell) -> native code.
+//! -> Fogu IR -> LLVM IR (Inkwell) -> native code.
 
 // links libzstd, which the LLVM libraries refer to
 use zstd_sys as _;

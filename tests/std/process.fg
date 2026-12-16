@@ -1,0 +1,51 @@
+import * as process from "fogu:process"
+
+let turns = 0
+
+fn other() {
+    for _ in 0..5 {
+        select { case <-timeout(1): {} }
+        turns += 1
+    }
+}
+
+fn main() {
+    const r = process.run("sh", ["-c", "echo out; echo err >&2; exit 3"])?
+    print(r.ok, r.code, r.stdout.trim(), r.stderr.trim())
+    process.stdout.write("before ")
+    print(process.exec("sh", ["-c", "echo direct"])?.code)
+    print(process.shell("echo from the shell")?.stdout.trim())
+
+    // the other tasks go on
+    fg other()
+    process.run("sh", ["-c", "sleep 0.3"])?
+    print(turns)
+
+    let c = new process.Command("sh", ["-c", "cat; echo $FOGU_X"])
+    c.env["FOGU_X"] = "two  words"
+    c.input = "given\n"
+    print(c.run()?.stdout.lines())
+
+    let late = new process.Command("sh", ["-c", "echo first; exec sleep 20"])
+    late.timeout = 400
+    const o = late.run()?
+    print(o.ok, o.timedOut, o.stdout.trim())
+
+    const p = process.spawn("sleep", ["20"])?
+    print(p.isRunning(), p.pid > 0)
+    p.kill()
+    print(p.wait() != 0, p.isRunning())
+
+    print(process.execPath().len() > 0)
+    process.setEnv("FOGU_Y", "1")
+    print(process.environment()["FOGU_Y"], process.env("FOGU_Y") ?? "unset")
+    process.unsetEnv("FOGU_Y")
+    print(process.env("FOGU_Y") ?? "unset")
+
+    let nowhere = new process.Command("sh", [])
+    nowhere.cwd = "no/such/folder"
+    const _, folder = nowhere.run()
+    print(folder.message)
+    const _, missing = process.run("no-such-program-xyz", ["a"])
+    print(missing != nil)
+}

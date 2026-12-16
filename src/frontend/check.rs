@@ -83,6 +83,8 @@ pub enum Type {
     Struct(u32, &'static str),
     /// `list<T>`: grows; has one owner.
     List(&'static Type),
+    /// `bytes`: a compact list of bytes, read and written as `int`; has one owner.
+    Bytes,
     /// `[T; N]`: fixed length; has one owner.
     Array(&'static Type, u32),
     /// `map<K, V>`: has one owner; keeps insertion order.
@@ -151,6 +153,7 @@ impl Type {
             Type::Bool => "bool",
             Type::Str => "str",
             Type::String => "String",
+            Type::Bytes => "bytes",
             Type::Unit => "nothing",
             Type::Unknown => "unknown",
         }
@@ -162,7 +165,7 @@ impl Type {
     }
     /// Structs, lists and arrays.
     pub fn is_compound(self) -> bool {
-        matches!(self.inner(), Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..))
+        matches!(self.inner(), Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes)
     }
     /// The type, or the target if it is a reference.
     pub fn inner_ref(self) -> Type {
@@ -185,6 +188,7 @@ impl Type {
     pub fn element(self) -> Option<Type> {
         match self {
             Type::List(t) | Type::Array(t, _) => Some(*t),
+            Type::Bytes => Some(Type::Int),
             _ => None,
         }
     }
@@ -202,7 +206,7 @@ impl Type {
     }
 }
 
-/// Type name, with Fogu's names as synonyms.
+/// Type name, with Fogu 0.8's names as synonyms.
 fn type_from_name(n: &str) -> Option<Type> {
     named_type(n, &[])
 }
@@ -324,10 +328,13 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
         "str" => Type::Str,
         "String" => Type::String,
         "error" => Type::Error,
-        _ => {
-            let i = structs.iter().position(|s| *s == n)?;
-            Type::Struct(i as u32, structs[i])
-        }
+        "bytes" => Type::Bytes,
+        _ => match structs.iter().position(|s| *s == n) {
+            Some(i) => Type::Struct(i as u32, structs[i]),
+            // the name that Fogu 0.8 gives it
+            None if n == "buffer" => Type::Bytes,
+            None => return None,
+        },
     })
 }
 
@@ -456,7 +463,7 @@ pub enum TStmt {
     ReturnPair(Option<TExpr>, TExpr, Vec<Place>),
     /// `const v, err = f()`.
     StorePair(Option<Place>, Place, TExpr),
-    /// `be f()`; the expression is the call.
+    /// `fg f()`; the expression is the call.
     Spawn(TExpr),
     Send(TExpr, TExpr),
     Select { cases: Vec<TCase>, default: Option<Vec<TStmt>> },
@@ -602,9 +609,12 @@ struct StructInfo {
 
 const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
 
+/// Bytes for a native function, which takes an `i64` on every system; only the standard modules have them.
+const HANDLE: Type = Type::Sized(IntKind::U64);
+
 /// Builtin functions: `print`, `len`, `typeof` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {
-    BUILTINS.contains(&name) || (name != "bool" && type_from_name(name).is_some())
+    BUILTINS.contains(&name) || (!matches!(name, "bool" | "buffer") && type_from_name(name).is_some())
 }
 
 pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
@@ -632,7 +642,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     for f in &prog.externs {
         let reserved = ["main", "exit", "write"].contains(&f.name.as_str())
             // `modules` refuses them in the files that are not of the standard library
-            || f.name.starts_with("be_") && !super::stdlib::MODULES.iter().any(|m| f.name.starts_with(m.prefix))
+            || f.name.starts_with("fogu_") && !f.name.starts_with("fogu_bytes_") && !super::stdlib::MODULES.iter().any(|m| f.name.starts_with(m.prefix))
             || f.name.starts_with("__");
         if reserved || !seen.insert(f.name.as_str()) || is_builtin(&f.name) {
             return fail(format!("'{}' is already declared or reserved", f.name), f.span);
@@ -648,7 +658,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
         }
         let ret = match &f.ret {
             Some(t) => match annotation(t, &names)? {
-                ty @ (Type::String | Type::Str | Type::Ref(..) | Type::Struct(..)) => {
+                ty if ty.is_owned() || matches!(ty, Type::Str | Type::Ref(..)) => {
                     return fail(format!("a C function cannot return {}: use *u8", ty.name()), t.1)
                 }
                 ty => ty,
@@ -1158,6 +1168,24 @@ fn assigned(stmts: &[Stmt], out: &mut HashSet<String>) {
     }
 }
 
+fn no_bytes(span: Span) -> TExpr {
+    let none = TExpr { kind: TKind::Int(0), ty: Type::Int, span };
+    TExpr { kind: TKind::Convert(Box::new(none)), ty: Type::Bytes, span }
+}
+
+/// New bytes with what is in a text or in a list of integers, or a copy of others.
+fn to_bytes(v: TExpr) -> R<TExpr> {
+    let span = v.span;
+    match v.ty {
+        Type::Bytes => Ok(if is_place(&v) { copy_of(v) } else { v }),
+        Type::Str | Type::String | Type::Unknown => Ok(TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span }),
+        Type::List(t) | Type::Array(t, _) if matches!(t, Type::Int | Type::Sized(IntKind::U8)) => {
+            Ok(TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span })
+        }
+        t => fail(format!("{} is not bytes: it can be bytes, text or a list of int", t.name()), span),
+    }
+}
+
 /// Value that accompanies an error.
 fn zero(ty: Type, span: Span) -> TExpr {
     let expr = |kind| TExpr { kind, ty, span };
@@ -1167,8 +1195,17 @@ fn zero(ty: Type, span: Span) -> TExpr {
         Type::Str => expr(TKind::Str(String::new())),
         Type::String => owned(TExpr { kind: TKind::Str(String::new()), ty: Type::Str, span }),
         Type::Error | Type::Optional(_) => expr(TKind::Nil),
+        Type::Bytes => no_bytes(span),
         _ => expr(TKind::Int(0)),
     }
+}
+
+fn unknown_method<T>(what: &str, name: &str, span: Span) -> R<T> {
+    let d = Diagnostic::new(format!("{what} no method '{name}'"), span);
+    // `startsWith` of other languages
+    let snake: String = name.chars().flat_map(|c| if c.is_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] }).collect();
+    let known = super::stdlib::METHODS.contains(&snake.as_str()) && snake != name;
+    Err(if known { d.with_note(format!("it is called '{snake}'")) } else { d })
 }
 
 /// All paths end in `return` (or in a loop with no exit).
@@ -1980,7 +2017,13 @@ impl<'a> Checker<'a> {
                     out.push(TStmt::Expr(TExpr { kind: TKind::Close(Box::new(c)), ty: Type::Unit, span: e.span }));
                 }
                 ExprKind::Call(n, args) if n == "print" => {
-                    let args = args.iter().map(|a| self.value(fr, a)).collect::<R<Vec<_>>>()?;
+                    let mut args = args.iter().map(|a| self.value(fr, a)).collect::<R<Vec<_>>>()?;
+                    for a in &mut args {
+                        // bytes are printed as they are, also the ones that `for` gives
+                        if a.ty.inner_ref() == Type::Bytes {
+                            *a = self.follow(a.clone());
+                        }
+                    }
                     fn printable(t: Type) -> bool {
                         match t {
                             Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::Chan(_) | Type::Fn(_) => false,
@@ -2225,10 +2268,14 @@ impl<'a> Checker<'a> {
                 let ExprKind::Float(v) = a.kind else { unreachable!() };
                 Ok(TExpr { kind: TKind::Float(-v as f32 as f64), ty: want, span: e.span })
             }
-            // as in Fogu there is no character literal: a one-character string serves
+            // as in Fogu 0.8 there is no character literal: a one-character string serves
             ExprKind::Str(s) if want == Type::Char && s.chars().count() == 1 => {
                 let c = s.chars().next().unwrap() as i64;
                 Ok(TExpr { kind: TKind::Int(c), ty: Type::Char, span: e.span })
+            }
+            ExprKind::List(_) if want == Type::Bytes => {
+                let list = self.value_as(fr, e, Type::List(&Type::Int))?;
+                to_bytes(list)
             }
             ExprKind::List(items) if want.element().is_some() => {
                 let elem = want.element().unwrap();
@@ -2356,7 +2403,7 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Some(Box::new(v)), ty: Type::Optional(intern(element)), span })
     }
 
-    /// Duration in nanoseconds; an integer counts milliseconds, as in Fogu.
+    /// Duration in nanoseconds; an integer counts milliseconds, as in Fogu 0.8.
     fn duration(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let span = e.span;
         if let ExprKind::Duration(ns) = e.kind {
@@ -2370,7 +2417,7 @@ impl<'a> Checker<'a> {
 
     fn spawn(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let ExprKind::Call(name, args) = &e.kind else {
-            return fail("'be' launches a function call: be f(...)", e.span);
+            return fail("'fg' launches a function call: fg f(...)", e.span);
         };
         if self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
             let call = self.call(fr, name, args, e.span)?;
@@ -2385,7 +2432,7 @@ impl<'a> Checker<'a> {
             return Ok(call);
         }
         let Some(idx) = self.prog.functions.iter().position(|f| f.name == *name) else {
-            return fail(format!("'be' needs a function of the program, not '{name}'"), e.span);
+            return fail(format!("'fg' needs a function of the program, not '{name}'"), e.span);
         };
         let f = self.prog.functions[idx].clone();
         if f.params.len() != args.len() {
@@ -2524,6 +2571,8 @@ impl<'a> Checker<'a> {
     fn binary(&mut self, op: BinOp, a: TExpr, b: TExpr, span: Span) -> R<TExpr> {
         use BinOp::*;
         use Type::*;
+        // bytes are compared by what they have, also through a reference
+        let [a, b] = [a, b].map(|x| if x.ty.inner_ref() == Bytes { self.follow(x) } else { x });
         let mismatch = || {
             fail(
                 format!("operator '{}' not applicable between '{}' and '{}'", op.symbol(), a.ty.name(), b.ty.name()),
@@ -2599,7 +2648,7 @@ impl<'a> Checker<'a> {
             Add => (common.is_number() || common.is_text(), if common.is_text() { String } else { common }),
             Sub | Mul | Div | Rem | Pow => (common.is_number(), common),
             Lt | Le | Gt | Ge => (common.is_number() || common.is_text() || common == Char, Bool),
-            Eq | Ne => (!common.is_compound(), Bool),
+            Eq | Ne => (!common.is_compound() || common == Bytes, Bool),
             And | Or => (common == Bool, Bool),
             Coalesce => unreachable!("'??' is checked apart"),
         };
@@ -2693,7 +2742,7 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Index(Box::new(obj), Box::new(at)), ty: elem, span })
     }
 
-    /// A method of a text or a list: a function of `be:prelude`, whose names start with `kind`.
+    /// A method of a text or a list: a function of `fogu:prelude`, whose names start with `kind`.
     /// `None` if there is no such method.
     fn prelude(&mut self, fr: &mut Frame, kind: &str, this: TExpr, name: &str, args: &[Expr], span: Span) -> Option<R<TExpr>> {
         let module = self.prog.prelude?;
@@ -2719,11 +2768,7 @@ impl<'a> Checker<'a> {
         if let Some(call) = self.prelude(fr, "text", obj, name, args, span) {
             return call;
         }
-        let d = Diagnostic::new(format!("a text has no method '{name}'"), span);
-        // `startsWith` of other languages
-        let snake: String = name.chars().flat_map(|c| if c.is_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] }).collect();
-        let known = super::stdlib::METHODS.contains(&snake.as_str()) && snake != name;
-        Err(if known { d.with_note(format!("it is called '{snake}'")) } else { d })
+        unknown_method("a text has", name, span)
     }
 
     /// Object of a field or method access; a reference is followed.
@@ -2895,6 +2940,90 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind, ty: ret, span })
     }
 
+    /// `bytes(5)`: zeros; `bytes("68c3", "hex")`: what the text says, or an error; otherwise a copy.
+    fn make_bytes(&mut self, fr: &mut Frame, args: &[Expr], span: Span) -> R<TExpr> {
+        let (what, encoding) = match args {
+            [what] => (what, None),
+            [what, _] => (what, Some(&args[1..])),
+            _ => return fail(format!("'bytes' takes a value and, for text, its encoding, got {} argument(s)", args.len()), span),
+        };
+        let v = self.value(fr, what)?;
+        let v = self.follow(v);
+        if let Some(encoding) = encoding {
+            if !v.ty.is_text() {
+                return fail(format!("only text has an encoding, got {}", v.ty.name()), what.span);
+            }
+            return self.prelude(fr, "bytes", borrow(v), "decode", encoding, span).expect("loaded: the program has 'bytes('");
+        }
+        if v.ty.is_int() {
+            let n = if v.ty == Type::Int { v } else { TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Int, span } };
+            return Ok(TExpr { kind: TKind::Convert(Box::new(n)), ty: Type::Bytes, span });
+        }
+        Ok(TExpr { span, ..to_bytes(v)? })
+    }
+
+    /// An argument of the standard library that is `&bytes`: also text, a list of integers or one byte.
+    fn bytes_argument(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
+        let v = self.value(fr, e)?;
+        let v = self.follow(v);
+        let v = match v.ty {
+            Type::Bytes if global_root(&v) => copy_of(v),
+            Type::Bytes => v,
+            t if t.is_int() => {
+                let list = TExpr { kind: TKind::ListNew(vec![v]), ty: Type::List(intern(t)), span: e.span };
+                to_bytes(list)?
+            }
+            _ => to_bytes(v)?,
+        };
+        self.address_of(fr, v, false)
+    }
+
+    fn bytes_method(&mut self, fr: &mut Frame, object: &Expr, obj: TExpr, name: &str, args: &[Expr], span: Span) -> R<TExpr> {
+        let ty = obj.ty;
+        let obj = self.follow(obj);
+        match (name, args) {
+            ("len", []) => return Ok(TExpr { kind: TKind::Len(Box::new(obj)), ty: Type::Int, span }),
+            ("clone", []) => return Ok(copy_of(obj)),
+            _ => {}
+        }
+        let changes = matches!(name, "push" | "append" | "clear" | "fill") || name.starts_with("write_");
+        if changes {
+            match ty {
+                Type::Ref(true, _) => {}
+                Type::Ref(..) => return fail(format!("cannot '{name}' through a read-only reference"), span),
+                _ => self.writable(fr, object)?,
+            }
+        }
+        if let ("push" | "append", [arg]) = (name, args) {
+            let v = match name {
+                "append" => self.bytes_argument(fr, arg)?,
+                _ => {
+                    let v = self.value(fr, arg)?;
+                    match v.ty {
+                        Type::Sized(_) => TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Int, span },
+                        _ => coerce(v, Type::Int, arg.span)?,
+                    }
+                }
+            };
+            return Ok(TExpr { kind: TKind::Push(Box::new(obj), Box::new(v)), ty: Type::Unit, span });
+        }
+        if matches!(name, "push" | "append") {
+            return fail(format!("'{name}' takes 1 argument(s), got {}", args.len()), span);
+        }
+        let obj = if global_root(&obj) && !changes { copy_of(obj) } else { obj };
+        let this = self.address_of(fr, obj, changes)?;
+        if name != "decode" {
+            if let Some(call) = self.prelude(fr, "bytes", this, name, args, span) {
+                return call;
+            }
+        }
+        unknown_method("bytes have", name, span)
+    }
+
+    fn is_standard(&self, at: Span) -> bool {
+        self.prog.standard.iter().any(|s| s.start <= at.start && at.start <= s.end)
+    }
+
     /// The methods of a list that take a function. It receives each element as `for x in l` gives it.
     fn list_with(&mut self, fr: &mut Frame, list: TExpr, elem: Type, name: &str, args: &[Expr], span: Span) -> R<TExpr> {
         let takes = match name {
@@ -2978,11 +3107,10 @@ impl<'a> Checker<'a> {
 
     /// What only the functions of the prelude can call; they are written for any type of element.
     fn intrinsic(&mut self, fr: &mut Frame, name: &str, args: &[Expr], span: Span) -> Option<R<TExpr>> {
-        let standard = self.prog.standard.iter().any(|s| s.start <= span.start && span.start <= s.end);
-        let ([arg], true) = (args, standard) else { return None };
+        let ([arg], true) = (args, self.is_standard(span)) else { return None };
         Some(match name {
             // an empty list for what the function `f` returns, or like the list `f`
-            "be_list_like" => self.value(fr, arg).map(|v| {
+            "fogu_list_like" => self.value(fr, arg).map(|v| {
                 let elem = match v.ty.inner_ref() {
                     Type::Fn(f) => f.ret,
                     t => t.element().expect("the prelude gives a list or a function"),
@@ -2991,13 +3119,17 @@ impl<'a> Checker<'a> {
                 TExpr { kind: TKind::ListNew(Vec::new()), ty: Type::List(intern(elem)), span }
             }),
             // an element as `for x in l` gives it
-            "be_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
+            "fogu_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
                 Type::Ref(..) => self.address_of(fr, v, false),
                 Type::Str => Ok(TExpr { ty: Type::Str, ..v }),
                 ty if ty.is_owned() => Ok(TExpr { kind: TKind::CloneOpt(Box::new(v)), ty, span }),
                 _ => Ok(v),
             }),
-            "be_copy" => self.expr(fr, arg).map(|v| copy_of(self.follow(v))),
+            // what the native functions receive and give: the bytes stay with their owner, and what is
+            // given is new
+            "fogu_handle" => self.value(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
+            "fogu_own" => self.value_as(fr, arg, HANDLE).map(|v| TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span }),
+            "fogu_copy" => self.expr(fr, arg).map(|v| copy_of(self.follow(v))),
             _ => return None,
         })
     }
@@ -3205,6 +3337,7 @@ impl<'a> Checker<'a> {
                 TKind::AddrOf(Place::Local(l))
             }
             TKind::Field(o, i) if !global_root(&o) => TKind::FieldAddr(o, i),
+            TKind::Index(o, _) if o.ty == Type::Bytes => return fail("cannot borrow a byte: it is an int, use its value", span),
             TKind::Index(o, i) if !global_root(&o) => TKind::IndexAddr(o, i),
             TKind::Field(..) | TKind::Index(..) => return fail("cannot borrow from a value that functions use", span),
             TKind::Deref(r) => {
@@ -3246,6 +3379,7 @@ impl<'a> Checker<'a> {
                     Type::Bool => zero(TKind::Bool(false)),
                     Type::Float | Type::F32 => zero(TKind::Float(0.0)),
                     Type::Optional(_) | Type::Error => zero(TKind::Nil),
+                    Type::Bytes => no_bytes(span),
                     _ => zero(TKind::Int(0)),
                 },
             });
@@ -3280,6 +3414,9 @@ impl<'a> Checker<'a> {
         };
         if target.is_text() {
             return self.text_method(fr, obj, name, args, span);
+        }
+        if target == Type::Bytes {
+            return self.bytes_method(fr, object, obj, name, args, span);
         }
         if target.element().is_some() {
             return self.list_method(fr, object, obj, name, args, span);
@@ -3332,6 +3469,10 @@ impl<'a> Checker<'a> {
             vals.push(match &p.ty {
                 Some(t) => {
                     let want = annotation(t, &self.names)?;
+                    if want == Type::Ref(false, &Type::Bytes) && self.is_standard(f.span) {
+                        vals.push(self.bytes_argument(fr, a)?);
+                        continue;
+                    }
                     self.value_as(fr, a, want)?
                 }
                 None => self.value(fr, a)?,
@@ -3354,9 +3495,8 @@ impl<'a> Checker<'a> {
                 types.push(v.ty);
             }
         }
-        let standard = |at: Span| self.prog.standard.iter().any(|s| s.start <= at.start && at.start <= s.end);
         // `math.max("a", 1)`: the mistake is in the call, not inside the standard module
-        let outside = !standard(span) && standard(f.span);
+        let outside = !self.is_standard(span) && self.is_standard(f.span);
         let (id, ret) = self.instantiate(idx, types, span).map_err(|d| {
             let inside = outside && self.prog.standard.iter().any(|s| s.start <= d.span.start && d.span.start <= s.end);
             if inside { Diagnostic::new(format!("invalid arguments for '{}': {}", f.name, d.message), span) } else { d }
@@ -3668,6 +3808,9 @@ impl<'a> Checker<'a> {
             if name == "print" {
                 return fail("'print' returns no value", span);
             }
+            if name == "bytes" {
+                return self.make_bytes(fr, args, span);
+            }
             if args.len() != 1 {
                 return fail(format!("'{name}' takes exactly one argument"), span);
             }
@@ -3701,6 +3844,9 @@ impl<'a> Checker<'a> {
                     return Ok(TExpr { kind: TKind::Len(Box::new(a)), ty: Type::Int, span });
                 }
                 return fail(format!("'{name}' does not take {}", from.name()), span);
+            }
+            if name == "len" && from.inner_ref() == Type::Bytes {
+                return Ok(TExpr { kind: TKind::Len(Box::new(self.follow(a))), ty: Type::Int, span });
             }
             if (matches!(from, Type::Ref(..) | Type::Ptr(..) | Type::Fn(_)) || from.is_compound()) && name != "typeof" {
                 if name == "len" && (from.element().is_some() || matches!(from, Type::Map(..))) {

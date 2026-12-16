@@ -1,13 +1,13 @@
 use super::*;
-use be::frontend::ast::*;
-use be::frontend::{lexer, parser};
+use fogu::frontend::ast::*;
+use fogu::frontend::{lexer, parser};
 
-fn parse(src: &str) -> Result<Program, be::diag::Diagnostic> {
+fn parse(src: &str) -> Result<Program, fogu::diag::Diagnostic> {
     parser::parse(lexer::lex(src)?)
 }
 
 fn program(src: &str) -> Program {
-    parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.bex", src)))
+    parse(src).unwrap_or_else(|d| panic!("{}", d.render("t.fg", src)))
 }
 
 // ------------------------------------------- the tree as text: (operator a b)
@@ -57,7 +57,7 @@ fn list(head: &str, items: &[Expr]) -> String {
     format!("({head}{items})")
 }
 
-fn ty_or(ty: &Option<(String, be::diag::Span)>) -> String {
+fn ty_or(ty: &Option<(String, fogu::diag::Span)>) -> String {
     ty.as_ref().map_or("_".into(), |t| t.0.clone())
 }
 
@@ -94,7 +94,7 @@ fn stmt(s: &Stmt) -> String {
         StmtKind::Return(None) => "(return)".into(),
         StmtKind::Return(Some(e)) => format!("(return {})", expr(e)),
         StmtKind::ReturnPair(a, b) => format!("(return {} {})", expr(a), expr(b)),
-        StmtKind::Spawn(e) => format!("(be {})", expr(e)),
+        StmtKind::Spawn(e) => format!("(fg {})", expr(e)),
         StmtKind::Send { channel, value } => format!("(send {} {})", expr(channel), expr(value)),
         StmtKind::Select { cases, default } => {
             let mut out = String::from("(select");
@@ -234,7 +234,7 @@ fn control_flow() {
 #[test]
 fn tasks_and_channels() {
     trees(&[
-        ("be f(1) be p.run()", "(be (call f 1)) (be (method p run))"),
+        ("fg f(1) fg p.run()", "(fg (call f 1)) (fg (method p run))"),
         ("let c = chan<int>(3) let d: chan<list<int>> = chan()", "(let c _ (chan int 3)) (let d chan<list<int>> (chan _))"),
         ("c <- a + 1 x = <-c y = -<-c", "(send c (+ a 1)) (= x (recv c)) (= y (neg (recv c)))"),
         (
@@ -242,7 +242,7 @@ fn tasks_and_channels() {
             "(select [v<-c {(call print v) (call f)}] [<-d {}] [e<-1 {break}] [timeout 1000000000ns {}] [default {(call g)}])",
         ),
         // these words only have a meaning where they can be what they name
-        ("let be = 1 be += loop let select = be", "(let be _ 1) (+= be loop) (let select _ be)"),
+        ("let fg = 1 fg += loop let select = fg", "(let fg _ 1) (+= fg loop) (let select _ fg)"),
         ("loop = 2 print(timeout, default, case, as, from)", "(= loop 2) (call print timeout default case as from)"),
     ]);
 }
@@ -317,7 +317,7 @@ fn an_operator_continues_the_line_before_unless_it_can_begin_a_statement() {
 #[test]
 fn expressions_that_do_nothing_are_rejected() {
     for text in ["x = a\n-b", "x = a\n[1]", "x = g\n(y)", "x = new P\n(y)", "x = p.f\n(y)", "x = a /*\n*/ - b", "a", "12abc", "a == 1", "a.b", "\"t\""] {
-        let e = be::frontend::compile(&format!("fn main() {{\n{text}\n}}"), "t.bex").unwrap_err();
+        let e = fogu::frontend::compile(&format!("fn main() {{\n{text}\n}}"), "t.fg").unwrap_err();
         assert!(e.starts_with("error: this expression does nothing"), "{text}: {e}");
     }
 }
@@ -348,7 +348,7 @@ fn braces_and_else_may_be_on_their_own_line() {
 fn positions_cover_the_whole_construction() {
     let src = "fn f() {\n  let é = a.b(1) + [2, 3][0]\n  é = x ? -y : `${z}`\n  if a { } else { }\n}";
     let p = program(src);
-    let at = |s: be::diag::Span| &src[s.start..s.end];
+    let at = |s: fogu::diag::Span| &src[s.start..s.end];
     let f = &p.functions[0];
     assert_eq!(at(f.span), "fn f()");
     let texts: Vec<&str> = f.body.iter().map(|s| at(s.span)).collect();
@@ -384,7 +384,7 @@ fn errors_in_statements() {
         ("defer f()", "`defer` is not supported yet", "defer"),
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
-        ("fg f()", "BÊ launches tasks with `be f()`", "fg"),
+        ("be f()", "a task is launched with `fg f()`", "be"),
         ("fn g() { }", "a function inside another one is a value: const f = fn(...) { ... }", "fn"),
         ("import a from \"b\"", "imports and exports go at the top level of a file", "import"),
         ("if a x()", "expected `{`", "x"),

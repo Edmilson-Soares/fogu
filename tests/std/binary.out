@@ -1,0 +1,10 @@
+<10 bytes: 89 50 00 ff 0a 00 01 66 69 6d>
+: is not text: it has a zero byte (readBytes takes any file)
+<6 bytes: 89 50 00 ff 0a 78>
+0
+<5 bytes: 89 50 00 ff 0a> true �P��
+
+200 <5 bytes: 89 50 00 ff 0a> image/png true
+200 895000ff0a 0
+415 {"error":"the body is not text: it has a zero byte"}
+74657874 4

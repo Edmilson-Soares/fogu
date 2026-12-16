@@ -560,9 +560,9 @@ fn random_programs_match_the_oracle_in_the_jit() {
     let dir = Scratch::new("gen_jit");
     let cases = cases(200, 0xA24BAED4963EE407);
     for (i, (src, out, err)) in programs(&cases).iter().enumerate() {
-        let f = dir.write(&format!("g{i}.bex"), src);
+        let f = dir.write(&format!("g{i}.fg"), src);
         for c in configs(i, *err) {
-            let o = be("jit", c.flags, &f);
+            let o = fogu("jit", c.flags, &f);
             assert_result(&o, out, *err, || match err {
                 None => format!("{:?}\n{}", c.flags, culprit(&cases, &o, out)),
                 Some(_) => format!("{:?}\n{src}", c.flags),
@@ -608,14 +608,14 @@ fn writes_to_generated_constants_are_always_rejected() {
                 [&lines[..n], &[declaration, write.as_str()], &lines[n + 1..]].concat().join("\n")
             };
             let bad = with(line);
-            let Err(e) = be::frontend::compile(&bad, "t.bex") else { panic!("accepted `{name} {op} 2`:\n{bad}") };
+            let Err(e) = fogu::frontend::compile(&bad, "t.fg") else { panic!("accepted `{name} {op} 2`:\n{bad}") };
             assert!(e.contains(&format!("error: cannot assign to the constant '{name}'")), "{e}");
-            assert!(e.contains(&format!("--> t.bex:{}:", n + 2)), "{e}");
+            assert!(e.contains(&format!("--> t.fg:{}:", n + 2)), "{e}");
             rejected += 1;
             // with `let` instead of `const`, the same program is accepted
             if text.starts_with("const ") {
                 let good = with(&line.replacen("const ", "let ", 1));
-                be::frontend::compile(&good, "t.bex").unwrap_or_else(|e| panic!("{e}\n{good}"));
+                fogu::frontend::compile(&good, "t.fg").unwrap_or_else(|e| panic!("{e}\n{good}"));
             }
         }
     }
@@ -713,9 +713,9 @@ fn arithmetic_and_conversions_of_sized_types_match_rust() {
     assert!(failing.len() >= 30, "{}", failing.len());
     let src = format!("{functions}\nfn main() {{\n{calls}}}\n");
     let dir = Scratch::new("sized");
-    let f = dir.write("sized.bex", &src);
+    let f = dir.write("sized.fg", &src);
     for c in &CONFIGS {
-        assert_result(&be("jit", c.flags, &f), &out, None, || format!("{:?}", c.flags));
+        assert_result(&fogu("jit", c.flags, &f), &out, None, || format!("{:?}", c.flags));
     }
     // the errors, in one configuration each, and all of it in native code
     let mut native = Native::new("sized");
@@ -724,8 +724,8 @@ fn arithmetic_and_conversions_of_sized_types_match_rust() {
     for (i, (main, err)) in failing.iter().enumerate() {
         let src = format!("{functions}\n{main}");
         let c = &CONFIGS[i % CONFIGS.len()];
-        let f = dir.write("error.bex", &src);
-        assert_result(&be("jit", c.flags, &f), "before\n", Some(err), || format!("{:?}\n{main}", c.flags));
+        let f = dir.write("error.fg", &src);
+        assert_result(&fogu("jit", c.flags, &f), "before\n", Some(err), || format!("{:?}\n{main}", c.flags));
         runs.push((native.add(&src, c), main, err));
     }
     let exe = native.link();

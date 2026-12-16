@@ -1,8 +1,8 @@
-//! Typed AST -> BÊ IR.
+//! Typed AST -> Fogu IR.
 //!
 //! The IR gains no new instructions. Checked arithmetic, `float`s and
-//! globals are calls to `__be_*` functions, which the backend generates inline; since they
-//! are calls, the BÊ IR passes never remove or fold them.
+//! globals are calls to `__fogu_*` functions, which the backend generates inline; since they
+//! are calls, the Fogu IR passes never remove or fold them.
 
 use super::ast::BinOp;
 use super::check::*;
@@ -34,12 +34,12 @@ fn code(t: Type) -> &'static str {
         Type::Optional(inner) if inner.is_owned() => code(*inner),
         Type::Optional(_) => "i64",
         Type::Ref(..) | Type::Ptr(..) => "p",
-        Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) => "i64",
+        Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes => "i64",
         Type::Unit | Type::Unknown => "v",
     }
 }
 
-/// In C, for `__be_offset`.
+/// In C, for `__fogu_offset`.
 fn size_of(t: Type) -> &'static str {
     match code(t) {
         "b" | "i8" | "u8" => "1",
@@ -61,7 +61,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Chan(_) | Type::Fn(_) => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -221,7 +221,7 @@ pub fn lower(p: &TProgram) -> Module {
                 l.free(t, v);
             }
         }
-        l.rt("be_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+        l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
         l.terminate(Term::Br(end));
         l.cur = end;
         l.terminate(Term::Ret(None));
@@ -259,7 +259,7 @@ pub fn lower(p: &TProgram) -> Module {
         }
         l.stmts(&tf.body);
         if is_main {
-            l.rt("be_mem_report", &[], Ty::Unit, vec![]);
+            l.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         }
         let end = if is_main {
             Term::Ret(Some(Value::ConstInt(0, Ty::I32)))
@@ -350,7 +350,7 @@ impl FnLower<'_> {
     }
 
     fn float(&mut self, v: f64) -> Value {
-        self.rt("__be_fconst", &[Ty::I64], Ty::F64, vec![Value::ConstInt(v.to_bits() as i64, Ty::I64)])
+        self.rt("__fogu_fconst", &[Ty::I64], Ty::F64, vec![Value::ConstInt(v.to_bits() as i64, Ty::I64)])
     }
 
     fn stmts(&mut self, s: &[TStmt]) {
@@ -403,6 +403,10 @@ impl FnLower<'_> {
                 }
                 self.poke(value.ty, addr, v);
             }
+            TStmt::SetIndex(obj, index, value) if obj.ty == Type::Bytes => {
+                let args = [obj, index, value].map(|e| self.expr(e)).to_vec();
+                self.rt("fogu_bytes_set", &[Ty::I64, Ty::I64, Ty::I64], Ty::Unit, args);
+            }
             TStmt::SetIndex(obj, index, value) => {
                 let mark = self.held.len();
                 // from left to right; the place is looked up last, because the value can change the list
@@ -410,14 +414,14 @@ impl FnLower<'_> {
                     let h = self.expr(obj);
                     let (k, raw) = self.key_before(index, value);
                     let v = self.operand(value);
-                    let addr = self.rt("be_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
+                    let addr = self.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                     self.release_key(index, value, k);
                     (addr, v)
                 } else {
                     let h = self.expr(obj);
                     let i = self.expr(index);
                     let v = self.operand(value);
-                    (self.rt("be_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
+                    (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
                 // a new key starts at zero, and freeing zero does nothing
@@ -435,11 +439,11 @@ impl FnLower<'_> {
                 for (i, &(ty, ref v)) in vals.iter().enumerate() {
                     let v = v.clone();
                     if i > 0 {
-                        self.rt("be_print_space", &[], Ty::Unit, vec![]);
+                        self.rt("fogu_print_space", &[], Ty::Unit, vec![]);
                     }
                     self.print_value(ty, v);
                 }
-                self.rt("be_print_newline", &[], Ty::Unit, vec![]);
+                self.rt("fogu_print_newline", &[], Ty::Unit, vec![]);
                 for (a, (_, v)) in args.iter().zip(vals) {
                     self.release(a, v);
                 }
@@ -493,14 +497,14 @@ impl FnLower<'_> {
                 let err = self.expr(error);
                 self.held.truncate(mark);
                 self.drop_places(places);
-                self.rt("be_err_set", &[Ty::Str], Ty::Unit, vec![err]);
+                self.rt("fogu_err_set", &[Ty::Str], Ty::Unit, vec![err]);
                 self.terminate(Term::Ret(v));
                 self.cur = self.new_block();
             }
             TStmt::StorePair(value, error, call) => {
                 let v = self.expr(call);
                 // collected right away, before any other call
-                let err = self.rt("be_err_take", &[], Ty::Str, vec![]);
+                let err = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
                 if let Some(p) = value {
                     self.declare(*p, v);
                 }
@@ -520,13 +524,13 @@ impl FnLower<'_> {
                 let args: Vec<Value> = exprs.iter().map(|a| self.operand(a)).collect();
                 self.held.truncate(mark);
                 let n = Value::ConstInt(args.len() as i64, Ty::I64);
-                let pack = self.rt("be_struct_new", &[Ty::I64], Ty::I64, vec![n]);
+                let pack = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
                 for (k, (a, v)) in exprs.iter().zip(args).enumerate() {
                     let addr = self.field_addr(pack.clone(), k);
                     self.poke(a.ty, addr, v);
                 }
-                let address = self.rt(&format!("__be_fnaddr.{entry}"), &[], Ty::I64, vec![]);
-                let name = if self.m.free.task(call) { "be_spawn_free" } else { "be_spawn" };
+                let address = self.rt(&format!("__fogu_fnaddr.{entry}"), &[], Ty::I64, vec![]);
+                let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
                 self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
             }
             TStmt::Send(channel, value) => {
@@ -534,7 +538,7 @@ impl FnLower<'_> {
                 let h = self.operand(channel);
                 let v = self.expr(value);
                 self.held.truncate(mark);
-                let name = if ir_ty(value.ty) == Ty::Str { "be_chan_send_s" } else { "be_chan_send" };
+                let name = if ir_ty(value.ty) == Ty::Str { "fogu_chan_send_s" } else { "fogu_chan_send" };
                 self.rt(name, &[Ty::I64, ir_ty(value.ty)], Ty::Unit, vec![h.clone(), v]);
                 self.release(channel, h);
             }
@@ -554,23 +558,23 @@ impl FnLower<'_> {
 
     /// `main` ends: the process exits with 0.
     fn end_main(&mut self) {
-        self.rt("be_mem_report", &[], Ty::Unit, vec![]);
+        self.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         self.terminate(Term::Ret(Some(Value::ConstInt(0, Ty::I32))));
     }
 
     fn peek(&mut self, t: Type, addr: Value) -> Value {
-        self.rt(&format!("__be_peek.{}", code(t)), &[Ty::I64], ir_ty(t), vec![addr])
+        self.rt(&format!("__fogu_peek.{}", code(t)), &[Ty::I64], ir_ty(t), vec![addr])
     }
 
     fn poke(&mut self, t: Type, addr: Value, v: Value) {
-        self.rt(&format!("__be_poke.{}", code(t)), &[Ty::I64, ir_ty(t)], Ty::Unit, vec![addr, v]);
+        self.rt(&format!("__fogu_poke.{}", code(t)), &[Ty::I64, ir_ty(t)], Ty::Unit, vec![addr, v]);
     }
 
     /// First write: a variable whose address is used gets a new cell.
     fn declare(&mut self, place: Place, val: Value) {
         if let Place::Local(s) = place {
             if self.boxed.contains(&s) {
-                let cell = self.rt("be_cell_new", &[], Ty::I64, vec![]);
+                let cell = self.rt("fogu_cell_new", &[], Ty::I64, vec![]);
                 self.emit(Inst::Store { slot: s, val: cell });
             }
         }
@@ -586,7 +590,7 @@ impl FnLower<'_> {
             Place::Local(s) => self.load(s),
             Place::Global(g) => {
                 let ty = self.m.globals[g];
-                self.rt(&format!("__be_gload.{g}"), &[], ty, vec![])
+                self.rt(&format!("__fogu_gload.{g}"), &[], ty, vec![])
             }
         }
     }
@@ -600,7 +604,7 @@ impl FnLower<'_> {
             Place::Local(slot) => self.emit(Inst::Store { slot, val }),
             Place::Global(g) => {
                 let ty = self.m.globals[g];
-                self.rt(&format!("__be_gstore.{g}"), &[ty], Ty::Unit, vec![val]);
+                self.rt(&format!("__fogu_gstore.{g}"), &[ty], Ty::Unit, vec![val]);
             }
         }
     }
@@ -609,7 +613,7 @@ impl FnLower<'_> {
         match t {
             Type::Optional(inner) if inner.is_owned() => self.free(*inner, v),
             Type::Optional(_) => {
-                self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
+                self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
             }
             Type::Struct(i, _) => {
                 let callee = self.drops[i as usize];
@@ -631,8 +635,11 @@ impl FnLower<'_> {
                 let (callee, name) = self.map_function(t, false);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
+            Type::Bytes => {
+                self.rt("fogu_bytes_free", &[Ty::I64], Ty::Unit, vec![v]);
+            }
             _ => {
-                self.rt("be_str_drop", &[Ty::Str], Ty::Unit, vec![v]);
+                self.rt("fogu_str_drop", &[Ty::Str], Ty::Unit, vec![v]);
             }
         }
     }
@@ -641,8 +648,9 @@ impl FnLower<'_> {
     fn copy(&mut self, t: Type, v: Value) -> Value {
         match t {
             Type::Optional(inner) if inner.is_owned() => self.copy(*inner, v),
-            Type::Optional(_) => self.rt("be_opt_copy", &[Ty::I64], Ty::I64, vec![v]),
-            Type::String | Type::Error => self.rt("be_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::Optional(_) => self.rt("fogu_opt_copy", &[Ty::I64], Ty::I64, vec![v]),
+            Type::String | Type::Error => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::Bytes => self.rt("fogu_bytes_copy", &[Ty::I64], Ty::I64, vec![v]),
             Type::Chan(_) | Type::Fn(_) => {
                 self.share(t, v.clone());
                 v
@@ -675,7 +683,7 @@ impl FnLower<'_> {
             let new = match t {
                 Type::Struct(i, _) => {
                     let fields = l.m.fields[i as usize].clone();
-                    let new = l.rt("be_struct_new", &[Ty::I64], Ty::I64, vec![int(fields.len())]);
+                    let new = l.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![int(fields.len())]);
                     for (k, field) in fields.into_iter().enumerate() {
                         let addr = l.field_addr(from.clone(), k);
                         let v = l.peek(field, addr);
@@ -686,28 +694,28 @@ impl FnLower<'_> {
                     new
                 }
                 Type::List(elem) | Type::Array(elem, _) => {
-                    let n = l.rt("be_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
-                    let new = l.rt("be_list_new", &[Ty::I64], Ty::I64, vec![n]);
+                    let n = l.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+                    let new = l.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
                     let list = new.clone();
                     l.each(from.clone(), |l, _, addr| {
                         let v = l.peek(*elem, addr);
                         let v = l.copy(*elem, v);
-                        let addr = l.rt("be_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+                        let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
                         l.poke(*elem, addr, v);
                     });
                     new
                 }
                 Type::Map(key, value) => {
                     let text = int(usize::from(*key == Type::String));
-                    let new = l.rt("be_map_new", &[Ty::I64], Ty::I64, vec![text]);
+                    let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![text]);
                     let map = new.clone();
-                    l.count("be_map_len", from.clone(), |l, i| {
+                    l.count("fogu_map_len", from.clone(), |l, i| {
                         let k = l.map_key(from.clone(), *key, i.clone());
                         let raw = l.raw(*key, &k);
                         let addr = l.map_value_at(from.clone(), i);
                         let v = l.peek(*value, addr);
                         let v = l.copy(*value, v);
-                        let addr = l.rt("be_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![map, raw]);
+                        let addr = l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![map, raw]);
                         l.poke(*value, addr, v);
                     });
                     new
@@ -793,7 +801,7 @@ impl FnLower<'_> {
         if print {
             l.text("]");
         } else {
-            l.rt("be_list_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+            l.rt("fogu_list_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
         }
         l.terminate(Term::Br(end));
         l.cur = end;
@@ -864,7 +872,7 @@ impl FnLower<'_> {
     /// Changes the number of references, and gives the new one.
     fn references(&mut self, by: i64) -> Value {
         let at = self.field_addr(Value::Param(0), 1);
-        self.rt("be_count", &[Ty::I64, Ty::I64], Ty::I64, vec![at, Value::ConstInt(by, Ty::I64)])
+        self.rt("fogu_count", &[Ty::I64, Ty::I64], Ty::I64, vec![at, Value::ConstInt(by, Ty::I64)])
     }
 
     fn closure_copy(&mut self) -> usize {
@@ -903,7 +911,7 @@ impl FnLower<'_> {
                     l.terminate(Term::Br(next));
                     l.cur = next;
                 }
-                l.rt("be_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+                l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
                 l.terminate(Term::Br(done));
                 l.cur = done;
             })
@@ -955,7 +963,7 @@ impl FnLower<'_> {
                 }
             });
             let message = l.m.string("this function was never given a value");
-            l.rt("be_die_error", &[Ty::Str], Ty::Unit, vec![message]);
+            l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
             l.terminate(Term::Unreachable);
         });
         (id, name)
@@ -964,7 +972,7 @@ impl FnLower<'_> {
     /// One more reference to a channel or a function.
     fn share(&mut self, t: Type, v: Value) {
         if matches!(t, Type::Chan(_)) {
-            self.rt("be_chan_retain", &[Ty::I64], Ty::I64, vec![v]);
+            self.rt("fogu_chan_retain", &[Ty::I64], Ty::I64, vec![v]);
         } else {
             let callee = self.closure_copy();
             self.emit(Inst::Call { dst: None, callee, name: "$copy$fn".into(), args: vec![v] });
@@ -985,7 +993,7 @@ impl FnLower<'_> {
                 let addr = l.field_addr(Value::Param(0), k);
                 args.push(l.peek(*t, addr));
             }
-            l.rt("be_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+            l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
             let dst = (ir_ty(signature.ret) != Ty::Unit).then(|| l.temp());
             let object = args[0].clone();
             l.emit(Inst::Call { dst, callee, name: call, args });
@@ -1006,7 +1014,7 @@ impl FnLower<'_> {
         let name = format!("drop$chan${id}");
         self.m.chan_drops.insert(element, id);
         self.generate(&name, |l| {
-            let last = l.rt("be_chan_release", &[Ty::I64], Ty::I64, vec![Value::Param(0)]);
+            let last = l.rt("fogu_chan_release", &[Ty::I64], Ty::I64, vec![Value::Param(0)]);
             let last = l.cmp(CmpKind::Ne, Ty::I64, last, Value::ConstInt(0, Ty::I64));
             let (start, end) = (l.new_block(), l.new_block());
             l.terminate(Term::CondBr { cond: last, then_bb: start, else_bb: end });
@@ -1016,7 +1024,7 @@ impl FnLower<'_> {
                 let (head, body, done) = (l.new_block(), l.new_block(), l.new_block());
                 l.terminate(Term::Br(head));
                 l.cur = head;
-                let drain = if ir_ty(item) == Ty::Str { "be_chan_drain_s" } else { "be_chan_drain" };
+                let drain = if ir_ty(item) == Ty::Str { "fogu_chan_drain_s" } else { "fogu_chan_drain" };
                 let v = l.rt(drain, &[Ty::I64], ir_ty(item), vec![Value::Param(0)]);
                 let some = l.present(item, v.clone());
                 l.terminate(Term::CondBr { cond: some, then_bb: body, else_bb: done });
@@ -1025,7 +1033,7 @@ impl FnLower<'_> {
                 l.terminate(Term::Br(head));
                 l.cur = done;
             }
-            l.rt("be_chan_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+            l.rt("fogu_chan_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
             l.terminate(Term::Br(end));
             l.cur = end;
         });
@@ -1049,7 +1057,7 @@ impl FnLower<'_> {
                 let addr = l.field_addr(Value::Param(0), k);
                 args.push(l.peek(p, addr));
             }
-            l.rt("be_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+            l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
             let dst = (ret_ir != Ty::Unit).then(|| l.temp());
             l.emit(Inst::Call { dst, callee: target, name: callee_name, args });
             if let Some(t) = dst {
@@ -1062,13 +1070,13 @@ impl FnLower<'_> {
     }
 
     fn receive(&mut self, channel: Value, item: Type) -> Value {
-        let name = if ir_ty(item) == Ty::Str { "be_chan_receive_s" } else { "be_chan_receive" };
+        let name = if ir_ty(item) == Ty::Str { "fogu_chan_receive_s" } else { "fogu_chan_receive" };
         self.rt(name, &[Ty::I64], ir_ty(item), vec![channel])
     }
 
     fn select_statement(&mut self, cases: &[TCase], default: Option<&Vec<TStmt>>) {
         let n = Value::ConstInt(cases.len() as i64, Ty::I64);
-        let s = self.rt("be_select_new", &[Ty::I64], Ty::I64, vec![n]);
+        let s = self.rt("fogu_select_new", &[Ty::I64], Ty::I64, vec![n]);
         let mark = self.held.len();
         let mut channels = Vec::new();
         let mut sent = Vec::new();
@@ -1078,25 +1086,25 @@ impl FnLower<'_> {
                 TOp::Receive(c, _) => {
                     let h = self.operand(c);
                     channels.push((c, h.clone()));
-                    self.rt("be_select_receive", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, h]);
+                    self.rt("fogu_select_receive", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, h]);
                 }
                 TOp::Send(c, v) => {
                     let h = self.operand(c);
                     channels.push((c, h.clone()));
                     let value = self.operand(v);
                     sent.push((i, v.ty, value.clone()));
-                    let name = if ir_ty(v.ty) == Ty::Str { "be_select_send_s" } else { "be_select_send" };
+                    let name = if ir_ty(v.ty) == Ty::Str { "fogu_select_send_s" } else { "fogu_select_send" };
                     self.rt(name, &[Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], Ty::Unit, vec![s.clone(), at, h, value]);
                 }
                 TOp::Timeout(d) => {
                     let ns = self.expr(d);
-                    self.rt("be_select_timeout", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, ns]);
+                    self.rt("fogu_select_timeout", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, ns]);
                 }
             }
         }
         self.held.truncate(mark);
         let fallback = Value::ConstInt(i64::from(default.is_some()), Ty::I64);
-        let chosen = self.rt("be_select_wait", &[Ty::I64, Ty::I64], Ty::I64, vec![s.clone(), fallback]);
+        let chosen = self.rt("fogu_select_wait", &[Ty::I64, Ty::I64], Ty::I64, vec![s.clone(), fallback]);
         // what did not get sent still belongs to this task
         for (i, ty, value) in sent {
             let same = self.cmp(CmpKind::Eq, Ty::I64, chosen.clone(), Value::ConstInt(i as i64, Ty::I64));
@@ -1117,7 +1125,7 @@ impl FnLower<'_> {
                 TOp::Receive(_, p) => {
                     let Place::Local(slot) = *p else { unreachable!("checked: a local") };
                     let t = self.types[slot];
-                    let name = if ir_ty(t) == Ty::Str { "be_select_received_s" } else { "be_select_received" };
+                    let name = if ir_ty(t) == Ty::Str { "fogu_select_received_s" } else { "fogu_select_received" };
                     Some((*p, self.rt(name, &[Ty::I64], ir_ty(t), vec![s.clone()])))
                 }
                 _ => None,
@@ -1139,7 +1147,7 @@ impl FnLower<'_> {
     }
 
     fn end_select(&mut self, s: &Value, channels: &[(&TExpr, Value)]) {
-        self.rt("be_select_free", &[Ty::I64], Ty::Unit, vec![s.clone()]);
+        self.rt("fogu_select_free", &[Ty::I64], Ty::Unit, vec![s.clone()]);
         for (e, v) in channels {
             self.release(e, v.clone());
         }
@@ -1197,7 +1205,7 @@ impl FnLower<'_> {
             l.text("{");
         }
         if print || value.is_owned() {
-            l.count("be_map_len", Value::Param(0), |l, i| {
+            l.count("fogu_map_len", Value::Param(0), |l, i| {
                 if print {
                     let first = l.cmp(CmpKind::Eq, Ty::I64, i.clone(), Value::ConstInt(0, Ty::I64));
                     let (comma, item) = (l.new_block(), l.new_block());
@@ -1222,7 +1230,7 @@ impl FnLower<'_> {
         if print {
             l.text("}");
         } else {
-            l.rt("be_map_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
+            l.rt("fogu_map_free", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
         }
         l.terminate(Term::Br(end));
         l.cur = end;
@@ -1247,19 +1255,19 @@ impl FnLower<'_> {
         let i = self.load(counter);
         body(self, i);
         let i = self.load(counter);
-        let next = self.rt("__be_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
+        let next = self.rt("__fogu_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
         self.emit(Inst::Store { slot: counter, val: next });
         self.terminate(Term::Br(head));
         self.cur = exit;
     }
 
     fn map_key(&mut self, map: Value, key: Type, i: Value) -> Value {
-        let addr = self.rt("be_map_key_addr", &[Ty::I64, Ty::I64], Ty::I64, vec![map, i]);
+        let addr = self.rt("fogu_map_key_addr", &[Ty::I64, Ty::I64], Ty::I64, vec![map, i]);
         self.peek(key, addr)
     }
 
     fn map_value_at(&mut self, map: Value, i: Value) -> Value {
-        self.rt("be_map_value_addr", &[Ty::I64, Ty::I64], Ty::I64, vec![map, i])
+        self.rt("fogu_map_value_addr", &[Ty::I64, Ty::I64], Ty::I64, vec![map, i])
     }
 
     /// A key as a 64-bit integer, for the runtime.
@@ -1273,7 +1281,7 @@ impl FnLower<'_> {
     fn key_before(&mut self, k: &TExpr, value: &TExpr) -> (Value, Value) {
         let mut v = self.operand(k);
         if copies_key(k, value) {
-            v = self.rt("be_str_copy", &[Ty::Str], Ty::Str, vec![v]);
+            v = self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![v]);
             self.held.push((Held::Owned(Type::String), v.clone()));
         }
         let raw = self.raw_key(k, &v);
@@ -1294,9 +1302,9 @@ impl FnLower<'_> {
 
     fn raw(&mut self, t: Type, v: &Value) -> Value {
         if t.is_text() {
-            self.rt("__be_p2i", &[Ty::Str], Ty::I64, vec![v.clone()])
+            self.rt("__fogu_p2i", &[Ty::Str], Ty::I64, vec![v.clone()])
         } else if t == Type::Bool {
-            self.rt("__be_b2i", &[Ty::Bool], Ty::I64, vec![v.clone()])
+            self.rt("__fogu_b2i", &[Ty::Bool], Ty::I64, vec![v.clone()])
         } else {
             v.clone()
         }
@@ -1305,7 +1313,7 @@ impl FnLower<'_> {
     /// Copy of a value read from a map (text has to be duplicated).
     fn copied(&mut self, t: Type, v: Value) -> Value {
         if t == Type::String {
-            self.rt("be_str_copy", &[Ty::Str], Ty::Str, vec![v])
+            self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![v])
         } else {
             v
         }
@@ -1318,14 +1326,14 @@ impl FnLower<'_> {
         }
         let h = self.expr(obj);
         let (k, raw) = self.key(index);
-        let addr = self.rt("be_map_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
+        let addr = self.rt("fogu_map_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
         self.release(index, k);
         addr
     }
 
     fn text(&mut self, s: &str) {
         let v = self.m.string(s);
-        self.rt("be_print_str", &[Ty::Str], Ty::Unit, vec![v]);
+        self.rt("fogu_print_str", &[Ty::Str], Ty::Unit, vec![v]);
     }
 
     /// Walks the list; `body` receives the index and the address of each element.
@@ -1336,15 +1344,15 @@ impl FnLower<'_> {
         self.terminate(Term::Br(head));
         self.cur = head;
         let i = self.load(counter);
-        let n = self.rt("be_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
+        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
         let more = self.cmp(CmpKind::Lt, Ty::I64, i, n);
         self.terminate(Term::CondBr { cond: more, then_bb: inside, else_bb: exit });
         self.cur = inside;
         let i = self.load(counter);
-        let addr = self.rt("be_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
+        let addr = self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
         body(self, i, addr);
         let i = self.load(counter);
-        let next = self.rt("__be_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
+        let next = self.rt("__fogu_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
         self.emit(Inst::Store { slot: counter, val: next });
         self.terminate(Term::Br(head));
         self.cur = exit;
@@ -1366,14 +1374,15 @@ impl FnLower<'_> {
                 self.cur = end;
                 Value::Unit
             }
-            Type::Error => self.rt("be_print_error", &[Ty::Str], Ty::Unit, vec![v]),
-            Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("be_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
-            Type::Char => self.rt("be_print_char", &[Ty::I64], Ty::Unit, vec![v]),
-            Type::Int | Type::Sized(_) => self.rt("be_print_int", &[Ty::I64], Ty::Unit, vec![v]),
-            Type::Float | Type::F32 => self.rt("be_print_float", &[Ty::F64], Ty::Unit, vec![v]),
+            Type::Bytes => self.rt("fogu_print_bytes", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Error => self.rt("fogu_print_error", &[Ty::Str], Ty::Unit, vec![v]),
+            Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Char => self.rt("fogu_print_char", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Int | Type::Sized(_) => self.rt("fogu_print_int", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Float | Type::F32 => self.rt("fogu_print_float", &[Ty::F64], Ty::Unit, vec![v]),
             Type::Bool => {
-                let v = self.rt("__be_b2i", &[Ty::Bool], Ty::I64, vec![v]);
-                self.rt("be_print_bool", &[Ty::I64], Ty::Unit, vec![v])
+                let v = self.rt("__fogu_b2i", &[Ty::Bool], Ty::I64, vec![v]);
+                self.rt("fogu_print_bool", &[Ty::I64], Ty::Unit, vec![v])
             }
             Type::List(elem) | Type::Array(elem, _) => {
                 let (callee, name) = self.list_function(*elem, true);
@@ -1385,7 +1394,7 @@ impl FnLower<'_> {
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
                 Value::Unit
             }
-            _ => self.rt("be_print_str", &[Ty::Str], Ty::Unit, vec![v]),
+            _ => self.rt("fogu_print_str", &[Ty::Str], Ty::Unit, vec![v]),
         };
     }
 
@@ -1408,12 +1417,12 @@ impl FnLower<'_> {
     fn element(&mut self, list: &TExpr, index: &TExpr) -> Value {
         let h = self.expr(list);
         let i = self.expr(index);
-        self.rt("be_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
+        self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
     }
 
     fn field_addr(&mut self, object: Value, index: usize) -> Value {
         let at = Value::ConstInt(index as i64, Ty::I64);
-        self.rt("__be_offset.8", &[Ty::I64, Ty::I64], Ty::I64, vec![object, at])
+        self.rt("__fogu_offset.8", &[Ty::I64, Ty::I64], Ty::I64, vec![object, at])
     }
 
     /// Frees the value of `e` if it is temporary text, after it is used.
@@ -1421,7 +1430,7 @@ impl FnLower<'_> {
         if let TKind::TempRef(inner) = &e.kind {
             let object = self.peek(inner.ty, v.clone());
             self.free(inner.ty, object);
-            self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
+            self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
         } else if e.ty.is_owned() && !is_place(e) {
             self.free(e.ty, v);
         }
@@ -1430,7 +1439,7 @@ impl FnLower<'_> {
     fn drop_places(&mut self, places: &[Place]) {
         if places.iter().any(|p| matches!(p, Place::Global(g) if self.m.owned_globals.contains(g))) {
             // the end of `main`: the tasks of other cores may be reading them
-            self.rt("be_tasks_end", &[], Ty::Unit, vec![]);
+            self.rt("fogu_tasks_end", &[], Ty::Unit, vec![]);
         }
         for &p in places {
             let owned = match p {
@@ -1448,7 +1457,7 @@ impl FnLower<'_> {
             if let Place::Local(s) = p {
                 if self.boxed.contains(&s) {
                     let cell = self.load(s);
-                    self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
                 }
             }
         }
@@ -1490,7 +1499,7 @@ impl FnLower<'_> {
     /// `nil` of a `T?`.
     fn none(&mut self, inner: Type) -> Value {
         if ir_ty(Type::Optional(Box::leak(Box::new(inner)))) == Ty::Str {
-            self.rt("be_str_none", &[], Ty::Str, vec![])
+            self.rt("fogu_str_none", &[], Ty::Str, vec![])
         } else {
             Value::ConstInt(0, Ty::I64)
         }
@@ -1498,7 +1507,7 @@ impl FnLower<'_> {
 
     /// Is the value not `nil`?
     fn present(&mut self, t: Type, v: Value) -> Value {
-        let raw = if ir_ty(t) == Ty::Str { self.rt("__be_p2i", &[Ty::Str], Ty::I64, vec![v]) } else { v };
+        let raw = if ir_ty(t) == Ty::Str { self.rt("__fogu_p2i", &[Ty::Str], Ty::I64, vec![v]) } else { v };
         self.cmp(CmpKind::Ne, Ty::I64, raw, Value::ConstInt(0, Ty::I64))
     }
 
@@ -1510,9 +1519,10 @@ impl FnLower<'_> {
             Type::Str => self.m.string(""),
             Type::String => {
                 let empty = self.m.string("");
-                self.rt("be_str_copy", &[Ty::Str], Ty::Str, vec![empty])
+                self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![empty])
             }
-            Type::Error => self.rt("be_str_none", &[], Ty::Str, vec![]),
+            Type::Bytes => self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![Value::ConstInt(0, Ty::I64)]),
+            Type::Error => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
             Type::Optional(inner) => self.none(*inner),
             _ => Value::ConstInt(0, Ty::I64),
         }
@@ -1521,8 +1531,8 @@ impl FnLower<'_> {
     /// `f()?`: on error, frees everything that is alive and exits.
     fn propagate(&mut self, ty: Type, call: &TExpr, places: &[Place]) -> Value {
         let v = self.expr(call);
-        let err = self.rt("be_err_take", &[], Ty::Str, vec![]);
-        let raw = self.rt("__be_p2i", &[Ty::Str], Ty::I64, vec![err.clone()]);
+        let err = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
+        let raw = self.rt("__fogu_p2i", &[Ty::Str], Ty::I64, vec![err.clone()]);
         let failed = self.cmp(CmpKind::Ne, Ty::I64, raw, Value::ConstInt(0, Ty::I64));
         let (out, on) = (self.new_block(), self.new_block());
         self.terminate(Term::CondBr { cond: failed, then_bb: out, else_bb: on });
@@ -1537,23 +1547,23 @@ impl FnLower<'_> {
                 Held::Temp(t) => {
                     let inner = self.peek(t, value.clone());
                     self.free(t, inner);
-                    self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![value]);
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![value]);
                 }
                 Held::Cell => {
-                    self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![value]);
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![value]);
                 }
             }
         }
         self.drop_places(places);
         match self.ret {
             None => {
-                self.rt("be_die_error", &[Ty::Str], Ty::Unit, vec![err]);
+                self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![err]);
                 self.terminate(Term::Unreachable);
             }
             Some(ret) => {
                 let Type::Fallible(value) = ret else { unreachable!("checked: '?' in a fallible function") };
                 let zero = (*value != Type::Unit).then(|| self.zero(*value));
-                self.rt("be_err_set", &[Ty::Str], Ty::Unit, vec![err]);
+                self.rt("fogu_err_set", &[Ty::Str], Ty::Unit, vec![err]);
                 self.terminate(Term::Ret(zero));
             }
         }
@@ -1565,14 +1575,14 @@ impl FnLower<'_> {
         match &e.kind {
             TKind::Nil => match e.ty {
                 Type::Optional(inner) => self.none(*inner),
-                _ => self.rt("be_str_none", &[], Ty::Str, vec![]),
+                _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
             },
             TKind::Some(a) => {
                 let v = self.expr(a);
                 if !e.ty.is_boxed_optional() {
                     return v;
                 }
-                let cell = self.rt("be_cell_new", &[], Ty::I64, vec![]);
+                let cell = self.rt("fogu_cell_new", &[], Ty::I64, vec![]);
                 self.poke(a.ty, cell.clone(), v);
                 cell
             }
@@ -1586,9 +1596,9 @@ impl FnLower<'_> {
                     self.share(e.ty.inner(), v.clone());
                     v
                 } else if e.ty.is_boxed_optional() {
-                    self.rt("be_opt_copy", &[Ty::I64], Ty::I64, vec![v])
+                    self.rt("fogu_opt_copy", &[Ty::I64], Ty::I64, vec![v])
                 } else {
-                    self.rt("be_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v])
+                    self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v])
                 }
             }
             TKind::Copy(a) => {
@@ -1597,7 +1607,7 @@ impl FnLower<'_> {
             }
             TKind::MakeChan(capacity) => {
                 let n = self.expr(capacity);
-                self.rt("be_chan_new", &[Ty::I64], Ty::I64, vec![n])
+                self.rt("fogu_chan_new", &[Ty::I64], Ty::I64, vec![n])
             }
             TKind::Recv(channel) => {
                 let h = self.expr(channel);
@@ -1607,7 +1617,7 @@ impl FnLower<'_> {
             }
             TKind::Close(channel) => {
                 let h = self.expr(channel);
-                self.rt("be_chan_close", &[Ty::I64], Ty::Unit, vec![h.clone()]);
+                self.rt("fogu_chan_close", &[Ty::I64], Ty::Unit, vec![h.clone()]);
                 self.release(channel, h);
                 Value::Unit
             }
@@ -1643,7 +1653,7 @@ impl FnLower<'_> {
             }
             TKind::ErrorMessage(a) => {
                 let v = self.expr(a);
-                self.rt("be_error_message", &[Ty::Str], Ty::Str, vec![v])
+                self.rt("fogu_error_message", &[Ty::Str], Ty::Str, vec![v])
             }
             TKind::Try(call, places) => self.propagate(e.ty, call, places),
             TKind::Int(v) => Value::ConstInt(*v, Ty::I64),
@@ -1655,7 +1665,7 @@ impl FnLower<'_> {
                 let v = self.read(*p);
                 let none = match e.ty {
                     t if t.is_compound() => Value::ConstInt(0, Ty::I64),
-                    _ => self.rt("be_str_none", &[], Ty::Str, vec![]),
+                    _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
                 };
                 self.write(*p, none);
                 v
@@ -1663,9 +1673,9 @@ impl FnLower<'_> {
             TKind::Neg(a) => {
                 let v = self.expr(a);
                 if a.ty.is_float() {
-                    self.rt("__be_fneg", &[Ty::F64], Ty::F64, vec![v])
+                    self.rt("__fogu_fneg", &[Ty::F64], Ty::F64, vec![v])
                 } else {
-                    let r = self.rt("__be_neg", &[Ty::I64], Ty::I64, vec![v]);
+                    let r = self.rt("__fogu_neg", &[Ty::I64], Ty::I64, vec![v]);
                     self.in_range(e.ty, r)
                 }
             }
@@ -1712,7 +1722,7 @@ impl FnLower<'_> {
             }
             TKind::TempRef(inner) => {
                 let v = self.expr(inner);
-                let cell = self.rt("be_cell_new", &[], Ty::I64, vec![]);
+                let cell = self.rt("fogu_cell_new", &[], Ty::I64, vec![]);
                 self.poke(inner.ty, cell.clone(), v);
                 cell
             }
@@ -1733,21 +1743,26 @@ impl FnLower<'_> {
                 self.free(value.ty, object);
                 if self.boxed.contains(local) {
                     let cell = self.load(*local);
-                    self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
                 }
                 result
             }
             TKind::ListNew(items) => {
                 let n = Value::ConstInt(items.len() as i64, Ty::I64);
-                let h = self.rt("be_list_new", &[Ty::I64], Ty::I64, vec![n]);
+                let h = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
                 self.held.push((Held::Owned(e.ty), h.clone()));
                 for item in items {
                     let v = self.expr(item);
-                    let addr = self.rt("be_list_grow", &[Ty::I64], Ty::I64, vec![h.clone()]);
+                    let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![h.clone()]);
                     self.poke(item.ty, addr, v);
                 }
                 self.held.pop();
                 h
+            }
+            TKind::Index(object, index) if object.ty == Type::Bytes => {
+                let h = self.expr(object);
+                let i = self.expr(index);
+                self.rt("fogu_bytes_get", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
             }
             TKind::Index(list, index) => {
                 let addr = self.at(list, index);
@@ -1757,14 +1772,14 @@ impl FnLower<'_> {
             TKind::MapNew(entries) => {
                 let Type::Map(key, _) = e.ty else { unreachable!("checked: a map") };
                 let text = Value::ConstInt(i64::from(*key == Type::String), Ty::I64);
-                let h = self.rt("be_map_new", &[Ty::I64], Ty::I64, vec![text]);
+                let h = self.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![text]);
                 self.held.push((Held::Owned(e.ty), h.clone()));
                 for (k, v) in entries {
                     let mark = self.held.len();
                     let (kv, raw) = self.key_before(k, v);
                     let value = self.operand(v);
                     self.held.truncate(mark);
-                    let addr = self.rt("be_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h.clone(), raw]);
+                    let addr = self.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h.clone(), raw]);
                     self.release_key(k, v, kv);
                     if v.ty.is_owned() {
                         let old = self.peek(v.ty, addr.clone());
@@ -1778,7 +1793,7 @@ impl FnLower<'_> {
             TKind::MapGet(map, k, default) => {
                 let h = self.expr(map);
                 let (kv, raw) = self.key(k);
-                let addr = self.rt("be_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
+                let addr = self.rt("fogu_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                 self.release(k, kv);
                 let other = self.expr(default);
                 let slot = self.slot(ir_ty(e.ty), "$get");
@@ -1802,7 +1817,7 @@ impl FnLower<'_> {
                 let Type::Map(_, value) = map.ty else { unreachable!("checked: a map") };
                 let h = self.expr(map);
                 let (kv, raw) = self.key(k);
-                let addr = self.rt("be_map_remove", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
+                let addr = self.rt("fogu_map_remove", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                 self.release(k, kv);
                 let found = self.cmp(CmpKind::Ne, Ty::I64, addr.clone(), Value::ConstInt(0, Ty::I64));
                 if value.is_owned() {
@@ -1821,9 +1836,9 @@ impl FnLower<'_> {
                 let item = e.ty.element().expect("checked: a list");
                 let h = self.expr(map);
                 let zero = Value::ConstInt(0, Ty::I64);
-                let out = self.rt("be_list_new", &[Ty::I64], Ty::I64, vec![zero]);
+                let out = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![zero]);
                 let list = out.clone();
-                self.count("be_map_len", h.clone(), |l, i| {
+                self.count("fogu_map_len", h.clone(), |l, i| {
                     let v = if keys {
                         l.map_key(h.clone(), item, i)
                     } else {
@@ -1831,7 +1846,7 @@ impl FnLower<'_> {
                         l.peek(item, addr)
                     };
                     let v = l.copied(item, v);
-                    let addr = l.rt("be_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+                    let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
                     l.poke(item, addr, v);
                 });
                 out
@@ -1842,22 +1857,34 @@ impl FnLower<'_> {
                 let Type::Map(key, _) = map.ty else { unreachable!("checked: a map") };
                 self.map_key(h, *key, i)
             }
+            TKind::Push(object, value) if object.ty == Type::Bytes => {
+                let h = self.expr(object);
+                let v = self.expr(value);
+                if value.ty == Type::Int {
+                    self.rt("fogu_bytes_push", &[Ty::I64, Ty::I64], Ty::Unit, vec![h, v]);
+                } else {
+                    let other = self.peek(Type::Bytes, v.clone());
+                    self.rt("fogu_bytes_append", &[Ty::I64, Ty::I64], Ty::Unit, vec![h, other]);
+                    self.release(value, v);
+                }
+                Value::Unit
+            }
             TKind::Push(list, value) => {
                 let h = self.expr(list);
                 let v = self.expr(value);
-                let addr = self.rt("be_list_grow", &[Ty::I64], Ty::I64, vec![h]);
+                let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![h]);
                 self.poke(value.ty, addr, v);
                 Value::Unit
             }
             TKind::Pop(list) => {
                 let h = self.expr(list);
-                let addr = self.rt("be_list_pop", &[Ty::I64], Ty::I64, vec![h]);
+                let addr = self.rt("fogu_list_pop", &[Ty::I64], Ty::I64, vec![h]);
                 self.peek(e.ty, addr)
             }
             TKind::Contains(map, k) if matches!(map.ty, Type::Map(..)) => {
                 let h = self.expr(map);
                 let (kv, raw) = self.key(k);
-                let addr = self.rt("be_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
+                let addr = self.rt("fogu_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                 self.release(k, kv);
                 self.cmp(CmpKind::Ne, Ty::I64, addr, Value::ConstInt(0, Ty::I64))
             }
@@ -1880,7 +1907,7 @@ impl FnLower<'_> {
             }
             TKind::New(inits, ctor) => {
                 let n = Value::ConstInt(inits.len() as i64, Ty::I64);
-                let object = self.rt("be_struct_new", &[Ty::I64], Ty::I64, vec![n]);
+                let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
                 let mark = self.held.len();
                 self.held.push((Held::Owned(e.ty), object.clone()));
                 for (k, init) in inits.iter().enumerate() {
@@ -1890,7 +1917,7 @@ impl FnLower<'_> {
                 }
                 if let Some((f, exprs)) = ctor {
                     // the constructor receives `&mut`: the address of a cell with the object
-                    let cell = self.rt("be_cell_new", &[], Ty::I64, vec![]);
+                    let cell = self.rt("fogu_cell_new", &[], Ty::I64, vec![]);
                     self.poke(e.ty, cell.clone(), object.clone());
                     let mut args = vec![cell.clone()];
                     self.held.push((Held::Cell, cell.clone()));
@@ -1906,7 +1933,7 @@ impl FnLower<'_> {
                             self.release(a, v);
                         }
                     }
-                    self.rt("be_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![cell]);
                 }
                 self.held.truncate(mark);
                 object
@@ -1915,11 +1942,11 @@ impl FnLower<'_> {
                 let addr = self.expr(p);
                 let n = self.expr(n);
                 let size = size_of(target(p.ty));
-                self.rt(&format!("__be_offset.{size}"), &[Ty::I64, Ty::I64], Ty::I64, vec![addr, n])
+                self.rt(&format!("__fogu_offset.{size}"), &[Ty::I64, Ty::I64], Ty::I64, vec![addr, n])
             }
             TKind::Extern(i, exprs) => {
                 let f = &self.externs[*i];
-                let mut name = format!("__be_ffi.{}.{}", f.name, code(f.ret));
+                let mut name = format!("__fogu_ffi.{}.{}", f.name, code(f.ret));
                 for &t in &f.params {
                     name.push('.');
                     name.push_str(code(t));
@@ -1938,13 +1965,15 @@ impl FnLower<'_> {
             TKind::Len(a) => {
                 let v = self.expr(a);
                 let n = if matches!(a.ty, Type::Chan(_)) {
-                    self.rt("be_chan_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("fogu_chan_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if matches!(a.ty, Type::Map(..)) {
-                    self.rt("be_map_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("fogu_map_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                } else if a.ty == Type::Bytes {
+                    self.rt("fogu_bytes_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if a.ty.element().is_some() {
-                    self.rt("be_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else {
-                    self.rt("be_str_len", &[Ty::Str], Ty::I64, vec![v.clone()])
+                    self.rt("fogu_str_len", &[Ty::Str], Ty::I64, vec![v.clone()])
                 };
                 self.release(a, v);
                 n
@@ -1952,7 +1981,7 @@ impl FnLower<'_> {
             TKind::Closure(id, kept) => {
                 let n = Value::ConstInt(kept.len() as i64 + 2, Ty::I64);
                 let values: Vec<Value> = kept.iter().map(|v| self.expr(v)).collect();
-                let object = self.rt("be_struct_new", &[Ty::I64], Ty::I64, vec![n]);
+                let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
                 for (k, v) in [*id as i64, 1].into_iter().enumerate() {
                     let addr = self.field_addr(object.clone(), k);
                     self.poke(Type::Int, addr, Value::ConstInt(v, Ty::I64));
@@ -2005,7 +2034,7 @@ impl FnLower<'_> {
         match ty {
             Type::Sized(k) if !k.is_whole() => {
                 let (lo, hi) = k.range();
-                self.rt(&format!("__be_range.{}", k.name()), &[Ty::I64, Ty::I64, Ty::I64], Ty::I64, vec![
+                self.rt(&format!("__fogu_range.{}", k.name()), &[Ty::I64, Ty::I64, Ty::I64], Ty::I64, vec![
                     v,
                     Value::ConstInt(lo as i64, Ty::I64),
                     Value::ConstInt(hi as i64, Ty::I64),
@@ -2015,80 +2044,88 @@ impl FnLower<'_> {
         }
     }
 
-    /// Explicit conversion; between integers it keeps the low bits, as in Fogu.
+    /// Explicit conversion; between integers it keeps the low bits, as in Fogu 0.8.
     fn convert(&mut self, from: Type, to: Type, v: Value) -> Value {
         use Type::*;
         let u64t = Type::Sized(IntKind::U64);
         if let (Ptr(..), String) = (from, to) {
-            return self.rt("be_str_from_ptr", &[Ty::I64], Ty::Str, vec![v]);
+            return self.rt("fogu_str_from_ptr", &[Ty::I64], Ty::Str, vec![v]);
+        }
+        match (from, to) {
+            (Bytes, _) => return v,
+            (Sized(IntKind::U64), Bytes) => return v,
+            (t, Bytes) if t.is_text() => return self.rt("fogu_bytes_from_text", &[Ty::Str], Ty::I64, vec![v]),
+            (Int, Bytes) => return self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![v]),
+            (_, Bytes) => return self.rt("fogu_bytes_from_list", &[Ty::I64], Ty::I64, vec![v]),
+            _ => {}
         }
         if from == Error {
-            return self.rt("be_error_text", &[Ty::Str], Ty::Str, vec![v]);
+            return self.rt("fogu_error_text", &[Ty::Str], Ty::Str, vec![v]);
         }
         if to == String && from.is_text() {
-            return self.rt("be_str_copy", &[Ty::Str], Ty::Str, vec![v]);
+            return self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![v]);
         }
         let from = if from == String { Str } else { from };
         match (from, to) {
             (Bool, String) => {
-                let v = self.rt("__be_b2i", &[Ty::Bool], Ty::I64, vec![v]);
-                self.rt("be_bool_to_str", &[Ty::I64], Ty::Str, vec![v])
+                let v = self.rt("__fogu_b2i", &[Ty::Bool], Ty::I64, vec![v]);
+                self.rt("fogu_bool_to_str", &[Ty::I64], Ty::Str, vec![v])
             }
             (Bool, _) => {
-                let v = self.rt("__be_b2i", &[Ty::Bool], Ty::I64, vec![v]);
+                let v = self.rt("__fogu_b2i", &[Ty::Bool], Ty::I64, vec![v]);
                 self.convert(Int, to, v)
             }
-            (Str, Float) => self.rt("be_str_to_float", &[Ty::Str], Ty::F64, vec![v]),
+            (Str, Float) => self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]),
             (Str, F32) => {
-                let v = self.rt("be_str_to_float", &[Ty::Str], Ty::F64, vec![v]);
-                self.rt("__be_fround", &[Ty::F64], Ty::F64, vec![v])
+                let v = self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]);
+                self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![v])
             }
-            (Str, t) if t == u64t => self.rt("be_str_to_uint", &[Ty::Str], Ty::I64, vec![v]),
+            (Str, t) if t == u64t => self.rt("fogu_str_to_uint", &[Ty::Str], Ty::I64, vec![v]),
             (Str, t) if t.is_int() => {
-                let v = self.rt("be_str_to_int", &[Ty::Str], Ty::I64, vec![v]);
+                let v = self.rt("fogu_str_to_int", &[Ty::Str], Ty::I64, vec![v]);
                 self.in_range(t, v)
             }
             (Str, Bool) => self.cmp_str_nonempty(v),
-            (Char, String) => self.rt("be_char_to_str", &[Ty::I64], Ty::Str, vec![v]),
-            (f, String) if f == u64t => self.rt("be_uint_to_str", &[Ty::I64], Ty::Str, vec![v]),
-            (f, String) if f.is_int() => self.rt("be_int_to_str", &[Ty::I64], Ty::Str, vec![v]),
-            (f, String) if f.is_float() => self.rt("be_float_to_str", &[Ty::F64], Ty::Str, vec![v]),
+            (Char, String) => self.rt("fogu_char_to_str", &[Ty::I64], Ty::Str, vec![v]),
+            (f, String) if f == u64t => self.rt("fogu_uint_to_str", &[Ty::I64], Ty::Str, vec![v]),
+            (f, String) if f.is_int() => self.rt("fogu_int_to_str", &[Ty::I64], Ty::Str, vec![v]),
+            (f, String) if f.is_float() => self.rt("fogu_float_to_str", &[Ty::F64], Ty::Str, vec![v]),
             (f, t) if f.is_float() && t.is_float() => {
                 if t == F32 {
-                    self.rt("__be_fround", &[Ty::F64], Ty::F64, vec![v])
+                    self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![v])
                 } else {
                     v
                 }
             }
-            (f, t) if f.is_float() && t == u64t => self.rt("be_float_to_uint", &[Ty::F64], Ty::I64, vec![v]),
+            (f, t) if f.is_float() && t == u64t => self.rt("fogu_float_to_uint", &[Ty::F64], Ty::I64, vec![v]),
             (f, t) if f.is_float() && t == Bool => {
                 let zero = self.float(0.0);
-                self.rt("__be_fne", &[Ty::F64, Ty::F64], Ty::Bool, vec![v, zero])
+                self.rt("__fogu_fne", &[Ty::F64, Ty::F64], Ty::Bool, vec![v, zero])
             }
             (f, t) if f.is_float() => {
-                let v = self.rt("be_float_to_int", &[Ty::F64], Ty::I64, vec![v]);
+                let v = self.rt("fogu_float_to_int", &[Ty::F64], Ty::I64, vec![v]);
                 self.convert(Int, t, v)
             }
             (f, t) if t.is_float() => {
-                let name = if f == u64t { "__be_u2f" } else { "__be_i2f" };
+                let name = if f == u64t { "__fogu_u2f" } else { "__fogu_i2f" };
                 let r = self.rt(name, &[Ty::I64], Ty::F64, vec![v]);
                 if t == F32 {
-                    self.rt("__be_fround", &[Ty::F64], Ty::F64, vec![r])
+                    self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![r])
                 } else {
                     r
                 }
             }
             (_, Bool) => self.cmp(CmpKind::Ne, Ty::I64, v, Value::ConstInt(0, Ty::I64)),
-            (_, Char) => self.rt("be_int_to_char", &[Ty::I64], Ty::I64, vec![v]),
+            (_, Char) => self.rt("fogu_int_to_char", &[Ty::I64], Ty::I64, vec![v]),
             (_, Type::Sized(k)) if !k.is_whole() => {
-                self.rt(&format!("__be_wrap.{}", k.name()), &[Ty::I64], Ty::I64, vec![v])
+                self.rt(&format!("__fogu_wrap.{}", k.name()), &[Ty::I64], Ty::I64, vec![v])
             }
             _ => v,
         }
     }
 
     fn cmp_str_nonempty(&mut self, v: Value) -> Value {
-        let n = self.rt("be_str_len", &[Ty::Str], Ty::I64, vec![v]);
+        let n = self.rt("fogu_str_len", &[Ty::Str], Ty::I64, vec![v]);
         self.cmp(CmpKind::Ne, Ty::I64, n, Value::ConstInt(0, Ty::I64))
     }
 
@@ -2112,29 +2149,34 @@ impl FnLower<'_> {
             _ => "pow",
         };
         match ty {
+            Type::Bytes => {
+                let same = self.rt("fogu_bytes_equal", &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                let wanted = if op == Eq { CmpKind::Ne } else { CmpKind::Eq };
+                self.cmp(wanted, Ty::I64, same, Value::ConstInt(0, Ty::I64))
+            }
             Type::Str | Type::String => match cmp {
                 Some(k) => {
-                    let r = self.rt("be_str_cmp", &[Ty::Str, Ty::Str], Ty::I64, vec![x, y]);
+                    let r = self.rt("fogu_str_cmp", &[Ty::Str, Ty::Str], Ty::I64, vec![x, y]);
                     self.cmp(k, Ty::I64, r, Value::ConstInt(0, Ty::I64))
                 }
-                None => self.rt("be_str_concat", &[Ty::Str, Ty::Str], Ty::Str, vec![x, y]),
+                None => self.rt("fogu_str_concat", &[Ty::Str, Ty::Str], Ty::Str, vec![x, y]),
             },
             Type::Float | Type::F32 => {
                 let p = [Ty::F64, Ty::F64];
                 let r = match op {
-                    Eq => self.rt("__be_feq", &p, Ty::Bool, vec![x, y]),
-                    Ne => self.rt("__be_fne", &p, Ty::Bool, vec![x, y]),
-                    Lt => self.rt("__be_flt", &p, Ty::Bool, vec![x, y]),
-                    Le => self.rt("__be_fle", &p, Ty::Bool, vec![x, y]),
-                    Gt => self.rt("__be_flt", &p, Ty::Bool, vec![y, x]),
-                    Ge => self.rt("__be_fle", &p, Ty::Bool, vec![y, x]),
-                    Rem => self.rt("be_fmod", &p, Ty::F64, vec![x, y]),
-                    Pow => self.rt("be_fpow", &p, Ty::F64, vec![x, y]),
-                    _ => self.rt(&format!("__be_f{}", arith(op)), &p, Ty::F64, vec![x, y]),
+                    Eq => self.rt("__fogu_feq", &p, Ty::Bool, vec![x, y]),
+                    Ne => self.rt("__fogu_fne", &p, Ty::Bool, vec![x, y]),
+                    Lt => self.rt("__fogu_flt", &p, Ty::Bool, vec![x, y]),
+                    Le => self.rt("__fogu_fle", &p, Ty::Bool, vec![x, y]),
+                    Gt => self.rt("__fogu_flt", &p, Ty::Bool, vec![y, x]),
+                    Ge => self.rt("__fogu_fle", &p, Ty::Bool, vec![y, x]),
+                    Rem => self.rt("fogu_fmod", &p, Ty::F64, vec![x, y]),
+                    Pow => self.rt("fogu_fpow", &p, Ty::F64, vec![x, y]),
+                    _ => self.rt(&format!("__fogu_f{}", arith(op)), &p, Ty::F64, vec![x, y]),
                 };
                 // `float32`: rounding the 64-bit result gives the IEEE 32-bit result
                 if ty == Type::F32 && cmp.is_none() {
-                    return self.rt("__be_fround", &[Ty::F64], Ty::F64, vec![r]);
+                    return self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![r]);
                 }
                 r
             }
@@ -2144,18 +2186,18 @@ impl FnLower<'_> {
                 match op {
                     Eq => self.cmp(CmpKind::Eq, Ty::I64, x, y),
                     Ne => self.cmp(CmpKind::Ne, Ty::I64, x, y),
-                    Lt => self.rt("__be_ult", &p, Ty::Bool, vec![x, y]),
-                    Le => self.rt("__be_ule", &p, Ty::Bool, vec![x, y]),
-                    Gt => self.rt("__be_ult", &p, Ty::Bool, vec![y, x]),
-                    Ge => self.rt("__be_ule", &p, Ty::Bool, vec![y, x]),
-                    Pow => self.rt("be_upow", &p, Ty::I64, vec![x, y]),
-                    _ => self.rt(&format!("__be_u{}", arith(op)), &p, Ty::I64, vec![x, y]),
+                    Lt => self.rt("__fogu_ult", &p, Ty::Bool, vec![x, y]),
+                    Le => self.rt("__fogu_ule", &p, Ty::Bool, vec![x, y]),
+                    Gt => self.rt("__fogu_ult", &p, Ty::Bool, vec![y, x]),
+                    Ge => self.rt("__fogu_ule", &p, Ty::Bool, vec![y, x]),
+                    Pow => self.rt("fogu_upow", &p, Ty::I64, vec![x, y]),
+                    _ => self.rt(&format!("__fogu_u{}", arith(op)), &p, Ty::I64, vec![x, y]),
                 }
             }
             _ => match cmp {
                 Some(k) => self.cmp(k, Ty::I64, x, y),
                 None => {
-                    let name = if op == Pow { "be_ipow".to_string() } else { format!("__be_{}", arith(op)) };
+                    let name = if op == Pow { "fogu_ipow".to_string() } else { format!("__fogu_{}", arith(op)) };
                     let r = self.rt(&name, &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
                     self.in_range(ty, r)
                 }

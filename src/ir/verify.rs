@@ -1,4 +1,4 @@
-//! BÊ IR verifier, in three independent levels:
+//! Fogu IR verifier, in three independent levels:
 //!
 //! * **cfg**  - blocks, terminators, jump targets, predecessors, reachability;
 //! * **type** - types of operands and results, slots, calls, returns;

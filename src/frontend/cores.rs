@@ -1,4 +1,4 @@
-//! Which tasks may run on any core (`be_spawn_free`): those whose functions reach nothing that the whole
+//! Which tasks may run on any core (`fogu_spawn_free`): those whose functions reach nothing that the whole
 //! program shares. The others stay on the first core, where only one runs at a time, so that no program
 //! has a data race. When it is not certain, the task stays.
 
@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 /// The native functions whose state belongs to each core, or has locks. The modules with files, processes
 /// and signals are not here, nor is what the program declares in C.
-const FREE: &[&str] = &["be_text_", "be_json_", "be_math_", "be_time_", "be_net_", "be_http_", "be_io_print"];
+const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_io_print"];
 
 #[derive(Default)]
 struct Reach {

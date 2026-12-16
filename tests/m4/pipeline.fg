@@ -1,0 +1,17 @@
+fn produce(out: chan<String>, n: int) {
+    for i in 0..n { out <- "item" + str(i) }
+    close(out)
+}
+fn upper(inp: chan<String>, out: chan<String>) {
+    for s in inp { out <- s + "!" }
+    close(out)
+}
+
+fn main() {
+    const a: chan<String> = chan()
+    const b: chan<String> = chan(2)
+    fg produce(a, 5)
+    fg upper(a, b)
+    for s in b { print(s) }
+    select { case <-timeout(5ms): }
+}

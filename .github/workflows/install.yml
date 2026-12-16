@@ -1,4 +1,4 @@
-# The install scripts, with the latest release.
+# The install scripts, with the latest release; nothing to try while there is none.
 name: install
 
 on:
@@ -7,13 +7,27 @@ on:
     paths: [install.sh, install.ps1, .github/workflows/install.yml]
   pull_request:
     paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  released:
+    runs-on: ubuntu-24.04
+    outputs:
+      any: ${{ steps.releases.outputs.any }}
+    steps:
+      - id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "any=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'length > 0')" >> "$GITHUB_OUTPUT"
+
   unix:
+    needs: released
+    if: needs.released.outputs.any == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -25,16 +39,18 @@ jobs:
           touch ~/.bashrc
           sh install.sh
           sh install.sh # again: an update
-          [ "$(grep -c 'BÊ installer' ~/.bashrc)" = 1 ]
-          printf 'fn main() { print("installed") }\n' > a.bex
-          [ "$(~/.be/bin/be run a.bex)" = installed ]
+          [ "$(grep -c 'Fogu installer' ~/.bashrc)" = 1 ]
+          printf 'fn main() { print("installed") }\n' > a.fg
+          [ "$(~/.fogu/bin/fogu run a.fg)" = installed ]
           # without the API, which has a limit for each network: the feed of the releases
           sed 's|api.github.com|api.github.invalid|' install.sh > other.sh
-          BE_INSTALL=$PWD/other sh other.sh --no-path && other/be --version
+          FOGU_INSTALL=$PWD/other sh other.sh --no-path && other/fogu --version
           sh install.sh --uninstall
-          [ ! -e ~/.be/bin/be ] && ! grep -q 'BÊ installer' ~/.bashrc
+          [ ! -e ~/.fogu/bin/fogu ] && ! grep -q 'Fogu installer' ~/.bashrc
 
   windows:
+    needs: released
+    if: needs.released.outputs.any == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -49,15 +65,15 @@ jobs:
           $ErrorActionPreference = "Stop"
           iex (Get-Content install.ps1 -Raw)   # as the command of the README does
           .\install.ps1                        # again: an update
-          $dir = "$env:USERPROFILE\.be\bin"
+          $dir = "$env:USERPROFILE\.fogu\bin"
           $path = [Environment]::GetEnvironmentVariable("Path", "User").Split(";")
           if (@($path | Where-Object { $_ -eq $dir }).Count -ne 1) { throw "the PATH is wrong: $path" }
-          Set-Content a.bex 'fn main() { print("installed") }'
-          $out = & "$dir\be.exe" run a.bex
-          if ($out -ne "installed") { throw "be run: $out" }
+          Set-Content a.fg 'fn main() { print("installed") }'
+          $out = & "$dir\fogu.exe" run a.fg
+          if ($out -ne "installed") { throw "fogu run: $out" }
           # without the API, which has a limit for each network: the feed of the releases
           (Get-Content install.ps1 -Raw).Replace("api.github.com", "api.github.invalid") | Set-Content other.ps1
           .\other.ps1 -NoPath -Dir "$PWD\other"
-          & .\other\be.exe --version
+          & .\other\fogu.exe --version
           .\install.ps1 -Uninstall
-          if (Test-Path "$dir\be.exe") { throw "be.exe is still there" }
+          if (Test-Path "$dir\fogu.exe") { throw "fogu.exe is still there" }

@@ -1,0 +1,43 @@
+// fogu:process/stdin - the input of the program. While it waits, the other tasks go on
+// (on Windows, they wait too).
+
+extern fn fogu_io_text(): *u8
+extern fn fogu_io_stdin_take(what: int): int
+extern fn fogu_io_is_terminal(stream: int): int
+
+// 0, a part; 1, a line; 2, all. False at the end.
+fn take(what: int): bool {
+    let pause = 1
+    unsafe {
+        while true {
+            const status = fogu_io_stdin_take(what)
+            if status != 0 { return status == 1 }
+            select { case <-timeout(pause): {} }
+            if pause < 16 { pause = pause * 2 }
+        }
+    }
+    return false
+}
+
+fn text(): String { unsafe { return String(fogu_io_text()) } }
+
+// The next line, without its ending, or nil at the end.
+export fn readLine(): String? {
+    if !take(1) { return nil }
+    return text()
+}
+
+// What arrived, as soon as there is some; nil at the end.
+export fn read(): String? {
+    if !take(0) { return nil }
+    return text()
+}
+
+// Until the end.
+export fn readAll(): String {
+    take(2)
+    return text()
+}
+
+// Is there a person writing, and not a file or another program?
+export fn isTerminal(): bool { unsafe { return fogu_io_is_terminal(0) != 0 } }

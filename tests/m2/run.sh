@@ -1,24 +1,24 @@
 #!/bin/sh
 # M2 tests (ownership and strings): each program runs in JIT and native and cannot
-# be left with any live `String`; the `cerr_*` have to be refused by the compiler.
+# fogu left with any live `String`; the `cerr_*` have to be refused by the compiler.
 dir=$(cd "$(dirname "$0")" && pwd)
-be=${BE:-$dir/../../target/release/be}
+fogu=${FOGU:-$dir/../../target/release/fogu}
 fail=0
 tmp=$(mktemp -d)
-for f in "$dir"/*.bex "$dir"/../m1/*.bex; do
-  name=$(basename "$f" .bex)
+for f in "$dir"/*.fg "$dir"/../m1/*.fg; do
+  name=$(basename "$f" .fg)
   case $name in
     cerr_*)
-      $be jit "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
-      if [ $got != 1 ] || ! grep -qF -- "$(cat "${f%.bex}.msg")" "$tmp/err"; then
+      $fogu jit "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
+      if [ $got != 1 ] || ! grep -qF -- "$(cat "${f%.fg}.msg")" "$tmp/err"; then
         echo "FAIL $name: exit $got"; head -5 "$tmp/err"; fail=1
       fi ;;
     err_*) continue ;;
     *)
       for mode in "jit -O0" "jit -O2" "build run -O0" "build run -O2" "build run --gvn --sccp -O2" "build run --no-opt -O0"; do
-        BE_MEMCHECK=1 $be $mode "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
-        if [ $got != 0 ] || ! cmp -s "$tmp/out" "${f%.bex}.out" || ! grep -qx "be: 0 strings live" "$tmp/err"; then
-          echo "FAIL $name ($mode): exit $got"; diff "${f%.bex}.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1
+        FOGU_MEMCHECK=1 $fogu $mode "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
+        if [ $got != 0 ] || ! cmp -s "$tmp/out" "${f%.fg}.out" || ! grep -qx "fogu: 0 strings live" "$tmp/err"; then
+          echo "FAIL $name ($mode): exit $got"; diff "${f%.fg}.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1
         fi
       done ;;
   esac

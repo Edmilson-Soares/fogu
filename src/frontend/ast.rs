@@ -126,7 +126,7 @@ pub enum StmtKind {
     ReturnPair(Expr, Expr),
     /// `const v, err = f()`.
     LetPair { value: String, error: String, mutable: bool, init: Expr },
-    /// `be f()`: launches a task.
+    /// `fg f()`: launches a task.
     Spawn(Expr),
     /// `ch <- v`.
     Send { channel: Expr, value: Expr },
@@ -206,7 +206,7 @@ pub struct Program {
     pub exports: Vec<Export>,
     /// The text that belongs to the standard modules, in the linked program.
     pub standard: Vec<Span>,
-    /// The number of the module `be:prelude`, if the program may need it.
+    /// The number of the module `fogu:prelude`, if the program may need it.
     pub prelude: Option<usize>,
     /// The file of each module: `x$m2` is from the third one.
     pub modules: Vec<String>,

@@ -1,1 +1,1 @@
-'be_math_sqrt' is already declared or reserved
+'fogu_math_sqrt' is already declared or reserved

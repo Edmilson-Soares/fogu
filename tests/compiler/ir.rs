@@ -1,12 +1,12 @@
-//! BÊ IR without the language: random modules, interpreted before and after the passes and run by the JIT,
+//! Fogu IR without the language: random modules, interpreted before and after the passes and run by the JIT,
 //! and the mistakes that the verifiers must find. The lowering only produces some of the instructions
 //! (its checked arithmetic is made of calls); here all of them reach the passes and the backend.
 
 use super::*;
-use be::driver::{check_ir, run_passes, with_llvm};
-use be::ir::verify::{verify, verify_promoted};
-use be::ir::*;
-use be::types::Ty;
+use fogu::driver::{check_ir, run_passes, with_llvm};
+use fogu::ir::verify::{verify, verify_promoted};
+use fogu::ir::*;
+use fogu::types::Ty;
 
 // --------------------------------------------------------------- interpreter
 
@@ -395,7 +395,7 @@ fn passes_keep_the_meaning_of_random_ir() {
             }
             // the backend, in one of the configurations
             if i == case as usize % CONFIGS.len() {
-                let got = with_llvm(&m, c.opt, |m, _| be::codegen::llvm::jit_main(m, c.opt)).unwrap();
+                let got = with_llvm(&m, c.opt, |m, _| fogu::codegen::llvm::jit_main(m, c.opt)).unwrap();
                 assert_eq!(i64::from(got), main, "case {case} {c:?}: JIT\n{base}\n=>\n{m}");
             }
         }

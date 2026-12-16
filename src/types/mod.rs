@@ -1,4 +1,4 @@
-//! Types of the BÊ language.
+//! Types of the Fogu language.
 
 use std::fmt;
 

@@ -1,5 +1,5 @@
-//! The BÊ compiler: Fogu syntax with inferred static typing, modules and tasks.
-//! text -> tokens -> AST -> type checking -> ownership -> BÊ IR.
+//! The Fogu compiler: Fogu 0.8 syntax with inferred static typing, modules and tasks.
+//! text -> tokens -> AST -> type checking -> ownership -> Fogu IR.
 
 pub mod ast;
 pub mod check;
@@ -27,7 +27,7 @@ pub fn on_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     })
 }
 
-/// Compiles the program to verified BÊ IR; also returns the number of functions.
+/// Compiles the program to verified Fogu IR; also returns the number of functions.
 pub fn compile(src: &str, file: &str) -> Result<(ir::Module, usize), String> {
     compile_file(src, file, Start::Main)
 }

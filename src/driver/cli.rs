@@ -6,43 +6,43 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The tag of a release is `v` and this; also in Cargo.toml and Cargo.lock.
-const VERSION: &str = "0.5.0-beta.4";
+const VERSION: &str = "0.9.0";
 
 const USAGE: &str = "\
-be - experimental compiler (Rust + Inkwell + LLVM)
+fogu - experimental compiler (Rust + Inkwell + LLVM)
 
 USAGE:
-    be new   <name>                         create a project in a new folder
-    be init                                 create a project in this folder
+    fogu new   <name>                         create a project in a new folder
+    fogu init                                 create a project in this folder
                                             (--lib, in both: a library, with exports and no main)
-    be add <source>...                      add packages to the project (also: be get)
-    be remove <name>...                     remove packages from the project
-    be install [--frozen]                   install the packages of be.toml (--frozen: be.lock must not change)
-    be update [name]...                     move to the latest versions that be.toml allows
-    be list                                 the packages of the project
-    be <file.bex> [args]                    run it at once, in memory (JIT): no file is written and no C
+    fogu add <source>...                      add packages to the project (also: fogu get)
+    fogu remove <name>...                     remove packages from the project
+    fogu install [--frozen]                   install the packages of fogu.toml (--frozen: fogu.lock must not change)
+    fogu update [name]...                     move to the latest versions that fogu.toml allows
+    fogu list                                 the packages of the project
+    fogu <file.fg> [args]                    run it at once, in memory (JIT): no file is written and no C
                                             compiler is needed
-    be run [options] <file.bex> [args]      the same, with options (also: be jit). What begins with `-`
+    fogu run [options] <file.fg> [args]      the same, with options (also: fogu jit). What begins with `-`
                                             goes to the program only after `--`
-    be .                                    run the project of this folder (also: be <folder>)
-    be -e '<code>' [args]                   run the code; it can use all of `std`
-    be -p '<expression>' [args]             print its value
-    be build <file.bex> [-o out] [options]  compile to a native executable
-    be build run [options] <file.bex> [-o out] [args]
+    fogu .                                    run the project of this folder (also: fogu <folder>)
+    fogu -e '<code>' [args]                   run the code; it can use all of `std`
+    fogu -p '<expression>' [args]             print its value
+    fogu build <file.fg> [-o out] [options]  compile to a native executable
+    fogu build run [options] <file.fg> [-o out] [args]
                                             compile to a native executable and run it
-    be check <file.bex>                     type-check only
-    be <script> [args]                      run a command of [scripts], in be.toml (also: be run <script>)
-    be --watch <file.bex> [args]            run it again when a .bex, be.toml or .env changes. Also an option
-                                            of `be run`, `be check` and `be test`
-    be test [path]... [-t text] [--timeout 30s]
-                                            run the functions test_* of the files *.test.bex
-    be --version                            print the version
+    fogu check <file.fg>                     type-check only
+    fogu <script> [args]                      run a command of [scripts], in fogu.toml (also: fogu run <script>)
+    fogu --watch <file.fg> [args]            run it again when a .fg, fogu.toml or .env changes. Also an option
+                                            of `fogu run`, `fogu check` and `fogu test`
+    fogu test [path]... [-t text] [--timeout 30s]
+                                            run the functions test_* of the files *.test.fg
+    fogu --version                            print the version
 
-Inside a project (a folder with be.toml) the file can be omitted: `be run`, `be build`, `be build run`, `be check`.
-A program starts in `fn main()`. `be run`, `be build run` and `be test` give it the variables of the file .env,
-of the project or of this folder, that the system does not have (BE_DOTENV=0: none).
+Inside a project (a folder with fogu.toml) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
+A program starts in `fn main()`. `fogu run`, `fogu build run` and `fogu test` give it the variables of the file .env,
+of the project or of this folder, that the system does not have (FOGU_DOTENV=0: none).
 
-PACKAGES (be add):
+PACKAGES (fogu add):
     user/repo                  GitHub; also gitlab:, bitbucket: and codeberg:
     user/repo@^1.2.0           the highest tag v1.2.3 in the range (^ ~ 1.x \">=1.0.0 <2.0.0\")
     user/repo#main             a branch, a tag or a commit
@@ -54,21 +54,21 @@ PACKAGES (be add):
 OPTIONS:
     -O0 | -O1 | -O2 | -O3      LLVM optimisation level (default -O0)
     --target <system>          with build: compile for another system or processor (see TARGETS)
-    --emit <what>              tokens | ast | be-ir | llvm-ir | asm | obj | exe (default exe)
+    --emit <what>              tokens | ast | fogu-ir | llvm-ir | asm | obj | exe (default exe)
     --json                     with check: the error as one line of JSON in stdout, for editors
     --stdin                    with check: the text of <file> comes from stdin (it may not be saved yet)
     --lib                      with check: the file is a module or a library, without main
-    --stats                    print BÊ IR / LLVM IR metrics, pass statistics and phase times (stderr)
-PASSES (default: BÊ optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
+    --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
+PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
     --gvn                      also run global value numbering (optional)
     --sccp                     also run sparse conditional constant propagation (optional)
     --no-ssa                   keep variables in slots (diagnostics / comparison, not recommended)
-    --no-opt                   no BÊ passes at all (implies --no-ssa): lowering goes straight to LLVM
-    --be-opt, --ssa           explicit forms of the default; they override --no-opt / --no-ssa
+    --no-opt                   no Fogu passes at all (implies --no-ssa): lowering goes straight to LLVM
+    --fogu-opt, --ssa           explicit forms of the default; they override --no-opt / --no-ssa
                                (--gvn and --sccp need SSA)
     -o <path>                  output file (text outputs go to stdout without it)
 
-TARGETS (be build --target):
+TARGETS (fogu build --target):
     x86_64-unknown-linux-musl  or linux-x86_64       static: it runs on any Linux
     aarch64-unknown-linux-musl or linux-arm64        also a Raspberry Pi with a 64-bit system
     armv7-unknown-linux-musleabihf or linux-armv7    32 bits: a Raspberry Pi 2 or later
@@ -79,7 +79,7 @@ TARGETS (be build --target):
     aarch64-apple-darwin       or macos-arm64
     x86_64-pc-windows-gnu      or windows-x86_64
 
-The C compiler that links the programs is the first of cc, clang and gcc, or the one in BE_CC.
+The C compiler that links the programs is the first of cc, clang and gcc, or the one in FOGU_CC.
 For another system it is the cross compiler of GCC (such as x86_64-w64-mingw32-gcc), or zig.
 ";
 
@@ -89,10 +89,10 @@ pub const COMMANDS: [&str; 18] =
 
 struct Opts {
     cmd: String,
-    /// `be build run`: the executable also runs.
+    /// `fogu build run`: the executable also runs.
     run: bool,
     input: PathBuf,
-    /// `be -e`: the text, instead of that of the file.
+    /// `fogu -e`: the text, instead of that of the file.
     code: Option<String>,
     output: Option<PathBuf>,
     target: Option<&'static target::Target>,
@@ -105,7 +105,7 @@ struct Opts {
     json: bool,
     types: bool,
     stdin: bool,
-    /// For `be test`: the function that takes the place of `main`.
+    /// For `fogu test`: the function that takes the place of `main`.
     test: Option<String>,
     /// For the program: what comes after `--`.
     args: Vec<String>,
@@ -117,14 +117,14 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     if !["check", "build", "run", "jit"].contains(&cmd.as_str()) {
         return Err(format!("unknown command `{cmd}`"));
     }
-    // the first name after `build`: a file of the program ends in .bex
+    // the first name after `build`: a file of the program ends in .fg
     let run = cmd == "build" && it.as_slice().first().is_some_and(|a| a == "run");
     if run {
         it.next();
     }
     let runs = run || cmd == "run" || cmd == "jit";
     let (mut input, mut output, mut opt, mut emit) = (None, None, 0u8, "exe".to_string());
-    let (mut be_opt, mut ssa, mut gvn, mut sccp, mut stats) = (false, false, false, false, false);
+    let (mut fogu_opt, mut ssa, mut gvn, mut sccp, mut stats) = (false, false, false, false, false);
     let (mut no_opt, mut no_ssa) = (false, false);
     let mut target = None;
     let (mut library, mut json, mut types, mut stdin, mut test, mut program_args) = (false, false, false, false, None, Vec::new());
@@ -134,7 +134,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "-O1" => opt = 1,
             "-O2" => opt = 2,
             "-O3" => opt = 3,
-            "--be-opt" => be_opt = true,
+            "--fogu-opt" => fogu_opt = true,
             "--ssa" => ssa = true,
             "--gvn" => gvn = true,
             "--sccp" => sccp = true,
@@ -142,13 +142,13 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--no-opt" => no_opt = true,
             "--stats" => stats = true,
             "--test" if cmd == "jit" => test = Some(it.next().ok_or("`--test` needs a name")?.clone()),
-            "--json" | "--types" | "--stdin" | "--lib" if cmd != "check" => return Err(format!("`{a}` is only for `be check`")),
+            "--json" | "--types" | "--stdin" | "--lib" if cmd != "check" => return Err(format!("`{a}` is only for `fogu check`")),
             "--json" => json = true,
             "--types" => types = true,
             "--stdin" => stdin = true,
             "--lib" => library = true,
             "--" if runs => program_args = it.by_ref().cloned().collect(),
-            "--target" if cmd != "build" || run => return Err("`--target` is only for `be build`".into()),
+            "--target" if cmd != "build" || run => return Err("`--target` is only for `fogu build`".into()),
             "--target" => target = Some(target::parse(it.next().ok_or("`--target` needs a value")?)?),
             "-o" => output = Some(PathBuf::from(it.next().ok_or("`-o` needs a path")?)),
             "--emit" => emit = it.next().ok_or("`--emit` needs a value")?.clone(),
@@ -162,7 +162,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         }
     }
     if (cmd == "run" || cmd == "jit") && emit == "exe" && output.is_some() {
-        return Err(format!("`be {cmd}` writes no file: for an executable, `be build run -o <path>`"));
+        return Err(format!("`fogu {cmd}` writes no file: for an executable, `fogu build run -o <path>`"));
     }
     let input = match input {
         Some(path) if !path.is_dir() => path,
@@ -171,13 +171,13 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             let project = match folder {
                 Some(folder) => {
                     let folder = canonicalize(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                    project::read(&folder)?.ok_or_else(|| format!("'{}' is not a project (no be.toml)", folder.display()))?
+                    project::read(&folder)?.ok_or_else(|| format!("'{}' is not a project (no fogu.toml)", folder.display()))?
                 }
-                None => project::find(&here)?.ok_or("missing input file, and this is not a project (no be.toml)")?,
+                None => project::find(&here)?.ok_or("missing input file, and this is not a project (no fogu.toml)")?,
             };
             library |= project.is_library();
             if library && cmd != "check" {
-                return Err(format!("'{}' is a library: it has nothing to run (use `be check`)", project.name));
+                return Err(format!("'{}' is a library: it has nothing to run (use `fogu check`)", project.name));
             }
             if cmd == "build" && emit == "exe" && output.is_none() {
                 let executable = project.executable(target);
@@ -188,11 +188,11 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             project.entry.strip_prefix(&here).map(PathBuf::from).unwrap_or(project.entry)
         }
     };
-    if (be_opt && no_opt) || (ssa && no_ssa) {
-        return Err("contradictory pass options (--be-opt/--ssa versus --no-opt/--no-ssa)".into());
+    if (fogu_opt && no_opt) || (ssa && no_ssa) {
+        return Err("contradictory pass options (--fogu-opt/--ssa versus --no-opt/--no-ssa)".into());
     }
     let passes = Passes {
-        opt: be_opt || !no_opt,
+        opt: fogu_opt || !no_opt,
         ssa: ssa || (!no_ssa && !no_opt),
         gvn,
         sccp,
@@ -203,14 +203,14 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
 fn finish(result: Result<u8, String>) -> ExitCode {
     result.map_or_else(
         |e| {
-            eprintln!("be: {e}");
+            eprintln!("fogu: {e}");
             ExitCode::from(1)
         },
         ExitCode::from,
     )
 }
 
-/// Takes `--watch` out, if it is one of `be` and not of the program: that is, before `--` and, when a program
+/// Takes `--watch` out, if it is one of `fogu` and not of the program: that is, before `--` and, when a program
 /// runs, before its second name.
 fn take_watch(args: &mut Vec<String>) -> bool {
     let runs = args.first().is_some_and(|a| a == "run" || a == "jit");
@@ -237,7 +237,7 @@ fn take_watch(args: &mut Vec<String>) -> bool {
 fn watch(args: &[String]) -> Result<u8, String> {
     let command = args[0].as_str();
     if !["run", "jit", "check", "test"].contains(&command) {
-        return Err("`--watch` is for `be run`, `be check` and `be test`".into());
+        return Err("`--watch` is for `fogu run`, `fogu check` and `fogu test`".into());
     }
     // the first one that is a file or a folder, and not the value of an option
     let given = args[1..].iter().take_while(|a| *a != "--").map(PathBuf::from).find(|a| a.exists());
@@ -259,20 +259,20 @@ fn script(args: &[String]) -> Result<Option<(project::Project, String, Vec<Strin
         [name, rest @ ..] if !COMMANDS.contains(&name.as_str()) => (name, rest),
         _ => return Ok(None),
     };
-    if name.starts_with('-') || name.ends_with(".bex") {
+    if name.starts_with('-') || name.ends_with(".fg") {
         return Ok(None);
     }
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let Some(project) = project::find(&here)? else { return Ok(None) };
     if !project.scripts.contains_key(name) {
         let known: Vec<_> = project.scripts.keys().map(String::as_str).collect();
-        let known = if known.is_empty() { "be.toml has no [scripts]".into() } else { format!("the scripts are: {}", known.join(", ")) };
+        let known = if known.is_empty() { "fogu.toml has no [scripts]".into() } else { format!("the scripts are: {}", known.join(", ")) };
         return Err(format!("`{name}` is not a command, a file or a script ({known})"));
     }
     Ok(Some((project, name.clone(), rest.to_vec())))
 }
 
-/// In the folder of the project, with this `be` as `be` and the variables of `.env`.
+/// In the folder of the project, with this `fogu` as `fogu` and the variables of `.env`.
 fn run_script(project: &project::Project, name: &str, args: &[String]) -> Result<u8, String> {
     let text = &project.scripts[name];
     let mut command;
@@ -302,7 +302,7 @@ fn run_script(project: &project::Project, name: &str, args: &[String]) -> Result
     let variables = env::load(&project.root)?;
     let names: Vec<&str> = variables.iter().map(|v| v.0.as_str()).collect();
     command.env(env::FROM_FILE, names.join(",")).envs(variables.iter().map(|v| (&v.0, &v.1))).current_dir(&project.root);
-    // in its place: what stops `be` stops the script
+    // in its place: what stops `fogu` stops the script
     #[cfg(unix)]
     return Err(std::os::unix::process::CommandExt::exec(&mut command).to_string());
     #[cfg(not(unix))]
@@ -323,15 +323,15 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
         let shown = first == "-p";
         if shown || first == "-e" {
             if args.len() < 2 {
-                eprintln!("be: `{first}` needs the code");
+                eprintln!("fogu: `{first}` needs the code");
                 return ExitCode::from(2);
             }
             code = Some(program_of(&args.remove(1), shown));
             args[0] = "<code>".into();
         }
-        // `be app.bex a -b` is `be run app.bex -- a -b`
+        // `fogu app.fg a -b` is `fogu run app.fg -- a -b`
         let folder = first == "." || (first.contains(['/', '\\']) && std::path::Path::new(&first).is_dir());
-        if code.is_some() || folder || first.ends_with(".bex") {
+        if code.is_some() || folder || first.ends_with(".fg") {
             args.insert(0, "run".into());
             if args.get(2).is_some_and(|a| a != "--") {
                 args.insert(2, "--".into());
@@ -345,7 +345,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
         };
     }
     if args.first().is_some_and(|a| a == "-V" || a == "--version") {
-        println!("be {VERSION}");
+        println!("fogu {VERSION}");
         return ExitCode::SUCCESS;
     }
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
@@ -363,7 +363,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
         return match tests::run(&args[1..]) {
             Ok(passed) => ExitCode::from(u8::from(!passed)),
             Err(e) => {
-                eprintln!("be: {e}");
+                eprintln!("fogu: {e}");
                 ExitCode::from(2)
             }
         };
@@ -375,8 +375,8 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => project::create(name, true),
             ("init", []) => project::init(false),
             ("init", [lib]) if lib == "--lib" => project::init(true),
-            ("new", _) => Err("usage: be new <name> [--lib]".into()),
-            ("init", _) => Err("usage: be init [--lib] (in the folder of the project)".into()),
+            ("new", _) => Err("usage: fogu new <name> [--lib]".into()),
+            ("init", _) => Err("usage: fogu init [--lib] (in the folder of the project)".into()),
             ("add" | "get", packages) => packages::add(packages),
             ("remove" | "rm", names) => packages::remove(names),
             ("install" | "i", options) => packages::install(options),
@@ -386,7 +386,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("be: {e}");
+                eprintln!("fogu: {e}");
                 ExitCode::from(1)
             }
         };
@@ -396,7 +396,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             Ok(None) => {}
             Ok(Some((project, name, rest))) => return finish(run_script(&project, &name, &rest)),
             Err(e) => {
-                eprintln!("be: {e}");
+                eprintln!("fogu: {e}");
                 return ExitCode::from(2);
             }
         }
@@ -404,7 +404,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
     let opts = match parse_args(&args) {
         Ok(o) => Opts { code, ..o },
         Err(e) => {
-            eprintln!("be: {e}\n\n{USAGE}");
+            eprintln!("fogu: {e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -478,28 +478,28 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         t_opt = Some(t.elapsed());
     }
     if opts.stats {
-        eprintln!("[stats] be-ir lowered  : {before}");
+        eprintln!("[stats] fogu-ir lowered  : {before}");
         if let (Some(st), Some(m)) = (&report.opt_slots, &report.after_opt) {
-            eprintln!("[stats] be-opt passes  : {st:?}");
-            eprintln!("[stats] be-ir optimised: {m}");
+            eprintln!("[stats] fogu-opt passes  : {st:?}");
+            eprintln!("[stats] fogu-ir optimised: {m}");
         }
         if let (Some(st), Some(m)) = (&report.ssa, &report.after_ssa) {
             eprintln!("[stats] ssa (mem2reg)   : {st:?}");
-            eprintln!("[stats] be-ir ssa      : {m}");
+            eprintln!("[stats] fogu-ir ssa      : {m}");
         }
         if let Some(st) = &report.opt_ssa {
-            eprintln!("[stats] be-opt on ssa  : {st:?}");
+            eprintln!("[stats] fogu-opt on ssa  : {st:?}");
         }
         if let (Some(st), Some(m)) = (&report.sccp, &report.after_sccp) {
             eprintln!("[stats] sccp            : {st:?}");
-            eprintln!("[stats] be-ir sccp     : {m}");
+            eprintln!("[stats] fogu-ir sccp     : {m}");
         }
         if let (Some(st), Some(m)) = (&report.gvn, &report.after_gvn) {
             eprintln!("[stats] gvn             : {st:?}");
-            eprintln!("[stats] be-ir gvn      : {m}");
+            eprintln!("[stats] fogu-ir gvn      : {m}");
         }
         if opts.passes != Passes::NONE {
-            eprintln!("[stats] be-ir final    : {}", crate::ir::metrics::Metrics::of(&module));
+            eprintln!("[stats] fogu-ir final    : {}", crate::ir::metrics::Metrics::of(&module));
         }
         let t = std::time::Instant::now();
         let lm = with_llvm_for(&module, opts.opt, triple, |m, _| Ok(llvm::llvm_metrics(m)))?;
@@ -507,7 +507,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         eprintln!("[stats] llvm-ir -O{}     : {lm}", opts.opt);
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
         eprintln!(
-            "[stats] time (ms)       : frontend={:.2} be-passes={} llvm(gen+passes)={:.2}",
+            "[stats] time (ms)       : frontend={:.2} fogu-passes={} llvm(gen+passes)={:.2}",
             ms(t_front),
             t_opt.map_or("-".to_string(), |d| format!("{:.2}", ms(d))),
             ms(t_llvm)
@@ -519,7 +519,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
             eprintln!("ok: {nfunctions} function(s) checked");
             Ok(0)
         }
-        (_, "be-ir") => emit_text(opts, module.to_string()),
+        (_, "fogu-ir") => emit_text(opts, module.to_string()),
         (_, "llvm-ir") => emit_text(opts, llvm_ir_text_for(&module, opts.opt, triple)?),
         (_, "asm") | (_, "obj") => {
             let ext = if opts.emit == "asm" { "s" } else { "o" };
@@ -531,7 +531,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
             Ok(0)
         }
         ("run" | "jit", "exe") => {
-            // `be test` already built them
+            // `fogu test` already built them
             let libraries = native::load(&module, &opts.input, opts.test.is_some())?;
             for (name, value) in env::load(opts.input.parent().unwrap_or(&opts.input))? {
                 std::env::set_var(name, value);
@@ -556,7 +556,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
                 let exe = std::path::absolute(&exe).map_err(|e| e.to_string())?;
                 return exit_code(Command::new(&exe).args(&opts.args).envs(variables).status());
             }
-            let dir = std::env::temp_dir().join(format!("be-run-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("fogu-run-{}", std::process::id()));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a.out" });
             let built = build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe);
@@ -577,7 +577,7 @@ fn exit_code(status: std::io::Result<std::process::ExitStatus>) -> Result<u8, St
     }
 }
 
-/// The code of `be -e` as a program: its imports, then a `main` with the rest. `-p` prints it.
+/// The code of `fogu -e` as a program: its imports, then a `main` with the rest. `-p` prints it.
 fn program_of(code: &str, print: bool) -> String {
     use crate::frontend::lexer::{self, Tok};
     let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
@@ -596,7 +596,7 @@ fn program_of(code: &str, print: bool) -> String {
     }
     let (imports, body) = code.split_at(rest);
     // `std` does not need one, and an unused module costs nothing
-    let std = if tokens[..at].iter().any(|t| word(&t.tok, "std")) { "" } else { "import * as std from \"be:std\"\n" };
+    let std = if tokens[..at].iter().any(|t| word(&t.tok, "std")) { "" } else { "import * as std from \"fogu:std\"\n" };
     let body = if print { format!("print({body})") } else { body.to_string() };
     format!("{std}{imports}\nfn main() {{\n{body}\n}}\n")
 }

@@ -1,4 +1,4 @@
-//! BÊ IR's own optimiser (independent of LLVM).
+//! Fogu IR's own optimiser (independent of LLVM).
 //!
 //! Passes, repeated until there are no more changes:
 //! 1. store->load propagation + constant folding (blocks in RPO, inheriting the state
@@ -63,7 +63,7 @@ fn debug_check(f: &Func, sigs: &[super::verify::Sig], nstr: usize, stage: &str) 
         let errs = super::verify::verify_func(f, sigs, nstr);
         if !errs.is_empty() {
             let msgs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
-            panic!("invalid BÊ IR after `{stage}`:\n{}\n{f}", msgs.join("\n"));
+            panic!("invalid Fogu IR after `{stage}`:\n{}\n{f}", msgs.join("\n"));
         }
     }
 }

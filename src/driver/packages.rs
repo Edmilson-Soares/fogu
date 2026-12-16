@@ -1,8 +1,8 @@
-//! Dependencies: `be add`, `be remove`, `be install`, `be update` and `be list`.
+//! Dependencies: `fogu add`, `fogu remove`, `fogu install`, `fogu update` and `fogu list`.
 //!
-//! A package is a project (a folder with `be.toml`) whose entry file has the exports. `be.toml` says
-//! where each one comes from; `be.lock` has the exact commit and the checksum of its files. The files
-//! stay in a store shared by all projects, `~/.be/packages/<name>@<commit>`. Nothing of a package is
+//! A package is a project (a folder with `fogu.toml`) whose entry file has the exports. `fogu.toml` says
+//! where each one comes from; `fogu.lock` has the exact commit and the checksum of its files. The files
+//! stay in a store shared by all projects, `~/.fogu/packages/<name>@<commit>`. Nothing of a package is
 //! executed when it is installed, and compiling never uses the network.
 
 use super::project::{self, Project};
@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const LOCK: &str = "be.lock";
+pub const LOCK: &str = "fogu.lock";
 const HOSTS: [(&str, &str); 4] = [
     ("github:", "https://github.com/"),
     ("gitlab:", "https://gitlab.com/"),
@@ -20,7 +20,7 @@ const HOSTS: [(&str, &str); 4] = [
     ("codeberg:", "https://codeberg.org/"),
 ];
 
-/// Where a package comes from, as written in `be.toml`.
+/// Where a package comes from, as written in `fogu.toml`.
 #[derive(Debug, PartialEq)]
 enum Source {
     Git { url: String, version: Wanted },
@@ -75,7 +75,7 @@ impl Source {
             }
             let user = authority.rsplit_once('@').map(|(user, _)| user);
             if user.is_some_and(|u| place.starts_with("https://") || u.contains(':') || u.starts_with('-')) {
-                return fail("credentials do not belong in be.toml: configure them in git");
+                return fail("credentials do not belong in fogu.toml: configure them in git");
             }
             if place.starts_with("https://") && (place.ends_with(".tar.gz") || place.ends_with(".tgz")) {
                 if version != Wanted::Head {
@@ -115,7 +115,7 @@ fn valid_repository(path: &str) -> bool {
     path.contains('/') && path.split('/').all(part)
 }
 
-/// An argument of `be add`: `[name@]source[@version]` -> the name in the imports and the source for `be.toml`.
+/// An argument of `fogu add`: `[name@]source[@version]` -> the name in the imports and the source for `fogu.toml`.
 fn requested(text: &str) -> Result<(String, String), String> {
     let mut alias = None;
     let mut source = text.to_string();
@@ -151,7 +151,7 @@ fn requested(text: &str) -> Result<(String, String), String> {
             let last = parsed.place().trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or_default();
             let name = [".git", ".tar.gz", ".tgz"].iter().find_map(|s| last.strip_suffix(s)).unwrap_or(last);
             if project::check_name(name).is_err() {
-                return Err(format!("'{name}' cannot be a package name: choose one with 'be add name@{text}'"));
+                return Err(format!("'{name}' cannot be a package name: choose one with 'fogu add name@{text}'"));
             }
             name.to_string()
         }
@@ -159,7 +159,7 @@ fn requested(text: &str) -> Result<(String, String), String> {
     Ok((name, source))
 }
 
-/// An entry of `be.lock`.
+/// An entry of `fogu.lock`.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Locked {
     source: String,
@@ -178,7 +178,7 @@ impl Locked {
         let id = if self.commit.is_empty() { &self.sha256 } else { &self.commit };
         // it becomes part of a path
         if id.len() < 40 || self.sha256.len() != 64 || !(id.clone() + &self.sha256).bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("{LOCK}: invalid entry '{name}': delete the file and run 'be install'"));
+            return Err(format!("{LOCK}: invalid entry '{name}': delete the file and run 'fogu install'"));
         }
         Ok(store()?.join(format!("{name}@{id}")))
     }
@@ -208,7 +208,7 @@ fn read_lock(root: &Path) -> Result<Lock, String> {
 
 fn write_lock(root: &Path, lock: &Lock) -> Result<(), String> {
     let file = root.join(LOCK);
-    let mut text = String::from("# Written by be: the exact version of each dependency. Keep it in git.\n");
+    let mut text = String::from("# Written by fogu: the exact version of each dependency. Keep it in git.\n");
     for (name, l) in lock {
         text += &format!("\n[{name}]\nsource = \"{}\"\n", l.source);
         for (key, value) in [("commit", &l.commit), ("sha256", &l.sha256)] {
@@ -223,10 +223,10 @@ fn write_lock(root: &Path, lock: &Lock) -> Result<(), String> {
 
 const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
 
-/// `~/.be/packages`; `BE_HOME` replaces `~/.be`.
+/// `~/.fogu/packages`; `FOGU_HOME` replaces `~/.fogu`.
 fn store() -> Result<PathBuf, String> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = set("BE_HOME").or_else(|| set(HOME).map(|h| h.join(".be"))).ok_or_else(|| format!("neither {HOME} nor BE_HOME is set"))?;
+    let base = set("FOGU_HOME").or_else(|| set(HOME).map(|h| h.join(".fogu"))).ok_or_else(|| format!("neither {HOME} nor FOGU_HOME is set"))?;
     Ok(std::path::absolute(base).map_err(|e| e.to_string())?.join("packages"))
 }
 
@@ -366,7 +366,7 @@ fn fetch(name: &str, text: &str, pinned: Option<&Locked>) -> Result<Locked, Stri
         let folder = l.folder(name, Path::new(""))?;
         if folder.is_dir() {
             if checksum(&folder)? != l.sha256 {
-                return Err(format!("'{name}' was changed in the store: delete {} and run 'be install'", folder.display()));
+                return Err(format!("'{name}' was changed in the store: delete {} and run 'fogu install'", folder.display()));
             }
             return Ok(l.clone());
         }
@@ -389,9 +389,9 @@ fn fetch(name: &str, text: &str, pinned: Option<&Locked>) -> Result<Locked, Stri
     }
     let folder = new.folder(name, Path::new(""))?;
     if folder.is_dir() && checksum(&folder)? != new.sha256 {
-        return Err(format!("'{name}' was changed in the store: delete {} and run 'be install'", folder.display()));
+        return Err(format!("'{name}' was changed in the store: delete {} and run 'fogu install'", folder.display()));
     }
-    // another `be` may have put it there meanwhile: the files are the same
+    // another `fogu` may have put it there meanwhile: the files are the same
     if !folder.is_dir() {
         std::fs::rename(&files, &folder).or_else(|e| if folder.is_dir() { Ok(()) } else { Err(format!("{}: {e}", folder.display())) })?;
     }
@@ -403,7 +403,7 @@ fn package(name: &str, folder: &Path) -> Result<Project, String> {
     if !folder.is_dir() {
         return Err(format!("package '{name}': there is no folder {}", folder.display()));
     }
-    project::read(folder)?.ok_or(format!("'{name}' is not a BÊ package: it has no {}", project::MANIFEST))
+    project::read(folder)?.ok_or(format!("'{name}' is not a Fogu package: it has no {}", project::MANIFEST))
 }
 
 struct Pending {
@@ -427,7 +427,7 @@ fn install_all(root: &Path, dependencies: &BTreeMap<String, String>, old: &Lock,
                 let same = Source::parse(&chosen.source)?.place() == Source::parse(&source)?.place();
                 if !same && !dependencies.contains_key(&name) {
                     return Err(format!(
-                        "two different packages are called '{name}': {} and {source} (wanted by '{by}')\n  choose one with 'be add {name}@<source>'",
+                        "two different packages are called '{name}': {} and {source} (wanted by '{by}')\n  choose one with 'fogu add {name}@<source>'",
                         chosen.source
                     ));
                 }
@@ -464,7 +464,7 @@ fn install_all(root: &Path, dependencies: &BTreeMap<String, String>, old: &Lock,
         lock.insert(name, locked);
     }
     if frozen && lock != *old {
-        return Err(format!("{LOCK} is out of date: run 'be install' without --frozen"));
+        return Err(format!("{LOCK} is out of date: run 'fogu install' without --frozen"));
     }
     Ok(lock)
 }
@@ -487,10 +487,10 @@ fn relative(from: &str, path: &str) -> String {
 
 fn current() -> Result<Project, String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
-    project::find(&here)?.ok_or(format!("this is not a project (no {}): run 'be init' first", project::MANIFEST))
+    project::find(&here)?.ok_or(format!("this is not a project (no {}): run 'fogu init' first", project::MANIFEST))
 }
 
-/// The packages of `be.lock`: the name, the folder, and whether it was downloaded.
+/// The packages of `fogu.lock`: the name, the folder, and whether it was downloaded.
 pub(super) fn installed(p: &Project) -> Result<Vec<(String, PathBuf, bool)>, String> {
     let package = |(name, l): (String, Locked)| {
         let downloaded = !matches!(Source::parse(&l.source)?, Source::Folder { .. });
@@ -539,10 +539,10 @@ fn manifest_text(p: &Project) -> Result<String, String> {
     std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// `be add <source>...`, also `be get`.
+/// `fogu add <source>...`, also `fogu get`.
 pub fn add(args: &[String]) -> Result<(), String> {
     if args.is_empty() || args.iter().any(|a| a.starts_with('-')) {
-        return Err("usage: be add <user/repo[@version] | git URL | archive URL | ./folder>...".into());
+        return Err("usage: fogu add <user/repo[@version] | git URL | archive URL | ./folder>...".into());
     }
     let mut p = current()?;
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -551,9 +551,9 @@ pub fn add(args: &[String]) -> Result<(), String> {
     for arg in args {
         let (name, mut source) = requested(arg)?;
         if name == p.name {
-            return Err(format!("'{name}' is the name of this project: choose another with 'be add name@{arg}'"));
+            return Err(format!("'{name}' is the name of this project: choose another with 'fogu add name@{arg}'"));
         }
-        // be.toml has paths relative to the project, and the command to the current folder
+        // fogu.toml has paths relative to the project, and the command to the current folder
         if let (Source::Folder { path }, Ok(inside)) = (Source::parse(&source)?, here.strip_prefix(&p.root)) {
             source = relative(&inside.to_string_lossy(), &path);
         }
@@ -573,7 +573,7 @@ pub fn add(args: &[String]) -> Result<(), String> {
 
 pub fn remove(names: &[String]) -> Result<(), String> {
     if names.is_empty() {
-        return Err("usage: be remove <name>...".into());
+        return Err("usage: fogu remove <name>...".into());
     }
     let mut p = current()?;
     let mut text = manifest_text(&p)?;
@@ -588,12 +588,12 @@ pub fn remove(names: &[String]) -> Result<(), String> {
     save(&p, Some(text), &old, &new)
 }
 
-/// `--frozen` does not change `be.lock`: for automatic builds.
+/// `--frozen` does not change `fogu.lock`: for automatic builds.
 pub fn install(args: &[String]) -> Result<(), String> {
     let frozen = match args {
         [] => false,
         [a] if a == "--frozen" => true,
-        _ => return Err("usage: be install [--frozen]   (to add a package: be add <source>)".into()),
+        _ => return Err("usage: fogu install [--frozen]   (to add a package: fogu add <source>)".into()),
     };
     let p = current()?;
     let old = read_lock(&p.root)?;
@@ -601,7 +601,7 @@ pub fn install(args: &[String]) -> Result<(), String> {
     save(&p, None, &old, &new)
 }
 
-/// Moves to the latest versions that `be.toml` allows.
+/// Moves to the latest versions that `fogu.toml` allows.
 pub fn update(names: &[String]) -> Result<(), String> {
     let p = current()?;
     let old = read_lock(&p.root)?;
@@ -614,14 +614,14 @@ pub fn update(names: &[String]) -> Result<(), String> {
 
 pub fn list(args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
-        return Err("usage: be list".into());
+        return Err("usage: fogu list".into());
     }
     let p = current()?;
     let lock = read_lock(&p.root)?;
     for (name, source) in &p.dependencies {
         match lock.get(name).filter(|l| l.source == *source) {
             Some(l) => println!("{}", describe(name, l)),
-            None => println!("{name}  {source}  (not installed: run 'be install')"),
+            None => println!("{name}  {source}  (not installed: run 'fogu install')"),
         }
     }
     for (name, l) in lock.iter().filter(|(name, _)| !p.dependencies.contains_key(*name)) {
@@ -635,18 +635,18 @@ pub fn list(args: &[String]) -> Result<(), String> {
 
 /// For the compiler: the package that a file of the project in `dir` imports by name.
 pub fn locate(dir: &Path, name: &str) -> Result<crate::frontend::modules::Package, String> {
-    let unknown = || format!("package '{name}' not found: add it with 'be add <source>', or write './{name}' for a file");
+    let unknown = || format!("package '{name}' not found: add it with 'fogu add <source>', or write './{name}' for a file");
     let dir = std::path::absolute(dir).map_err(|e| e.to_string())?;
     let p = project::find(&dir)?.ok_or_else(unknown)?;
     let lock = read_lock(&p.root)?;
     let declared = p.dependencies.get(name);
     let locked = lock.get(name).filter(|l| declared.is_none_or(|source| l.source == *source));
     let Some(locked) = locked else {
-        return Err(if declared.is_some() { format!("package '{name}' is not installed: run 'be install'") } else { unknown() });
+        return Err(if declared.is_some() { format!("package '{name}' is not installed: run 'fogu install'") } else { unknown() });
     };
     let folder = locked.folder(name, &p.root)?;
     if !folder.is_dir() {
-        return Err(format!("package '{name}' is not installed: run 'be install'"));
+        return Err(format!("package '{name}' is not installed: run 'fogu install'"));
     }
     let manifest = package(name, &folder)?;
     Ok(crate::frontend::modules::Package { root: folder, entry: manifest.entry })
@@ -692,7 +692,7 @@ mod tests {
             ("ext::sh", "unknown source"),
             ("https://token@example.com/greet.git", "credentials"),
             ("ssh://-oProxyCommand=x/greet", "invalid URL"),
-            ("ana/be.json", "choose one with"),
+            ("ana/fogu.json", "choose one with"),
             ("ana/greet\"", "no package registry"),
             ("./a\nb", "invalid character"),
         ] {

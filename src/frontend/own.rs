@@ -790,7 +790,7 @@ impl Func<'_> {
             }
             TKind::Push(o, v) => {
                 self.change(o, span)?;
-                let owned = v.ty.is_owned();
+                let owned = v.ty.is_owned() && o.ty != Type::Bytes;
                 self.expr(v, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TKind::Pop(o) => {

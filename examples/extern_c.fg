@@ -1,0 +1,14 @@
+// Calling C functions: they are declared with `extern` and called inside `unsafe`.
+// expect-exit: 0
+// expect-out: 42
+// expect-out: 5 bytes, 4 characters
+extern fn abs(x: i32): i32
+extern fn strlen(s: str): u64
+
+fn main() {
+    const name = "Fôgu"
+    unsafe {
+        print(abs(-42))
+        print(strlen(name), "bytes,", len(name), "characters")
+    }
+}

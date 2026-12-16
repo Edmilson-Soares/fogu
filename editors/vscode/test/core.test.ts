@@ -9,7 +9,7 @@ import * as core from '../src/core.ts'
 
 const here = import.meta.dirname
 const lang = join(here, '../../..')
-const be = join(lang, 'bin/be')
+const fogu = join(lang, 'bin/fogu')
 
 test('declarations: the top level and the members of structs', () => {
   const text = [
@@ -42,28 +42,28 @@ test('main and imports', () => {
   assert.deepEqual([b!.modules, b!.path, c!.modules, c!.path], [['m'], '../n', ['k'], 'pkg'])
 })
 
-test('where be is', () => {
-  const home = mkdtempSync(join(tmpdir(), 'be-vscode-'))
-  assert.equal(core.findBe('', { HOME: home, PATH: '/nothing' }), undefined)
-  assert.equal(core.findBe('~/x/be', { HOME: home }), join(home, 'x/be'))
-  mkdirSync(join(home, '.be/bin'), { recursive: true })
-  writeFileSync(join(home, '.be/bin/be'), '')
-  chmodSync(join(home, '.be/bin/be'), 0o755)
-  assert.equal(core.findBe('', { HOME: home, PATH: '/nothing' }), join(home, '.be/bin/be'))
+test('where fogu is', () => {
+  const home = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  assert.equal(core.findFogu('', { HOME: home, PATH: '/nothing' }), undefined)
+  assert.equal(core.findFogu('~/x/fogu', { HOME: home }), join(home, 'x/fogu'))
+  mkdirSync(join(home, '.fogu/bin'), { recursive: true })
+  writeFileSync(join(home, '.fogu/bin/fogu'), '')
+  chmodSync(join(home, '.fogu/bin/fogu'), 0o755)
+  assert.equal(core.findFogu('', { HOME: home, PATH: '/nothing' }), join(home, '.fogu/bin/fogu'))
 })
 
-test('errors of the compiler', { skip: !existsSync(be) && 'build the compiler first: scripts/install.sh' }, () => {
-  const check = (text: string) => core.parseReport(spawnSync(be, ['check', '--json', '--stdin', 'new.bex'], { input: text, encoding: 'utf8' }).stdout)
+test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
+  const check = (text: string) => core.parseReport(spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout)
   assert.equal(check('fn main() { }'), undefined)
   const r = check('fn main() {\n    print(missing)\n}\n')!
-  assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.bex', 2, 11, 18])
-  const root = mkdtempSync(join(tmpdir(), 'be-vscode-'))
-  execFileSync(be, ['new', 'app'], { cwd: root })
-  assert.equal(core.entryOf(core.projectOf(join(root, 'app/src/other.bex'))!), join(root, 'app/src/main.bex'))
+  assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.fg', 2, 11, 18])
+  const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  execFileSync(fogu, ['new', 'app'], { cwd: root })
+  assert.equal(core.entryOf(core.projectOf(join(root, 'app/src/other.fg'))!), join(root, 'app/src/main.fg'))
 })
 
-test('every snippet compiles', { skip: !existsSync(be) && 'build the compiler first: scripts/install.sh' }, () => {
-  const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/be.json'), 'utf8'))
+test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
+  const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/fogu.json'), 'utf8'))
   const top = new Set(['main', 'fn', 'fne', 'struct', 'import'])
   const before = 'const list = [1]\n  const condition = true\n  const channel = chan<int>(1)\n'
   for (const { prefix, body } of Object.values(snippets)) {
@@ -72,7 +72,7 @@ test('every snippet compiles', { skip: !existsSync(be) && 'build the compiler fi
     const text = body.join('\n').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace('$0', rest)
     const helper = 'fn call(): (int, error) { return 1, nil }\n'
     const file = prefix === 'main' ? text : top.has(prefix) ? `${text}\nfn main() { }` : `${helper}fn main() {\n  ${before}${text}\n}`
-    const r = spawnSync(be, ['check', '--json', '--stdin', 'new.bex'], { input: file, encoding: 'utf8' })
+    const r = spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: file, encoding: 'utf8' })
     assert.equal(r.stdout, '', `${prefix}:\n${file}`)
   }
 })
@@ -86,9 +86,9 @@ async function grammar() {
   await onig.loadWASM(readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm')).buffer as ArrayBuffer).catch(() => {})
   const registry = new Registry({
     onigLib: Promise.resolve({ createOnigScanner: (p) => new onig.OnigScanner(p), createOnigString: (s) => new onig.OnigString(s) }),
-    loadGrammar: async () => JSON.parse(readFileSync(join(here, '../syntaxes/be.tmLanguage.json'), 'utf8')),
+    loadGrammar: async () => JSON.parse(readFileSync(join(here, '../syntaxes/fogu.tmLanguage.json'), 'utf8')),
   })
-  return (await registry.loadGrammar('source.be'))!
+  return (await registry.loadGrammar('source.fogu'))!
 }
 
 test('grammar', async () => {
@@ -97,22 +97,22 @@ test('grammar', async () => {
     const at = line.indexOf(word)
     return g.tokenizeLine(line, INITIAL).tokens.find((t) => t.startIndex <= at && at < t.endIndex)!.scopes.at(-1)
   }
-  assert.equal(scope('export fn soma(n: int): int {', 'soma'), 'entity.name.function.be')
-  assert.equal(scope('be work(c)', 'be'), 'keyword.control.task.be')
-  assert.equal(scope('    let be = 1', 'be'), 'variable.other.be')
-  assert.equal(scope('const c = new m.Conta(1)', 'Conta'), 'entity.name.type.struct.be')
-  assert.equal(scope('print(`a ${f(x)} b`)', 'f('), 'entity.name.function.call.be')
-  assert.equal(scope('print(`a ${f(x)} b`)', ' b'), 'string.template.be')
-  assert.equal(scope('print("// no")', '// no'), 'string.quoted.double.be')
-  assert.equal(scope('case timeout(20ms) { }', '20ms'), 'constant.numeric.be')
-  assert.equal(scope('let p: map<str, int>', 'map'), 'support.type.be')
-  assert.equal(scope('x.default', 'default'), 'source.be')
+  assert.equal(scope('export fn soma(n: int): int {', 'soma'), 'entity.name.function.fogu')
+  assert.equal(scope('fg work(c)', 'fg'), 'keyword.control.task.fogu')
+  assert.equal(scope('    let fg = 1', 'fg'), 'variable.other.fogu')
+  assert.equal(scope('const c = new m.Conta(1)', 'Conta'), 'entity.name.type.struct.fogu')
+  assert.equal(scope('print(`a ${f(x)} b`)', 'f('), 'entity.name.function.call.fogu')
+  assert.equal(scope('print(`a ${f(x)} b`)', ' b'), 'string.template.fogu')
+  assert.equal(scope('print("// no")', '// no'), 'string.quoted.double.fogu')
+  assert.equal(scope('case timeout(20ms) { }', '20ms'), 'constant.numeric.fogu')
+  assert.equal(scope('let p: map<str, int>', 'map'), 'support.type.fogu')
+  assert.equal(scope('x.default', 'default'), 'source.fogu')
 })
 
 test('no example leaves a string or a brace open', async () => {
   const g = await grammar()
   const folder = join(lang, 'examples')
-  for (const file of readdirSync(folder).filter((f) => f.endsWith('.bex'))) {
+  for (const file of readdirSync(folder).filter((f) => f.endsWith('.fg'))) {
     let state = INITIAL
     for (const line of readFileSync(join(folder, file), 'utf8').split('\n')) state = g.tokenizeLine(line, state).ruleStack
     assert.equal(state.depth, 1, file)

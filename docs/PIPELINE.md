@@ -1,9 +1,9 @@
-# BÊ: pipeline, contracts and pass order
+# Fogu: pipeline, contracts and pass order
 
 ## 1. Order
 
 ```
-source → lexer → parser → modules → types → ownership → lowering → BÊ IR (slots)
+source → lexer → parser → modules → types → ownership → lowering → Fogu IR (slots)
   verify(cfg,types)
   [opt]                         opt over slots             verify
   [ssa]  mem2reg                pruned SSA                 verify + verify_promoted
@@ -16,9 +16,9 @@ source → lexer → parser → modules → types → ownership → lowering →
 Normal configuration: `opt → mem2reg → opt`. `--sccp` and `--gvn` are explicit and optional and require SSA.
 When both are active the order is always SCCP and then GVN.
 
-**What the passes do not see yet.** In BÊ, integer arithmetic checks for overflow, and the lowering emits it as calls to
-internal helpers (`__be_add`, `__be_mul`, …), like `float` operations. No BÊ pass looks inside a call: GVN does not number them and SCCP does not
-compute them. On programs made of arithmetic, such as `examples/redundant.bex` and `examples/loop_constants.bex`, `--gvn` and `--sccp`
+**What the passes do not see yet.** In Fogu, integer arithmetic checks for overflow, and the lowering emits it as calls to
+internal helpers (`__fogu_add`, `__fogu_mul`, …), like `float` operations. No Fogu pass looks inside a call: GVN does not number them and SCCP does not
+compute them. On programs made of arithmetic, such as `examples/redundant.fg` and `examples/loop_constants.fg`, `--gvn` and `--sccp`
 therefore find nothing. They work on comparisons, `bool` values and constants that go through branches. The helpers are marked
 `alwaysinline`, so LLVM is the one that optimizes across them.
 
@@ -43,16 +43,16 @@ invents `undef`, one CFG edge corresponds to exactly one phi entry.
 |---|---|
 | (none) | `opt → mem2reg → opt` |
 | `--no-ssa` | keeps slots (diagnostics). Still runs `opt` |
-| `--no-opt` | **no** BÊ pass; implies `--no-ssa` (unless `--ssa` is given) |
-| `--be-opt`, `--ssa` | explicit forms of the default behavior; they win over `--no-opt`/`--no-ssa` |
+| `--no-opt` | **no** Fogu pass; implies `--no-ssa` (unless `--ssa` is given) |
+| `--fogu-opt`, `--ssa` | explicit forms of the default behavior; they win over `--no-opt`/`--no-ssa` |
 | `--sccp`, `--gvn` | optional passes; error if SSA is off |
-| `-O0..-O3` | LLVM level (independent of BÊ passes) |
+| `-O0..-O3` | LLVM level (independent of Fogu passes) |
 
 **`--no-opt` is not a synonym of `--no-ssa`.** They are different dimensions: `--no-ssa` turns off slot promotion
-but leaves the optimizer running over slots; `--no-opt` turns off all BÊ passes. The matrix entry
+but leaves the optimizer running over slots; `--no-opt` turns off all Fogu passes. The matrix entry
 `--no-opt --ssa` (mem2reg only, no optimizer) is valid and tested.
 
-Contradictory combinations rejected: `--no-ssa --ssa`, `--no-opt --be-opt`, `--gvn`/`--sccp` without SSA.
+Contradictory combinations rejected: `--no-ssa --ssa`, `--no-opt --fogu-opt`, `--gvn`/`--sccp` without SSA.
 
 ## 4. Benchmark methodology
 

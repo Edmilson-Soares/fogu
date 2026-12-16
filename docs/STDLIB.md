@@ -1,11 +1,11 @@
 # Standard library
 
-A standard module is imported by name, `import math from "be:math"` or `import { sqrt } from "be:math"`. It is inside the compiler: nothing to install, and no network.
+A standard module is imported by name, `import math from "fogu:math"` or `import { sqrt } from "fogu:math"`. It is inside the compiler: nothing to install, and no network.
 
-`be:std` has all of them in one import, each with its name, and some modules contain others:
+`fogu:std` has all of them in one import, each with its name, and some modules contain others:
 
 ```
-import std from "be:std"
+import std from "fogu:std"
 
 fn main() {
     print(std.math.sqrt(2.0), std.io.path.join("a", "b"), std.io.process.os)
@@ -15,25 +15,25 @@ fn main() {
 
 | | |
 |---|---|
-| `be:std` | `http` `io` `json` `math` `net` `signal` `time` |
-| `be:io` | `fs` `path` `process` `system`, also `be:fs`, `be:path`, `be:process` and `be:system` |
-| `be:net` | `tcp` `udp`, also `be:net/tcp` and `be:net/udp` |
-| `be:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
+| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` |
+| `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
+| `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
+| `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
 
 Only what a program uses goes into it: with `import std` the executable has the same size as with the import of one module.
 
 ## How a module is made
 
-- `std/<name>.bex` is a normal BÊ module: what has `export` is the API, with the same rules for types and ownership as any program. `import * as fs from "be:fs"` with `export { fs }` puts a module inside another.
-- What needs the system is in `crates/be-std`, in Rust. Its functions are `extern` in the `.bex`, with a prefix (`be_<name>_`) that a program cannot declare. `scripts/std.sh` compiles them for each target into `prebuilt/std.pack`, which goes inside the compiler.
+- `std/<name>.fg` is a normal Fogu module: what has `export` is the API, with the same rules for types and ownership as any program. `import * as fs from "fogu:fs"` with `export { fs }` puts a module inside another.
+- What needs the system is in `crates/fogu-std`, in Rust. Its functions are `extern` in the `.fg`, with a prefix (`fogu_<name>_`) that a program cannot declare. `scripts/std.sh` compiles them for each target into `prebuilt/std.pack`, which goes inside the compiler.
 - `src/frontend/stdlib.rs` lists the modules, and `src/frontend/runtime.rs` the native functions for the JIT.
-- The tests are in `tests/std`, for JIT and native, with the check of leaks. Where Fogu has the same function, the expected output comes from it.
+- The tests are in `tests/std`, for JIT and native, with the check of leaks. Where Fogu 0.8 has the same function, the expected output comes from it.
 
 The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. Nothing may wait there: the module asks again after a `timeout`, and so the other tasks go on. Still missing: closing resources (files, sockets) at the end of a scope.
 
 ## Text and lists
 
-Methods, with the names of Fogu; no import. Positions are of characters, and in `slice` a negative one counts from the end.
+Methods, with the names of Fogu 0.8; no import. Positions are of characters, and in `slice` a negative one counts from the end.
 
 | | |
 |---|---|
@@ -51,7 +51,7 @@ Methods, with the names of Fogu; no import. Positions are of characters, and in 
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
 
-```bex
+```fg
 const adults = people.filter((p) => p.age >= limit).sort((a, b) => a.age - b.age)
 print(adults.map((p) => p.name).join(", "))
 ```
@@ -63,7 +63,39 @@ print(adults.map((p) => p.name).join(", "))
 
 A method, a field or an index can be taken from a value that has no variable: `f()?.name.trim()`, `"a,b".split(",")[1]`. What is inside such a value (a list, a struct) needs a variable for the whole.
 
-## `be:math`
+## Bytes
+
+`bytes` is for what is not text: images, compressed files, protocols. It takes one byte of memory for each one, has one owner, like a list, and is lent with `&bytes`. `buffer`, its name in Fogu 0.8, is the same type.
+
+```
+const b = bytes("héllo")                    // from text, a list of int, other bytes, or a number of zeros
+print(b, b[0], b.hex())                     // <6 bytes: 68 c3 a9 6c 6c 6f> 104 68c3a96c6c6f
+
+let m = bytes(0)
+m.push(1)
+m.append("ok")
+m.append([0, 255])
+for x in m { print(x) }                     // each one is an int, 0 to 255
+
+const key, err = bytes("68656c6c6f", "hex") // what comes from outside may be wrong
+```
+
+| | |
+|---|---|
+| `bytes(text, encoding)` | `(bytes, error)`; `utf8`, `hex`, `base64`, `base64url` or `latin1` |
+| `b[i]` `b[i] = n` `b.len()` `len(b)` `for x in b` `for i, x in b` | a negative position counts from the end; a value outside 0 to 255 stops the program |
+| `b.text()` `b.text(encoding)` `b.hex()` `b.base64()` `b.to_list()` | in a text, what is not UTF-8 becomes U+FFFD, and so does a zero |
+| `b.push(n)` `b.append(x)` `b.fill(n)` `b.clear()` | they change `b` |
+| `b.slice(from)` `b.slice(from, to)` `b.concat(x)` `b.reverse()` `b.clone()` `b.split(by)` | new bytes |
+| `b.index_of(x)` `b.index_of(x, from)` `b.contains(x)` `b.starts_with(x)` `b.ends_with(x)` | -1 if it is not there |
+| `b.read_u16(at)` `b.write_u16(at, n)` | also `u8 i8 i16 u32 i32 i64 f32 f64`; with one more argument, `true`, the biggest byte comes first |
+| `a == b` `a != b` | by what they have |
+
+Where `x` is, and in every function of `std` that takes bytes, text, a list of int or one byte also serve.
+
+Differences from Fogu 0.8: the names are like the others here (`to_list`), `push` and `append` do not return the bytes, `reverse` gives new ones, and decoding gives an error that has to be checked.
+
+## `fogu:math`
 
 | | |
 |---|---|
@@ -83,9 +115,9 @@ A method, a field or an index can be taken from a value that has no variable: `f
 
 A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of an empty list, `floor` of a NaN) and an integer result that does not fit end the program with a message. What a floating-point function cannot calculate is NaN, as in C.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
-| Fogu | BÊ |
+| Fogu 0.8 | Fogu 0.9 |
 |---|---|
 | `math.sqrt(4)` | `math.sqrt(4.0)`: there are no implicit conversions |
 | `round(x, digits)`, `log(x, base)` | `roundTo(x, digits)`, `log(x) / log(base)`: there are no optional arguments yet |
@@ -93,7 +125,7 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 | `sign(2.5)` is `1.0` | `1` |
 | `choice(list)`, `shuffle(list)` | do not exist yet: `list[math.randomInt(0, len(list) - 1)]` |
 
-## `be:io`
+## `fogu:io`
 
 Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is accepted too.
 
@@ -106,14 +138,15 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
+| `readBytes(path)` `writeBytes(path, data)` | any file, such as an image. `data`, also in `append` and `writeAtomic`, can be `bytes` or text |
 | `stat(path)` | `(Stat, error)`: `size`, `isFile`, `isDir`, `modified` (ms since 1970) |
-| `list(path)` `glob(pattern)` | the names inside a folder, or the paths like `src/*.bex`, sorted |
+| `list(path)` `glob(pattern)` | the names inside a folder, or the paths like `src/*.fg`, sorted |
 | `mkdir(path)` | and those above it; an existing folder is not an error |
 | `remove(path)` `removeAll(path)` | `remove`: a file or an empty folder. A link is removed, not what it points to |
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
 | `realpath(path)` `cwd()` `tempDir()` | |
 
-A file with a zero byte is not text, and reading it is an error. There are no binary files yet. Reading a file stops all the tasks until it finishes.
+A file with a zero byte is not text, and `readText` refuses it: `readBytes` takes any file. Reading a file stops all the tasks until it finishes.
 
 ### `io.path`
 
@@ -133,11 +166,11 @@ A file with a zero byte is not text, and reading it is an error. There are no bi
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
 | `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
-| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`; `args`: `be run app.bex -- a b`, without the name of the program |
+| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`; `args`: `fogu run app.fg -- a b`, without the name of the program |
 | `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
 | `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
-| `on(name, f)` `off(name)` `emit(name, data)` | signals and events: those of `be:signal` |
+| `on(name, f)` `off(name)` `emit(name, data)` | signals and events: those of `fogu:signal` |
 | `stdin.isTerminal()` | and in `stdout` and `stderr`: to know if there is someone to ask, or if colours make sense |
 
 ```
@@ -155,17 +188,17 @@ While a program runs, or the input has nothing, the other tasks go on (on Window
 
 `args`, `info` (`os`, `arch`, `cores`, `pid`, `family()`, `env(name)`), `time()` in seconds, `readLine()`, `write(text)`, `writeError(text)`, `exit(code)`.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
 `join` has two arguments, and `basename("..")` is `..` instead of nothing. The options of `run` and `spawn` are fields of `Command`, because there are no optional arguments. There are no streams of files yet.
 
-## `be:http`
+## `fogu:http`
 
 A server and a client of HTTP/1.1.
 
 ```
-import * as http from "be:http"
-import * as signal from "be:signal"
+import * as http from "fogu:http"
+import * as signal from "fogu:signal"
 
 fn main() {
     let app = http.server()
@@ -177,7 +210,7 @@ fn main() {
 }
 ```
 
-`examples/http_api.bex` is an API with JSON.
+`examples/http_api.fg` is an API with JSON.
 
 ### Server
 
@@ -208,7 +241,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 
 ### Several cores
 
-`BE_CORES=all ./server` answers with every core, and the program is the same. Each connection goes to a core without work, as long as no route and no `use` reaches a global variable that changes, a file or a process: with one that does, every answer is made on the first core, one at a time, and nothing has to be protected. A `const` can be read from any core. What the requests share goes in a task of its own, with a channel.
+`FOGU_CORES=all ./server` answers with every core, and the program is the same. Each connection goes to a core without work, as long as no route and no `use` reaches a global variable that changes, a file or a process: with one that does, every answer is made on the first core, one at a time, and nothing has to be protected. A `const` can be read from any core. What the requests share goes in a task of its own, with a channel.
 
 | requests per second, macOS Intel with 4 cores | 1 core | 2 | 4 |
 |---|---|---|---|
@@ -221,10 +254,10 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 |---|---|
 | `http.get(url)` `head` `delete` | `(http.Response, error)` |
 | `http.post(url, &value)` `put` `patch` | with a JSON body |
-| `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, for the others |
+| `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, or `call.data` with bytes, for the others |
 | `http.client(base)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests |
 | `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects |
-| `r.ok()` `r.status` `r.body` `r.json()` `r.header(name)` `r.cookies` | |
+| `r.ok()` `r.status` `r.body` `r.bytes()` `r.json()` `r.header(name)` `r.cookies` | |
 | `http.encode(text)` | for one part of a path or of a query |
 
 An answer with 4xx or 5xx is not an error; not having an answer is. A redirect to another host does not take `Authorization` or `Cookie` with it.
@@ -232,18 +265,18 @@ An answer with 4xx or 5xx is not an error; not having an answer is. A redirect t
 ### Limits
 
 - There is no HTTPS, HTTP/2 or WebSocket. For HTTPS, put the server behind a proxy.
-- Bodies are text: one with a zero byte, as an image, is refused with 415.
+- A body with a zero byte, as an image, is not text: `body` is empty, `json()` is an error 415, and `bytes()` gives it.
 - The headers of a message have up to 64 KB and 100 names.
 - What two servers could read in two ways (a repeated `Content-Length`, or one next to `Transfer-Encoding`) is refused.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
 The routes are methods (`app.get`) and not a map, a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
 
-## `be:json`
+## `fogu:json`
 
 ```
-import * as json from "be:json"
+import * as json from "fogu:json"
 
 fn main() {
     const d = json.parse("{\"user\": {\"name\": \"Ana\", \"tags\": [\"a\", \"b\"]}}")?
@@ -275,14 +308,14 @@ A value is read with the path to it: `user.tags[0]`, `[-1]` for the last one, `[
 - `set` on what is not an object, or `push` on what is not an array, ends the program.
 - A text with `\u0000` or half of a surrogate pair is an error.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
-Fogu gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
+Fogu 0.8 gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
 
-## `be:net`
+## `fogu:net`
 
 ```
-import { tcp } from "be:net"
+import { tcp } from "fogu:net"
 
 fn handle(conn: tcp.Stream) {
     while true {
@@ -299,12 +332,12 @@ fn main() {
     const server = tcp.server("127.0.0.1:8080")?
     while true {
         const conn = server.accept()?
-        be handle(conn)
+        fg handle(conn)
     }
 }
 ```
 
-What has to wait gives the turn to the other tasks: one task per connection is the normal way. With `BE_CORES` (`M4.md`) they run on several cores, and two tasks can use the same connection. A program that only waits for the network is not a deadlock.
+What has to wait gives the turn to the other tasks: one task per connection is the normal way. With `FOGU_CORES` (`M4.md`) they run on several cores, and two tasks can use the same connection. A program that only waits for the network is not a deadlock.
 
 Addresses are `"host:port"`, with brackets for IPv6 (`"[::1]:8080"`). To listen, port 0 is any free one, and `":8080"` is every IPv4 address of the machine.
 
@@ -315,33 +348,34 @@ Addresses are `"host:port"`, with brackets for IPv6 (`"[::1]:8080"`). To listen,
 | `tcp.connect(address)` `tcp.connectWithin(address, ms)` | `(Stream, error)`; the limit is for each address of the host |
 | `s.read()` | `(String?, error)`: what arrived, as soon as there is some; `nil` at the end |
 | `s.readLine()` | `(String?, error)`, without `\n` or `\r\n`; at most 16 MB |
-| `s.readBytes(n)` `s.readAll()` | `(String, error)`: exactly `n` bytes, or until the end |
-| `s.write(text)` | returns when the system has accepted all of it |
+| `s.readAll()` | `(String, error)`, until the end |
+| `s.receive()` `s.readBytes(n)` `s.receiveAll()` | the same for any bytes: `(bytes?, error)`, what arrived; `(bytes, error)`, exactly `n`, or until the end |
+| `s.write(data)` | text or bytes; returns when the system has accepted all of it |
 | `s.finish()` | nothing more will be written; reading goes on |
 | `s.addr()` `s.peer()` `s.isOpen()` | the own address and the one of the other side |
 | `udp.server(address)` `udp.connect(address)` | `(Socket, error)`; a connected one only talks to that address |
-| `u.send(text)` `u.sendTo(address, text)` `u.receive()` | `send` is for a connected one; `receive` gives a `Packet` with `text` and `sender` |
+| `u.send(data)` `u.sendTo(address, data)` `u.receive()` | `send` is for a connected one; `receive` gives a `Packet` with `data` (bytes), `text` and `sender` |
 | `resolve(host)` | `(list<String>, error)`: the IP addresses |
 | `x.setTimeout(ms)` | for each wait of the next operations, which then fail with `timed out`; 0 is no limit |
 | `x.close()` | a task that waits on it receives an error |
 | `x.share()` | the same connection or server, for another task: one reads and the other writes |
 
 - Nothing closes by itself: a connection stays open until `close()`, or until the program ends. To use it after that is an error, and never reaches another connection.
-- The data is text: a zero byte is an error. `read` never divides a UTF-8 character.
+- `read`, `readLine` and `readAll` give text: a zero byte is an error. `read` never divides a UTF-8 character.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
-There are no bytes and no TLS yet, so binary protocols cannot be read. The shared handle is explicit (`share()`).
+There is no TLS yet. The shared handle is explicit (`share()`).
 
-## `be:signal`
+## `fogu:signal`
 
 Holds the program until it has to end, and gives the signals of the system.
 
 ```
-import * as signal from "be:signal"
+import * as signal from "fogu:signal"
 
 fn main() {
-    be serve()
+    fg serve()
     print("stopping:", signal.wait())       // Ctrl+C, or the end of the service
 }
 ```
@@ -370,11 +404,11 @@ select {
 - When `main` ends the program ends, also with functions in `on`: `wait()` is what holds it.
 - Windows has Ctrl+C, Ctrl+Break (`BREAK`) and the end of the session or of the window (`TERMINATE`), for which it gives some seconds. The others never arrive there.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
 It is a module, not `Fogu.signal`. The data of an event is text, and `wait` has no names or limit of time: that is `notify` with `select`.
 
-## `be:time`
+## `fogu:time`
 
 | | |
 |---|---|
@@ -401,15 +435,15 @@ A `Date` is an instant (`ms`) and an `offset` from UTC in minutes. It also has `
 
 A date keeps its offset: `addMonths` on a local date does not follow a change to summer time (`d.local()` again does). Two dates are compared by `ms`. A new date has a name before it is used: `const next = d.addMonths(1)` and then `next.iso()`.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
 There are no named zones (`America/Sao_Paulo`). `add({ months: 1 })` is `addMonths(1)`, `startOf("month")` is `startOfMonth()`, `toISOString()` is `utc()` and `iso()`, and the week and the day of the year are methods.
 
-## `be:test` and `be test`
+## `fogu:test` and `fogu test`
 
 ```
-// tests/math.test.bex
-import { equal, notNil } from "be:test"
+// tests/math.test.fg
+import { equal, notNil } from "fogu:test"
 import { divide } from "../src/lib"
 
 fn test_divide() {
@@ -423,7 +457,7 @@ fn test_divide_by_zero() {
 }
 ```
 
-`be test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.bex` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build` or `node_modules`, and other projects inside this one, are skipped.
+`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build` or `node_modules`, and other projects inside this one, are skipped.
 
 - Each test is a program of its own, in another process: the top-level variables start again, and a test that fails, crashes or does not end (30 s) does not stop the others. They run at the same time, so two tests must not write the same file.
 - What a test prints is only shown if it fails.
@@ -439,8 +473,8 @@ fn test_divide_by_zero() {
 | `isNil(x)` `notNil(x)` | errors and optionals |
 | `fail(message)` | |
 
-The first expectation that fails ends the test, with the file and line of the call. The compiler adds that place as a last argument: the functions of `std/test.bex` have one parameter more, `at`.
+The first expectation that fails ends the test, with the file and line of the call. The compiler adds that place as a last argument: the functions of `std/test.fg` have one parameter more, `at`.
 
-### Differences from Fogu
+### Differences from Fogu 0.8
 
-Tests are functions called `test_*`, not `test("name", fn)`. `expect(x).toBe(y)` needs generics, which BÊ does not have yet.
+Tests are functions called `test_*`, not `test("name", fn)`. `expect(x).toBe(y)` needs generics, which Fogu does not have yet.

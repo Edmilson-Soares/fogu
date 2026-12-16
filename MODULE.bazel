@@ -1,6 +1,6 @@
-"""BÊ: Bazel builds, on top of Cargo's dependencies (Cargo.toml / Cargo.lock)."""
+"""Fogu: Bazel builds, on top of Cargo's dependencies (Cargo.toml / Cargo.lock)."""
 
-module(name = "be")
+module(name = "fogu")
 
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "rules_cc", version = "0.2.30")
@@ -17,7 +17,7 @@ crate.from_cargo(
     cargo_lockfile = "//:Cargo.lock",
     manifests = [
         "//:Cargo.toml",
-        "//crates/be-std:Cargo.toml",
+        "//crates/fogu-std:Cargo.toml",
         "//crates/std-pack:Cargo.toml",
     ],
     supported_platform_triples = [

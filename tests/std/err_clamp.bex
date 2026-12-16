@@ -1,6 +1,0 @@
-import math from "be:math"
-
-fn main() {
-    print("before")
-    print(math.clamp(1, 3, 2))
-}

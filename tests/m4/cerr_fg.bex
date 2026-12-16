@@ -1,5 +1,0 @@
-fn f() { print(1) }
-
-fn main() {
-    fg f()
-}

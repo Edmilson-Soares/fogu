@@ -1,7 +1,7 @@
-//! Tests of the compiler: lexer, parser, checks, lowering, BÊ IR passes, command line, examples and
+//! Tests of the compiler: lexer, parser, checks, lowering, Fogu IR passes, command line, examples and
 //! generated programs. The programs in `tests/m1` to `tests/m5` cover each feature of the language.
 
-mod be_test;
+mod fogu_test;
 mod check;
 mod dev;
 mod gen;
@@ -14,18 +14,18 @@ mod packages;
 mod project;
 mod robust;
 
-use be::driver::Passes;
+use fogu::driver::Passes;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The compiler, as a user runs it.
-pub const BE: &str = env!("CARGO_BIN_EXE_be");
+pub const FOGU: &str = env!("CARGO_BIN_EXE_fogu");
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A combination of passes and LLVM level, as options of `be` and as the library takes it.
+/// A combination of passes and LLVM level, as options of `fogu` and as the library takes it.
 #[derive(Debug)]
 pub struct Config {
     pub flags: &'static [&'static str],
@@ -58,7 +58,7 @@ pub struct Scratch(PathBuf);
 impl Scratch {
     /// `tag` is unique to each test.
     pub fn new(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("be_compiler_{}_{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fogu_compiler_{}_{tag}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
     }
@@ -80,9 +80,9 @@ impl Drop for Scratch {
     }
 }
 
-/// `be <cmd> <flags> <file>`.
-pub fn be(cmd: &str, flags: &[&str], file: &Path) -> Output {
-    Command::new(BE).args(cmd.split(' ')).args(flags).arg(file).output().unwrap()
+/// `fogu <cmd> <flags> <file>`.
+pub fn fogu(cmd: &str, flags: &[&str], file: &Path) -> Output {
+    Command::new(FOGU).args(cmd.split(' ')).args(flags).arg(file).output().unwrap()
 }
 
 pub fn stdout(o: &Output) -> String {
@@ -93,10 +93,10 @@ pub fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).to_string()
 }
 
-/// Compiles to verified BÊ IR and runs the passes, which verify it again after each phase.
-pub fn compile(src: &str, passes: &Passes) -> be::ir::Module {
-    let (mut m, _) = be::frontend::compile(src, "t.bex").unwrap_or_else(|e| panic!("should compile: {e}\n{src}"));
-    be::driver::run_passes(&mut m, passes).unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
+/// Compiles to verified Fogu IR and runs the passes, which verify it again after each phase.
+pub fn compile(src: &str, passes: &Passes) -> fogu::ir::Module {
+    let (mut m, _) = fogu::frontend::compile(src, "t.fg").unwrap_or_else(|e| panic!("should compile: {e}\n{src}"));
+    fogu::driver::run_passes(&mut m, passes).unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
     m
 }
 
@@ -125,32 +125,32 @@ impl Native {
         for f in &mut m.funcs {
             if !f.external {
                 f.name = format!("p{n}_{}", f.name);
-            } else if let Some(task) = f.name.strip_prefix("__be_fnaddr.") {
-                f.name = format!("__be_fnaddr.p{n}_{task}");
+            } else if let Some(task) = f.name.strip_prefix("__fogu_fnaddr.") {
+                f.name = format!("__fogu_fnaddr.p{n}_{task}");
             }
         }
         let object = self.dir.path(&format!("p{n}.o"));
-        be::driver::with_llvm_for(&m, c.opt, be::driver::toolchain::find().unwrap().triple, |m, machine| be::codegen::llvm::write_object(m, machine, &object))
+        fogu::driver::with_llvm_for(&m, c.opt, fogu::driver::toolchain::find().unwrap().triple, |m, machine| fogu::codegen::llvm::write_object(m, machine, &object))
             .unwrap_or_else(|e| panic!("{c:?}: {e}\n{src}"));
         self.objects.push(object);
         n
     }
 
     pub fn link(self) -> Executable {
-        let names: Vec<String> = (0..self.objects.len()).map(|n| format!("be_p{n}_main")).collect();
+        let names: Vec<String> = (0..self.objects.len()).map(|n| format!("fogu_p{n}_main")).collect();
         let declarations: String = names.iter().map(|n| format!("int {n}(void);\n")).collect();
         let main = format!(
             "#include <stdlib.h>\n{declarations}int main(void) {{\n\
              \x20   static int (*const programs[])(void) = {{ {} }};\n\
-             \x20   const char *n = getenv(\"BE_TEST_PROGRAM\");\n\
+             \x20   const char *n = getenv(\"FOGU_TEST_PROGRAM\");\n\
              \x20   return n ? programs[atoi(n)]() : 2;\n}}\n",
             names.join(", ")
         );
-        let path = be::driver::executable_name(self.dir.path("programs"));
+        let path = fogu::driver::executable_name(self.dir.path("programs"));
         let mut inputs = vec![self.dir.write("programs_main.c", &main)];
         inputs.extend_from_slice(&self.objects[1..]);
-        let compiler = be::driver::toolchain::find().unwrap();
-        for (name, content) in be::driver::prebuilt::files(compiler.prebuilt()).unwrap() {
+        let compiler = fogu::driver::toolchain::find().unwrap();
+        for (name, content) in fogu::driver::prebuilt::files(compiler.prebuilt()).unwrap() {
             let library = self.dir.path(name);
             std::fs::write(&library, content).unwrap();
             inputs.push(library);
@@ -163,7 +163,7 @@ impl Native {
 impl Executable {
     pub fn run(&self, n: usize) -> Output {
         // not an argument: the program would see it
-        Command::new(&self.path).env("BE_TEST_PROGRAM", n.to_string()).output().unwrap()
+        Command::new(&self.path).env("FOGU_TEST_PROGRAM", n.to_string()).output().unwrap()
     }
 }
 

@@ -1,7 +1,0 @@
-// be:process/io - the three streams of the program.
-
-import * as stdin from "be:process/stdin"
-import * as stdout from "be:process/stdout"
-import * as stderr from "be:process/stderr"
-
-export { stdin, stdout, stderr }

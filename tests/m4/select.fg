@@ -1,0 +1,39 @@
+fn ping(c: chan<int>, n: int) { for i in 0..n { c <- i } close(c) }
+fn words(c: chan<String>) { c <- "x" + "y" c <- "z" close(c) }
+fn stop(q: chan<bool>, a: chan<int>) { select { case <-timeout(20ms): q <- true } }
+
+fn main() {
+    const a: chan<int> = chan()
+    const b: chan<String> = chan()
+    const quit: chan<bool> = chan()
+    fg ping(a, 3)
+    fg words(b)
+    fg stop(quit, a)
+    let numbers = 0
+    let texts = ""
+    loop {
+        select {
+            case n = <-a:
+                if n != nil { numbers += n + 1 } else { select { case <-timeout(1ms): } }
+            case s = <-b:
+                if s != nil { texts += s } else { select { case <-timeout(1ms): } }
+            case <-quit: break
+        }
+    }
+    print(numbers, texts)
+    const out: chan<String> = chan(1)
+    for i in 0..3 {
+        const msg = "m" + str(i)
+        select {
+            case out <- msg + "": print("sent", i)
+            default: print("full", i)
+        }
+    }
+    print(<-out)
+    select {
+        case out <- "kept" + "": print("sent")
+        case <-timeout(1s): print("late")
+    }
+    print(<-out, len(out))
+    select { case <-timeout(5ms): }
+}
