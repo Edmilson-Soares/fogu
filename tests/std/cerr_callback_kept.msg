@@ -1,1 +1,1 @@
-a function cannot keep 'names', which is a reference
+a function cannot keep 'names', which belongs to something else

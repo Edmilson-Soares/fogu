@@ -1,0 +1,40 @@
+// `match`, as a statement and as a value, and `if` as a value
+fn kind(x) {
+    return match x {
+        0 | 1 => "small"
+        -1 -> "minus one"
+        n if n > 100 => `big ${n}`
+        other => `other ${other}`
+    }
+}
+print(kind(0), kind(1), kind(-1), kind(500), kind(7))
+
+fn color(name: str) {
+    match name {
+        "red" => return 1
+        "green" => {
+            const n = name.len()
+            return n
+        }
+        "none" => {}
+        _ => print("unknown", name)
+    }
+    return 0
+}
+print(color("red"), color("green"), color("none"), color("blue"))
+
+let total = 0
+match total + 2 {
+    2 => total += 10
+    _ => total = -1
+}
+print(total, match true { true => "yes" false => "no" })
+
+const bits = 17
+const v = if bits > 3 {
+    const t = bits * 2
+    t + 1
+} else if bits == 0 { 0 } else { -1 }
+print(v, if v > 100 { "a" } else { "b" })
+const l = bits > 3 ? [1, 2] : []
+print(l)

@@ -1,0 +1,6 @@
+fn work() {
+    const l = [1, 2]
+    fn take(): list<int> { return l }
+    print(take())
+}
+work()

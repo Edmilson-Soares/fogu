@@ -158,7 +158,7 @@ fn errors_say_what_and_where() {
         ("\"abc\\", "unterminated string", 0),
         ("`abc", "unterminated string", 0),
         ("\"a\\qb\"", "unknown escape sequence", 0),
-        ("\"a\\0\"", "unknown escape sequence", 0),
+        ("\"a\\0\"", "a text cannot have a byte 0: it ends the texts of C. Use 'bytes'", 0),
         ("\"\\u41\"", "expected `{` after `\\u`", 0),
         ("\"\\u{110000}\"", "invalid unicode escape", 0),
         ("\"\\u{0}\"", "invalid unicode escape", 0),

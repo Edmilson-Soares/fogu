@@ -45,6 +45,15 @@ pub const METHODS: &[&str] = &[
     "write_u8", "write_i8", "write_u16", "write_i16", "write_u32", "write_i32", "write_i64", "write_f32", "write_f64",
 ];
 
+/// The name of a method of a text, a list, a map or bytes, which may also be written as in `startsWith`.
+pub fn method_name(written: &str) -> String {
+    if written == "deepClone" {
+        return "clone".to_string();
+    }
+    let name: String = written.chars().flat_map(|c| c.is_uppercase().then_some('_').into_iter().chain(c.to_lowercase())).collect();
+    if METHODS.contains(&name.as_str()) { name } else { written.to_string() }
+}
+
 /// The last parameter of its functions is the place of the call, which `modules` adds.
 pub const TEST: &str = "fogu:test";
 

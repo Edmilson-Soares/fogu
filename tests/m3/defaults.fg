@@ -1,0 +1,32 @@
+// default values, `...rest` and parameters with a type of any kind
+fn add(a, b = 2, ...rest: int) { return a + b + rest.len() }
+print(add(1), add(1, 5), add(1, nil, 3, 4))
+fn all(...xs) {
+    let t = 0
+    for x in xs { t += x }
+    return t
+}
+print(all(), all(1), all(1, 2, 3))
+const f = (x, by = 1) => x + by
+print(f(1), f(1, 10))
+fn first<T>(l: list<T>, other: T = nil): T { return l[0] }
+print(first([3, 4]), first([true]))
+fn greet(name = "world", times = name.len()) { return `${name} ${times}` }
+print(greet(), greet("ana"), greet("ana", 1))
+struct Point {
+    x = 0
+    y = 0
+    new(x = 1, y = x + 1) {
+        this.x = x
+        this.y = y
+    }
+    moved(by = 10) { return this.x + by }
+}
+const p = new Point()
+const q = new Point(5)
+print(p.x, p.y, q.x, q.y, q.moved(), q.moved(1))
+fn sum(...parts) { return parts.len() }
+const done = chan<int>()
+fn task(a, b = 3) { done <- a * b }
+fg task(2)
+print(<-done, sum("a", "b"))

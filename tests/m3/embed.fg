@@ -1,0 +1,18 @@
+struct Animal {
+    name = "?"
+    legs = 4
+    fn who() { return `${this.name} ${this.sound()} ${this.legs}` }
+    fn sound() { return "..." }
+    fn rename(n) { this.name = String(n) }
+}
+struct Tail { long = true  fn wag() { return this.long ? "wag" : "-" } }
+struct Dog {
+    embed Animal
+    embed Tail
+    age = 3
+    fn sound() { return "woof" }
+}
+let d = new Dog()
+d.rename("Rex")
+print(d.who(), d.age, d.wag())
+print(new Animal().who())

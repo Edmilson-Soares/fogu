@@ -1,0 +1,45 @@
+interface Shape {
+    area(): float
+    scale(factor: float)
+}
+interface Named { name: str }
+interface Figure {
+    embed Shape
+    embed Named,
+    fn describe(): String;
+}
+struct Square {
+    name = "square"
+    side = 2.0
+    area(): float { return this.side * this.side }
+    scale(factor: float) { this.side = this.side * factor }
+    describe(): String { return `${this.name} ${this.area()}` }
+}
+struct Circle {
+    name = "circle"
+    r = 1.0
+    area(): float { return 3.0 * this.r * this.r }
+    scale(factor: float, around = nil) { this.r = this.r * factor }
+    describe(): String { return `${this.name} ${this.area()}` }
+}
+fn total(shapes: list<Shape>): float {
+    let sum = 0.0
+    for s in shapes { sum = sum + s.area() }
+    return sum
+}
+fn grow(f: &mut Figure) {
+    f.scale(2.0)
+    return f.describe()
+}
+fn show(f: Figure) { return f.describe() }
+print(total([new Square(), new Square()]), total([new Circle()]))
+let q = new Square()
+print(grow(&mut q), show(new Circle()), q.side)
+let n: Named = new Square()
+let opt: Named? = nil
+print(n.name, opt == nil)
+fn make(): Named { return new Circle() }
+print(make().name)
+struct Holder { shape: Shape = new Square()  fn area() { return this.shape.area() } }
+let h = new Holder()
+print(h.area())

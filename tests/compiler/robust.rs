@@ -142,13 +142,17 @@ fn incomplete_programs_are_errors() {
     let src = "import { a } from \"./a\"\nextern fn abs(x: i32): i32\nstruct P {\n x: int = 1\n new(x) { self.x = x }\n fn f(): int { return self.x }\n}\n\
                fn g(l: list<int>, m: map<str, int>): (int, error) {\n for i, x in l { if x > 1 && i != 2 { return m[\"á\"], nil } }\n return 0, error(`n ${l.len() + 1}`)\n}\n\
                fn main() {\n let c = chan<int>(1)\n fg g([1], {a: 1})\n select { case v = <-c: print(v) case <-timeout(1ms): default: }\n const p = new P(-2 ** 2)\n print(p.f() ?? 3, true ? 1.5 : 2.0)\n}\n";
-    for (at, _) in src.char_indices() {
+    for (at, _) in src.char_indices().skip(1) {
         assert!(!survives(&src[..at], "p.fg"), "{}", &src[..at]);
     }
+    // nothing to run is a program
+    for src in ["", "\n\n", ";;;", "\u{FEFF}"] {
+        assert!(survives(src, "p.fg"), "{src:?}");
+    }
     for src in [
-        "\n\n", ";;;", "{", "}", "(", "fn", "fn f", "fn f(", "fn f()", "fn f() {", "extern", "extern fn", "struct", "struct S",
+        "{", "}", "(", "fn", "fn f", "fn f(", "fn f()", "fn f() {", "extern", "extern fn", "struct", "struct S",
         "struct S {", "struct S { x", "import", "import {", "export", "let", "if", "\"", "/*", "`", "`${", "`${`${", "'", "\\", "\0",
-        "\u{FEFF}", "á", "fn main() { return", "fn main() { if a { } else", "fn main() { let", "fn main() { int(", "fn main() { f(1,",
+        "á", "fn main() { return", "fn main() { if a { } else", "fn main() { let", "fn main() { int(", "fn main() { f(1,",
         "fn main() { select { case", "fn main() { x.", "fn main() { x[", "fn main() { <-", "fn main() { fg", "fn main() { new",
         "fn main() { for", "fn main() { for i in", "fn main() { for i in 0..", "fn main() { a ?", "fn main() { a ? b :", "fn main() { &",
     ] {

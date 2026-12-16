@@ -23,6 +23,9 @@ fn expr(e: &Expr) -> String {
         ExprKind::Duration(ns) => format!("{ns}ns"),
         ExprKind::Template(parts) => list("template", parts),
         ExprKind::Neg(a) => format!("(neg {})", expr(a)),
+        ExprKind::Flip(a) => format!("(flip {})", expr(a)),
+        ExprKind::Chain(a, name, rest) => format!("(?. {} {name} {})", expr(a), expr(rest)),
+        ExprKind::Block(body) => block(body),
         ExprKind::Not(a) => format!("(not {})", expr(a)),
         ExprKind::Binary(op, a, b) => format!("({} {} {})", op.symbol(), expr(a), expr(b)),
         ExprKind::Ternary(c, a, b) => format!("(?: {} {} {})", expr(c), expr(a), expr(b)),
@@ -88,6 +91,9 @@ fn stmt(s: &Stmt) -> String {
             format!("(for {index}{var} {} {})", expr(list), block(body))
         }
         StmtKind::Block(body) => block(body),
+        StmtKind::Defer { body, call } => format!("(defer{} {})", if *call { " call" } else { "" }, block(body)),
+        StmtKind::Give(e) => format!("(give {})", expr(e)),
+        StmtKind::Fn(f) => format!("({} {})", function(f), block(&f.body)),
         StmtKind::Unsafe(body) => format!("(unsafe {})", block(body)),
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),
@@ -115,7 +121,11 @@ fn stmt(s: &Stmt) -> String {
 }
 
 fn params(list: &[Param]) -> String {
-    list.iter().map(|p| format!("{}:{}", p.name, ty_or(&p.ty))).collect::<Vec<_>>().join(",")
+    let param = |p: &Param| {
+        let default = p.default.as_ref().map_or(String::new(), |d| format!("={}", expr(d)));
+        format!("{}{}:{}{default}", if p.rest { "..." } else { "" }, p.name, ty_or(&p.ty))
+    };
+    list.iter().map(param).collect::<Vec<_>>().join(",")
 }
 
 fn function(f: &Function) -> String {
@@ -144,7 +154,7 @@ fn precedence_and_associativity() {
         ("x = a - b - c", "(= x (- (- a b) c))"),
         ("x = (a + b) * c", "(= x (* (+ a b) c))"),
         ("x = a - (b - c)", "(= x (- a (- b c)))"),
-        ("x = a ?? b || c && d == e < f + g * h", "(= x (?? a (|| b (&& c (== d (< e (+ f (* g h))))))))"),
+        ("x = a ?? b || c && d == e < f + g * h", "(= x (|| (?? a b) (&& c (== d (< e (+ f (* g h)))))))"),
         ("x = a * b + c < d == e && f || g ?? h", "(= x (?? (|| (&& (== (< (+ (* a b) c) d) e) f) g) h))"),
         ("x = a && b || c && d", "(= x (|| (&& a b) (&& c d)))"),
         ("x = a == b != c", "(= x (!= (== a b) c))"),

@@ -74,6 +74,11 @@ pub unsafe extern "C" fn fogu_char_to_str(c: i64) -> Str {
     string([encode(c, &mut [0; 4])])
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn fogu_duration_to_str(ns: i64) -> Str {
+    string([number::duration(ns).as_ref()])
+}
+
 /// Zero is left out: it ends the texts.
 #[no_mangle]
 pub extern "C" fn fogu_int_to_char(c: i64) -> i64 {

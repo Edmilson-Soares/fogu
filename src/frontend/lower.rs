@@ -22,7 +22,7 @@ fn copies_key(k: &TExpr, value: &TExpr) -> bool {
 /// Type code in the names of the memory and FFI helpers.
 fn code(t: Type) -> &'static str {
     match t {
-        Type::Int => "i64",
+        Type::Int | Type::Duration => "i64",
         Type::Sized(k) => k.name(),
         Type::Float => "f64",
         Type::F32 => "f32",
@@ -61,7 +61,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Duration | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -1378,6 +1378,7 @@ impl FnLower<'_> {
             Type::Error => self.rt("fogu_print_error", &[Ty::Str], Ty::Unit, vec![v]),
             Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Char => self.rt("fogu_print_char", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Duration => self.rt("fogu_print_duration", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Int | Type::Sized(_) => self.rt("fogu_print_int", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Float | Type::F32 => self.rt("fogu_print_float", &[Ty::F64], Ty::Unit, vec![v]),
             Type::Bool => {
@@ -1511,6 +1512,23 @@ impl FnLower<'_> {
         self.cmp(CmpKind::Ne, Ty::I64, raw, Value::ConstInt(0, Ty::I64))
     }
 
+    /// Is this field a `T?` that the program has checked, and uses as a `T`?
+    fn was_optional(&self, object: &TExpr, index: usize, ty: Type) -> bool {
+        let Type::Struct(id, _) = object.ty else { return false };
+        matches!(self.m.fields[id as usize][index], Type::Optional(t) if *t == ty)
+    }
+
+    /// Ends the program if the value, which was not `nil` when it was checked, is now.
+    fn not_nil(&mut self, t: Type, v: Value) {
+        let some = self.present(t, v);
+        let (on, out) = (self.new_block(), self.new_block());
+        self.terminate(Term::CondBr { cond: some, then_bb: on, else_bb: out });
+        self.cur = out;
+        self.rt("fogu_panic", &[Ty::I64], Ty::Unit, vec![Value::ConstInt(4, Ty::I64)]);
+        self.terminate(Term::Unreachable);
+        self.cur = on;
+    }
+
     /// Value that accompanies a propagated error.
     fn zero(&mut self, t: Type) -> Value {
         match t {
@@ -1529,7 +1547,7 @@ impl FnLower<'_> {
     }
 
     /// `f()?`: on error, frees everything that is alive and exits.
-    fn propagate(&mut self, ty: Type, call: &TExpr, places: &[Place]) -> Value {
+    fn propagate(&mut self, ty: Type, call: &TExpr, deferred: &[TStmt], places: &[Place]) -> Value {
         let v = self.expr(call);
         let err = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
         let raw = self.rt("__fogu_p2i", &[Ty::Str], Ty::I64, vec![err.clone()]);
@@ -1554,6 +1572,9 @@ impl FnLower<'_> {
                 }
             }
         }
+        let held = std::mem::take(&mut self.held);
+        self.stmts(deferred);
+        self.held = held;
         self.drop_places(places);
         match self.ret {
             None => {
@@ -1586,8 +1607,15 @@ impl FnLower<'_> {
                 self.poke(a.ty, cell.clone(), v);
                 cell
             }
+            TKind::Block(body, value) => {
+                self.stmts(body);
+                self.read(Place::Local(*value))
+            }
             TKind::Unwrap(a) => {
                 let cell = self.expr(a);
+                if matches!(a.kind, TKind::Field(..) | TKind::Load(Place::Global(_))) {
+                    self.not_nil(a.ty, cell.clone());
+                }
                 self.peek(e.ty, cell)
             }
             TKind::CloneOpt(a) => {
@@ -1655,12 +1683,18 @@ impl FnLower<'_> {
                 let v = self.expr(a);
                 self.rt("fogu_error_message", &[Ty::Str], Ty::Str, vec![v])
             }
-            TKind::Try(call, places) => self.propagate(e.ty, call, places),
+            TKind::Try(call, deferred, places) => self.propagate(e.ty, call, deferred, places),
             TKind::Int(v) => Value::ConstInt(*v, Ty::I64),
             TKind::Float(v) => self.float(*v),
             TKind::Bool(b) => Value::ConstBool(*b),
             TKind::Str(s) => self.m.string(s),
-            TKind::Load(p) => self.read(*p),
+            TKind::Load(p) => {
+                let v = self.read(*p);
+                if matches!(p, Place::Global(g) if self.global_types[*g] != e.ty && self.global_types[*g].inner() == e.ty) {
+                    self.not_nil(e.ty, v.clone());
+                }
+                v
+            }
             TKind::Move(p) => {
                 let v = self.read(*p);
                 let none = match e.ty {
@@ -1897,13 +1931,25 @@ impl FnLower<'_> {
                 r
             }
             TKind::Field(obj, index) => {
+                let checked = self.was_optional(obj, *index, e.ty);
                 let object = self.expr(obj);
                 let addr = self.field_addr(object, *index);
-                self.peek(e.ty, addr)
+                let v = self.peek(e.ty, addr);
+                if checked {
+                    self.not_nil(e.ty, v.clone());
+                }
+                v
             }
             TKind::FieldAddr(obj, index) => {
+                let to = if let Type::Ref(_, t) | Type::Ptr(_, t) = e.ty { *t } else { e.ty };
+                let checked = self.was_optional(obj, *index, to);
                 let object = self.expr(obj);
-                self.field_addr(object, *index)
+                let addr = self.field_addr(object, *index);
+                if checked {
+                    let v = self.peek(to, addr.clone());
+                    self.not_nil(to, v);
+                }
+                addr
             }
             TKind::New(inits, ctor) => {
                 let n = Value::ConstInt(inits.len() as i64, Ty::I64);
@@ -2086,6 +2132,11 @@ impl FnLower<'_> {
                 self.in_range(t, v)
             }
             (Str, Bool) => self.cmp_str_nonempty(v),
+            (Type::Duration, String) => self.rt("fogu_duration_to_str", &[Ty::I64], Ty::Str, vec![v]),
+            (f, Type::Duration) if f.is_float() => {
+                let v = self.rt("fogu_math_round", &[Ty::F64], Ty::F64, vec![v]);
+                self.rt("fogu_float_to_int", &[Ty::F64], Ty::I64, vec![v])
+            }
             (Char, String) => self.rt("fogu_char_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f == u64t => self.rt("fogu_uint_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f.is_int() => self.rt("fogu_int_to_str", &[Ty::I64], Ty::Str, vec![v]),
@@ -2181,6 +2232,21 @@ impl FnLower<'_> {
                 r
             }
             Type::Bool => self.cmp(cmp.expect("checked: bool comparison"), Ty::Bool, x, y),
+            t if matches!(op, BitAnd | BitOr | BitXor | Shl | Shr) => {
+                let name = match op {
+                    BitAnd => "and",
+                    BitOr => "or",
+                    BitXor => "xor",
+                    Shl => "shl",
+                    _ if matches!(t, Type::Sized(IntKind::U64 | IntKind::Usize)) => "ushr",
+                    _ => "shr",
+                };
+                let r = self.rt(&format!("__fogu_{name}"), &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                match t {
+                    Type::Sized(k) if op == Shl && !k.is_whole() => self.rt(&format!("__fogu_wrap.{}", k.name()), &[Ty::I64], Ty::I64, vec![r]),
+                    _ => r,
+                }
+            }
             Type::Sized(IntKind::U64 | IntKind::Usize) => {
                 let p = [Ty::I64, Ty::I64];
                 match op {

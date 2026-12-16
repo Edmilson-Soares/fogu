@@ -1,0 +1,4 @@
+interface Named { name: str }
+struct Rock { name = 1 }
+fn hello(n: Named) { return n.name }
+print(hello(new Rock()))

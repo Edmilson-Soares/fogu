@@ -1,0 +1,8 @@
+// a function that is a value has copies of what is around it
+let l = [1]
+fn make(): fn() {
+    let seen = [1]
+    fn note() { seen.push(2) }
+    return note
+}
+make()()

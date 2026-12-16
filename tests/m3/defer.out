@@ -1,0 +1,30 @@
+k is 7
+close f
+second 1
+log last
+7
+log inside 2
+k is 7
+close f
+second 2
+log last
+7
+log inside 3
+k is 6
+close f
+second 3
+log last
+60
+shut g
+log t
+got 1 tu nil
+shut g
+log t
+ error: zero
+in c
+log end
+changed
+value
+maybe
+maybe
+label z

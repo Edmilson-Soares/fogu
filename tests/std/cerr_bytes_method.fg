@@ -1,3 +1,1 @@
-fn main() {
-    print(bytes("ab").toList())
-}
+print(bytes("ab").asList())

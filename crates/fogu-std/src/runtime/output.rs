@@ -83,12 +83,14 @@ pub fn out_of_memory() -> ! {
     die("out of memory")
 }
 
-/// 0 division by zero, 1 overflow, 2 negative exponent
+/// 0 division by zero, 1 overflow, 2 negative exponent, 3 negative shift, 4 `nil` where a value was checked
 #[no_mangle]
 pub extern "C" fn fogu_panic(code: i64) {
     die(match code {
         0 => "division by zero",
         1 => "integer overflow",
+        3 => "negative number of places in a shift",
+        4 => "the value is nil: it changed after the program checked it",
         _ => "negative integer exponent in '**' (use float)",
     })
 }
@@ -121,6 +123,10 @@ pub unsafe extern "C" fn fogu_print_str(s: Str) {
 #[no_mangle]
 pub extern "C" fn fogu_print_char(c: i64) {
     Stream::Out.write(encode(c, &mut [0; 4]));
+}
+#[no_mangle]
+pub extern "C" fn fogu_print_duration(ns: i64) {
+    Stream::Out.write(number::duration(ns));
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_print_error(e: Str) {

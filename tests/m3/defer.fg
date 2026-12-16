@@ -1,0 +1,54 @@
+fn log(x) { print("log", x) }
+fn fails(x: int): (int, error) {
+    if x == 0 { return 0, error("zero") }
+    return x, nil
+}
+struct File {
+    name: String
+    open = true
+    new(name) { this.name = String(name) }
+    fn label() { print("label", this.name) }
+    fn close() { this.open = false print("close", this.name) }
+    fn shut(): (int, error) { print("shut", this.name) return 1, error("lost") }
+}
+fn a(n) {
+    defer log("last")
+    defer print("second", n)
+    let f = new File("f")
+    defer f.close()
+    let k = 1
+    defer { print("k is", k) }
+    k = 5
+    if n > 1 {
+        defer log(`inside ${n}`)
+        k = 6
+    }
+    if n > 2 { return k * 10 }
+    k = 7
+    return k
+}
+print(a(1))
+print(a(2))
+print(a(3))
+fn b(x: int): (String, error) {
+    let text = "t"
+    defer log(text)
+    text += "u"
+    let f = new File("g")
+    defer f.shut()
+    const v = fails(x)?
+    return `got ${v} ${text}`, nil
+}
+const t, e = b(1)
+print(t, e)
+const t2, e2 = b(0)
+print(t2, e2)
+fn c() { defer log("end") print("in c") }
+c()
+fn ret(): String { let s = String("value") defer { s = "changed" print(s) } return String(s) }
+print(ret())
+let m: File? = nil
+fn maybe(f: File?) { defer { f?.label() } print("maybe") }
+maybe(m)
+const z = new File("z")
+maybe(z)

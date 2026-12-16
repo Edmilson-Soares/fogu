@@ -115,6 +115,23 @@ impl<'ctx> LlvmBackend<'ctx> {
                     ret(&b.build_int_signed_rem(x, safe, "rem").map_err(failed)?)
                 }
             }
+            "and" => ret(&b.build_and(int(0), int(1), "and").map_err(failed)?),
+            "or" => ret(&b.build_or(int(0), int(1), "or").map_err(failed)?),
+            "xor" => ret(&b.build_xor(int(0), int(1), "xor").map_err(failed)?),
+            op @ ("shl" | "shr" | "ushr") => {
+                let (x, by) = (int(0), int(1));
+                let negative = b.build_int_compare(IntPredicate::SLT, by, i64t.const_zero(), "neg").map_err(failed)?;
+                self.guard(fv, negative, 3)?;
+                // 64 places or more leave nothing, or only the sign
+                let last = i64t.const_int(63, false);
+                let far = b.build_int_compare(IntPredicate::SGT, by, last, "far").map_err(failed)?;
+                let places = b.build_select(far, last, by, "by").map_err(failed)?.into_int_value();
+                if op == "shr" {
+                    return ret(&b.build_right_shift(x, places, true, "shr").map_err(failed)?);
+                }
+                let moved = if op == "shl" { b.build_left_shift(x, places, "shl") } else { b.build_right_shift(x, places, false, "shr") };
+                ret(&b.build_select(far, i64t.const_zero(), moved.map_err(failed)?, "r").map_err(failed)?)
+            }
             op @ ("uadd" | "usub" | "umul") => {
                 let v = self.checked(fv, op, int(0), int(1))?;
                 ret(&v)

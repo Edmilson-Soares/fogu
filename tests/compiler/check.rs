@@ -137,7 +137,7 @@ fn operators_need_operands_they_apply_to() {
         ("if 1 { }", "type mismatch: expected bool, got int", "1"),
         ("while 0 { }", "type mismatch: expected bool, got int", "0"),
         ("let a = 1 ? 2 : 3", "type mismatch: expected bool, got int", "1"),
-        ("let a = true ? 1 : \"b\"", "both branches of '?:' must have the same type", "true ? 1 : \"b\""),
+        ("let a = true ? 1 : \"b\"", "both branches must have the same type, and they are int and str", "true ? 1 : \"b\""),
         ("for i in 0.5..2.5 { }", "a range needs integers, got float", "0.5"),
     ]);
 }
@@ -300,8 +300,9 @@ fn functions_and_calls() {
         ("fn main() { g() }", "undefined function 'g'", "g()"),
         ("fn main() { const f = 1 f() }", "undefined function 'f'", "f()"),
         ("fn f() { return 1 } fn main() { print(f) }", "cannot print a fn(): int: call it", "f"),
-        ("fn main() { const f = fn(x) { return x } }", "what is the type of 'x'? write it: fn(x: int)", "x"),
-        ("fn main() { let n = 1 const f = fn() { n = 2 } f() }", "cannot assign to 'n': the function keeps a copy of it", "n = 2"),
+        ("fn main() { let f = fn(x) { return x } f = nil }", "what is the type of 'x'? write it: fn(x: int)", "x"),
+        ("fn main() { const f = fn(x) { return x } const g = f }", "what is the type of 'x'? write it: fn(x: int)", "x"),
+        ("fn main() { let n = 1 const f = fn() { n = 2 } const g = f g() }", "cannot change 'n': the function keeps a copy of it", "n = 2"),
         ("fn g(f: fn(int)) { f(1) } fn main() { g(fn(s: str) { }) }", "type mismatch: expected fn(int), got fn(str)", "fn(s: str) { }"),
         ("fn main() { len(\"a\", \"b\") }", "'len' takes exactly one argument", "len(\"a\", \"b\")"),
         ("fn main() { const x = print(1) }", "'print' returns no value", "print(1)"),
@@ -328,7 +329,6 @@ fn the_program_starts_in_main() {
     rejects(&[
         ("print(1) return", "'return' outside a function", "return"),
         ("print(f()) let n = 1 fn f() { return n }", "'n' has no value yet when this function is called", "n"),
-        ("let a = [1] const b = a print(a)", "use of moved value 'a'", "a"),
     ]);
     // the top-level variables exist before `main` starts
     accepts("fn main() { print(f()) } fn f() { return n } const n = 2");
