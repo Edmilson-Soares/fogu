@@ -774,7 +774,7 @@ impl Func<'_> {
                 let moves = a.ty.inner().is_compound();
                 self.expr(a, if moves { mode } else { Mode::Borrow })?;
             }
-            TKind::FromAny(a) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
+            TKind::FromAny(a, _) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
             TKind::AnyCall(name, args) => {
                 // the others only look at the value
                 let keeps = matches!(*name, "set_field" | "set_index" | "pair");
@@ -953,7 +953,7 @@ pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
-        TKind::ToAny(a) | TKind::FromAny(a) | TKind::Split(a) => vec![a],
+        TKind::ToAny(a) | TKind::FromAny(a, _) | TKind::Split(a) => vec![a],
         TKind::Field(a, _) | TKind::FieldAddr(a, _) | TKind::Pop(a) | TKind::TempRef(a) => vec![a],
         TKind::Index(a, b) | TKind::IndexAddr(a, b) | TKind::Push(a, b) | TKind::Contains(a, b) | TKind::Bind(_, a, b) => vec![a, b],
         TKind::ListNew(v) => v.iter().collect(),

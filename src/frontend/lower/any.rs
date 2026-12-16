@@ -208,7 +208,8 @@ impl FnLower<'_> {
 
     /// A value of type `t` with its own owner; the program ends if the `any` has something else.
     pub(super) fn from_any(&mut self, t: Type, v: Value) -> Value {
-        let wanted = self.m.string(&t.name());
+        let asked = std::mem::take(&mut self.m.asked);
+        let wanted = self.m.string(&format!("{}{asked}", t.name()));
         let one = [Ty::I64, Ty::Str];
         match t {
             Type::Any => self.copy(t, v),
@@ -242,6 +243,7 @@ impl FnLower<'_> {
                     ir_ty(t),
                     |l| l.none(*inner),
                     |l| {
+                        l.m.asked = asked;
                         let v = l.from_any(*inner, v);
                         if !t.is_boxed_optional() {
                             return v;

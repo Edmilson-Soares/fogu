@@ -1,0 +1,3 @@
+struct Options { timeout: int = 5 name: str = "n" }
+fn f(o: &Options) { print(o.timeout) }
+fn main() { f({ timout: 1 }) }

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::per_thread;
+use crate::runtime::task;
 use std::collections::HashMap;
 
 /// The fewest suspects that are worth the work.
@@ -26,6 +27,9 @@ pub unsafe fn suspect(n: *mut Node) {
     let state = STATE.get();
     if state.working {
         return;
+    }
+    if state.suspects.is_empty() && task::several() {
+        (*task::core()).end = Some(fogu_any_end);
     }
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
@@ -58,7 +62,7 @@ pub unsafe fn seen(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
     std::mem::take(&mut STATE.get().seen)
 }
 
-/// The end of the program: what is left is only of interest to who looks for leaks.
+/// The end of the program, on each core: what is left is only of interest to who looks for leaks.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_end() {
     if !libc::getenv(c"FOGU_MEMCHECK".as_ptr()).is_null() {

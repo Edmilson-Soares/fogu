@@ -91,6 +91,8 @@ struct Module_ {
     /// What each type has for `any`.
     conversions: HashMap<(any::Conversion, Type), usize>,
     classes: HashMap<u32, Class>,
+    /// For the next error of a value that comes out of an `any`: " for 'timeout'".
+    asked: String,
     free: super::cores::Free,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
@@ -148,6 +150,7 @@ pub fn lower(p: &TProgram) -> Module {
         fields: p.structs.clone(),
         conversions: HashMap::new(),
         classes: p.classes.clone(),
+        asked: String::new(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
@@ -1451,7 +1454,7 @@ impl FnLower<'_> {
 
     /// Frees the value of `e` if it is temporary text, after it is used.
     fn release(&mut self, e: &TExpr, v: Value) {
-        if matches!((&e.kind, e.ty), (TKind::FromAny(_), Type::Ref(..))) {
+        if matches!((&e.kind, e.ty), (TKind::FromAny(..), Type::Ref(..))) {
             self.rt("fogu_any_returned", &[Ty::I64], Ty::Unit, vec![v]);
         } else if let TKind::TempRef(inner) = &e.kind {
             let object = self.peek(inner.ty, v.clone());
@@ -1608,8 +1611,9 @@ impl FnLower<'_> {
                 let v = self.expr(a);
                 if is_place(a) { self.to_any(a.ty, v) } else { self.wrap(a.ty, v) }
             }
-            TKind::FromAny(a) => {
+            TKind::FromAny(a, field) => {
                 let v = self.expr(a);
+                self.m.asked = if field.is_empty() { String::new() } else { format!(" for '{field}'") };
                 let r = self.from_any(e.ty, v.clone());
                 self.release(a, v);
                 r
@@ -2094,6 +2098,11 @@ impl FnLower<'_> {
         let u64t = Type::Sized(IntKind::U64);
         if let (Ptr(..), String) = (from, to) {
             return self.rt("fogu_str_from_ptr", &[Ty::I64], Ty::Str, vec![v]);
+        }
+        if to == String && (from.is_compound() || matches!(from, Optional(_))) {
+            self.rt("fogu_print_to_text", &[], Ty::Unit, vec![]);
+            self.print_value(from, v);
+            return self.rt("fogu_print_text", &[], Ty::Str, vec![]);
         }
         match (from, to) {
             (Any, String) => return self.rt("fogu_any_str", &[Ty::I64], Ty::Str, vec![v]),

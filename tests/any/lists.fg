@@ -1,0 +1,53 @@
+fn grow(l) { l.push("more") }
+fn first(l) { return l[0] }
+fn main() {
+    let xs = [1, "a", true, 2.5, nil, [1], { a: 1 }]
+    print(xs, len(xs), typeof(xs))
+    for x in xs { print(typeof(x), x) }
+    let ys = xs
+    ys[0] = "first"
+    ys.push(9)
+    print(xs[0], len(xs), xs == ys)
+    grow(xs)
+    print(ys[-1], first(xs), first([2, "b"]))
+    xs[5].push(2)
+    xs[6].b = 2
+    print(xs[5], xs[6])
+    print(xs.pop(), xs.shift(), xs.pop())
+    xs.unshift(0)
+    xs.insert(1, "in")
+    print(xs)
+    print(xs.remove(1), xs)
+    print(xs.contains("a"), xs.contains([1, 2]), xs.index_of(2.5), xs.index_of("none"))
+    print([3, "x", 1].reverse(), [1, "b"].concat([2, "c"]), [1, "b", 2].slice(1), [1, "b", 2].slice(0, 2))
+    print([1, "b", nil].join("-"), [1, "b"].join())
+    let nested = [[1, "x"], [2, "y"]]
+    nested[0][1] = 5
+    for row in nested { print(row[0], row[1]) }
+    print(nested)
+    let rows = [{ name: "Bo", age: 22 }, { name: "Ana", age: 31 }, { name: "Cy", age: 25 }]
+    print(rows.map(fn(r) { return r.name }), rows.filter(fn(r) { return r.age > 23 }))
+    print(rows.sort(fn(a, b) { return a.age - b.age }))
+    print(rows.sort(fn(a, b) { return a.name < b.name }).map(fn(r) { return r.name }))
+    print(rows.find(fn(r) { return r.name == "Cy" }), rows.any(fn(r) { return r.age > 30 }), rows.all(fn(r) { return r.age > 30 }))
+    print(rows.reduce(fn(sum, r) { return sum + r.age }, 0))
+    rows.each(fn(r) { r.age += 1 })
+    print(rows[0].age, rows[1])
+    let empty = []
+    for i in 0..3 { empty.push({ i: i }) }
+    empty.push("end")
+    print(empty, empty.map(fn(x) { return typeof(x) }))
+    let grid = []
+    for y in 0..2 {
+        let row = []
+        for x in 0..3 { row.push(x * y) }
+        grid.push(row)
+    }
+    grid[1][2] = "z"
+    print(grid)
+    print([1, "a"] == [1, "a"], [1, "a"] == [1, "b"], [1, 2.0] == [1.0, 2])
+    print([1, "a"] + ["b", 2])
+    let cycle = [1, "c"]
+    cycle.push(cycle)
+    print(cycle, len(cycle), cycle == cycle)
+}

@@ -449,7 +449,8 @@ pub enum TKind {
     Try(Box<TExpr>, Vec<Place>),
     /// Any value as `any`, and back, which is checked when the program runs.
     ToAny(Box<TExpr>),
-    FromAny(Box<TExpr>),
+    /// With the name of the field that it is for, or "".
+    FromAny(Box<TExpr>, String),
     /// An operation of the runtime with `any`: `fogu_any_` and this name. It only looks at its arguments.
     AnyCall(&'static str, Vec<TExpr>),
     /// An `any` as the two results `(any, error)`.
@@ -1437,6 +1438,16 @@ pub fn is_place(e: &TExpr) -> bool {
     }
 }
 
+/// Structs, functions and references are not printed, nor what has them.
+fn printable(t: Type) -> bool {
+    match t {
+        Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::Chan(_) | Type::Fn(_) => false,
+        Type::Map(_, v) => printable(*v),
+        Type::Optional(t) => printable(*t),
+        t => t.element().map_or(true, printable),
+    }
+}
+
 /// Owned copy of a text.
 fn owned(e: TExpr) -> TExpr {
     let span = e.span;
@@ -1985,7 +1996,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 // the text that comes out of an `any` is a copy, which needs an owner
-                let copy = want == Some(Type::Str) && matches!(v.kind, TKind::FromAny(_));
+                let copy = want == Some(Type::Str) && matches!(v.kind, TKind::FromAny(..));
                 let vty = want.filter(|_| !copy).unwrap_or(v.ty);
                 let place = self.declare(fr, name, vty, *mutable, s.span)?;
                 if matches!((vty, place), (Type::Ref(..), Place::Global(_))) {
@@ -2076,7 +2087,7 @@ impl<'a> Checker<'a> {
                     None => self.value_as(fr, value, var.ty)?,
                 };
                 // what comes out of an `any` may be of any type: so is the variable
-                if v.ty == Type::Any || matches!(v.kind, TKind::FromAny(_)) {
+                if v.ty == Type::Any || matches!(v.kind, TKind::FromAny(..)) {
                     if let Some(decl) = var.decl.filter(|_| any::convertible(var.ty)) {
                         self.promote(decl, Type::Any);
                     }
@@ -2197,14 +2208,6 @@ impl<'a> Checker<'a> {
                         // bytes are printed as they are, also the ones that `for` gives
                         if a.ty.inner_ref() == Type::Bytes {
                             *a = self.follow(a.clone());
-                        }
-                    }
-                    fn printable(t: Type) -> bool {
-                        match t {
-                            Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::Chan(_) | Type::Fn(_) => false,
-                            Type::Map(_, v) => printable(*v),
-                            Type::Optional(t) => printable(*t),
-                            t => t.element().map_or(true, printable),
                         }
                     }
                     let opaque = |a: &&TExpr| !printable(a.ty);
@@ -3052,6 +3055,15 @@ impl<'a> Checker<'a> {
         Ok((e, Type::Int, t))
     }
 
+    /// What `print` shows, as text.
+    fn text_from(&self, e: TExpr, span: Span) -> R<TExpr> {
+        let e = self.follow(e);
+        if !printable(e.ty) {
+            return fail(format!("{} cannot be part of a text", e.ty.name()), span);
+        }
+        Ok(owned(e))
+    }
+
     /// Follows a reference.
     fn follow(&self, e: TExpr) -> TExpr {
         match e.ty {
@@ -3721,7 +3733,7 @@ impl<'a> Checker<'a> {
         let st = &self.structs[id as usize];
         let Some(&(f, mutable)) = st.methods.get(name) else {
             // a field with a function: `server.handler(request)`
-            if let Some(i) = st.fields.iter().position(|f| f.0 == name && matches!(f.1.inner(), Type::Fn(_))) {
+            if let Some(i) = st.fields.iter().position(|f| f.0 == name && matches!(f.1.inner(), Type::Fn(_) | Type::Any)) {
                 let field = TExpr { ty: st.fields[i].1, kind: TKind::Field(Box::new(obj), i), span };
                 return self.call_value(fr, name, field, args, span);
             }
@@ -3839,6 +3851,10 @@ impl<'a> Checker<'a> {
                     self.writable(fr, object)?;
                 }
                 let obj = self.value(fr, object)?;
+                if obj.ty == Type::Any {
+                    let part = self.value(fr, inner)?;
+                    return self.address_of(fr, part, mutable);
+                }
                 let (obj, id) = self.as_struct(obj, object.span)?;
                 let (index, ty) = self.field(id, field, span)?;
                 Ok(TExpr { kind: TKind::FieldAddr(Box::new(obj), index), ty: Type::Ref(mutable, intern(ty)), span })
@@ -3860,7 +3876,7 @@ impl<'a> Checker<'a> {
             // a temporary: `f(&new Place())`
             ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..) | ExprKind::New(..) | ExprKind::List(_) | ExprKind::Map(_) | ExprKind::Try(_) => {
                 let v = self.value(fr, inner)?;
-                if !v.ty.is_compound() || is_place(&v) || mutable {
+                if !(v.ty.is_compound() || v.ty == Type::Any) || is_place(&v) || mutable {
                     return fail("'&' needs a variable", span);
                 }
                 self.address_of(fr, v, false)
@@ -3968,11 +3984,7 @@ impl<'a> Checker<'a> {
                 let mut acc: Option<TExpr> = None;
                 for p in parts {
                     let v = self.value(fr, p)?;
-                    let v = if v.ty.is_text() {
-                        v
-                    } else {
-                        TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::String, span }
-                    };
+                    let v = if v.ty.is_text() { v } else { self.text_from(v, p.span)? };
                     acc = Some(match acc {
                         None => v,
                         Some(a) => {
@@ -4170,6 +4182,9 @@ impl<'a> Checker<'a> {
                         let (list, _, _) = self.as_indexable(a, arg.span)?;
                         return Ok(TExpr { kind: TKind::Len(Box::new(list)), ty: Type::Int, span });
                     }
+                }
+                if matches!(target, Some(Type::Str | Type::String)) && from.inner_ref().is_compound() {
+                    return self.text_from(a, span);
                 }
                 return fail(format!("'{name}' does not take {}", from.name()), span);
             }

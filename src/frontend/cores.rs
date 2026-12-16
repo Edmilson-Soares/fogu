@@ -73,7 +73,7 @@ pub fn free(p: &TProgram) -> Free {
     let bodies = || p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body);
     for body in bodies() {
         statements(body, &mut |part| {
-            dynamic |= matches!(part, Part::Expr(TExpr { kind: TKind::FromAny(_), ty, .. }) if has_function(*ty))
+            dynamic |= matches!(part, Part::Expr(TExpr { kind: TKind::FromAny(..), ty, .. }) if has_function(*ty))
                 || matches!(part, Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) if has_function(e.ty));
         });
     }

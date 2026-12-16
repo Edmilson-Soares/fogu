@@ -70,7 +70,7 @@ pub(super) fn into_any(e: TExpr, span: Span) -> R<TExpr> {
 
 /// Checked when the program runs. What comes out is a copy with its own owner.
 pub(super) fn from_any(e: TExpr, want: Type, span: Span) -> R<TExpr> {
-    let made = |ty| TExpr { kind: TKind::FromAny(Box::new(e.clone())), ty, span };
+    let made = |ty| TExpr { kind: TKind::FromAny(Box::new(e.clone()), String::new()), ty, span };
     match want {
         Type::Str => Ok(made(Type::String)),
         Type::Ref(_, t) if matches!(*t, Type::Struct(..)) => Ok(made(want)),
@@ -614,7 +614,10 @@ impl Checker<'_> {
             }
             let key = text(field, span);
             // the program ends here if it is not there
-            let given = from_any(any_call("option", vec![held.clone(), key.clone(), text(name, span)], Type::Any, span), *ty, span)?;
+            let mut given = from_any(any_call("option", vec![held.clone(), key.clone(), text(name, span)], Type::Any, span), *ty, span)?;
+            if let TKind::FromAny(_, asked) = &mut given.kind {
+                *asked = field.clone();
+            }
             if default.is_none() && !matches!(ty, Type::Optional(_) | Type::Any) {
                 inits.push(given);
                 continue;

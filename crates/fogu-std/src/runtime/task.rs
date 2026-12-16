@@ -71,6 +71,8 @@ pub struct Core {
     pub live: i64,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
+    /// What to do when the core stops.
+    pub end: Option<unsafe extern "C" fn()>,
     number: usize,
     inbox: Mutex<Inbox>,
     /// There is something in `inbox`.
@@ -129,6 +131,7 @@ fn new_core(number: usize) -> *mut Core {
         spare: Vec::new(),
         live: 0,
         line: Vec::new(),
+        end: None,
         number,
         inbox: Mutex::default(),
         mail: AtomicBool::new(false),
@@ -702,6 +705,9 @@ unsafe fn start_queued(c: *mut Core) -> bool {
 
 unsafe fn read_mail(c: *mut Core) {
     if STOPPING.load(Relaxed) && (*c).number != 0 {
+        if let Some(end) = (*c).end.take() {
+            end();
+        }
         STOPPED.fetch_add(1, AcqRel);
         loop {
             std::thread::park();

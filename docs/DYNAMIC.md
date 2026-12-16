@@ -1,6 +1,6 @@
 # `any`: values whose type is known only when the program runs
 
-Fogu 0.8 was dynamic. Fogu 0.9 infers a type for everything that has one, and that code stays native. `any` is for the rest: `[1, "a", true]`, a map used as an object, JSON of unknown shape. The rule of when a value is `any` is in `SPECIFICATION.md`; this is how it works.
+Fogu 0.8 was dynamic. Fogu 0.9 infers a type for everything that has one, and that code stays native. `any` is for the rest: `[1, "a", true]`, a map used as an object, JSON of unknown shape. The rule of when a value is `any` is in `SPECIFICATION.md`; this is how it works. Objects, lists and maps of `any` do what they do in 0.8: `tests/any` runs the same programs, and what it expects is what 0.8.9 prints.
 
 ## The value
 
@@ -10,42 +10,61 @@ Fogu 0.8 was dynamic. Fogu 0.9 infers a type for everything that has one, and th
 |---|---|
 | `...1` | an `int` of 63 bits |
 | `2`, `6`, `10` | `nil`, `false`, `true`; 0, the value of what was moved, reads as `nil` too |
-| an address | a block with the number of references, a mark for what a `const` holds, and the value |
+| an address | a block with the number of references, a mark for what cannot change, and the value |
 
-The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps and functions. A list is the runtime's own list with `any` elements, and a map is its map with text keys and `any` values, so both keep the order of insertion, and `list<any>` and `map<str, any>` become `any` without copying the elements.
+The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, functions, structs and channels. A list is the runtime's own list with `any` elements, and a map is its map with text keys and `any` values, so `list<any>` and `map<str, any>` become `any` without copying the elements. A map is read in the alphabetical order of its keys, as in 0.8; a typed `map<K, V>` keeps the order of insertion.
+
+A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
 
 ## Ownership
 
 A value of 0.8 may have several names: `let b = a` and a parameter are the same list. So an `any` is shared with a number of references, as channels and functions already are: no moves and no borrows, and the last reference frees it.
 
-- **No cycles.** They would never be freed, and there is no collector. Putting a list or map inside itself is a run-time error. The check walks the value that goes in, and only if the container has another reference.
-- **`const`** freezes the value with everything in it, as in 0.8. The compiler refuses the changes that it sees, and the runtime the others.
-- Freeing, freezing and that check do not recurse: a long chain does not overflow the stack of a task.
+`const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others.
+
+Freeing, freezing and the collector do not recurse: a long chain does not overflow the stack of a task.
+
+### Cycles
+
+`a.me = a` is allowed, as in 0.8, and the number of references alone would never free it. `runtime/any/cycles.rs` does, with trial deletion (Bacon and Rajan):
+
+- A list, map, function or struct whose references go down, but not to none, is a suspect. Nothing else is ever looked at: typed code has no suspects.
+- When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The limit grows with what was visited, so a big structure that is alive is not walked again and again.
+- It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
+- At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
+
+MEASURED
 
 ## Several cores
 
-The references are not atomic, except in what is frozen, which never changes: that can be read from any core.
+The references are not atomic, except in what a top-level `const` holds, which never changes and any core can read.
 
 | A value reaches another task by | |
 |---|---|
-| a channel | it goes whole if nothing else has it; the parts that the sender also has are copied. It is the same with one core |
-| `fg f(x)` | it is shared with the one that launches the task, as in 0.8, so both stay on the first core |
-| a function that keeps an `any` | what calls it stays on the first core |
+| a channel, `fg f(x)` or a function that keeps it | it is the same value for both, as in 0.8, so these tasks stay on the first core |
 | a top-level `let` | as for any other: on the first core |
 | a top-level `const` | frozen: any core |
 
-`src/frontend/cores.rs` decides this when it compiles.
+A task that only uses its own `any` values, such as one that reads JSON and sends a typed result, goes to any core. `src/frontend/cores.rs` decides this when it compiles. To use every core with the values that cross, give them a type.
 
 ## Conversions
 
-- **To `any`**: implicit, where the place is `any`. Numbers and text are copied. A typed list, map or `bytes` is converted element by element into a new value; a variable with one is moved, because what is changed in one would not be seen in the other.
-- **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked.
-- Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others. In the block there is the address of one that calls it.
-- A struct, a channel and a pointer are not part of an `any` yet: a compile error.
+- **To `any`**: implicit, where the place is `any`. Numbers and text are copied. A typed list, map or `bytes` is converted into a new value; a variable with one is moved, because what is changed in one would not be seen in the other. A list or struct without an annotation that goes into an `any`, or gets a second name, is an `any` from the start.
+- **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked. A struct is taken by reference, `&P` or `&mut P`.
+- A map given to a struct: a literal is checked when it compiles, and costs what `new P()` does. An `any` is checked when it runs, with the name of what is wrong. See "Options" in `STDLIB.md`.
+- Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others.
+- What is read from a typed field of a struct in an `any` (`p.tags`, with `tags: list<int>`) is a frozen copy: to change the field, use a method. A field without a type is shared.
 
 ## The compiler
 
 - `Type::Any` in `check.rs` is shared like `chan` and `fn`, so `own.rs` has nothing new to prove.
+- What turns out to need an `any` (a literal that gets a second name, an empty list) is marked, and the function is inferred again.
 - `TKind::ToAny`, `FromAny` and `AnyCall`, an operation of the runtime that borrows its arguments and gives a new value. Operators, fields, indices, methods and calls of an `any` are all `AnyCall`.
-- `crates/fogu-std/src/runtime/any.rs` has the operations, also the methods of 0.8 (`push`, `keys`, `upper`, `map`...), chosen by the kind of the value when the program runs.
+- `crates/fogu-std/src/runtime/any.rs` has the operations and `base/any.rs` the methods of 0.8 (`push`, `keys`, `upper`, `map`...), chosen by the kind of the value when the program runs.
 - A program without `any` has none of this.
+
+## Left for later
+
+- Interfaces: an `any` with a struct knows its methods by name, so checking that it has those of an interface needs no change in the value.
+- A run-time error says what is wrong but not where, as all those of 0.9.
+- A function prints as `<fn>`, without its name.
