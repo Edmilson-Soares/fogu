@@ -609,8 +609,8 @@ struct StructInfo {
 
 const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
 
-/// Bytes for a native function; only the standard modules have them.
-const HANDLE: Type = Type::Sized(IntKind::Usize);
+/// Bytes for a native function, which takes an `i64` on every system; only the standard modules have them.
+const HANDLE: Type = Type::Sized(IntKind::U64);
 
 /// Builtin functions: `print`, `len`, `typeof` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {

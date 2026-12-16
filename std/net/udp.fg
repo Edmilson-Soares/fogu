@@ -8,9 +8,9 @@ extern fn fogu_net_address(id: int, peer: int)
 extern fn fogu_net_is_open(id: int): int
 extern fn fogu_net_set_timeout(id: int, ms: int)
 extern fn fogu_net_close(id: int)
-extern fn fogu_net_data(): usize
-extern fn fogu_net_write(id: int, data: usize): int
-extern fn fogu_net_send(id: int, address: str, data: usize): int
+extern fn fogu_net_data(): u64
+extern fn fogu_net_write(id: int, data: u64): int
+extern fn fogu_net_send(id: int, address: str, data: u64): int
 extern fn fogu_net_receive(id: int): int
 extern fn fogu_net_udp_connect(address: str): int
 

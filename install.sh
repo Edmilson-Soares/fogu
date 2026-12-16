@@ -96,9 +96,7 @@ fi
 VERSION=${VERSION#v}
 case $VERSION in *[!0-9A-Za-z.-]* | "") die "invalid version: $VERSION" ;; esac
 
-# the releases before 0.9 were called BÊ
-case $VERSION in 0.5.*) was=be ;; *) was=fogu ;; esac
-name=$was-$VERSION-$system-$processor
+name=fogu-$VERSION-$system-$processor
 url=https://github.com/$REPO/releases/download/v$VERSION
 echo "downloading Fogu $VERSION for $system $processor"
 get "$url/$name.tar.gz" "$tmp/$name.tar.gz" || die "download failed: $url/$name.tar.gz"
@@ -113,7 +111,7 @@ actual=${actual%% *}
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "the file is not the published one (sha256 $actual, expected ${expected:-none})"
 
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-fogu=$tmp/$name/$was
+fogu=$tmp/$name/fogu
 "$fogu" --version >/dev/null 2>"$tmp/problem" || { cat "$tmp/problem" >&2; die "Fogu $VERSION does not run on this system"; }
 mkdir -p "$DIR" 2>/dev/null && [ -w "$DIR" ] || die "cannot write to $DIR: choose another folder with --dir"
 # Fogu 0.8, another program with the same name, says only its version
@@ -129,7 +127,7 @@ echo "installed $DIR/fogu ($("$DIR/fogu" --version))"
 
 command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 || {
   if [ "$system" = macos ]; then how="xcode-select --install"; else how="your package manager, such as: sudo apt install gcc"; fi
-  echo "note: 'fogu run' and 'fogu build' also need a C compiler: $how"
+  echo "note: 'fogu build' also needs a C compiler: $how"
 }
 
 case ":$PATH:" in *":$DIR:"*) echo "try: fogu --version"; exit 0 ;; esac
