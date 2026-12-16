@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `password` `signal` `time` |
+| `fogu:std` | `crypto` `http` `io` `json` `jwt` `math` `net` `password` `signal` `time` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -94,6 +94,40 @@ const key, err = bytes("68656c6c6f", "hex") // what comes from outside may be wr
 Where `x` is, and in every function of `std` that takes bytes, text, a list of int or one byte also serve.
 
 Differences from Fogu 0.8: the names are like the others here (`to_list`), `push` and `append` do not return the bytes, `reverse` gives new ones, and decoding gives an error that has to be checked.
+
+## `fogu:jwt`
+
+```
+import * as jwt from "fogu:jwt"
+import * as json from "fogu:json"
+
+fn main() {
+    let claims = json.object()
+    claims.setText("sub", "42")
+    let s = new jwt.Signer("the secret")
+    s.expiresIn = 3600
+    const token = s.sign(&claims)?
+
+    let v = new jwt.Verifier("the secret")
+    v.leeway = 5
+    print(v.verify(token)?.text("sub")?)
+}
+```
+
+| | |
+|---|---|
+| `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options |
+| `decode(token)` | `(Token, error)`: `header` and `payload`, without verifying anything |
+| `new Signer(key)` `s.sign(&claims)` | `algorithm`, `expiresIn` and `notBefore` (seconds), `issuer`, `audience`, `subject`, `id`, `keyId` (`kid`), `typ`, and `timestamp` (`iat`, which is added) |
+| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`), `ignoreExpiration` |
+| `v.verifyWith(token, &keys)` | with a set of public keys, as an identity provider publishes it: the `kid` of the token chooses the key |
+
+- The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program.
+- The algorithm is that of the program, or else that of the key: HS256 for a secret, RS256, ES256, ES384 or EdDSA for PEM. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
+- `exp` and `nbf` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
+- A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
+
+Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. In Fogu 0.8 a secret accepts HS256, HS384 and HS512 alike; here, only the one that was chosen.
 
 ## `fogu:math`
 

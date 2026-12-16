@@ -1,0 +1,1 @@
+jwt: unknown algorithm 'none'

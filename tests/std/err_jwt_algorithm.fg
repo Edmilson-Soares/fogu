@@ -1,0 +1,6 @@
+import * as jwt from "fogu:jwt"
+fn main() {
+    let v = new jwt.Verifier("secret")
+    v.algorithm = "none"
+    print(v.verify("eyJhbGciOiJub25lIn0.e30.")?.stringify())
+}

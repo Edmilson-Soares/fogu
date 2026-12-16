@@ -1,0 +1,245 @@
+// fogu:jwt - JSON Web Tokens (RFC 7519). The algorithm is the one of the program, or of its key: what the
+// token says about it is only compared.
+
+import * as crypto from "fogu:crypto"
+import * as job from "fogu:crypto/job"
+import * as json from "fogu:json"
+import * as time from "fogu:time"
+
+extern fn fogu_crypto_stop(message: str)
+extern fn fogu_crypto_key_algorithm(pem: str): u64
+
+// With a secret, HS256; with a private key in PEM, the algorithm of its type. `iat` is added.
+export fn sign(claims: &json.Json, key: str): (String, error) { return new Signer(String(key)).sign(claims)?, nil }
+
+// The claims, if the signature is right and it is the time for them. `key` is the secret, a public key
+// or a certificate.
+export fn verify(token: str, key: str): (json.Json, error) { return new Verifier(String(key)).verify(token)?, nil }
+
+export struct Token {
+    header: json.Json = json.object()
+    payload: json.Json = json.object()
+}
+
+// What a token says, without verifying anything: it may be false.
+export fn decode(token: str): (Token, error) {
+    const parts = split(token)?
+    let t = new Token()
+    t.header = part(parts[0])?
+    t.payload = part(parts[1])?
+    return t, nil
+}
+
+// For more than `sign` does:
+//     let s = new jwt.Signer(key)
+//     s.expiresIn = 3600
+//     const token = s.sign(&claims)?
+export struct Signer {
+    key: String = ""
+    algorithm: String = ""          // empty, that of the key
+    expiresIn: int? = nil           // seconds
+    notBefore: int? = nil
+    issuer: String? = nil
+    audience: String? = nil
+    subject: String? = nil
+    id: String? = nil               // `jti`
+    keyId: String? = nil            // `kid`, in the header
+    typ: String = "JWT"
+    timestamp: bool = true          // `iat`
+
+    new(key: String) { self.key = key }
+
+    sign(claims: &json.Json): (String, error) {
+        if claims.kind("") != "object" { stop("jwt.sign: the claims have to be an object") }
+        const algorithm = chosen(self.algorithm, self.key)?
+        let all = claims.get("")?
+        const now = time.now() / 1000
+        if self.timestamp && !all.has("iat") { all.setInt("iat", now) }
+        const expires = self.expiresIn
+        if expires != nil { all.setInt("exp", now + expires) }
+        const from = self.notBefore
+        if from != nil { all.setInt("nbf", now + from) }
+        put(&mut all, "iss", &self.issuer)
+        put(&mut all, "aud", &self.audience)
+        put(&mut all, "sub", &self.subject)
+        put(&mut all, "jti", &self.id)
+        let header = json.object()
+        header.setText("alg", algorithm)
+        header.setText("typ", self.typ)
+        put(&mut header, "kid", &self.keyId)
+        const text = crypto.base64url(header.stringify()) + "." + crypto.base64url(all.stringify())
+        if isSecret(algorithm) { return text + "." + crypto.base64url(code(algorithm, self.key, text)), nil }
+        return text + "." + crypto.base64url(crypto.sign(algorithm, self.key, text)?), nil
+    }
+}
+
+fn put(to: &mut json.Json, name: str, value: &String?) {
+    if value != nil { to.setText(name, value) }
+}
+
+// For more than `verify` does. What is not set is not looked at, except `exp` and `nbf`.
+export struct Verifier {
+    key: String = ""
+    algorithm: String = ""          // empty, that of the key: HS256 for a secret
+    issuer: String? = nil
+    audience: String? = nil         // one of those of the token
+    subject: String? = nil
+    leeway: int = 0                 // seconds that the clocks may differ
+    maxAge: int? = nil              // seconds since `iat`
+    ignoreExpiration: bool = false
+
+    new(key: String) { self.key = key }
+
+    verify(token: str): (json.Json, error) {
+        const algorithm = chosen(self.algorithm, self.key)?
+        const parts = split(token)?
+        const header = part(parts[0])?
+        signed(&parts, &header, algorithm, self.key)?
+        return self.accept(part(parts[1])?)?, nil
+    }
+
+    // With a set of keys (RFC 7517), as an identity provider publishes it: `kid` of the token chooses the
+    // key, and the key, the algorithm.
+    verifyWith(token: str, keys: &json.Json): (json.Json, error) {
+        const parts = split(token)?
+        const header = part(parts[0])?
+        const key = keyOf(keys, &header)?
+        const pem = crypto.fromJwk(&key)?
+        let algorithm = String(self.algorithm)
+        if algorithm == "" && key.has("alg") { algorithm = key.text("alg")? }
+        signed(&parts, &header, chosen(algorithm, pem)?, pem)?
+        return self.accept(part(parts[1])?)?, nil
+    }
+
+    accept(claims: json.Json): (json.Json, error) {
+        const now = float(time.now()) / 1000.0
+        const leeway = float(self.leeway)
+        const expires = date(&claims, "exp")?
+        if expires != nil { if !self.ignoreExpiration && now >= expires + leeway { return nil, error("jwt: token expired") } }
+        const from = date(&claims, "nbf")?
+        if from != nil { if now + leeway < from { return nil, error("jwt: token not active yet") } }
+        const made = date(&claims, "iat")?
+        const most = self.maxAge
+        if most != nil {
+            if made == nil { return nil, error("jwt: token without 'iat', for maxAge") }
+            if now - made > float(most) + leeway { return nil, error("jwt: token too old (maxAge)") }
+        }
+        if !same(&claims, "iss", &self.issuer) { return nil, error("jwt: invalid issuer") }
+        if !same(&claims, "sub", &self.subject) { return nil, error("jwt: invalid subject") }
+        if !forUs(&claims, &self.audience) { return nil, error("jwt: invalid audience") }
+        return claims, nil
+    }
+}
+
+// A number of seconds, with a fraction or not. Another type is an error, and not a token without a limit.
+fn date(claims: &json.Json, name: str): (float?, error) {
+    if !claims.has(name) { return nil, nil }
+    const at, err = claims.float(name)
+    if err { return nil, error(`jwt: invalid '${name}' claim (not a number)`) }
+    return at, nil
+}
+
+fn same(claims: &json.Json, name: str, wanted: &String?): bool {
+    if wanted == nil { return true }
+    return claims.kind(name) == "text" && has(claims, name, wanted)
+}
+
+fn has(claims: &json.Json, path: str, wanted: str): bool {
+    const found, err = claims.text(path)
+    return err == nil && found == wanted
+}
+
+fn forUs(claims: &json.Json, wanted: &String?): bool {
+    if wanted == nil { return true }
+    if claims.kind("aud") != "array" { return has(claims, "aud", wanted) }
+    const count, err = claims.size("aud")
+    if err { return false }
+    for i in 0..count { if has(claims, `aud[${i}]`, wanted) { return true } }
+    return false
+}
+
+// ---- keys and algorithms
+
+fn isSecret(algorithm: str): bool { return algorithm == "HS256" || algorithm == "HS384" || algorithm == "HS512" }
+
+fn code(algorithm: str, key: str, text: str): bytes { return crypto.hmacBytes("sha" + algorithm.slice(2), key, text) }
+
+// The algorithm to use with a key. A public key is never a secret: who has it could sign.
+fn chosen(asked: str, key: str): (String, error) {
+    if key == "" { stop("jwt: the key is empty") }
+    const pem = key.contains("-----BEGIN")
+    if asked == "" {
+        if !pem { return String("HS256"), nil }
+        unsafe { return job.text(fogu_crypto_key_algorithm(key))?, nil }
+    }
+    if !["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA"].contains(asked) {
+        stop(`jwt: unknown algorithm '${asked}'`)
+    }
+    if isSecret(asked) == pem { return nil, error(pem ? `jwt: ${asked} needs a secret, not a key in PEM` : `jwt: ${asked} needs a key in PEM, not a secret`) }
+    return String(asked), nil
+}
+
+// The signature, with the algorithm that the program chose.
+fn signed(parts: &list<String>, header: &json.Json, algorithm: str, key: str) {
+    const said, err = header.text("alg")
+    if err { return nil, error("jwt: malformed token") }
+    if said != algorithm { return nil, error(`jwt: algorithm ${said} not allowed: the key is for ${algorithm}`) }
+    // a token that says that something else has to be understood (RFC 7515, 4.1.11)
+    if header.has("crit") { return nil, error("jwt: the 'crit' header is not supported") }
+    const text = parts[0] + "." + parts[1]
+    const signature = raw(parts[2])?
+    let right = false
+    if isSecret(algorithm) {
+        right = crypto.equal(code(algorithm, key, text), signature)
+    } else {
+        // only the form of the tokens: `verify` takes others
+        right = (algorithm.starts_with("ES") == false || len(signature) == (algorithm == "ES256" ? 64 : 96)) && crypto.verify(algorithm, key, text, signature)?
+    }
+    if !right { return nil, error("jwt: invalid signature") }
+    return nil, nil
+}
+
+// The key of the set with the `kid` of the token; without one, the only key for signatures.
+fn keyOf(keys: &json.Json, header: &json.Json): (json.Json, error) {
+    const list = keys.has("keys") ? "keys" : ""
+    if keys.kind(list) != "array" { return nil, error("jwt: the set of keys has no list 'keys'") }
+    const named = header.has("kid")
+    let found: list<int> = []
+    for i in 0..keys.size(list)? {
+        const at = `${list}[${i}]`
+        if has(keys, at + ".use", "enc") || has(keys, at + ".kty", "oct") { continue }
+        if named && !has(keys, at + ".kid", header.text("kid")?) { continue }
+        found.push(i)
+    }
+    if len(found) == 0 { return nil, error("jwt: there is no key for this token") }
+    if len(found) > 1 { return nil, error("jwt: more than one key serves for this token") }
+    return keys.get(`${list}[${found[0]}]`)?, nil
+}
+
+// ---- the text of a token
+
+fn split(token: str): (list<String>, error) {
+    const parts = token.split(".")
+    if len(parts) != 3 { return nil, error("jwt: malformed token") }
+    return parts, nil
+}
+
+// Each part has only one way to be written, so that two different tokens are never the same.
+fn raw(text: str): (bytes, error) {
+    const data, err = bytes(text, "base64url")
+    if err { return nil, error("jwt: malformed token") }
+    if crypto.base64url(data) != text { return nil, error("jwt: malformed token") }
+    return data, nil
+}
+
+fn part(text: str): (json.Json, error) {
+    const data = raw(text)?
+    const words = data.text()
+    const v, err = json.parse(words)
+    if err { return nil, error("jwt: malformed token") }
+    if bytes(words) != data || v.kind("") != "object" { return nil, error("jwt: malformed token") }
+    return v, nil
+}
+
+// The program ends: it is a mistake in it, not in the data.
+fn stop(message: str) { unsafe { fogu_crypto_stop(message) } }
