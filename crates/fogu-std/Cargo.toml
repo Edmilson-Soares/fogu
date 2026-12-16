@@ -11,6 +11,24 @@ name = "fogu_std"
 path = "src/lib.rs"
 
 [dependencies]
-getrandom = "0.4"
+getrandom = { version = "0.4", features = ["sys_rng"] }
 libc = "0.2"
 socket2 = { version = "0.6", features = ["all"] }
+# fogu:crypto, fogu:password and fogu:jwt: only Rust, for every target
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+bcrypt = { version = "0.19", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "pem", "pkcs8", "zeroize"] }
+hmac = "0.13"
+md-5 = { version = "0.11", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa", "pem", "pkcs8"] }
+p384 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa", "pem", "pkcs8"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["phc"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
+scrypt = { version = "0.12", default-features = false, features = ["phc"] }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+subtle = { version = "2", default-features = false }
+uuid = { version = "1", default-features = false, features = ["std", "v5", "v7"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem"] }

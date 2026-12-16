@@ -1,0 +1,2 @@
+import * as crypto from "fogu:crypto"
+fn main() { print(crypto.decrypt("box", "key")) }

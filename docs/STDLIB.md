@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` |
+| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `password` `signal` `time` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -191,6 +191,73 @@ While a program runs, or the input has nothing, the other tasks go on (on Window
 ### Differences from Fogu 0.8
 
 `join` has two arguments, and `basename("..")` is `..` instead of nothing. The options of `run` and `spawn` are fields of `Command`, because there are no optional arguments. There are no streams of files yet.
+
+## `fogu:crypto`
+
+```
+import * as crypto from "fogu:crypto"
+
+fn main() {
+    print(crypto.hash("sha256", "abc"))
+    const box = crypto.encrypt("card 4242", "my secret")
+    print(crypto.decrypt(box, "my secret")?)
+    const pair = crypto.generateKeyPair("ed25519")
+    const signature = crypto.sign("EdDSA", pair.privateKey, "pay 10 to ana")?
+    print(crypto.verify("EdDSA", pair.publicKey, "pay 10 to ana", signature)?)      // true
+}
+```
+
+The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system is needed. Data and keys are bytes or text.
+
+| | |
+|---|---|
+| `hash(algorithm, data)` `hashBytes(algorithm, data)` `hashFile(algorithm, path)` | in hexadecimal, or bytes: `hashBytes(...).base64()`. `sha256`, `sha384`, `sha512`, and for old data `sha1` and `md5`, which are not safe |
+| `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms |
+| `equal(a, b)` | in a time that does not say where they differ, for tokens and codes |
+| `randomBytes(n)` `randomHex(n)` `randomInt(min, max)` | from the system, for keys; `randomInt` includes both ends |
+| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. A wrong key or altered data is an error. Fogu 0.8 reads the same format |
+| `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, nothing is written |
+| `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 bytes, new each time), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same |
+| `generateKeyPair(algorithm)` | `KeyPair`: `algorithm`, `privateKey` and `publicKey`, in PEM. `ed25519`, `p256`, `p384`, `rsa` (2048 bits), `rsa-3072`, `rsa-4096` |
+| `sign(algorithm, privateKey, data)` | `(bytes, error)`. `RS256` `RS384` `RS512` `PS256` `PS384` `PS512` `ES256` `ES384` `EdDSA`; of ECDSA it is `r` and `s` |
+| `verify(algorithm, key, data, signature)` | `(bool, error)`. `key` is a public key, a certificate (only its key: nothing else of it is checked) or a private key; the signature is bytes, and that of ECDSA can also be in DER, as OpenSSL writes it. The error is a key that does not serve, such as RSA with less than 2048 bits |
+| `jwk(key)` `fromJwk(&jwk)` | a public key as a JSON Web Key, and back to PEM |
+| `uuid()` `uuidv4()` `uuidv7()` `uuidv5(namespace, name)` `uuidInfo(text)` | random; in the order of creation; from a name, with the namespace `dns`, `url`, `oid`, `x500` or a UUID. `uuidInfo` gives `version`, `variant` and `time` |
+| `hex(data)` `base64(data)` `base64url(data)` `fromHex(text)` `fromBase64(text)` | the last two are for text; for any bytes, `bytes(text, "base64")` |
+| `hashPassword(pw)` `verifyPassword(pw, hash)` | those of `fogu:password` |
+
+An unknown algorithm or an empty key ends the program. What takes long (a password, the primes of RSA) has a thread of its own, and the other tasks go on.
+
+### Differences from Fogu 0.8
+
+The options are other functions: `hashBytes` for `{ base64 }`, `decryptBytes` for `{ bytes }`, `"rsa-4096"` for `{ bits }`. `verify` takes the signature as bytes (`bytes(text, "base64url")?`) and the key as PEM (`fromJwk` for a JWK), and `jwk` gives a `json.Json`, to which `setText("kid", ...)` adds an id. There is no key agreement, as in Fogu 0.8.
+
+## `fogu:password`
+
+```
+import * as password from "fogu:password"
+
+fn main() {
+    const stored = password.hash("hunter2")                 // $argon2id$v=19$m=19456,t=2,p=1$...
+    if password.verify("hunter2", stored)? { print("welcome") }
+}
+```
+
+| | |
+|---|---|
+| `hash(pw)` | Argon2id with the parameters of OWASP and a random salt |
+| `verify(pw, hash)` | `(bool, error)`, with a hash of any of the algorithms, also from other programs. A text that is not a hash, or one that would take all the memory or hours, is an error |
+| `needsRehash(hash)` | `(bool, error)`: it is weaker than those of `hash`. After a login, store a new one |
+| `info(hash)` | `(Info, error)`: `algorithm`, `version`, its parameters and `length` |
+| `new Hasher(algorithm)` | `hash(pw)` (here with an error), `verify` and `needsRehash` with other options. `algorithms` has the names: `argon2id` `argon2i` `argon2d` (`memory` in KiB, `time`, `parallelism`), `bcrypt` (`cost`, 12), `scrypt` (`n`, `r`, `p`), `pbkdf2-sha256` and `pbkdf2-sha512` (`iterations`) |
+| `h.pepper` | a secret kept outside the database, needed again to verify |
+| `generate(length)` `new Generator()` | a new password; `lower`, `upper`, `digits` and `symbols` are the characters to use, `""` for none, and `excludeAmbiguous` leaves out `Il1O0o` |
+| `passphrase(words)` | words of a list, with `-`: about 10 bits each |
+
+- Each hash is made in a thread of its own, as many at a time as there are cores: a server goes on answering while it verifies a login.
+- bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
+
+Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
 
 ## `fogu:http`
 

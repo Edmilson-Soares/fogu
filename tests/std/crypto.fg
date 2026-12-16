@@ -1,0 +1,212 @@
+// Published vectors, what OpenSSL and Fogu 0.8 made, and what this module makes and reads.
+import * as crypto from "fogu:crypto"
+import * as json from "fogu:json"
+import { fs, process } from "fogu:io"
+
+// made by OpenSSL, which signed "pay 10 to ana"
+const RSA = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArbv2SN5Ew3ledUMYt/1R\nOqWQeXA0YrPVExFOhL/Gzqqzc+1zWMQZ0ydQPovGnF8Gs3B0+jMOTjWFLc1yCieo\nvYFEnR8qGImLbu5flXLyRoNzAMZ+kg+3oPrZDqkWUnDH60VITonSKtmR3REvYT9N\nKafUYuX1Hx5Xze/8k5t3SumPc7aUR3e/b7ynoaqUcp2drarif+8NeU+oFI7MWiea\nZ4JKz/aKuWYGm5IOezgsRAkWdbMf8CcRxNfwSkkdEvuxoEtOsulZrceNdx+aWaS5\nQBgdw3roWqQtoWfYE6pHDG2DKyjo67J4cNJLGZxerWPPVEx1CjIHC9cvVpTxKW2Q\nxwIDAQAB\n-----END PUBLIC KEY-----"
+const CERTIFICATE = "-----BEGIN CERTIFICATE-----\nMIICpDCCAYwCCQCGeySQ7U8HvTANBgkqhkiG9w0BAQsFADAUMRIwEAYDVQQDDAlm\nb2d1LnRlc3QwHhcNMjYxMjE2MjIxNTUwWhcNMzYxMjEzMjIxNTUwWjAUMRIwEAYD\nVQQDDAlmb2d1LnRlc3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCt\nu/ZI3kTDeV51Qxi3/VE6pZB5cDRis9UTEU6Ev8bOqrNz7XNYxBnTJ1A+i8acXwaz\ncHT6Mw5ONYUtzXIKJ6i9gUSdHyoYiYtu7l+VcvJGg3MAxn6SD7eg+tkOqRZScMfr\nRUhOidIq2ZHdES9hP00pp9Ri5fUfHlfN7/yTm3dK6Y9ztpRHd79vvKehqpRynZ2t\nquJ/7w15T6gUjsxaJ5pngkrP9oq5Zgabkg57OCxECRZ1sx/wJxHE1/BKSR0S+7Gg\nS06y6Vmtx413H5pZpLlAGB3DeuhapC2hZ9gTqkcMbYMrKOjrsnhw0ksZnF6tY89U\nTHUKMgcL1y9WlPEpbZDHAgMBAAEwDQYJKoZIhvcNAQELBQADggEBAIuAwXyyUh1I\nF9Facde8oTmzyqFvO4dsF7BsiVixSQ/0ofVx3f4TwUaAxxxGd/ksqkTGvFITJSW1\n5YRSj3IYqRR68msQ2P5ziU3m3UAKsuva9tTVD6p6YyMfNFqe0veBSmXKESTo4R7T\nKEe1Jzae0nmpYuday2bGo6i/+4rBxQi5PrPpEKc6A/z/ZXpIP1/IzcdXasWMfSvZ\nJ1kwVhYEdhpnLG395cYmwINwqPcbvu55UJdRuAvzxuk829Z+RboB6AsDppfaM7Ni\nt93xvlu03okbt38FU/HZhcoNg62tv3fqnU/SRiF9ospY9lb1Kpx+ajSde+KsSJyv\npidfijPkQZA=\n-----END CERTIFICATE-----"
+const P256 = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBI18Tw8TS3LTYMRjSsK9FulZlr8A\nyDrafvtfo4KrS0AgOoCSrkAu+yYfSEei0zI9dZCYrCyLHa5zcKZItiQ9Xw==\n-----END PUBLIC KEY-----"
+const P384 = "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECkzI5ggs8NdNBxaTZbbMM/cp7I40Uoql\nR98syseqYnP5g/bNOdUvRr26raAExOzSR/jup7kkcFkyxwaW77QZZ4W28HS2nJrU\np2xpuFNzA4d5ppqZMMef4rPFJH9BfECX\n-----END PUBLIC KEY-----"
+const SHORT = "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDPJeIH3IYlTsFx+q0xYAojPyt5\nr3dMFE5hxPFzV0xXzbhOUb/rt3uUQS29pvVx+YA03GlwMd5DpOisimq/u7nBj9Sm\nQJpYWipI3kB8ndQ7XBDlS1vJYP3vG3HSd2AAYy9ZNTwSd6mtGsTrNYhqrQX2anBJ\ntlA5+ngNLwGFZAvgJQIDAQAB\n-----END PUBLIC KEY-----"
+const RS256 = "hwgAz37EH+ZmLua9Z6Jm2Zg6FDujtzAOUU4smyTo4DS7aFQOFpQnQu52a7AVrY6RwluYuxC3goJ+2VtVHt81EVHTAXptnpSWiJWJsfmBkSCNtSJ3G7TmG87USIZ3JLWorqNxaFIpnDpwst5zua1/xBSFimDIjPSTYUEBj92LBa1Qt2/Ju9EfjnVzNWepL9iJI3wyFre56jQcIiB/RjgdQdsMbMtRY9Q63bZE6BUTE4FKkBPQ0cT+4xdMsvYkQVyAN8foz7GTDi8OIITupDtnAafJKNp/RXhwPjWQpN9T04NZ4OcVAy6+kXGyLWIfHImgBdepyUkl995r5vrxNT9OOA=="
+const PS256 = "UdlKXNOuGS8qNHBsh5Sf70r6hp1YKbEmvHlnxyqp1kzR3+4NLnWif13+Zix+f30TXSwfL+lKsHDvBQHFukTu9loGa9vueBVOx1kduo5oIAI9l2l6DPLfuD2c1sEQgTMnrFdXzmEyiTHNjNglG/3EKqSa7YWbG5Eom38HMzvYXhmqub9mbHY42ADQ1bXv0HqWZGqAIAaAuvo/ubyAdFVadMSjPqUwmhQjFY2ImbqXXEz++eFU9q3p17tVGgvejYEINVWpCmlZ6XwsEwOZfza1DLvTcwGaZSCyEW9Bs01FkE73dsMDbyT8dq9jW8gKJ7RFZBojy/ap7GX83JkNYnMEOA=="
+const ES256 = "MEQCICw58Me9WUi7HKzvOH598c2H0FY8skWgCJVb9NVV1xe3AiACUxS/nCAxHWSXt83dY+1Go25/Fyz1HDkFJ2UCeOnH1w=="
+const ES384 = "MGYCMQCzW1ZuF2A3r5YUgLIhhbYMddk4/8EJYEKDUT9sOrQmWwCNtBHwrzn68kqFpdeyxTgCMQDBsO6O9S/ZFsf8kDeN4x7+kATRjYsGITI4zsp30ynKlClo5SsvVg44zirripuvIEU="
+
+fn hashes() {
+    // FIPS 180 and RFC 1321
+    for name in ["md5", "sha1", "sha256", "sha384", "sha512", "SHA-256"] { print(name, crypto.hash(name, "abc")) }
+    print(crypto.hash("sha256", ""), crypto.hashBytes("sha256", bytes([0, 255])).base64())
+    // RFC 2202 and RFC 4231
+    for name in ["md5", "sha1", "sha256", "sha384", "sha512"] { print(name, crypto.hmac(name, "Jefe", "what do ya want for nothing?")) }
+    let long = bytes(131)
+    long.fill(170)
+    print(crypto.hmacBytes("sha256", long, "Test Using Larger Than Block-Size Key - Hash Key First").hex())
+    print(crypto.equal("abc", "abc"), crypto.equal("abc", "abd"), crypto.equal("abc", "ab"), crypto.equal("", ""))
+}
+
+fn report(what: str, data: bytes) { print(what, data == bytes(16) ? "zeros" : data.text()) }
+
+fn open(cipher: str, key: bytes, sealed: str, extra: bytes) {
+    const data, err = crypto.open(cipher, key, hexOf(sealed), extra)
+    if err { print(cipher, err) } else { report(cipher, data) }
+}
+
+fn hexOf(text: str): bytes {
+    const b, err = bytes(text, "hex")
+    if err { print(err) return bytes(0) }
+    return b
+}
+
+fn ciphers() {
+    // the cases 2 and 14 of the specification of GCM, and RFC 8439
+    const start = "000000000000000000000000"
+    open("aes-128-gcm", bytes(16), start + "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf", bytes(0))
+    open("aes-256-gcm", bytes(32), start + "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919", bytes(0))
+    open("aes-256-gcm", bytes(32), start + "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab918", bytes(0))
+    open("aes-256-gcm", bytes(32), start + "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919", bytes("x"))
+    open("aes-256-gcm", bytes(16), start, bytes(0))
+    open("aes-256-gcm", bytes(32), "00", bytes(0))
+    open("chacha20-poly1305", hexOf("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"),
+        "070000004041424344454647d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691",
+        hexOf("50515253c0c1c2c3c4c5c6c7"))
+    for cipher in ["aes-128-gcm", "aes-256-gcm", "chacha20-poly1305"] {
+        const key = crypto.randomBytes(cipher == "aes-128-gcm" ? 16 : 32)
+        const a, err = crypto.seal(cipher, key, [0, 1, 255], "extra")
+        if err { print(err) continue }
+        const b, err2 = crypto.seal(cipher, key, [0, 1, 255], "extra")
+        if err2 { print(err2) continue }
+        const back, err3 = crypto.open(cipher, key, a, "extra")
+        if err3 { print(err3) continue }
+        print(len(a), a == b, back)
+    }
+}
+
+fn boxes() {
+    // of Fogu 0.8: with a password, and with a key
+    const KEY = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    const old = "AWPsnyTKnNfbosPG4o6aYK0fLO2ctbuz8Ux39OEhzhZC0K4HL8kTMemui/38Q/oVWyZAoOBl"
+    for key in ["my secret", "wrong"] {
+        const text, err = crypto.decrypt(old, key)
+        print(text, err)
+    }
+    const with, err = crypto.decrypt("AUFTeTrDYnpyq7zR5Im2Z+i/m623yA5iB/IRdJyxGuxCuAfZLCRWfbw9sA40DLPf4w==", KEY)
+    print(with, err)
+    const box = crypto.encrypt("olá", KEY)
+    const text, e1 = crypto.decrypt(box, KEY)
+    print(text, e1, box != crypto.encrypt("olá", KEY))
+    const own, e0 = crypto.decrypt(crypto.encrypt("with a password", "pw"), "pw")
+    print(own, e0)
+    const binary = crypto.encrypt([0, 255], KEY)
+    const _, e2 = crypto.decrypt(binary, KEY)
+    print(e2)
+    const data, e3 = crypto.decryptBytes(binary, KEY)
+    if !e3 { print(data) }
+    for bad in ["AAAA", "a$", ""] {
+        const _, e = crypto.decrypt(bad, "x")
+        print(e)
+    }
+}
+
+fn files() {
+    const KEY = "ab".repeat(32)
+    const path = fs.tempDir() + `/fogu-crypto-${process.pid}`
+    const box = path + ".box"
+    fs.writeBytes(path, [0, 1, 2, 255])?
+    print(crypto.hashFile("sha256", path)?, crypto.encryptFile(path, box, KEY)?, fs.readBytes(box)?.contains([1, 2]))
+    const _, wrong = crypto.decryptFile(box, path + ".out", "cd".repeat(32))
+    print(wrong, fs.exists(path + ".out"))
+    print(crypto.decryptFile(box, path, KEY)?, fs.readBytes(path)?)
+    fs.remove(path)?
+    fs.remove(box)?
+    const _, missing = crypto.hashFile("sha256", path)
+    print(missing != nil)
+    return nil, nil
+}
+
+fn check(algorithm: str, key: str, signature: str) {
+    const raw = bytes(signature, "base64")?
+    const good = crypto.verify(algorithm, key, "pay 10 to ana", raw)?
+    const bad = crypto.verify(algorithm, key, "pay 99 to ana", raw)?
+    print(algorithm, good, bad)
+    return nil, nil
+}
+
+fn signatures() {
+    check("RS256", RSA, RS256)?
+    check("RS256", CERTIFICATE, RS256)?
+    check("PS256", RSA, PS256)?
+    check("ES256", P256, ES256)?
+    check("ES384", P384, ES384)?
+    // RFC 8037: a key and a signature of Ed25519
+    const ed = json.parse("{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}")?
+    const signed = bytes("hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg", "base64url")?
+    print(crypto.verify("EdDSA", crypto.fromJwk(&ed)?, "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc", signed)?)
+    for name in ["ed25519", "p256", "p384", "rsa"] {
+        const pair = crypto.generateKeyPair(name)
+        const other = crypto.generateKeyPair(name == "rsa" ? "p256" : name)
+        print(pair.algorithm, pair.privateKey.lines()[0], pair.publicKey.lines()[0])
+        const public = crypto.jwk(pair.publicKey)?
+        print(public.keys("")?, crypto.fromJwk(&public)? == pair.publicKey, crypto.jwk(pair.privateKey)?.stringify() == public.stringify())
+        let names = ["EdDSA"]
+        if name == "p256" { names = ["ES256"] }
+        if name == "p384" { names = ["ES384"] }
+        if name == "rsa" { names = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"] }
+        for algorithm in names {
+            const s = crypto.sign(algorithm, pair.privateKey, [0, 1, 2])?
+            print(algorithm, len(s), crypto.verify(algorithm, pair.publicKey, [0, 1, 2], s)?, crypto.verify(algorithm, pair.publicKey, [0, 1, 3], s)?,
+                crypto.verify(algorithm, pair.publicKey, [0, 1, 2], "short")?)
+            if name != "rsa" { print(crypto.verify(algorithm, other.publicKey, [0, 1, 2], s)?) }
+        }
+    }
+    return nil, nil
+}
+
+fn wrongKeys() {
+    const pair = crypto.generateKeyPair("p256")
+    for key in ["nope", String(SHORT), pair.publicKey.slice(0, 60), "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"] {
+        const _, err = crypto.verify("RS256", key, "x", "y")
+        print(err != nil, err.message.slice(0, 60))
+    }
+    const _, e1 = crypto.sign("RS256", pair.privateKey, "x")
+    const _, e2 = crypto.sign("ES256", pair.publicKey, "x")
+    const _, e3 = crypto.fromJwk(&json.parse("{\"kty\":\"oct\"}")?)
+    const _, e4 = crypto.fromJwk(&json.parse("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"AAAA\",\"y\":\"AAAA\"}")?)
+    print(e1, e2, e3, e4 != nil)
+    return nil, nil
+}
+
+fn randoms() {
+    print(len(crypto.randomBytes(32)), len(crypto.randomHex(8)), crypto.randomBytes(16) == crypto.randomBytes(16))
+    let seen: map<int, bool> = {}
+    for _ in 0..500 { seen[crypto.randomInt(-2, 2)] = true }
+    print(len(seen), seen.has(-2), seen.has(2), crypto.randomInt(7, 7))
+    crypto.randomInt(-9223372036854775807, 9223372036854775807)
+}
+
+fn ids() {
+    // RFC 9562
+    print(crypto.uuidv5("dns", "www.example.com"), crypto.uuidv5("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "www.example.com"))
+    print(crypto.uuidInfo("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")?.time ?? -1)
+    print(crypto.uuidInfo("C232AB00-9414-11EC-B3C8-9F6BDECED846")?.time ?? -1)
+    const random = crypto.uuidInfo(crypto.uuid())?
+    print(len(crypto.uuid()), random.version, random.variant, random.time == nil, crypto.uuid() == crypto.uuid())
+    let all: list<String> = []
+    for _ in 0..200 { all.push(crypto.uuidv7()) }
+    print(all.sort().join(" ") == all.join(" "), crypto.uuidInfo(all[0])?.version)
+    const _, err = crypto.uuidInfo("not-a-uuid")
+    print(err)
+    return nil, nil
+}
+
+fn encodings() {
+    print(crypto.hex("hi"), crypto.base64("olá"), crypto.base64url([251, 255]), crypto.fromHex("6869")?, crypto.fromBase64("b2zDoQ==")?, crypto.fromBase64("b2zDoQ")?)
+    const _, e1 = crypto.fromBase64("_w==")
+    const _, e2 = crypto.fromHex("6")
+    print(e1, e2)
+    return nil, nil
+}
+
+fn work(out: chan<String>, n: int) { out <- crypto.hash("sha256", crypto.encrypt(str(n), "pw") == "" ? "" : str(n)).slice(0, 8) }
+
+fn tasks() {
+    const out = chan<String>(6)
+    for n in 0..6 { fg work(out, n) }
+    let all: list<String> = []
+    for _ in 0..6 { all.push(<-out ?? "") }
+    print(all.sort())
+}
+
+fn main() {
+    hashes()
+    ciphers()
+    boxes()
+    files()?
+    signatures()?
+    wrongKeys()?
+    randoms()
+    ids()?
+    encodings()?
+    tasks()
+}

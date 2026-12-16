@@ -1,0 +1,80 @@
+md5 900150983cd24fb0d6963f7d28e17f72
+sha1 a9993e364706816aba3e25717850c26c9cd0d89d
+sha256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+sha384 cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7
+sha512 ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 But9amnuGeX733SQGNPSq/oEvL0TZdsxLrhtxxaTibg=
+md5 750c783e6ab0b503eaa86e310a5db738
+sha1 effcdf6ae5eb2fa2d27416d5f184df9c259a7c79
+sha256 5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+sha384 af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649
+sha512 164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737
+60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54
+true false false true
+aes-128-gcm zeros
+aes-256-gcm zeros
+aes-256-gcm error: crypto.open: wrong key or altered data
+aes-256-gcm error: crypto.open: wrong key or altered data
+aes-256-gcm error: crypto: the key of aes-256-gcm has 32 bytes, not 16
+aes-256-gcm error: crypto.open: wrong key or altered data
+chacha20-poly1305 Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.
+31 false <3 bytes: 00 01 ff>
+31 false <3 bytes: 00 01 ff>
+31 false <3 bytes: 00 01 ff>
+card 4242 nil
+ error: crypto.decrypt: wrong key or corrupted data
+olá nil
+olá nil true
+with a password nil
+error: crypto: the data is not text: use decryptBytes
+<2 bytes: 00 ff>
+error: crypto.decrypt: the data was not made by crypto.encrypt or crypto.encryptFile
+error: crypto.decrypt: the data is not valid base64
+error: crypto.decrypt: the data was not made by crypto.encrypt or crypto.encryptFile
+3d1f57c984978ef98a18378c8166c1cb8ede02c03eeb6aee7e2f121dfeee3e56 49 false
+error: crypto.decryptFile: wrong key or corrupted data false
+4 <4 bytes: 00 01 02 ff>
+true
+RS256 true false
+RS256 true false
+PS256 true false
+ES256 true false
+ES384 true false
+true
+ed25519 -----BEGIN PRIVATE KEY----- -----BEGIN PUBLIC KEY-----
+[kty, crv, x] true true
+EdDSA 64 true false false
+false
+p256 -----BEGIN PRIVATE KEY----- -----BEGIN PUBLIC KEY-----
+[kty, crv, x, y] true true
+ES256 64 true false false
+false
+p384 -----BEGIN PRIVATE KEY----- -----BEGIN PUBLIC KEY-----
+[kty, crv, x, y] true true
+ES384 96 true false false
+false
+rsa -----BEGIN PRIVATE KEY----- -----BEGIN PUBLIC KEY-----
+[kty, n, e] true true
+RS256 256 true false false
+RS384 256 true false false
+RS512 256 true false false
+PS256 256 true false false
+PS384 256 true false false
+PS512 256 true false false
+true crypto.verify: the key is not text in PEM
+true crypto.verify: an RSA key of 1024 bits is not safe: it needs
+true crypto.verify: the key is not valid: it has no end
+true crypto.verify: the key is not valid: unknown/unsupported ASN
+error: crypto.sign: RS256 does not work with a key of type P-256 error: crypto.sign: a private key was expected, not 'PUBLIC KEY' error: crypto.fromJwk: a JWK of type 'oct' is not supported true
+32 16 false
+5 true true 7
+2ed6657d-e927-568b-95e1-2665a8aea6a2 2ed6657d-e927-568b-95e1-2665a8aea6a2
+1645557742000
+1645557742000
+36 4 rfc4122 true false
+true 7
+error: crypto.uuidInfo: 'not-a-uuid' is not a UUID: invalid character: found `n` at 0
+6869 b2zDoQ== -_8 hi olá olá
+error: crypto: the data is not text: use bytes(text, "base64") error: invalid hex: an odd number of digits
+[4b227777, 4e074085, 5feceb66, 6b86b273, d4735e3a, ef2d127d]

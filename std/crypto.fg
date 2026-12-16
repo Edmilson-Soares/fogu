@@ -1,0 +1,257 @@
+// fogu:crypto - hashes, encryption, signatures, random values and UUIDs. The algorithms are in Rust
+// (`security/`), from RustCrypto and dalek. Where data is asked for, it is bytes or text.
+
+import * as fs from "fogu:fs"
+import * as job from "fogu:crypto/job"
+import * as json from "fogu:json"
+import * as password from "fogu:password"
+
+extern fn fogu_crypto_stop(message: str)
+extern fn fogu_crypto_hash(algorithm: str, data: u64): u64
+extern fn fogu_crypto_hmac(algorithm: str, key: u64, data: u64): u64
+extern fn fogu_crypto_equal(a: u64, b: u64): int
+extern fn fogu_crypto_random(n: int): u64
+extern fn fogu_crypto_random_int(min: int, max: int): int
+extern fn fogu_crypto_seal(cipher: str, key: u64, data: u64, extra: u64): u64
+extern fn fogu_crypto_open(cipher: str, key: u64, sealed: u64, extra: u64): u64
+extern fn fogu_crypto_encrypt(data: u64, secret: str, what: str): int
+extern fn fogu_crypto_decrypt(sealed: u64, secret: str, what: str): int
+extern fn fogu_crypto_generate(algorithm: str): int
+extern fn fogu_crypto_public(pem: str): u64
+extern fn fogu_crypto_jwk(pem: str): u64
+extern fn fogu_crypto_from_jwk(kind: str, a: u64, b: u64): u64
+extern fn fogu_crypto_sign(algorithm: str, pem: str, data: u64): u64
+extern fn fogu_crypto_verify(algorithm: str, pem: str, data: u64, signature: u64): int
+extern fn fogu_crypto_uuid_random(): u64
+extern fn fogu_crypto_uuid_ordered(): u64
+extern fn fogu_crypto_uuid_named(namespace: str, name: u64): u64
+extern fn fogu_crypto_uuid_info(text: str): u64
+extern fn fogu_crypto_uuid_part(which: int): int
+
+// ---- hashes: "sha256", "sha384", "sha512", and "md5" and "sha1", which are not safe, for old data
+
+// In hexadecimal.
+export fn hash(algorithm: str, data: &bytes): String { return hashBytes(algorithm, data).hex() }
+
+export fn hashBytes(algorithm: str, data: &bytes): bytes {
+    unsafe { return fogu_own(fogu_crypto_hash(algorithm, fogu_handle(data))) }
+}
+
+export fn hashFile(algorithm: str, path: str): (String, error) {
+    return hash(algorithm, fs.readBytes(path)?), nil
+}
+
+// In hexadecimal.
+export fn hmac(algorithm: str, key: &bytes, data: &bytes): String { return hmacBytes(algorithm, key, data).hex() }
+
+export fn hmacBytes(algorithm: str, key: &bytes, data: &bytes): bytes {
+    unsafe { return fogu_own(fogu_crypto_hmac(algorithm, fogu_handle(key), fogu_handle(data))) }
+}
+
+// The time does not tell where they differ: for codes and tokens that come from outside.
+export fn equal(a: &bytes, b: &bytes): bool { unsafe { return fogu_crypto_equal(fogu_handle(a), fogu_handle(b)) != 0 } }
+
+// ---- random values, from the system
+
+export fn randomBytes(n: int): bytes { unsafe { return fogu_own(fogu_crypto_random(n)) } }
+
+export fn randomHex(n: int): String { return randomBytes(n).hex() }
+
+// Both ends included.
+export fn randomInt(min: int, max: int): int { unsafe { return fogu_crypto_random_int(min, max) } }
+
+// ---- encryption with AES-256-GCM. `key` is a password or 64 hexadecimal digits
+
+// Text in base64. The same data is different each time.
+export fn encrypt(data: &bytes, key: str): String {
+    return sealed(data, key, "encrypt").base64()
+}
+
+// Text: for other data, `decryptBytes`. A wrong key or altered data is an error.
+export fn decrypt(box: str, key: str): (String, error) {
+    return asText(decryptBytes(box, key)?, "decryptBytes")?, nil
+}
+
+export fn decryptBytes(box: str, key: str): (bytes, error) {
+    const raw, err = bytes(box.trim(), "base64")
+    if err { return nil, error("crypto.decrypt: the data is not valid base64") }
+    return opened(raw, key, "decrypt")?, nil
+}
+
+// How many bytes it wrote.
+export fn encryptFile(from: str, to: str, key: str): (int, error) {
+    const data = sealed(fs.readBytes(from)?, key, "encryptFile")
+    fs.writeBytes(to, data)?
+    return len(data), nil
+}
+
+// If it fails, nothing is written.
+export fn decryptFile(from: str, to: str, key: str): (int, error) {
+    const data = opened(fs.readBytes(from)?, key, "decryptFile")?
+    fs.writeBytes(to, data)?
+    return len(data), nil
+}
+
+fn sealed(data: &bytes, key: str, what: str): bytes {
+    let id = 0
+    unsafe { id = fogu_crypto_encrypt(fogu_handle(data), key, what) }
+    return done(id)
+}
+
+fn opened(data: &bytes, key: str, what: str): (bytes, error) {
+    let id = 0
+    unsafe { id = fogu_crypto_decrypt(fogu_handle(data), key, what) }
+    return job.wait(id)?, nil
+}
+
+// ---- encryption with a key of bytes: "aes-128-gcm", "aes-256-gcm" or "chacha20-poly1305"
+
+// The result has the nonce, which is new each time, the data and the tag. `extra` is not inside it, but
+// `open` needs the same.
+export fn seal(cipher: str, key: &bytes, data: &bytes, extra: &bytes): (bytes, error) {
+    unsafe { return job.data(fogu_crypto_seal(cipher, fogu_handle(key), fogu_handle(data), fogu_handle(extra)))?, nil }
+}
+
+export fn open(cipher: str, key: &bytes, sealed: &bytes, extra: &bytes): (bytes, error) {
+    unsafe { return job.data(fogu_crypto_open(cipher, fogu_handle(key), fogu_handle(sealed), fogu_handle(extra)))?, nil }
+}
+
+// ---- passwords: `fogu:password` has the other algorithms
+
+export fn hashPassword(pw: &bytes): String { return password.hash(pw) }
+
+export fn verifyPassword(pw: &bytes, hash: str): (bool, error) { return password.verify(pw, hash)?, nil }
+
+// ---- key pairs and signatures
+
+export struct KeyPair {
+    algorithm: String = ""
+    privateKey: String = ""     // PEM, PKCS#8
+    publicKey: String = ""      // PEM, SPKI
+}
+
+// "ed25519", "p256", "p384", "rsa" (2048 bits), "rsa-3072" or "rsa-4096", which may take seconds.
+export fn generateKeyPair(algorithm: str): KeyPair {
+    let id = 0
+    unsafe { id = fogu_crypto_generate(algorithm) }
+    let pair = new KeyPair()
+    pair.algorithm = algorithm.starts_with("rsa") ? String("rsa") : String(algorithm)
+    pair.privateKey = done(id).text()
+    unsafe { pair.publicKey = fogu_own(fogu_crypto_public(pair.privateKey)).text() }
+    return pair
+}
+
+// With "RS256" "RS384" "RS512" "PS256" "PS384" "PS512" "ES256" "ES384" or "EdDSA", and a private key in PEM.
+export fn sign(algorithm: str, privateKey: str, data: &bytes): (bytes, error) {
+    unsafe { return job.data(fogu_crypto_sign(algorithm, privateKey, fogu_handle(data)))?, nil }
+}
+
+// `key` is PEM: a public key, a certificate, or a private key. The signature is bytes, as `sign` gives it.
+// An error is a key that does not serve.
+export fn verify(algorithm: str, key: str, data: &bytes, signature: &bytes): (bool, error) {
+    unsafe {
+        const right = fogu_crypto_verify(algorithm, key, fogu_handle(data), fogu_handle(signature))
+        if right < 0 { return nil, job.problem() }
+        return right == 1, nil
+    }
+}
+
+// The public key as a JSON Web Key, to publish it.
+export fn jwk(key: str): (json.Json, error) {
+    unsafe { return json.parse(job.text(fogu_crypto_jwk(key))?)?, nil }
+}
+
+// A public key in PEM, from a JSON Web Key.
+export fn fromJwk(key: &json.Json): (String, error) {
+    const kind = key.text("kty")?
+    let a = bytes(0)
+    let b = bytes(0)
+    let name = String(kind)
+    if kind == "RSA" {
+        a = member(key, "n")?
+        b = member(key, "e")?
+    } else if kind == "EC" || kind == "OKP" {
+        name = key.text("crv")?
+        a = member(key, "x")?
+        if kind == "EC" { b = member(key, "y")? }
+    }
+    unsafe { return job.text(fogu_crypto_from_jwk(name, fogu_handle(a), fogu_handle(b)))?, nil }
+}
+
+fn member(key: &json.Json, name: str): (bytes, error) {
+    return bytes(key.text(name)?, "base64url")?, nil
+}
+
+// ---- UUIDs
+
+// Random, version 4.
+export fn uuid(): String { return uuidv4() }
+
+export fn uuidv4(): String { unsafe { return fogu_own(fogu_crypto_uuid_random()).text() } }
+
+// Those made later come later in order: for the keys of a database.
+export fn uuidv7(): String { unsafe { return fogu_own(fogu_crypto_uuid_ordered()).text() } }
+
+// Always the same for the same name. The namespace is "dns", "url", "oid", "x500" or a UUID.
+export fn uuidv5(namespace: str, name: &bytes): String {
+    unsafe {
+        const text, err = job.text(fogu_crypto_uuid_named(namespace, fogu_handle(name)))
+        if err { stop(err.message) }
+        return text
+    }
+}
+
+export struct UuidInfo {
+    version: int = 0
+    variant: String = ""
+    time: int? = nil            // milliseconds since 1970, in versions 1, 6 and 7
+}
+
+export fn uuidInfo(text: str): (UuidInfo, error) {
+    let info = new UuidInfo()
+    unsafe {
+        info.variant = job.text(fogu_crypto_uuid_info(text))?
+        info.version = fogu_crypto_uuid_part(0)
+        const time = fogu_crypto_uuid_part(1)
+        if time >= 0 { info.time = time }
+    }
+    return info, nil
+}
+
+// ---- encodings
+
+export fn hex(data: &bytes): String { return data.hex() }
+
+export fn base64(data: &bytes): String { return data.base64() }
+
+// For addresses: with '-' and '_', and without the '=' of the end.
+export fn base64url(data: &bytes): String { return data.text("base64url") }
+
+// Text: for other data, bytes(text, "hex") and bytes(text, "base64").
+export fn fromHex(text: str): (String, error) {
+    return asText(bytes(text.trim(), "hex")?, "bytes(text, \"hex\")")?, nil
+}
+
+// Both alphabets, with or without the '=' of the end.
+export fn fromBase64(text: str): (String, error) {
+    return asText(bytes(text.trim(), "base64")?, "bytes(text, \"base64\")")?, nil
+}
+
+fn asText(data: bytes, other: str): (String, error) {
+    const text = data.text()
+    if data.contains(0) || bytes(text) != data { return nil, error(`crypto: the data is not text: use ${other}`) }
+    return text, nil
+}
+
+// Of work that only fails if the system has no more threads.
+fn done(id: int): bytes {
+    const made, err = job.wait(id)
+    if err {
+        stop(err.message)
+        return bytes(0)
+    }
+    return made
+}
+
+// The program ends: it is a mistake in it, not in the data.
+fn stop(message: str) { unsafe { fogu_crypto_stop(message) } }
