@@ -20,4 +20,8 @@ Not only who wrote the code or the tests. A result counts when it can be repeate
 
 ## Betas
 
-A version with a suffix, such as 0.9.0-beta.1, is for trying. It needs point 5, and its notes say what is known to be missing. It is a pre-release on GitHub, and is not for programs that matter.
+A version with a suffix, such as 0.9.0-beta.1, is for trying. It may have limits and experimental parts, and its notes say which. It may not have a **known critical defect**: points 1 and 2 hold for it as they do for a final version, and so does point 5. It is a pre-release on GitHub, and is not for programs that matter.
+
+## Defects stay in the record
+
+`docs/VALIDATION.md` lists the defects that were found and corrected, not only the tests that pass: the smallest program, the cause, the commit that corrects it and the test that keeps it from coming back.
