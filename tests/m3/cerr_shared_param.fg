@@ -1,9 +1,9 @@
 struct P { name = "x"; n = 0
  fn set(v: String) { self.name = v }
  fn read() { return self.n } }
-fn f(p) { p.n = 1 }
+fn f(p: &P) { p.n = 1 }
 
 fn main() {
     let a = new P()
-    f(a)
+    f(&a)
 }

@@ -279,7 +279,18 @@ impl Checker<'_> {
 
     pub(super) fn promotion(&self, decl: Span) -> Option<Type> {
         let of = |t| self.promoted.contains(&(decl, t)).then_some(t);
-        of(Type::Any).or(of(Type::String))
+        // a type that the program wrote goes first
+        let written = self.promoted.iter().find(|(d, t)| *d == decl && !matches!(t, Type::Any | Type::String));
+        written.map(|(_, t)| *t).or(of(Type::Any)).or(of(Type::String))
+    }
+
+    /// `f(&mut m)`, where `f` wants a `map<str, int>`: so is the variable, if it has no type of its own.
+    pub(super) fn promote_to(&mut self, fr: &Frame, e: &Expr, want: Type) {
+        let (ExprKind::Ref(_, variable), Type::Ref(_, to @ (Type::List(_) | Type::Map(..)))) = (&e.kind, want) else { return };
+        let ExprKind::Var(name) = &variable.kind else { return };
+        if let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) {
+            self.promote(decl, *to);
+        }
     }
 
     /// The program asks what `e` is.
@@ -453,7 +464,7 @@ impl Checker<'_> {
         let mut classes = HashMap::new();
         let mut found = Vec::new();
         let infos = self.structs.clone();
-        let mut see = |body: &[TStmt], found: &mut Vec<u32>| {
+        let see = |body: &[TStmt], found: &mut Vec<u32>| {
             statements(body, &mut |part| {
                 if let Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) = part {
                     structs(e.ty, &infos, found);

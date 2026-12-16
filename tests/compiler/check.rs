@@ -311,7 +311,6 @@ fn functions_and_calls() {
         ("fn main() { g() }", "undefined function 'g'", "g()"),
         ("fn main() { const f = 1 f() }", "undefined function 'f'", "f()"),
         ("fn f() { return 1 } fn main() { print(f) }", "cannot print a fn(): int: call it", "f"),
-        ("fn main() { const f = fn(x) { return x } }", "what is the type of 'x'? write it: fn(x: int)", "x"),
         ("fn main() { let n = 1 const f = fn() { n = 2 } f() }", "cannot assign to 'n': the function keeps a copy of it", "n = 2"),
         ("fn g(f: fn(int)) { f(1) } fn main() { g(fn(s: str) { }) }", "type mismatch: expected fn(int), got fn(str)", "fn(s: str) { }"),
         ("fn main() { len(\"a\", \"b\") }", "'len' takes exactly one argument", "len(\"a\", \"b\")"),

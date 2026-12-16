@@ -71,6 +71,8 @@ pub struct Core {
     pub live: i64,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
+    /// Where the text begins that is being made in `line`.
+    pub text: usize,
     /// What to do when the core stops.
     pub end: Option<unsafe extern "C" fn()>,
     number: usize,
@@ -131,6 +133,7 @@ fn new_core(number: usize) -> *mut Core {
         spare: Vec::new(),
         live: 0,
         line: Vec::new(),
+        text: 0,
         end: None,
         number,
         inbox: Mutex::default(),

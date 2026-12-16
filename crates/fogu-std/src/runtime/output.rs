@@ -4,9 +4,8 @@
 use super::number::{self, Digits};
 use super::task;
 use super::text::{bytes, encode, string, Str};
-use crate::per_thread;
 use libc::FILE;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[cfg(windows)]
 extern "C" {
@@ -20,21 +19,24 @@ extern "C" {
     static mut stderr: *mut FILE;
 }
 
-per_thread! { static TEXT: Option<Vec<u8>> = None; }
-/// How many cores are writing in their `TEXT`.
-static TEXTS: AtomicUsize = AtomicUsize::new(0);
+/// What is printed goes to the line of the core, also if there is only one.
+static TO_TEXT: AtomicBool = AtomicBool::new(false);
 
 /// What is printed until `fogu_print_text` goes into a text: `${list}`.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_print_to_text() {
-    TEXTS.fetch_add(1, Relaxed);
-    *TEXT.get() = Some(Vec::new());
+    TO_TEXT.store(true, Relaxed);
+    let c = task::core();
+    (*c).text = (*c).line.len();
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_print_text() -> Str {
-    TEXTS.fetch_sub(1, Relaxed);
-    string([&TEXT.get().take().unwrap_or_default()])
+    TO_TEXT.store(false, Relaxed);
+    let c = task::core();
+    let made = string([&(&(*c).line)[(*c).text..]]);
+    (*c).line.truncate((*c).text);
+    made
 }
 
 #[derive(Clone, Copy)]
@@ -56,12 +58,7 @@ impl Stream {
 
     pub fn write(self, text: impl AsRef<[u8]>) {
         let text = text.as_ref();
-        if TEXTS.load(Relaxed) > 0 && matches!(self, Stream::Out) {
-            if let Some(into) = unsafe { TEXT.get() } {
-                return into.extend_from_slice(text);
-            }
-        }
-        if task::several() && matches!(self, Stream::Out) {
+        if (task::several() || TO_TEXT.load(Relaxed)) && matches!(self, Stream::Out) {
             // each core has its own line, so that those of two tasks do not mix
             return unsafe { (*task::core()).line.extend_from_slice(text) };
         }
