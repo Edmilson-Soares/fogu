@@ -206,7 +206,7 @@ impl Type {
     }
 }
 
-/// Type name, with Fogu's names as synonyms.
+/// Type name, with Fogu 0.8's names as synonyms.
 fn type_from_name(n: &str) -> Option<Type> {
     named_type(n, &[])
 }
@@ -331,7 +331,7 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
         "bytes" => Type::Bytes,
         _ => match structs.iter().position(|s| *s == n) {
             Some(i) => Type::Struct(i as u32, structs[i]),
-            // the name that Fogu gives it
+            // the name that Fogu 0.8 gives it
             None if n == "buffer" => Type::Bytes,
             None => return None,
         },
@@ -463,7 +463,7 @@ pub enum TStmt {
     ReturnPair(Option<TExpr>, TExpr, Vec<Place>),
     /// `const v, err = f()`.
     StorePair(Option<Place>, Place, TExpr),
-    /// `be f()`; the expression is the call.
+    /// `fg f()`; the expression is the call.
     Spawn(TExpr),
     Send(TExpr, TExpr),
     Select { cases: Vec<TCase>, default: Option<Vec<TStmt>> },
@@ -642,7 +642,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     for f in &prog.externs {
         let reserved = ["main", "exit", "write"].contains(&f.name.as_str())
             // `modules` refuses them in the files that are not of the standard library
-            || f.name.starts_with("be_") && !f.name.starts_with("be_bytes_") && !super::stdlib::MODULES.iter().any(|m| f.name.starts_with(m.prefix))
+            || f.name.starts_with("fogu_") && !f.name.starts_with("fogu_bytes_") && !super::stdlib::MODULES.iter().any(|m| f.name.starts_with(m.prefix))
             || f.name.starts_with("__");
         if reserved || !seen.insert(f.name.as_str()) || is_builtin(&f.name) {
             return fail(format!("'{}' is already declared or reserved", f.name), f.span);
@@ -2268,7 +2268,7 @@ impl<'a> Checker<'a> {
                 let ExprKind::Float(v) = a.kind else { unreachable!() };
                 Ok(TExpr { kind: TKind::Float(-v as f32 as f64), ty: want, span: e.span })
             }
-            // as in Fogu there is no character literal: a one-character string serves
+            // as in Fogu 0.8 there is no character literal: a one-character string serves
             ExprKind::Str(s) if want == Type::Char && s.chars().count() == 1 => {
                 let c = s.chars().next().unwrap() as i64;
                 Ok(TExpr { kind: TKind::Int(c), ty: Type::Char, span: e.span })
@@ -2403,7 +2403,7 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Some(Box::new(v)), ty: Type::Optional(intern(element)), span })
     }
 
-    /// Duration in nanoseconds; an integer counts milliseconds, as in Fogu.
+    /// Duration in nanoseconds; an integer counts milliseconds, as in Fogu 0.8.
     fn duration(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let span = e.span;
         if let ExprKind::Duration(ns) = e.kind {
@@ -2417,7 +2417,7 @@ impl<'a> Checker<'a> {
 
     fn spawn(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let ExprKind::Call(name, args) = &e.kind else {
-            return fail("'be' launches a function call: be f(...)", e.span);
+            return fail("'fg' launches a function call: fg f(...)", e.span);
         };
         if self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
             let call = self.call(fr, name, args, e.span)?;
@@ -2432,7 +2432,7 @@ impl<'a> Checker<'a> {
             return Ok(call);
         }
         let Some(idx) = self.prog.functions.iter().position(|f| f.name == *name) else {
-            return fail(format!("'be' needs a function of the program, not '{name}'"), e.span);
+            return fail(format!("'fg' needs a function of the program, not '{name}'"), e.span);
         };
         let f = self.prog.functions[idx].clone();
         if f.params.len() != args.len() {
@@ -2742,7 +2742,7 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Index(Box::new(obj), Box::new(at)), ty: elem, span })
     }
 
-    /// A method of a text or a list: a function of `be:prelude`, whose names start with `kind`.
+    /// A method of a text or a list: a function of `fogu:prelude`, whose names start with `kind`.
     /// `None` if there is no such method.
     fn prelude(&mut self, fr: &mut Frame, kind: &str, this: TExpr, name: &str, args: &[Expr], span: Span) -> Option<R<TExpr>> {
         let module = self.prog.prelude?;
@@ -3110,7 +3110,7 @@ impl<'a> Checker<'a> {
         let ([arg], true) = (args, self.is_standard(span)) else { return None };
         Some(match name {
             // an empty list for what the function `f` returns, or like the list `f`
-            "be_list_like" => self.value(fr, arg).map(|v| {
+            "fogu_list_like" => self.value(fr, arg).map(|v| {
                 let elem = match v.ty.inner_ref() {
                     Type::Fn(f) => f.ret,
                     t => t.element().expect("the prelude gives a list or a function"),
@@ -3119,7 +3119,7 @@ impl<'a> Checker<'a> {
                 TExpr { kind: TKind::ListNew(Vec::new()), ty: Type::List(intern(elem)), span }
             }),
             // an element as `for x in l` gives it
-            "be_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
+            "fogu_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
                 Type::Ref(..) => self.address_of(fr, v, false),
                 Type::Str => Ok(TExpr { ty: Type::Str, ..v }),
                 ty if ty.is_owned() => Ok(TExpr { kind: TKind::CloneOpt(Box::new(v)), ty, span }),
@@ -3127,9 +3127,9 @@ impl<'a> Checker<'a> {
             }),
             // what the native functions receive and give: the bytes stay with their owner, and what is
             // given is new
-            "be_handle" => self.value(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
-            "be_own" => self.value_as(fr, arg, HANDLE).map(|v| TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span }),
-            "be_copy" => self.expr(fr, arg).map(|v| copy_of(self.follow(v))),
+            "fogu_handle" => self.value(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
+            "fogu_own" => self.value_as(fr, arg, HANDLE).map(|v| TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span }),
+            "fogu_copy" => self.expr(fr, arg).map(|v| copy_of(self.follow(v))),
             _ => return None,
         })
     }

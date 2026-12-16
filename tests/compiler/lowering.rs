@@ -33,9 +33,9 @@ macro_rules! programs {
 
 fn jit_everywhere(p: &Program) {
     let dir = Scratch::new(&format!("lowering_{}", p.name));
-    let f = dir.write("p.bex", p.src);
+    let f = dir.write("p.fg", p.src);
     for c in &CONFIGS {
-        assert_result(&be("jit", c.flags, &f), p.out, p.err, || format!("{}: jit {:?}", p.name, c.flags));
+        assert_result(&fogu("jit", c.flags, &f), p.out, p.err, || format!("{}: jit {:?}", p.name, c.flags));
     }
 }
 
@@ -59,9 +59,9 @@ fn verifiers_accept_every_program_in_every_configuration() {
     for p in PROGRAMS {
         for c in &CONFIGS {
             let m = compile(p.src, &c.passes);
-            be::driver::check_ir(&m, "passes").unwrap_or_else(|e| panic!("{} {c:?}: {e}", p.name));
+            fogu::driver::check_ir(&m, "passes").unwrap_or_else(|e| panic!("{} {c:?}: {e}", p.name));
             if c.passes.ssa {
-                be::driver::check_promoted(&m, "passes").unwrap_or_else(|e| panic!("{} {c:?}: {e}", p.name));
+                fogu::driver::check_promoted(&m, "passes").unwrap_or_else(|e| panic!("{} {c:?}: {e}", p.name));
             }
         }
     }
@@ -472,7 +472,7 @@ fn main() {
 
 // ------------------------------------------------------------ shape of the IR
 
-fn function<'a>(m: &'a be::ir::Module, name: &str) -> &'a be::ir::Func {
+fn function<'a>(m: &'a fogu::ir::Module, name: &str) -> &'a fogu::ir::Func {
     m.funcs.iter().find(|f| f.name.starts_with(&format!("{name}$"))).unwrap()
 }
 
@@ -483,11 +483,11 @@ fn break_and_continue_of_nested_loops_have_different_targets() {
     let m = compile(src, &Passes::NONE);
     let f = function(&m, "f");
     assert!(f.blocks.len() >= 3, "{f}");
-    assert!(f.blocks.iter().all(|b| matches!(b.term, Some(be::ir::Term::Br(_)))), "{f}");
+    assert!(f.blocks.iter().all(|b| matches!(b.term, Some(fogu::ir::Term::Br(_)))), "{f}");
     // with the `break` in the outer loop, there is an end
     let m = compile("fn f(): int { loop { loop { break } break } return 7 }\nfn main() { }", &Passes::NONE);
     let f = function(&m, "f");
-    assert_eq!(f.blocks.iter().filter(|b| matches!(b.term, Some(be::ir::Term::Ret(_)))).count(), 1, "{f}");
+    assert_eq!(f.blocks.iter().filter(|b| matches!(b.term, Some(fogu::ir::Term::Ret(_)))).count(), 1, "{f}");
 }
 
 #[test]
@@ -514,7 +514,7 @@ fn ssa_leaves_one_phi_per_variable_that_changes_in_the_loop() {
     let src = "fn f(n: int) { let i = 0 let s = 0 const k = n * 2 while i < n { const t = i * k s = s + t i = i + 1 } print(s) }\nfn main() { }";
     let m = compile(src, &Passes::default());
     let f = function(&m, "f");
-    let phis = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(i, be::ir::Inst::Phi { .. })).count();
+    let phis = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(i, fogu::ir::Inst::Phi { .. })).count();
     assert_eq!(phis, 2, "`i` and `s`, but not `n`, `k` or `t`:\n{f}");
     assert!(f.slots.is_empty(), "{f}");
 }

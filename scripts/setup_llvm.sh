@@ -61,7 +61,7 @@ case "$NAME" in *windows*)
 esac
 curl -fL --retry 3 -C - -o "$DEST/$NAME.tar.xz" \
   "https://github.com/llvm/llvm-project/releases/download/llvmorg-$VERSION/$NAME.tar.xz"
-# only what is needed to compile and link BÊ
+# only what is needed to compile and link Fogu
 tar -xJf "$DEST/$NAME.tar.xz" -C "$DEST/llvm.part" --strip-components 1 \
   "$NAME/bin/llvm-config" "$NAME/include/llvm" "$NAME/include/llvm-c" "$NAME/lib/libLLVM*"
 mv "$DEST/llvm.part" "$DEST/llvm"

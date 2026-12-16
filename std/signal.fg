@@ -1,0 +1,103 @@
+// fogu:signal - what the system tells the program (Ctrl+C, the end of a service) and events of its own.
+
+extern fn fogu_signal_watch(name: str): int
+extern fn fogu_signal_next(): int
+extern fn fogu_signal_name(which: int): *u8
+
+export const INTERRUPT: String = "SIGINT"       // Ctrl+C
+export const TERMINATE: String = "SIGTERM"      // kill, or the end of a service; in Windows, the window closes
+export const HANGUP: String = "SIGHUP"
+export const QUIT: String = "SIGQUIT"
+export const USER1: String = "SIGUSR1"
+export const USER2: String = "SIGUSR2"
+export const BREAK: String = "SIGBREAK"         // only in Windows: Ctrl+Break
+
+struct Listener {
+    name: String = ""
+    call: fn(String) = fn(data) { }
+    // a channel only takes the name, at once; a function runs in a task
+    task: bool = true
+}
+
+let listeners: list<Listener> = []
+let watching = false
+let waiting = false
+const ended = chan<String>(8)
+
+fn signalName(which: int): String { unsafe { return String(fogu_signal_name(which)) } }
+
+fn watch() {
+    while true {
+        let which = 0
+        unsafe { which = fogu_signal_next() }
+        const name = signalName(which)
+        emit(name, name)
+    }
+}
+
+fn listen(name: str, call: fn(String), task: bool) {
+    let at = 0
+    while at < listeners.len() && listeners[at].name != "" { at += 1 }
+    if at == listeners.len() { listeners.push(new Listener()) }
+    listeners[at].name = String(name)
+    listeners[at].call = call
+    listeners[at].task = task
+    let real = false
+    unsafe { real = fogu_signal_watch(name) != 0 }
+    if real && !watching {
+        watching = true
+        fg watch()
+    }
+}
+
+fn sender(out: chan<String>): fn(String) {
+    return fn(name) {
+        select {
+            case out <- name: {}
+            default: {}
+        }
+    }
+}
+
+// A channel with the names of the signals that arrive: `const stop = signal.notify([signal.INTERRUPT])`,
+// and then `<-stop`, or a `case` of a `select`. It holds 8 that nobody has read; the next ones are lost.
+export fn notify(names: list<String>): chan<String> {
+    const out = chan<String>(8)
+    for name in names { listen(name, sender(out), false) }
+    return out
+}
+
+// Holds the program until Ctrl+C or the system asks it to end; which one. The other tasks go on.
+export fn wait(): String {
+    if !waiting {
+        waiting = true
+        listen(INTERRUPT, sender(ended), false)
+        listen(TERMINATE, sender(ended), false)
+    }
+    return <-ended ?? ""
+}
+
+// Calls the function, in a task of its own, each time that the signal or the event happens.
+export fn on(name: str, call: fn(String)) { listen(name, call, true) }
+
+// Nobody listens to that name any more. A signal does not go back to ending the program.
+export fn off(name: str) {
+    for i in 0..listeners.len() {
+        if listeners[i].name != name { continue }
+        // the next listener takes this place
+        listeners[i].name = ""
+        listeners[i].call = fn(data) { }
+    }
+}
+
+// Makes an event happen, or a signal as if it had come from the system.
+export fn emit(name: str, data: str) {
+    // a function may call `on` or `off`
+    let calls: list<fn(String)> = []
+    for i in 0..listeners.len() {
+        if listeners[i].name != name { continue }
+        const call = listeners[i].call
+        if listeners[i].task { calls.push(call) } else { call(String(name)) }
+    }
+    for call in calls { fg call(String(data)) }
+}

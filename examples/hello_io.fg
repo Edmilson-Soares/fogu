@@ -1,0 +1,11 @@
+// Variables, constants and templates.
+// expect-exit: 0
+// expect-out: Result from Fogu:
+// expect-out: 10 + 20 = 30
+fn main() {
+    const name = "Fogu"
+    const a = 10
+    const b = 20
+    print(`Result from ${name}:`)
+    print(`${a} + ${b} = ${a + b}`)
+}

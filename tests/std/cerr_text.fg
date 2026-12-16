@@ -1,0 +1,6 @@
+import math from "fogu:math"
+
+fn main() {
+    print("before")
+    print(math.sign("a"))
+}

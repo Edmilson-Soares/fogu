@@ -1,0 +1,8 @@
+fn f(c: chan<int>) { const v = <-c print(v) }
+
+fn main() {
+    const c = chan<int>()
+    const d = chan<int>()
+    fg f(c)
+    print(<-d)
+}

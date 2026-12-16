@@ -1,0 +1,7 @@
+import * as w from "./worker"
+
+fn main() {
+    const items = chan<String>(2)
+    fg w.produce(items, 3)
+    for s in items { print(s) }
+}

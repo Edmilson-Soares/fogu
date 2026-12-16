@@ -1,0 +1,29 @@
+// fogu:net - the network, in one import: net.tcp and net.udp.
+
+import * as tcp from "fogu:net/tcp"
+import * as udp from "fogu:net/udp"
+
+export { tcp, udp }
+
+extern fn fogu_net_text(): *u8
+extern fn fogu_net_problem(): *u8
+extern fn fogu_net_resolve(host: str): int
+extern fn fogu_net_next_line(): int
+
+fn text(): String { unsafe { return String(fogu_net_text()) } }
+fn problem(): error { unsafe { return error(String(fogu_net_problem())) } }
+
+fn check(status: int) {
+    if status == 0 { return nil, problem() }
+    return nil, nil
+}
+
+// The IP addresses of a name.
+export fn resolve(host: str): (list<String>, error) {
+    let all: list<String> = []
+    unsafe {
+        check(fogu_net_resolve(host))?
+        while fogu_net_next_line() != 0 { all.push(text()) }
+    }
+    return all, nil
+}

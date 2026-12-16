@@ -1,0 +1,25 @@
+struct Box { name: String = "b" + "x" tags: list<String> = ["t" + "g"] }
+const never = chan<int>()
+fn waits(text: String, items: list<String>, b: Box, m: map<str, str>) {
+    const v = <-never
+    print(text, items, b.name, m, v)
+}
+fn sends(c: chan<String>) { let kept = ["k" + "1"] c <- "pending" + "" print(kept) }
+fn picks(c: chan<String>) {
+    const mine = "m" + "ine"
+    select {
+        case v = <-never: print(v, mine)
+        case c <- "offered" + "": print("sent", mine)
+    }
+}
+fn finishes() { const s = "d" + "one" print(s) }
+
+fn main() {
+    const out = chan<String>()
+    fg waits("a" + "b", ["c" + "d"], new Box(), {k: "v" + "1"})
+    fg sends(out)
+    fg picks(chan<String>())
+    fg finishes()
+    for i in 0..100 { fg waits("x" + str(i), [], new Box(), {}) }
+    print("end")
+}

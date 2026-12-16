@@ -1,0 +1,150 @@
+// fogu:net/tcp - connections. What waits gives the turn to the other tasks.
+
+extern fn fogu_net_text(): *u8
+extern fn fogu_net_problem(): *u8
+extern fn fogu_net_listen(address: str): int
+extern fn fogu_net_accept(id: int): int
+extern fn fogu_net_connect(address: str, ms: int): int
+extern fn fogu_net_address(id: int, peer: int)
+extern fn fogu_net_is_open(id: int): int
+extern fn fogu_net_set_timeout(id: int, ms: int)
+extern fn fogu_net_close(id: int)
+extern fn fogu_net_finish(id: int)
+extern fn fogu_net_data(): usize
+extern fn fogu_net_write(id: int, data: usize): int
+extern fn fogu_net_read(id: int): int
+extern fn fogu_net_read_line(id: int): int
+extern fn fogu_net_read_bytes(id: int, n: int): int
+extern fn fogu_net_read_some(id: int): int
+extern fn fogu_net_read_all(id: int, binary: int): int
+
+fn text(): String { unsafe { return String(fogu_net_text()) } }
+fn problem(): error { unsafe { return error(String(fogu_net_problem())) } }
+
+fn check(status: int) {
+    if status == 0 { return nil, problem() }
+    return nil, nil
+}
+
+fn address(id: int, peer: int): String {
+    unsafe { fogu_net_address(id, peer) }
+    return text()
+}
+
+// What was read, or nil at the end.
+fn result(status: int): (String?, error) {
+    if status == 0 { return nil, problem() }
+    if status == 2 { return nil, nil }
+    return text(), nil
+}
+
+// A connection. It stays open until `close`, or until the program ends.
+export struct Stream {
+    id: int = 0
+
+    // The own address, and the one of the other side.
+    addr(): String { return address(self.id, 0) }
+    peer(): String { return address(self.id, 1) }
+    isOpen(): bool { unsafe { return fogu_net_is_open(self.id) != 0 } }
+
+    // Text that arrived, as soon as there is some; nil at the end.
+    read(): (String?, error) {
+        unsafe { return result(fogu_net_read(self.id))?, nil }
+    }
+    // Without its ending; nil at the end.
+    readLine(): (String?, error) {
+        unsafe { return result(fogu_net_read_line(self.id))?, nil }
+    }
+    // Exactly `n` bytes.
+    readBytes(n: int): (bytes, error) {
+        unsafe {
+            check(fogu_net_read_bytes(self.id, n))?
+            return fogu_own(fogu_net_data()), nil
+        }
+    }
+    // The bytes that arrived, as soon as there are some; nil at the end.
+    receive(): (bytes?, error) {
+        unsafe {
+            const status = fogu_net_read_some(self.id)
+            check(status)?
+            if status == 2 { return nil, nil }
+            return fogu_own(fogu_net_data()), nil
+        }
+    }
+    // Until the end.
+    readAll(): (String, error) {
+        unsafe { check(fogu_net_read_all(self.id, 0))? }
+        return text(), nil
+    }
+    receiveAll(): (bytes, error) {
+        unsafe {
+            check(fogu_net_read_all(self.id, 1))?
+            return fogu_own(fogu_net_data()), nil
+        }
+    }
+
+    // Text, bytes or a list of int.
+    write(data: &bytes) {
+        unsafe { check(fogu_net_write(self.id, fogu_handle(data)))? }
+        return nil, nil
+    }
+    // Nothing more will be written: the other side reads the end.
+    finish() { unsafe { fogu_net_finish(self.id) } }
+
+    // For each wait of the next operations; 0, no limit.
+    setTimeout(ms: int) { unsafe { fogu_net_set_timeout(self.id, ms) } }
+    close() { unsafe { fogu_net_close(self.id) } }
+
+    // The same connection, for another task.
+    share(): Stream { return stream(self.id) }
+}
+
+fn stream(id: int): Stream {
+    let s = new Stream()
+    s.id = id
+    return s
+}
+
+export struct Server {
+    id: int = 0
+
+    addr(): String { return address(self.id, 0) }
+    // Waits for the next connection.
+    accept(): (Stream, error) {
+        unsafe {
+            const id = fogu_net_accept(self.id)
+            check(id)?
+            return stream(id), nil
+        }
+    }
+    setTimeout(ms: int) { unsafe { fogu_net_set_timeout(self.id, ms) } }
+    // A task that waits in `accept` receives an error.
+    close() { unsafe { fogu_net_close(self.id) } }
+    share(): Server { return serving(self.id) }
+}
+
+fn serving(id: int): Server {
+    let s = new Server()
+    s.id = id
+    return s
+}
+
+// Waits for connections. Port 0 is any free one: `addr()` says which. ":8080" is every address of the machine.
+export fn server(address: str): (Server, error) {
+    unsafe {
+        const id = fogu_net_listen(address)
+        check(id)?
+        return serving(id), nil
+    }
+}
+
+export fn connect(address: str): (Stream, error) { return connectWithin(address, 0)?, nil }
+
+// With a limit, in milliseconds, for each address of the host.
+export fn connectWithin(address: str, ms: int): (Stream, error) {
+    unsafe {
+        const id = fogu_net_connect(address, ms)
+        check(id)?
+        return stream(id), nil
+    }
+}

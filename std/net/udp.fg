@@ -1,0 +1,96 @@
+// fogu:net/udp - messages without a connection. Each one arrives whole, or does not arrive.
+
+extern fn fogu_net_text(): *u8
+extern fn fogu_net_sender(): *u8
+extern fn fogu_net_problem(): *u8
+extern fn fogu_net_bind(address: str): int
+extern fn fogu_net_address(id: int, peer: int)
+extern fn fogu_net_is_open(id: int): int
+extern fn fogu_net_set_timeout(id: int, ms: int)
+extern fn fogu_net_close(id: int)
+extern fn fogu_net_data(): usize
+extern fn fogu_net_write(id: int, data: usize): int
+extern fn fogu_net_send(id: int, address: str, data: usize): int
+extern fn fogu_net_receive(id: int): int
+extern fn fogu_net_udp_connect(address: str): int
+
+fn text(): String { unsafe { return String(fogu_net_text()) } }
+fn problem(): error { unsafe { return error(String(fogu_net_problem())) } }
+
+fn check(status: int) {
+    if status == 0 { return nil, problem() }
+    return nil, nil
+}
+
+fn address(id: int, peer: int): String {
+    unsafe { fogu_net_address(id, peer) }
+    return text()
+}
+
+export struct Packet {
+    text: String = ""           // what is not UTF-8, or is a zero, is U+FFFD here
+    data: bytes                 // exactly what arrived
+    sender: String = ""         // its address
+}
+
+export struct Socket {
+    id: int = 0
+
+    // The own address, and the one that `connect` was given.
+    addr(): String { return address(self.id, 0) }
+    peer(): String { return address(self.id, 1) }
+    isOpen(): bool { unsafe { return fogu_net_is_open(self.id) != 0 } }
+
+    // To the address of `connect`: text, bytes or a list of int.
+    send(data: &bytes) {
+        unsafe { check(fogu_net_write(self.id, fogu_handle(data)))? }
+        return nil, nil
+    }
+    // From a `server`, to any address, such as the `sender` of a packet.
+    sendTo(address: str, data: &bytes) {
+        unsafe { check(fogu_net_send(self.id, address, fogu_handle(data)))? }
+        return nil, nil
+    }
+    // Waits for the next one.
+    receive(): (Packet, error) {
+        let p = new Packet()
+        unsafe {
+            check(fogu_net_receive(self.id))?
+            p.sender = String(fogu_net_sender())
+            p.data = fogu_own(fogu_net_data())
+        }
+        p.text = p.data.text()
+        return p, nil
+    }
+
+    // For each wait of the next operations; 0, no limit.
+    setTimeout(ms: int) { unsafe { fogu_net_set_timeout(self.id, ms) } }
+    close() { unsafe { fogu_net_close(self.id) } }
+
+    // The same socket, for another task.
+    share(): Socket { return socket(self.id) }
+}
+
+fn socket(id: int): Socket {
+    let s = new Socket()
+    s.id = id
+    return s
+}
+
+// Receives at this address. Port 0 is any free one: `addr()` says which.
+export fn server(address: str): (Socket, error) {
+    unsafe {
+        const id = fogu_net_bind(address)
+        check(id)?
+        return socket(id), nil
+    }
+}
+
+// To talk with one address: it only receives what comes from there.
+export fn connect(address: str): (Socket, error) {
+    unsafe {
+        const id = fogu_net_udp_connect(address)
+        check(id)?
+        return socket(id), nil
+    }
+}

@@ -20,19 +20,19 @@ use inkwell::targets::TargetMachine;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Verifies the BÊ IR; an error here is a defect in the compiler, not in the program.
+/// Verifies the Fogu IR; an error here is a defect in the compiler, not in the program.
 pub fn check_ir(ir: &ir::Module, stage: &str) -> Result<(), String> {
     ir::verify::verify(ir)
-        .map_err(|e| format!("internal compiler error: invalid BÊ IR after {stage}:\n{e}\n"))
+        .map_err(|e| format!("internal compiler error: invalid Fogu IR after {stage}:\n{e}\n"))
 }
 
 /// Verifies the promoted IR (after `mem2reg`), with the strict SSA guarantees.
 pub fn check_promoted(ir: &ir::Module, stage: &str) -> Result<(), String> {
     ir::verify::verify_promoted(ir)
-        .map_err(|e| format!("internal compiler error: invalid promoted BÊ IR after {stage}:\n{e}\n"))
+        .map_err(|e| format!("internal compiler error: invalid promoted Fogu IR after {stage}:\n{e}\n"))
 }
 
-/// What ran among BÊ IR's own passes.
+/// What ran among Fogu IR's own passes.
 #[derive(Debug, Default, Clone)]
 pub struct PassReport {
     pub opt_slots: Option<ir::opt::Stats>,
@@ -51,7 +51,7 @@ pub struct PassReport {
 /// Which of our own passes run. The normal configuration is optimiser + SSA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Passes {
-    /// BÊ IR optimiser (folding, propagation, DCE, block merging).
+    /// Fogu IR optimiser (folding, propagation, DCE, block merging).
     pub opt: bool,
     /// Pruned `mem2reg` + phi cleanup.
     pub ssa: bool,
@@ -72,15 +72,15 @@ impl Passes {
     pub const NONE: Passes = Passes { opt: false, ssa: false, gvn: false, sccp: false };
 }
 
-/// BÊ IR pipeline: optimiser (slots) -> mem2reg -> optimiser (SSA) -> SCCP -> optimiser
+/// Fogu IR pipeline: optimiser (slots) -> mem2reg -> optimiser (SSA) -> SCCP -> optimiser
 /// (SSA) -> GVN -> optimiser (SSA). The IR is verified after each phase.
-pub fn run_be_passes(m: &mut ir::Module, be_opt: bool, ssa: bool) -> Result<PassReport, String> {
-    run_passes(m, &Passes { opt: be_opt, ssa, gvn: false, sccp: false })
+pub fn run_fogu_passes(m: &mut ir::Module, fogu_opt: bool, ssa: bool) -> Result<PassReport, String> {
+    run_passes(m, &Passes { opt: fogu_opt, ssa, gvn: false, sccp: false })
 }
 
-/// Like `run_be_passes`, with optional GVN (requires `ssa`).
-pub fn run_be_passes_gvn(m: &mut ir::Module, be_opt: bool, ssa: bool, gvn: bool) -> Result<PassReport, String> {
-    run_passes(m, &Passes { opt: be_opt, ssa, gvn, sccp: false })
+/// Like `run_fogu_passes`, with optional GVN (requires `ssa`).
+pub fn run_fogu_passes_gvn(m: &mut ir::Module, fogu_opt: bool, ssa: bool, gvn: bool) -> Result<PassReport, String> {
+    run_passes(m, &Passes { opt: fogu_opt, ssa, gvn, sccp: false })
 }
 
 pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> {
@@ -90,7 +90,7 @@ pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> 
     let mut r = PassReport::default();
     if p.opt {
         r.opt_slots = Some(ir::opt::optimize(m));
-        check_ir(m, "be-opt")?;
+        check_ir(m, "fogu-opt")?;
         r.after_opt = Some(ir::metrics::Metrics::of(m));
     }
     if p.ssa {
@@ -99,7 +99,7 @@ pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> 
         r.after_ssa = Some(ir::metrics::Metrics::of(m));
         if p.opt {
             r.opt_ssa = Some(ir::opt::optimize(m));
-            check_promoted(m, "be-opt (ssa)")?;
+            check_promoted(m, "fogu-opt (ssa)")?;
         }
     }
     if p.sccp {
@@ -107,7 +107,7 @@ pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> 
         check_promoted(m, "sccp")?;
         if p.opt {
             r.opt_sccp = Some(ir::opt::optimize(m));
-            check_promoted(m, "be-opt (after sccp)")?;
+            check_promoted(m, "fogu-opt (after sccp)")?;
         }
         r.after_sccp = Some(ir::metrics::Metrics::of(m));
     }
@@ -116,7 +116,7 @@ pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> 
         check_promoted(m, "gvn")?;
         if p.opt {
             r.opt_gvn = Some(ir::opt::optimize(m));
-            check_promoted(m, "be-opt (after gvn)")?;
+            check_promoted(m, "fogu-opt (after gvn)")?;
         }
         r.after_gvn = Some(ir::metrics::Metrics::of(m));
     }
@@ -141,7 +141,7 @@ pub fn with_llvm_for<R>(
 ) -> Result<R, String> {
     let ctx = Context::create();
     let machine = llvm::target_machine(opt, triple)?;
-    let backend = LlvmBackend::new(&ctx, "be", &machine);
+    let backend = LlvmBackend::new(&ctx, "fogu", &machine);
     backend.lower_module(ir)?;
     llvm::prepare_module(&backend.module, &machine, opt)?;
     f(&backend.module, &machine)
@@ -160,19 +160,19 @@ pub fn jit_run(src: &str, opt: u8) -> Result<i32, String> {
     jit_run_with(src, opt, false)
 }
 
-/// Like `jit_run`, optionally going through the BÊ IR optimiser first.
-pub fn jit_run_with(src: &str, opt: u8, be_opt: bool) -> Result<i32, String> {
-    jit_run_cfg(src, opt, be_opt, false)
+/// Like `jit_run`, optionally going through the Fogu IR optimiser first.
+pub fn jit_run_with(src: &str, opt: u8, fogu_opt: bool) -> Result<i32, String> {
+    jit_run_cfg(src, opt, fogu_opt, false)
 }
 
 /// Like `jit_run_with`, with the option of converting the IR to SSA (`mem2reg`) before LLVM.
-pub fn jit_run_cfg(src: &str, opt: u8, be_opt: bool, ssa: bool) -> Result<i32, String> {
-    jit_run_full(src, opt, be_opt, ssa, false)
+pub fn jit_run_cfg(src: &str, opt: u8, fogu_opt: bool, ssa: bool) -> Result<i32, String> {
+    jit_run_full(src, opt, fogu_opt, ssa, false)
 }
 
 /// Complete pipeline, including optional GVN.
-pub fn jit_run_full(src: &str, opt: u8, be_opt: bool, ssa: bool, gvn: bool) -> Result<i32, String> {
-    jit_run_passes(src, opt, &Passes { opt: be_opt, ssa, gvn, sccp: false })
+pub fn jit_run_full(src: &str, opt: u8, fogu_opt: bool, ssa: bool, gvn: bool) -> Result<i32, String> {
+    jit_run_passes(src, opt, &Passes { opt: fogu_opt, ssa, gvn, sccp: false })
 }
 
 /// Arbitrary pipeline of our own passes, then JIT.
@@ -195,7 +195,7 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     with_llvm_for(ir, opt, compiler.triple, |m, machine| llvm::write_object(m, machine, &obj))?;
     // the runtime is only linked when the program uses it
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("be_") || f.name.starts_with("__be_"))) {
+    if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
         for (name, content) in prebuilt::files(compiler.prebuilt())? {
             files.push((out.with_extension(name), content));
         }

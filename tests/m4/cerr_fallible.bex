@@ -1,5 +1,0 @@
-fn f() { if true { return nil, error("x") } return 1, nil }
-
-fn main() {
-    be f()
-}

@@ -1,0 +1,64 @@
+// A command: the most used words of the files that it receives.  fogu run examples/words.fg -- a.txt b.txt
+// Without files it counts a text of its own.
+// expect-out: the      3
+// expect-out: river    2
+// expect-out: a        1
+// expect-exit: 0
+import * as std from "fogu:std"
+
+const sample = "The river is long.\nA boat follows the river to the sea."
+
+struct Count { word: String = ""  times: int = 0 }
+
+fn clean(word: str): String {
+    let out = word.lower()
+    for mark in [".", ",", ";", ":", "!", "?"] { out = out.replace(mark, "") }
+    return out
+}
+
+fn count(text: str, totals: &mut map<str, int>) {
+    for line in text.lines() {
+        for piece in line.split(" ") {
+            const word = clean(piece)
+            if word == "" { continue }
+            totals[word] = totals.get(word, 0) + 1
+        }
+    }
+}
+
+// the first `n` in the order that `before` gives
+fn top(totals: &map<str, int>, n: int, before: fn(&Count, &Count): bool): list<Count> {
+    let all: list<Count> = []
+    for word, times in *totals {
+        let c = new Count()
+        c.word = String(word)
+        c.times = times
+        all.push(c)
+    }
+    let best: list<Count> = []
+    while best.len() < n && all.len() > 0 {
+        let at = 0
+        for i in 1..all.len() { if before(&all[i], &all[at]) { at = i } }
+        best.push(new Count())
+        best[best.len() - 1].word = String(all[at].word)
+        best[best.len() - 1].times = all[at].times
+        all[at].times = -1
+        if best.len() == totals.len() { break }
+    }
+    return best
+}
+
+fn main() {
+    let totals: map<str, int> = {}
+    for path in std.io.process.args {
+        const text, err = std.io.fs.readText(path)
+        if err {
+            std.io.process.stderr.writeLine(err.message)
+            std.io.process.exit(1)
+        }
+        count(text, &mut totals)
+    }
+    if std.io.process.args.len() == 0 { count(sample, &mut totals) }
+    const best = top(&totals, 3, fn(a, b) { return a.times > b.times || (a.times == b.times && a.word < b.word) })
+    for c in best { print(c.word.pad_end(9, " ") + str(c.times)) }
+}

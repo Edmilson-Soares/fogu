@@ -1,4 +1,4 @@
-//! Versions (`1.2.3`, `1.2.3-beta.1`) and the ranges that `be add` accepts:
+//! Versions (`1.2.3`, `1.2.3-beta.1`) and the ranges that `fogu add` accepts:
 //! `1.2.3`, `^1.2.0`, `~1.2.3`, `1.x`, `>=1.0.0 <2.0.0`, `*`.
 
 use std::cmp::Ordering;

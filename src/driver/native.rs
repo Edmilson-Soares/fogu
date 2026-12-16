@@ -1,4 +1,4 @@
-//! `[link]` in `be.toml`: libraries of other languages, for the functions declared with `extern fn`.
+//! `[link]` in `fogu.toml`: libraries of other languages, for the functions declared with `extern fn`.
 //!
 //! What is compiled stays in `build/.native/<target>/<package>/<name>/` of the project that is being
 //! built, also for its packages: the store of packages never changes.
@@ -13,10 +13,10 @@ use std::process::Command;
 use std::time::SystemTime;
 
 /// The functions that the program declares with `extern fn`, also those of the C library. The IR calls
-/// them `__be_ffi.<name>.<types>`, and the same one may be there with several types.
+/// them `__fogu_ffi.<name>.<types>`, and the same one may be there with several types.
 fn functions(ir: &ir::Module) -> Vec<&str> {
-    let names = ir.funcs.iter().filter_map(|f| f.name.strip_prefix("__be_ffi.")?.split('.').next());
-    let names: std::collections::BTreeSet<_> = names.filter(|n| !n.starts_with("be_")).collect();
+    let names = ir.funcs.iter().filter_map(|f| f.name.strip_prefix("__fogu_ffi.")?.split('.').next());
+    let names: std::collections::BTreeSet<_> = names.filter(|n| !n.starts_with("fogu_")).collect();
     names.into_iter().collect()
 }
 
@@ -26,7 +26,7 @@ pub fn for_program(ir: &ir::Module, input: &Path, compiler: &Toolchain, target: 
 }
 
 /// Builds the libraries of the project that has the file `input`, and returns the arguments that link them.
-/// With `ready` they were already built: `be test` does it once for all its tests.
+/// With `ready` they were already built: `fogu test` does it once for all its tests.
 pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, ready: bool) -> Result<Vec<String>, String> {
     let input = super::canonicalize(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let Some(project) = project::find(input.parent().unwrap_or(&input))? else { return Ok(Vec::new()) };
@@ -72,7 +72,7 @@ struct Builder<'a> {
     target: Option<&'a Target>,
     ready: bool,
     downloaded: bool,
-    /// The folder with the `be.toml`.
+    /// The folder with the `fogu.toml`.
     root: &'a Path,
     out: PathBuf,
 }
@@ -133,7 +133,7 @@ impl Builder<'_> {
             let object = self.out.join(file.file_stem().unwrap_or_default()).with_extension("o");
             let built = std::fs::metadata(&object).and_then(|m| m.modified()).ok();
             if !self.ready && (built.is_none() || newest >= built) {
-                // another `be` may be doing the same
+                // another `fogu` may be doing the same
                 let new = object.with_extension(format!("{}.o", std::process::id()));
                 self.compiler.compile(file, folder, &new)?;
                 std::fs::rename(&new, &object).map_err(|e| format!("{}: {e}", object.display()))?;
@@ -171,7 +171,7 @@ impl Builder<'_> {
         let target = self.target.filter(|t| !t.is_host());
         let system = target.map_or(super::target::host(), |t| t.system);
         if self.compiler.triple.is_some_and(|t| t.ends_with("msvc")) {
-            return Err("Go needs MinGW-w64 on Windows: choose it with BE_CC=gcc".into());
+            return Err("Go needs MinGW-w64 on Windows: choose it with FOGU_CC=gcc".into());
         }
         if let Some(t) = target.filter(|t| t.is_static) {
             if t.arch == "arm" {
@@ -302,7 +302,7 @@ pub fn load(ir: &ir::Module, input: &Path, ready: bool) -> Result<Option<Loaded>
     }
     let compiler = super::toolchain::find()?;
     let args = libraries(input, &compiler, None, ready)?;
-    let dir = std::env::temp_dir().join(format!("be-native-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fogu-native-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (source, library) = (dir.join("table.c"), dir.join("native.dll"));
     let result = std::fs::write(&source, table(&names))
@@ -341,8 +341,8 @@ fn table(names: &[&str]) -> String {
         text += &format!("extern void f{i}(void) NAMED(\"{name}\");\n");
     }
     let all: Vec<_> = (0..names.len()).map(|i| format!("f{i}")).collect();
-    text += &format!("EXPORT void (*be_native_functions[])(void) = {{ {} }};\n", all.join(", "));
-    text + "EXPORT void be_native_flush(void) { fflush(NULL); }\n"
+    text += &format!("EXPORT void (*fogu_native_functions[])(void) = {{ {} }};\n", all.join(", "));
+    text + "EXPORT void fogu_native_flush(void) { fflush(NULL); }\n"
 }
 
 #[cfg(unix)]
@@ -361,7 +361,7 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
         if library.is_null() {
             return Err(format!("cannot load the libraries of [link]: {}", CStr::from_ptr(dlerror()).to_string_lossy()));
         }
-        let (table, flush) = (dlsym(library, c"be_native_functions".as_ptr()), dlsym(library, c"be_native_flush".as_ptr()));
+        let (table, flush) = (dlsym(library, c"fogu_native_functions".as_ptr()), dlsym(library, c"fogu_native_flush".as_ptr()));
         Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize })
     }
 }
@@ -382,7 +382,7 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
         if module.is_null() {
             return Err(format!("cannot load the libraries of [link]: {}", std::io::Error::last_os_error()));
         }
-        let (table, flush) = (GetProcAddress(module, c"be_native_functions".as_ptr()), GetProcAddress(module, c"be_native_flush".as_ptr()));
+        let (table, flush) = (GetProcAddress(module, c"fogu_native_functions".as_ptr()), GetProcAddress(module, c"fogu_native_flush".as_ptr()));
         Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize, file: library.to_path_buf() })
     }
 }

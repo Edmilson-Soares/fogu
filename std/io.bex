@@ -1,8 +1,0 @@
-// be:io - everything outside the program, in one import: io.fs, io.path, io.process and io.system.
-
-import * as fs from "be:fs"
-import * as path from "be:path"
-import * as process from "be:process"
-import * as system from "be:system"
-
-export { fs, path, process, system }

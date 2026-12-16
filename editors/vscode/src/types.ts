@@ -1,5 +1,5 @@
-// What a name is: the types come from the compiler (`be check --types`), the members of the standard
-// modules from their source (`be modules`), and those of other files from the files.
+// What a name is: the types come from the compiler (`fogu check --types`), the members of the standard
+// modules from their source (`fogu modules`), and those of other files from the files.
 import { code, declarations, imports, moduleFile, type Declaration, type Kind } from './core.ts'
 
 /** Each name where it is used: name, line, column (from 1, in UTF-16) and type; `T$m2` is from `modules[2]`. */
@@ -10,7 +10,7 @@ export type World = {
   file: string
   text: string
   info: Info
-  /** `be:fs` -> its source. */
+  /** `fogu:fs` -> its source. */
   standard: Record<string, string>
   read(path: string): string | undefined
 }
@@ -159,9 +159,9 @@ const MAP: [string, string, string][] = [
 
 const builtin = ([name, detail, doc]: [string, string, string]): Member => ({ name, kind: 'method', detail, doc, module: '', start: 0, type: signature(detail)?.returns })
 
-/** The methods of text and lists that are written in BÊ: `text_upper(s: str): String` is `upper(): String`. */
+/** The methods of text and lists that are written in Fogu: `text_upper(s: str): String` is `upper(): String`. */
 function prelude(w: World, kind: 'text' | 'list'): Member[] {
-  const module = 'be:prelude'
+  const module = 'fogu:prelude'
   const text = w.standard[module] ?? ''
   const all = declarations(text).filter((d) => d.name.startsWith(`${kind}_`)).map((d) => {
     const m = member(text, module, d)

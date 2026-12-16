@@ -198,9 +198,9 @@ pub enum Start<'a> {
     Tests,
 }
 
-/// The functions that `be test` runs.
+/// The functions that `fogu test` runs.
 pub const TEST_PREFIX: &str = "test_";
-pub const TEST_FILE: &str = ".test.bex";
+pub const TEST_FILE: &str = ".test.fg";
 
 /// Finds a package by its name.
 pub type Locate<'a> = &'a dyn Fn(&str) -> Result<Package, String>;
@@ -215,7 +215,7 @@ struct Loader<'a> {
     seen: HashMap<PathBuf, Option<usize>>,
     /// For each module, the module of each `from "..."` in source order.
     targets: Vec<HashMap<String, usize>>,
-    /// Some module uses the methods of `be:prelude`.
+    /// Some module uses the methods of `fogu:prelude`.
     methods: bool,
 }
 
@@ -266,7 +266,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
     link(loader.modules, loader.targets, loader.sources, main, prelude)
 }
 
-/// Does the text have a call to a method of `be:prelude`?
+/// Does the text have a call to a method of `fogu:prelude`?
 fn uses_methods(src: &str, base: usize) -> bool {
     use lexer::{Part, Tok};
     fn any(tokens: &[lexer::Token]) -> bool {
@@ -308,7 +308,7 @@ fn parse(sources: &Sources, i: usize) -> R<Program> {
     let s = &sources.0[i];
     let program = parser::parse(lexer::lex_at(&s.src, s.base)?)?;
     let standard = stdlib::find(&s.path).is_some();
-    match program.externs.iter().find(|f| f.name.starts_with("be_") && !standard) {
+    match program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
         Some(f) => fail(format!("'{}' is already declared or reserved", f.name), f.span),
         None => Ok(program),
     }
@@ -371,7 +371,7 @@ impl Loader<'_> {
         if let Some(module) = stdlib::find(spec) {
             return Ok(PathBuf::from(module.name));
         }
-        if spec.starts_with("be:") {
+        if spec.starts_with("fogu:") {
             return fail(format!("the standard module '{spec}' is not available yet"), span);
         }
         let file = if is_path(spec) {
@@ -390,7 +390,7 @@ impl Loader<'_> {
             }
             inner.map_or(package.entry, |inner| package.root.join(inner))
         };
-        let found = if file.is_file() || file.extension().is_some() { file } else { file.with_extension("bex") };
+        let found = if file.is_file() || file.extension().is_some() { file } else { file.with_extension("fg") };
         let found = canonicalize(&found).map_err(|_| Diagnostic::new(format!("module '{spec}' not found"), span))?;
         let root_of = |path: &Path| self.roots.iter().filter(|r| path.starts_with(r)).max_by_key(|r| r.as_os_str().len());
         let root = if is_path(spec) { root_of(from) } else { root_of(&found) };
@@ -410,7 +410,7 @@ fn display_path(importer: &str, spec: &str) -> String {
     let dir = Path::new(importer).parent().unwrap_or(Path::new(""));
     let mut p = dir.join(spec.strip_prefix("./").unwrap_or(spec));
     if p.extension().is_none() {
-        p.set_extension("bex");
+        p.set_extension("fg");
     }
     p.display().to_string()
 }
@@ -482,7 +482,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
                 Ok(())
             };
             if let Some((name, span)) = &import.default {
-                // as in Fogu: the `export default`, or the whole module if there is none
+                // as in Fogu 0.8: the `export default`, or the whole module if there is none
                 let b = match exports.get("default") {
                     Some(b) => b.clone(),
                     None => Binding::Namespace(from),
@@ -679,7 +679,7 @@ struct Resolver<'a> {
     own: &'a HashMap<String, Symbol>,
     imports: &'a HashMap<String, Binding>,
     modules: &'a [Module],
-    /// The module `be:test`, if this one imports it.
+    /// The module `fogu:test`, if this one imports it.
     test: Option<usize>,
     sources: &'a Sources,
     /// Empty at the top level of the module: there a `let` declares a symbol, not a local.
@@ -733,7 +733,7 @@ impl Resolver<'_> {
         Ok(())
     }
 
-    /// The functions of `be:test` also receive the place of the call, which their messages show.
+    /// The functions of `fogu:test` also receive the place of the call, which their messages show.
     fn add_place(&self, target: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
         let Some(name) = self.test.and_then(|m| target.strip_suffix(&format!("$m{m}"))) else { return Ok(()) };
         let Some(f) = self.modules[self.test.unwrap_or(0)].program.functions.iter().find(|f| f.name == name) else { return Ok(()) };

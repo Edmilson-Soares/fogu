@@ -1,0 +1,85 @@
+// fogu:path - names of files: only text, except `absolute`, `real`, `isInside` and `safeJoin`.
+
+extern fn fogu_io_text(): *u8
+extern fn fogu_io_problem(): *u8
+extern fn fogu_io_cwd()
+extern fn fogu_io_real(path: str): int
+extern fn fogu_io_normalize(path: str)
+extern fn fogu_io_is_absolute(path: str): int
+extern fn fogu_io_dirname(path: str)
+extern fn fogu_io_basename(path: str)
+extern fn fogu_io_extname(path: str)
+extern fn fogu_io_stem(path: str)
+extern fn fogu_io_is_inside(base: str, path: str): int
+
+fn text(): String { unsafe { return String(fogu_io_text()) } }
+
+fn check(ok: int) {
+    if ok == 0 { unsafe { return nil, error(String(fogu_io_problem())) } }
+    return nil, nil
+}
+
+fn cwd(): String {
+    unsafe { fogu_io_cwd() }
+    return text()
+}
+
+export const sep = "/"
+
+// Resolves '.' and '..' by name: the result may start with '..'.
+export fn normalize(path: str): String {
+    unsafe { fogu_io_normalize(path) }
+    return text()
+}
+
+export fn isAbsolute(path: str): bool { unsafe { return fogu_io_is_absolute(path) != 0 } }
+
+// Two parts, normalized. An absolute `b` is still put after `a`.
+export fn join(a: str, b: str): String {
+    if len(a) == 0 { return normalize(b) }
+    return normalize(a + "/" + b)
+}
+
+// From the working folder.
+export fn absolute(path: str): String {
+    if isAbsolute(path) { return normalize(path) }
+    return join(cwd(), path)
+}
+
+// With every link resolved: the file must exist.
+export fn real(path: str): (String, error) {
+    unsafe { check(fogu_io_real(path))? }
+    return text(), nil
+}
+
+export fn dirname(path: str): String {
+    unsafe { fogu_io_dirname(path) }
+    return text()
+}
+
+export fn basename(path: str): String {
+    unsafe { fogu_io_basename(path) }
+    return text()
+}
+
+// The name without its extension.
+export fn stem(path: str): String {
+    unsafe { fogu_io_stem(path) }
+    return text()
+}
+
+// With the dot: ".txt", or "" if there is none.
+export fn extname(path: str): String {
+    unsafe { fogu_io_extname(path) }
+    return text()
+}
+
+// Is `path` the folder `base` or inside it, with '..' and the links resolved? It may not exist.
+export fn isInside(base: str, path: str): bool { unsafe { return fogu_io_is_inside(base, path) != 0 } }
+
+// A name from outside the program, under `base`: an error if it leaves the folder.
+export fn safeJoin(base: str, name: str): (String, error) {
+    const full = base + "/" + name
+    if isAbsolute(name) || !isInside(base, full) { return nil, error(name + ": is outside the folder") }
+    return normalize(full), nil
+}

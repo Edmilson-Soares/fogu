@@ -1,0 +1,6 @@
+fn f(x: &int) { print(*x) }
+
+fn main() {
+    let n = 1
+    fg f(&n)
+}

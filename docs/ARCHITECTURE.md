@@ -1,26 +1,26 @@
-# BÊ: compiler architecture
+# Fogu: compiler architecture
 
 ```
-            be (src/main.rs, src/driver)
+            fogu (src/main.rs, src/driver)
                       |
   src/frontend    the language: text -> checked program
                       |
-  src/ir          BÊ IR, its verifiers and its passes
+  src/ir          Fogu IR, its verifiers and its passes
                       |
   src/codegen     LLVM 19 via Inkwell
                       |
-        JIT  or  object + library of crates/be-std -> native executable
+        JIT  or  object + library of crates/fogu-std -> native executable
 ```
 
 | Path | Role |
 |---|---|
-| `src/frontend/` | the language, from text to BÊ IR (below) |
-| `src/ir/` | BÊ IR (`mod.rs`), control-flow graph, verifiers, passes (`opt`, `ssa`, `sccp`, `gvn`) and metrics |
-| `src/codegen/` | BÊ IR to LLVM IR (`llvm.rs`), the bodies of the internal `__be_*` helpers (`helpers.rs`), optimization, object files and JIT |
+| `src/frontend/` | the language, from text to Fogu IR (below) |
+| `src/ir/` | Fogu IR (`mod.rs`), control-flow graph, verifiers, passes (`opt`, `ssa`, `sccp`, `gvn`) and metrics |
+| `src/codegen/` | Fogu IR to LLVM IR (`llvm.rs`), the bodies of the internal `__fogu_*` helpers (`helpers.rs`), optimization, object files and JIT |
 | `src/driver/` | the command line (`cli.rs`) and the order of the phases (`mod.rs`) |
-| `src/types/` | the few types BÊ IR knows: `i32`, `i64`, `f64`, `bool`, `str`, unit |
+| `src/types/` | the few types Fogu IR knows: `i32`, `i64`, `f64`, `bool`, `str`, unit |
 | `src/diag.rs` | error messages with file, line and column |
-| `crates/be-std` | in Rust: the runtime (`runtime/`: printing, text, lists, maps, errors, tasks and channels) and the native side of `be:*` (`base/`, `system/`, `network/`). It is linked into the compiler, for the JIT, and goes compiled for each target inside the compiler (`prebuilt/std.pack`, made by `scripts/std.sh`), for `be build` |
+| `crates/fogu-std` | in Rust: the runtime (`runtime/`: printing, text, lists, maps, errors, tasks and channels) and the native side of `fogu:*` (`base/`, `system/`, `network/`). It is linked into the compiler, for the JIT, and goes compiled for each target inside the compiler (`prebuilt/std.pack`, made by `scripts/std.sh`), for `fogu build` |
 
 ## Frontend
 
@@ -30,20 +30,20 @@
 | `modules.rs` | finds `main`, reads the imported files, resolves names and joins everything in one program |
 | `check.rs` | types: inference, specialization of functions by argument type, errors and optionals; produces the typed program |
 | `own.rs` | ownership: moves, borrows and views |
-| `lower.rs` | typed program to BÊ IR, including where each value is freed |
-| `runtime.rs` | the boundary with `crates/be-std` |
+| `lower.rs` | typed program to Fogu IR, including where each value is freed |
+| `runtime.rs` | the boundary with `crates/fogu-std` |
 
-The types of the language live in `check.rs`. By the time a program is in BÊ IR, sized integers are `i64` values with range checks, and structs, lists and maps are addresses handled by the runtime.
+The types of the language live in `check.rs`. By the time a program is in Fogu IR, sized integers are `i64` values with range checks, and structs, lists and maps are addresses handled by the runtime.
 
 ## Runtime
 
-`crates/be-std` is compiled twice: as a Rust library linked into the compiler, for `be run` (JIT), and as a static library for each target, for `be build`. `scripts/std.sh` makes the second one and packs it into `prebuilt/std.pack`, which the compiler carries; the linker then takes only the functions that the program uses. `be build` and `be run` still need a C compiler (`cc`), but only to link.
+`crates/fogu-std` is compiled twice: as a Rust library linked into the compiler, for `fogu run` (JIT), and as a static library for each target, for `fogu build`. `scripts/std.sh` makes the second one and packs it into `prebuilt/std.pack`, which the compiler carries; the linker then takes only the functions that the program uses. `fogu build` and `fogu run` still need a C compiler (`cc`), but only to link.
 
-A program also leaves behind what it does not use of the standard modules written in BÊ: `modules.rs` follows the names from the program and drops the other declarations, with their top-level variables. `s.upper()` and the other methods of text and lists are functions of `std/prelude.bex`, which is loaded only if one of those names appears.
+A program also leaves behind what it does not use of the standard modules written in Fogu: `modules.rs` follows the names from the program and drops the other declarations, with their top-level variables. `s.upper()` and the other methods of text and lists are functions of `std/prelude.fg`, which is loaded only if one of those names appears.
 
 ## Editors
 
-`be check --json` prints the first error, and with `--types` also the names of the file where they are used, with the types that the checker found: those before an error are there too. `be modules` prints the source of the standard modules. With both, the VS Code extension (`editors/vscode/src/types.ts`) knows what can come after a dot, so it always describes the installed version.
+`fogu check --json` prints the first error, and with `--types` also the names of the file where they are used, with the types that the checker found: those before an error are there too. `fogu modules` prints the source of the standard modules. With both, the VS Code extension (`editors/vscode/src/types.ts`) knows what can come after a dot, so it always describes the installed version.
 
 ## Tests
 

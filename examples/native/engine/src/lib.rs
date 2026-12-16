@@ -1,4 +1,4 @@
-//! Rust has no fixed way to call its own functions: what BÊ calls is `extern "C"`, with C types.
+//! Rust has no fixed way to call its own functions: what Fogu calls is `extern "C"`, with C types.
 
 use std::collections::BTreeMap;
 use std::ffi::{c_char, CStr, CString};
@@ -11,7 +11,7 @@ pub extern "C" fn engine_add(a: i64, b: i64) -> i64 {
 /// The most common word of a text. The caller gives it back to `engine_free`.
 ///
 /// # Safety
-/// `text` ends with a zero byte, as the `str` of BÊ does.
+/// `text` ends with a zero byte, as the `str` of Fogu does.
 #[no_mangle]
 pub unsafe extern "C" fn engine_top_word(text: *const c_char) -> *mut c_char {
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();

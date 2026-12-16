@@ -1,7 +1,7 @@
-//! Bodies of the `__be_*` functions requested by the lowering: checked arithmetic,
+//! Bodies of the `__fogu_*` functions requested by the lowering: checked arithmetic,
 //! `float` operations, conversions and globals. They are internal and marked `alwaysinline`.
 
-use super::llvm::{be, LlvmBackend};
+use super::llvm::{failed, LlvmBackend};
 use crate::ir;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::intrinsics::Intrinsic;
@@ -22,73 +22,73 @@ impl<'ctx> LlvmBackend<'ctx> {
         let int = |i| arg(i).into_int_value();
         let flt = |i| arg(i).into_float_value();
         let i64t = ctx.i64_type();
-        let ret = |v: &dyn BasicValue<'ctx>| b.build_return(Some(v)).map(|_| ()).map_err(be);
+        let ret = |v: &dyn BasicValue<'ctx>| b.build_return(Some(v)).map(|_| ()).map_err(failed);
 
-        if let Some(n) = f.name.strip_prefix("__be_gload.") {
+        if let Some(n) = f.name.strip_prefix("__fogu_gload.") {
             let g = self.global(n, f.ret);
-            let v = b.build_load(self.basic_ty(f.ret), g, "g").map_err(be)?;
+            let v = b.build_load(self.basic_ty(f.ret), g, "g").map_err(failed)?;
             return ret(&v);
         }
-        if let Some(n) = f.name.strip_prefix("__be_gstore.") {
+        if let Some(n) = f.name.strip_prefix("__fogu_gstore.") {
             let g = self.global(n, f.params[0]);
-            b.build_store(g, arg(0)).map_err(be)?;
-            b.build_return(None).map_err(be)?;
+            b.build_store(g, arg(0)).map_err(failed)?;
+            b.build_return(None).map_err(failed)?;
             return Ok(());
         }
-        if let Some(code) = f.name.strip_prefix("__be_peek.") {
+        if let Some(code) = f.name.strip_prefix("__fogu_peek.") {
             let addr = self.address(int(0))?;
             let (t, signed) = self.c_type(code);
-            let v = b.build_load(t, addr, "v").map_err(be)?;
+            let v = b.build_load(t, addr, "v").map_err(failed)?;
             return ret(&self.widen(v, code, signed)?);
         }
-        if let Some(code) = f.name.strip_prefix("__be_poke.") {
+        if let Some(code) = f.name.strip_prefix("__fogu_poke.") {
             let addr = self.address(int(0))?;
             let v = self.narrow(arg(1), code)?;
-            b.build_store(addr, v).map_err(be)?;
-            b.build_return(None).map_err(be)?;
+            b.build_store(addr, v).map_err(failed)?;
+            b.build_return(None).map_err(failed)?;
             return Ok(());
         }
-        if let Some(size) = f.name.strip_prefix("__be_offset.") {
+        if let Some(size) = f.name.strip_prefix("__fogu_offset.") {
             // `p`: a pointer of C, with 4 bytes in a system of 32 bits
             let size = match size {
                 "p" => i64t.const_int(u64::from(self.word_bits / 8), false),
                 n => i64t.const_int(n.parse().map_err(|_| "bad offset".to_string())?, false),
             };
-            let bytes = b.build_int_mul(int(1), size, "bytes").map_err(be)?;
-            return ret(&b.build_int_add(int(0), bytes, "addr").map_err(be)?);
+            let bytes = b.build_int_mul(int(1), size, "bytes").map_err(failed)?;
+            return ret(&b.build_int_add(int(0), bytes, "addr").map_err(failed)?);
         }
-        if let Some(target) = f.name.strip_prefix("__be_fnaddr.") {
+        if let Some(target) = f.name.strip_prefix("__fogu_fnaddr.") {
             // the address of a function (a task's entry point)
             let target = self.module.get_function(&super::llvm::symbol(target)).ok_or("unknown task entry")?;
             let pointer = target.as_global_value().as_pointer_value();
-            return ret(&b.build_ptr_to_int(pointer, i64t, "fn").map_err(be)?);
+            return ret(&b.build_ptr_to_int(pointer, i64t, "fn").map_err(failed)?);
         }
-        if let Some(spec) = f.name.strip_prefix("__be_ffi.") {
+        if let Some(spec) = f.name.strip_prefix("__fogu_ffi.") {
             return self.define_ffi(spec, fv);
         }
-        if f.name.starts_with("__be_range.") {
+        if f.name.starts_with("__fogu_range.") {
             let (v, lo, hi) = (int(0), int(1), int(2));
-            let below = b.build_int_compare(IntPredicate::SLT, v, lo, "lo").map_err(be)?;
-            let above = b.build_int_compare(IntPredicate::SGT, v, hi, "hi").map_err(be)?;
-            self.guard(fv, b.build_or(below, above, "out").map_err(be)?, 1)?;
+            let below = b.build_int_compare(IntPredicate::SLT, v, lo, "lo").map_err(failed)?;
+            let above = b.build_int_compare(IntPredicate::SGT, v, hi, "hi").map_err(failed)?;
+            self.guard(fv, b.build_or(below, above, "out").map_err(failed)?, 1)?;
             return ret(&v);
         }
-        if let Some(kind) = f.name.strip_prefix("__be_wrap.") {
+        if let Some(kind) = f.name.strip_prefix("__fogu_wrap.") {
             let (signed, bits) = kind.split_at(1);
             let small = match bits {
                 "8" => ctx.i8_type(),
                 "16" => ctx.i16_type(),
                 _ => ctx.i32_type(),
             };
-            let cut = b.build_int_truncate(int(0), small, "cut").map_err(be)?;
+            let cut = b.build_int_truncate(int(0), small, "cut").map_err(failed)?;
             let wide = if signed == "i" {
                 b.build_int_s_extend(cut, i64t, "w")
             } else {
                 b.build_int_z_extend(cut, i64t, "w")
             };
-            return ret(&wide.map_err(be)?);
+            return ret(&wide.map_err(failed)?);
         }
-        match &f.name["__be_".len()..] {
+        match &f.name["__fogu_".len()..] {
             op @ ("add" | "sub" | "mul") => {
                 let v = self.checked(fv, &format!("s{op}"), int(0), int(1))?;
                 ret(&v)
@@ -99,20 +99,20 @@ impl<'ctx> LlvmBackend<'ctx> {
             }
             op @ ("div" | "rem") => {
                 let (x, y) = (int(0), int(1));
-                let cmp = |a, c, name| b.build_int_compare(IntPredicate::EQ, a, c, name).map_err(be);
+                let cmp = |a, c, name| b.build_int_compare(IntPredicate::EQ, a, c, name).map_err(failed);
                 self.guard(fv, cmp(y, i64t.const_zero(), "zero")?, 0)?;
                 let m1 = cmp(y, i64t.const_all_ones(), "m1")?;
                 if op == "div" {
                     let min = cmp(x, i64t.const_int(1u64 << 63, false), "min")?;
-                    self.guard(fv, b.build_and(m1, min, "ovf").map_err(be)?, 1)?;
-                    ret(&b.build_int_signed_div(x, y, "div").map_err(be)?)
+                    self.guard(fv, b.build_and(m1, min, "ovf").map_err(failed)?, 1)?;
+                    ret(&b.build_int_signed_div(x, y, "div").map_err(failed)?)
                 } else {
                     // x % -1 is 0 (also for the smallest integer, where `srem` would be undefined)
                     let safe = b
                         .build_select(m1, i64t.const_int(1, false), y, "d")
-                        .map_err(be)?
+                        .map_err(failed)?
                         .into_int_value();
-                    ret(&b.build_int_signed_rem(x, safe, "rem").map_err(be)?)
+                    ret(&b.build_int_signed_rem(x, safe, "rem").map_err(failed)?)
                 }
             }
             op @ ("uadd" | "usub" | "umul") => {
@@ -121,30 +121,30 @@ impl<'ctx> LlvmBackend<'ctx> {
             }
             op @ ("udiv" | "urem") => {
                 let (x, y) = (int(0), int(1));
-                let zero = b.build_int_compare(IntPredicate::EQ, y, i64t.const_zero(), "zero").map_err(be)?;
+                let zero = b.build_int_compare(IntPredicate::EQ, y, i64t.const_zero(), "zero").map_err(failed)?;
                 self.guard(fv, zero, 0)?;
                 if op == "udiv" {
-                    ret(&b.build_int_unsigned_div(x, y, "div").map_err(be)?)
+                    ret(&b.build_int_unsigned_div(x, y, "div").map_err(failed)?)
                 } else {
-                    ret(&b.build_int_unsigned_rem(x, y, "rem").map_err(be)?)
+                    ret(&b.build_int_unsigned_rem(x, y, "rem").map_err(failed)?)
                 }
             }
             op @ ("ult" | "ule") => {
                 let p = if op == "ult" { IntPredicate::ULT } else { IntPredicate::ULE };
-                ret(&b.build_int_compare(p, int(0), int(1), "c").map_err(be)?)
+                ret(&b.build_int_compare(p, int(0), int(1), "c").map_err(failed)?)
             }
-            "p2i" => ret(&b.build_ptr_to_int(arg(0).into_pointer_value(), i64t, "p").map_err(be)?),
-            "u2f" => ret(&b.build_unsigned_int_to_float(int(0), ctx.f64_type(), "f").map_err(be)?),
+            "p2i" => ret(&b.build_ptr_to_int(arg(0).into_pointer_value(), i64t, "p").map_err(failed)?),
+            "u2f" => ret(&b.build_unsigned_int_to_float(int(0), ctx.f64_type(), "f").map_err(failed)?),
             "fround" => {
-                let small = b.build_float_trunc(flt(0), ctx.f32_type(), "s").map_err(be)?;
-                ret(&b.build_float_ext(small, ctx.f64_type(), "d").map_err(be)?)
+                let small = b.build_float_trunc(flt(0), ctx.f32_type(), "s").map_err(failed)?;
+                ret(&b.build_float_ext(small, ctx.f64_type(), "d").map_err(failed)?)
             }
-            "fconst" => ret(&b.build_bit_cast(int(0), ctx.f64_type(), "f").map_err(be)?),
-            "fadd" => ret(&b.build_float_add(flt(0), flt(1), "f").map_err(be)?),
-            "fsub" => ret(&b.build_float_sub(flt(0), flt(1), "f").map_err(be)?),
-            "fmul" => ret(&b.build_float_mul(flt(0), flt(1), "f").map_err(be)?),
-            "fdiv" => ret(&b.build_float_div(flt(0), flt(1), "f").map_err(be)?),
-            "fneg" => ret(&b.build_float_neg(flt(0), "f").map_err(be)?),
+            "fconst" => ret(&b.build_bit_cast(int(0), ctx.f64_type(), "f").map_err(failed)?),
+            "fadd" => ret(&b.build_float_add(flt(0), flt(1), "f").map_err(failed)?),
+            "fsub" => ret(&b.build_float_sub(flt(0), flt(1), "f").map_err(failed)?),
+            "fmul" => ret(&b.build_float_mul(flt(0), flt(1), "f").map_err(failed)?),
+            "fdiv" => ret(&b.build_float_div(flt(0), flt(1), "f").map_err(failed)?),
+            "fneg" => ret(&b.build_float_neg(flt(0), "f").map_err(failed)?),
             op @ ("feq" | "fne" | "flt" | "fle") => {
                 let p = match op {
                     "feq" => FloatPredicate::OEQ,
@@ -152,11 +152,11 @@ impl<'ctx> LlvmBackend<'ctx> {
                     "flt" => FloatPredicate::OLT,
                     _ => FloatPredicate::OLE,
                 };
-                ret(&b.build_float_compare(p, flt(0), flt(1), "c").map_err(be)?)
+                ret(&b.build_float_compare(p, flt(0), flt(1), "c").map_err(failed)?)
             }
-            "i2f" => ret(&b.build_signed_int_to_float(int(0), ctx.f64_type(), "f").map_err(be)?),
-            "b2i" => ret(&b.build_int_z_extend(int(0), i64t, "z").map_err(be)?),
-            other => Err(format!("unknown helper __be_{other}")),
+            "i2f" => ret(&b.build_signed_int_to_float(int(0), ctx.f64_type(), "f").map_err(failed)?),
+            "b2i" => ret(&b.build_int_z_extend(int(0), i64t, "z").map_err(failed)?),
+            other => Err(format!("unknown helper __fogu_{other}")),
         }
     }
 
@@ -185,7 +185,7 @@ impl<'ctx> LlvmBackend<'ctx> {
 
     fn address(&self, v: IntValue<'ctx>) -> Result<PointerValue<'ctx>, String> {
         let t = self.context.ptr_type(Default::default());
-        self.builder.build_int_to_ptr(v, t, "addr").map_err(be)
+        self.builder.build_int_to_ptr(v, t, "addr").map_err(failed)
     }
 
     /// In-memory value -> IR value (i64, f64, i1 or text pointer).
@@ -193,12 +193,12 @@ impl<'ctx> LlvmBackend<'ctx> {
         let b = &self.builder;
         let i64t = self.context.i64_type();
         Ok(match code {
-            "isize" => b.build_int_s_extend_or_bit_cast(v.into_int_value(), i64t, "w").map_err(be)?.into(),
-            "usize" => b.build_int_z_extend_or_bit_cast(v.into_int_value(), i64t, "w").map_err(be)?.into(),
-            "i8" | "i16" | "i32" if signed => b.build_int_s_extend(v.into_int_value(), i64t, "w").map_err(be)?.into(),
-            "u8" | "u16" | "u32" => b.build_int_z_extend(v.into_int_value(), i64t, "w").map_err(be)?.into(),
-            "f32" => b.build_float_ext(v.into_float_value(), self.context.f64_type(), "w").map_err(be)?.into(),
-            "p" => b.build_ptr_to_int(v.into_pointer_value(), i64t, "w").map_err(be)?.into(),
+            "isize" => b.build_int_s_extend_or_bit_cast(v.into_int_value(), i64t, "w").map_err(failed)?.into(),
+            "usize" => b.build_int_z_extend_or_bit_cast(v.into_int_value(), i64t, "w").map_err(failed)?.into(),
+            "i8" | "i16" | "i32" if signed => b.build_int_s_extend(v.into_int_value(), i64t, "w").map_err(failed)?.into(),
+            "u8" | "u16" | "u32" => b.build_int_z_extend(v.into_int_value(), i64t, "w").map_err(failed)?.into(),
+            "f32" => b.build_float_ext(v.into_float_value(), self.context.f64_type(), "w").map_err(failed)?.into(),
+            "p" => b.build_ptr_to_int(v.into_pointer_value(), i64t, "w").map_err(failed)?.into(),
             _ => v,
         })
     }
@@ -209,10 +209,10 @@ impl<'ctx> LlvmBackend<'ctx> {
         Ok(match code {
             "i8" | "i16" | "i32" | "u8" | "u16" | "u32" => {
                 let t = self.c_type(code).0.into_int_type();
-                b.build_int_truncate(v.into_int_value(), t, "n").map_err(be)?.into()
+                b.build_int_truncate(v.into_int_value(), t, "n").map_err(failed)?.into()
             }
-            "usize" | "isize" => b.build_int_truncate_or_bit_cast(v.into_int_value(), self.word(), "n").map_err(be)?.into(),
-            "f32" => b.build_float_trunc(v.into_float_value(), self.context.f32_type(), "n").map_err(be)?.into(),
+            "usize" | "isize" => b.build_int_truncate_or_bit_cast(v.into_int_value(), self.word(), "n").map_err(failed)?.into(),
+            "f32" => b.build_float_trunc(v.into_float_value(), self.context.f32_type(), "n").map_err(failed)?.into(),
             "p" => self.address(v.into_int_value())?.into(),
             _ => v,
         })
@@ -253,19 +253,19 @@ impl<'ctx> LlvmBackend<'ctx> {
             let v = fv.get_nth_param(i as u32).ok_or("missing ffi parameter")?;
             args.push(self.narrow(v, c)?.into());
         }
-        let call = b.build_call(target, &args, "c").map_err(be)?;
+        let call = b.build_call(target, &args, "c").map_err(failed)?;
         if ret == "v" {
-            b.build_return(None).map_err(be)?;
+            b.build_return(None).map_err(failed)?;
         } else {
             let v = call.try_as_basic_value().unwrap_basic();
             let v = self.widen(v, ret, ret.starts_with('i'))?;
-            b.build_return(Some(&v)).map_err(be)?;
+            b.build_return(Some(&v)).map_err(failed)?;
         }
         Ok(())
     }
 
     fn global(&self, n: &str, ty: crate::types::Ty) -> inkwell::values::PointerValue<'ctx> {
-        let name = format!(".bex.global.{n}");
+        let name = format!(".fg.global.{n}");
         let g = self.module.get_global(&name).unwrap_or_else(|| {
             let t = self.basic_ty(ty);
             let g = self.module.add_global(t, None, &name);
@@ -276,20 +276,20 @@ impl<'ctx> LlvmBackend<'ctx> {
         g.as_pointer_value()
     }
 
-    /// If `bad`, calls `be_panic(code)`; continues in a new block.
+    /// If `bad`, calls `fogu_panic(code)`; continues in a new block.
     fn guard(&self, fv: FunctionValue<'ctx>, bad: IntValue<'ctx>, code: u64) -> Result<(), String> {
         let ctx = self.context;
         let b = &self.builder;
-        let panic = self.module.get_function("be_panic").unwrap_or_else(|| {
+        let panic = self.module.get_function("fogu_panic").unwrap_or_else(|| {
             let t = ctx.void_type().fn_type(&[ctx.i64_type().into()], false);
-            self.module.add_function("be_panic", t, None)
+            self.module.add_function("fogu_panic", t, None)
         });
         let fail = ctx.append_basic_block(fv, "fail");
         let ok = ctx.append_basic_block(fv, "ok");
-        b.build_conditional_branch(bad, fail, ok).map_err(be)?;
+        b.build_conditional_branch(bad, fail, ok).map_err(failed)?;
         b.position_at_end(fail);
-        b.build_call(panic, &[ctx.i64_type().const_int(code, false).into()], "").map_err(be)?;
-        b.build_unreachable().map_err(be)?;
+        b.build_call(panic, &[ctx.i64_type().const_int(code, false).into()], "").map_err(failed)?;
+        b.build_unreachable().map_err(failed)?;
         b.position_at_end(ok);
         Ok(())
     }
@@ -309,12 +309,12 @@ impl<'ctx> LlvmBackend<'ctx> {
         let pair = self
             .builder
             .build_call(decl, &[x.into(), y.into()], "ovf")
-            .map_err(be)?
+            .map_err(failed)?
             .try_as_basic_value()
             .unwrap_basic()
             .into_struct_value();
-        let value = self.builder.build_extract_value(pair, 0, "v").map_err(be)?;
-        let flag = self.builder.build_extract_value(pair, 1, "f").map_err(be)?.into_int_value();
+        let value = self.builder.build_extract_value(pair, 0, "v").map_err(failed)?;
+        let flag = self.builder.build_extract_value(pair, 1, "f").map_err(failed)?.into_int_value();
         self.guard(fv, flag, 1)?;
         Ok(value)
     }

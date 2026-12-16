@@ -1,0 +1,316 @@
+// fogu:json - reading and writing JSON. A value is read with the path to it: d.text("user.tags[0]").
+// What needs the system is in Rust (`base/json.rs`): the tokens, the paths and the text that is written.
+
+extern fn fogu_json_start(text: str)
+extern fn fogu_json_next(): int
+extern fn fogu_json_token(): *u8
+extern fn fogu_json_integer(): int
+extern fn fogu_json_number(): float
+extern fn fogu_json_fail(why: str): int
+extern fn fogu_json_problem(): *u8
+extern fn fogu_json_path(path: str): int
+extern fn fogu_json_step_is_index(i: int): int
+extern fn fogu_json_step_index(i: int): int
+extern fn fogu_json_step_name(i: int): *u8
+extern fn fogu_json_out_start()
+extern fn fogu_json_out(): *u8
+extern fn fogu_json_out_raw(text: str)
+extern fn fogu_json_out_line(depth: int)
+extern fn fogu_json_out_text(text: str)
+extern fn fogu_json_stop(message: str)
+
+const NULL = 0
+const BOOL = 1
+const INT = 2
+const FLOAT = 3
+const TEXT = 4
+const ARRAY = 5
+const OBJECT = 6
+
+const DEEPEST = 200
+
+fn kindName(kind: int): String {
+    if kind == NULL { return String("null") }
+    if kind == BOOL { return String("bool") }
+    if kind == INT { return String("int") }
+    if kind == FLOAT { return String("float") }
+    if kind == TEXT { return String("text") }
+    return kind == ARRAY ? String("array") : String("object")
+}
+
+export struct Json {
+    tag: int = 0
+    whole: int = 0              // also 0 or 1 for a bool, and the size of an array or object
+    number: float = 0.0
+    words: String = ""
+    items: list<Json> = []
+    fields: map<String, Json> = {}
+
+    // ---- reading: "" is the value itself
+
+    // "null", "bool", "int", "float", "text", "array", "object", or "" if there is nothing there.
+    kind(path: str): String {
+        const found = find(self, path)
+        if found == nil { return String("") }
+        return kindName(found.tag)
+    }
+    has(path: str): bool { return find(self, path) != nil }
+    text(path: str): (String, error) {
+        const found = expect(self, path, TEXT)?
+        return String(found.words), nil
+    }
+    int(path: str): (int, error) {
+        const found = expect(self, path, INT)?
+        return found.whole, nil
+    }
+    // Also of an int.
+    float(path: str): (float, error) {
+        const found = expect(self, path, FLOAT)?
+        return found.tag == INT ? float(found.whole) : found.number, nil
+    }
+    bool(path: str): (bool, error) {
+        const found = expect(self, path, BOOL)?
+        return found.whole != 0, nil
+    }
+    // Of an array or object.
+    size(path: str): (int, error) {
+        const found = expect(self, path, ARRAY)?
+        return found.whole, nil
+    }
+    // Of an object, in order.
+    keys(path: str): (list<String>, error) {
+        const found = at(self, path, true)?
+        if found.tag != OBJECT { return nil, wrong(path, "object", found.tag) }
+        return found.fields.keys(), nil
+    }
+    // A copy of what is there.
+    get(path: str): (Json, error) { return at(self, path, true)?, nil }
+
+    // ---- writing: the value must be an object, or an array for `push`
+
+    set(key: str, value: Json) {
+        mustBe(self.tag, OBJECT, "set")
+        self.fields[key] = value
+        self.whole = len(self.fields)
+    }
+    setText(key: str, value: str) { self.set(key, ofText(value)) }
+    setInt(key: str, value: int) { self.set(key, ofInt(value)) }
+    setFloat(key: str, value: float) { self.set(key, ofFloat(value)) }
+    setBool(key: str, value: bool) { self.set(key, ofBool(value)) }
+    setNull(key: str) { self.set(key, ofNull()) }
+    remove(key: str): bool {
+        mustBe(self.tag, OBJECT, "remove")
+        const found = self.fields.remove(key)
+        self.whole = len(self.fields)
+        return found
+    }
+    push(value: Json) {
+        mustBe(self.tag, ARRAY, "push")
+        self.items.push(value)
+        self.whole = len(self.items)
+    }
+
+    stringify(): String {
+        unsafe {
+            fogu_json_out_start()
+            write(self, -1)
+            return String(fogu_json_out())
+        }
+    }
+    // With two spaces for each level.
+    pretty(): String {
+        unsafe {
+            fogu_json_out_start()
+            write(self, 0)
+            return String(fogu_json_out())
+        }
+    }
+}
+
+export fn object(): Json { return made(OBJECT) }
+export fn array(): Json { return made(ARRAY) }
+export fn ofNull(): Json { return made(NULL) }
+export fn ofText(value: str): Json {
+    let v = made(TEXT)
+    v.words = String(value)
+    return v
+}
+export fn ofInt(value: int): Json {
+    let v = made(INT)
+    v.whole = value
+    return v
+}
+export fn ofFloat(value: float): Json {
+    let v = made(FLOAT)
+    v.number = value
+    return v
+}
+export fn ofBool(value: bool): Json {
+    let v = made(BOOL)
+    v.whole = value ? 1 : 0
+    return v
+}
+
+fn made(tag: int): Json {
+    let v = new Json()
+    v.tag = tag
+    return v
+}
+
+// The program ends: it is a mistake in it, not in the data.
+fn mustBe(tag: int, wanted: int, method: str) {
+    if tag != wanted { unsafe { fogu_json_stop(`json: '${method}' needs an ${kindName(wanted)}, and this is ${kindName(tag)}`) } }
+}
+
+fn wrong(path: str, wanted: str, tag: int): error {
+    return error(`JSON: '${path}' is ${kindName(tag)}, not ${wanted}`)
+}
+
+// The value at the path, without what is inside it if it is not `deep`.
+fn walk(v: &Json, i: int, count: int, deep: bool): Json? {
+    unsafe {
+        if i == count { return copied(v, deep) }
+        if fogu_json_step_is_index(i) != 0 {
+            let k = fogu_json_step_index(i)
+            if k < 0 { k += v.whole }
+            if v.tag != ARRAY || k < 0 || k >= v.whole { return nil }
+            return walk(&v.items[k], i + 1, count, deep)
+        }
+        const name = String(fogu_json_step_name(i))
+        if v.tag != OBJECT || !v.fields.has(name) { return nil }
+        return walk(&v.fields[name], i + 1, count, deep)
+    }
+}
+
+fn copied(v: &Json, deep: bool): Json {
+    let c = made(v.tag)
+    c.whole = v.whole
+    c.number = v.number
+    c.words = String(v.words)
+    if deep {
+        for x in v.items { c.items.push(copied(x, true)) }
+        for k, x in v.fields { c.fields[k] = copied(x, true) }
+    }
+    return c
+}
+
+fn at(v: &Json, path: str, deep: bool): (Json, error) {
+    let count = 0
+    unsafe { count = fogu_json_path(path) }
+    if count < 0 { return nil, error(`JSON: '${path}' is not a path`) }
+    const found = walk(v, 0, count, deep)
+    if found == nil { return nil, error(`JSON: there is no '${path}'`) }
+    return found, nil
+}
+
+fn find(v: &Json, path: str): Json? {
+    let count = 0
+    unsafe { count = fogu_json_path(path) }
+    if count < 0 { return nil }
+    return walk(v, 0, count, false)
+}
+
+// An int serves where a float is expected, and an object where an array is, for its size.
+fn expect(v: &Json, path: str, wanted: int): (Json, error) {
+    const found = at(v, path, false)?
+    const ok = found.tag == wanted || (wanted == FLOAT && found.tag == INT) || (wanted == ARRAY && found.tag == OBJECT)
+    if !ok { return nil, wrong(path, kindName(wanted), found.tag) }
+    return found, nil
+}
+
+// The whole text must be one value. A key that is repeated keeps the last value.
+export fn parse(text: str): (Json, error) {
+    unsafe {
+        fogu_json_start(text)
+        const v = value(fogu_json_next(), 0)?
+        if fogu_json_next() != 122 {
+            fogu_json_fail("there is something after the value")
+            return nil, error(String(fogu_json_problem()))
+        }
+        return v, nil
+    }
+}
+
+fn invalid(why: str): error {
+    unsafe {
+        fogu_json_fail(why)           // it keeps the first one
+        return error(String(fogu_json_problem()))
+    }
+}
+
+// `token` is already read: the character that the native side gives it.
+fn value(token: int, depth: int): (Json, error) {
+    unsafe {
+        if token == 115 { return ofText(String(fogu_json_token())), nil }     // s
+        if token == 105 { return ofInt(fogu_json_integer()), nil }            // i
+        if token == 102 { return ofFloat(fogu_json_number()), nil }           // f
+        if token == 116 { return ofBool(fogu_json_integer() != 0), nil }      // t
+        if token == 110 { return ofNull(), nil }                            // n
+        if depth >= DEEPEST { return nil, invalid("too many levels") }
+        if token == 91 {                                                    // [
+            let list = made(ARRAY)
+            let next = fogu_json_next()
+            if next == 93 { return list, nil }
+            while true {
+                list.push(value(next, depth + 1)?)
+                const after = fogu_json_next()
+                if after == 93 { return list, nil }
+                if after != 44 { return nil, invalid("expected ',' or ']'") }
+                next = fogu_json_next()
+            }
+        }
+        if token == 123 {                                                   // {
+            let map = made(OBJECT)
+            let next = fogu_json_next()
+            if next == 125 { return map, nil }
+            while true {
+                if next != 115 { return nil, invalid("expected a key, between quotes") }
+                const key = String(fogu_json_token())
+                if fogu_json_next() != 58 { return nil, invalid("expected ':'") }
+                map.set(key, value(fogu_json_next(), depth + 1)?)
+                const after = fogu_json_next()
+                if after == 125 { return map, nil }
+                if after != 44 { return nil, invalid("expected ',' or '}'") }
+                next = fogu_json_next()
+            }
+        }
+    }
+    return nil, invalid(token == 122 ? "the text ends too soon" : "expected a value")
+}
+
+// `depth`: the level of the lines, or -1 to write everything in one.
+fn write(v: &Json, depth: int) {
+    unsafe {
+        if v.tag == NULL { fogu_json_out_raw("null") }
+        if v.tag == BOOL { fogu_json_out_raw(v.whole != 0 ? "true" : "false") }
+        if v.tag == INT { fogu_json_out_raw(str(v.whole)) }
+        // JSON has no NaN nor infinity
+        if v.tag == FLOAT { fogu_json_out_raw(v.number - v.number == 0.0 ? str(v.number) : "null") }
+        if v.tag == TEXT { fogu_json_out_text(v.words) }
+        if v.tag != ARRAY && v.tag != OBJECT { return }
+        const inner = depth < 0 ? -1 : depth + 1
+        fogu_json_out_raw(v.tag == ARRAY ? "[" : "{")
+        let first = true
+        for x in v.items {
+            separate(first, inner)
+            first = false
+            write(x, inner)
+        }
+        for k, x in v.fields {
+            separate(first, inner)
+            first = false
+            fogu_json_out_text(k)
+            fogu_json_out_raw(depth < 0 ? ":" : ": ")
+            write(x, inner)
+        }
+        if !first && depth >= 0 { fogu_json_out_line(depth) }
+        fogu_json_out_raw(v.tag == ARRAY ? "]" : "}")
+    }
+}
+
+fn separate(first: bool, depth: int) {
+    unsafe {
+        if !first { fogu_json_out_raw(",") }
+        if depth >= 0 { fogu_json_out_line(depth) }
+    }
+}

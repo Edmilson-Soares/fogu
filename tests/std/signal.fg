@@ -1,0 +1,68 @@
+import * as signal from "fogu:signal"
+import * as process from "fogu:process"
+import * as std from "fogu:std"
+
+let jobs = 0
+
+// as the system sends it: with `kill`; Windows has no such thing
+fn send(name: str) {
+    if process.os == "windows" {
+        signal.emit(name, name)
+        return nil, nil
+    }
+    const r = process.run("kill", ["-" + name.slice(3), str(process.pid)])?
+    if !r.ok { return nil, error(r.stderr) }
+    return nil, nil
+}
+
+fn stop() {
+    for i in 0..3 { select { case <-timeout(5): jobs += 1 } }
+    const _, err = send(signal.TERMINATE)
+    if err { print(err.message) }
+    signal.emit(signal.INTERRUPT, "")
+}
+
+fn main() {
+    // events of the program
+    process.on("job", fn(data) { print("job", data) })
+    process.on("job", fn(data) { jobs += data.len() })
+    process.emit("job", "abc")
+    process.emit("nobody", "x")
+    process.off("job")
+    process.emit("job", "lost")
+    print(jobs)
+
+    // a function can change who listens
+    signal.on("once", fn(data) {
+        print("once", data)
+        signal.off("once")
+    })
+    signal.emit("once", "1")
+    signal.emit("once", "2")
+
+    // signals in a channel
+    const usr = signal.notify([signal.USER1, signal.HANGUP])
+    send(signal.USER1)?
+    print(<-usr ?? "")
+    send(signal.HANGUP)?
+    select {
+        case s = <-usr: print(s ?? "")
+        case <-timeout(5s): print("late")
+    }
+    select {
+        case <-usr: print("another")
+        default: print("no more")
+    }
+
+    // a full channel does not stop who sends
+    for i in 0..20 { signal.emit(signal.USER1, "") }
+    let held = 0
+    for i in 0..8 { if <-usr != nil { held += 1 } }
+    print("held", held)
+
+    // the program waits, and the other tasks go on
+    fg stop()
+    const first = std.signal.wait()
+    const second = signal.wait()
+    print(first != second, jobs)
+}

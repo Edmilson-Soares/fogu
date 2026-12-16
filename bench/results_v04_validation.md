@@ -10,7 +10,7 @@ Environment: VM with 2 CPUs, no hardware counters; `taskset` on CPU 1 and interl
 
 - **Same results as v0.3:** the 48 pairs (program × level × variant) have the same N and the same exit code as `bench/results_programs.md` (v0.3).
 - **Absolute times:** they differ from the historical tables by 6.5% in the median (maximum 25%, in `nested_sum -O0`, and uniform across the four variants). Since that shift is the same in all the variants and the generated code is identical to that of v0.3 (objects byte by byte, see `results_v04.md`), it is an effect of the state of the machine between sessions and not of v0.4. No conclusions about absolute performance are drawn between sessions.
-- **Between variants (same session):** the same conclusions as v0.3 hold: BÊ's own passes have a small effect with `-O0`, and LLVM's `-O2` dominates; the differences between variants stay within the measured deviation, and `vs 1st` at `-O2` shows noise of ±8%.
+- **Between variants (same session):** the same conclusions as v0.3 hold: Fogu's own passes have a small effect with `-O0`, and LLVM's `-O2` dominates; the differences between variants stay within the measured deviation, and `vs 1st` at `-O2` shows noise of ±8%.
 - **Cost of the passes (`scale.py`):** SCCP is linear in the `wide` and `chain` families and quadratic in the constructed worst case (`ripple`), as already seen in v0.3; v0.4 does not change it.
 
 ## `programs_bench.py` -O0
@@ -127,7 +127,7 @@ Environment: VM with 2 CPUs, no hardware counters; `taskset` on CPU 1 and interl
 
 ## `bench.py`
 
-## Compilation and IR (median of 15 `-O0` builds; `passes` = time of BÊ's passes)
+## Compilation and IR (median of 15 `-O0` builds; `passes` = time of Fogu's passes)
 
 | program | configuration | insts | phis | blocks | GVN | SCCP consts | SCCP blocks | passes (ms) | build total (ms) | exe -O0 (B) |
 |---|---|---|---|---|---|---|---|---|---|---|

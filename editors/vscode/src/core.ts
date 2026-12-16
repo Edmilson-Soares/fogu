@@ -2,7 +2,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
-/** One error, as `be check --json` prints it: lines and UTF-16 columns that start at 1. */
+/** One error, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
 export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null }
 
 export function parseReport(stdout: string): Report | undefined {
@@ -19,28 +19,28 @@ function isExecutable(path: string): boolean {
   }
 }
 
-/** The setting, then the PATH, then ~/.be/bin: an application opened from the desktop may not have the shell's PATH. */
-export function findBe(setting: string, env: Record<string, string | undefined> = process.env): string | undefined {
+/** The setting, then the PATH, then ~/.fogu/bin: an application opened from the desktop may not have the shell's PATH. */
+export function findFogu(setting: string, env: Record<string, string | undefined> = process.env): string | undefined {
   const home = env.HOME ?? env.USERPROFILE ?? ''
   if (setting) return setting.replace(/^~(?=[\\/])/, home)
-  // on Windows the variable is `Path`, and the file be.exe
+  // on Windows the variable is `Path`, and the file fogu.exe
   const path = env.PATH ?? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
   const folders = (path ?? '').split(delimiter).filter(Boolean)
-  return [...folders, join(env.BE_HOME || join(home, '.be'), 'bin')].map((f) => join(f, process.platform === 'win32' ? 'be.exe' : 'be')).find(isExecutable)
+  return [...folders, join(env.FOGU_HOME || join(home, '.fogu'), 'bin')].map((f) => join(f, process.platform === 'win32' ? 'fogu.exe' : 'fogu')).find(isExecutable)
 }
 
-/** The folder with the be.toml of the project that has `file`. */
+/** The folder with the fogu.toml of the project that has `file`. */
 export function projectOf(file: string): string | undefined {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, 'be.toml'))) return dir
+    if (existsSync(join(dir, 'fogu.toml'))) return dir
     if (dir === dirname(dir)) return undefined
   }
 }
 
 /** The entry file of the project in `root`. */
 export function entryOf(root: string): string {
-  const entry = /^\s*entry\s*=\s*"([^"]*)"/m.exec(readFileSync(join(root, 'be.toml'), 'utf8'))
-  return join(root, entry?.[1] ?? 'src/main.bex')
+  const entry = /^\s*entry\s*=\s*"([^"]*)"/m.exec(readFileSync(join(root, 'fogu.toml'), 'utf8'))
+  return join(root, entry?.[1] ?? 'src/main.fg')
 }
 
 /** The same text without comments and the contents of strings, with every character at the same place. */
@@ -49,7 +49,7 @@ export function code(text: string): string {
   return text.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`/g, blank)
 }
 
-export const isTest = (file: string) => file.endsWith('.test.bex')
+export const isTest = (file: string) => file.endsWith('.test.fg')
 
 export const hasMain = (text: string) => /(^|[\n;}])[ \t]*fn\s+main\s*\(/.test(code(text))
 
@@ -135,11 +135,11 @@ export function imports(text: string): Import[] {
   return out
 }
 
-/** The file of `import ... from "./path"`. Packages are in the store of `be`: they are not followed. */
+/** The file of `import ... from "./path"`. Packages are in the store of `fogu`: they are not followed. */
 export function moduleFile(from: string, path: string): string | undefined {
   if (!/^\.\.?\//.test(path)) return undefined
   const file = join(dirname(from), path)
-  return [file, `${file}.bex`].find((f) => existsSync(f) && statSync(f).isFile())
+  return [file, `${file}.fg`].find((f) => existsSync(f) && statSync(f).isFile())
 }
 
 export const builtins: Record<string, string> = {
@@ -154,10 +154,10 @@ export const builtins: Record<string, string> = {
   str: 'str(x) — converts to text.',
   String: 'String(x) — an owned copy of a text. A String has one owner and is freed with it.',
   char: 'char(n) — the character with that code.',
-  be: 'be f(args) — starts a cooperative task.',
+  fg: 'fg f(args) — starts a cooperative task.',
 }
 export const keywords = ['fn', 'let', 'const', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
-  'be', 'select', 'case', 'default', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
+  'fg', 'select', 'case', 'default', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
 export const types = ['bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'isize', 'float32']
 export const methods: Record<string, string> = {
   push: 'list.push(x) — adds at the end.',

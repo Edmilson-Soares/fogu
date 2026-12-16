@@ -1,27 +1,27 @@
 [workspace]
-members = ["crates/be-std", "crates/std-pack"]
+members = ["crates/fogu-std", "crates/std-pack"]
 # `cargo build` is the compiler
 default-members = ["."]
 
 [package]
-name = "be"
-version = "0.5.0-beta.4"
+name = "fogu"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.85"
-description = "BÊ: experimental compiler in Rust with Inkwell + LLVM"
+description = "Fogu: experimental compiler in Rust with Inkwell + LLVM"
 exclude = ["reference"]
 
 [lib]
-name = "be"
+name = "fogu"
 path = "src/lib.rs"
 
 [[bin]]
-name = "be"
+name = "fogu"
 path = "src/main.rs"
 
 [dependencies]
-# the runtime and the native side of be:*, for `be jit`; the programs get it from prebuilt/std.pack (scripts/std.sh)
-be-std = { path = "crates/be-std" }
+# the runtime and the native side of fogu:*, for `fogu jit`; the programs get it from prebuilt/std.pack (scripts/std.sh)
+fogu-std = { path = "crates/fogu-std" }
 # checksums of the packages (src/driver/packages.rs)
 sha2 = "0.11"
 # zstd compiled from source: LLVM needs it (see scripts/setup_llvm.sh)
@@ -30,7 +30,7 @@ zstd-sys = "2"
 # For another LLVM, change the feature (e.g. "llvm21-1") and keep the Inkwell version pinned.
 inkwell = { version = "0.11.0", default-features = false, features = ["llvm19-1-prefer-static", "target-x86", "target-aarch64", "target-arm"] }
 
-# the static library that `be build` links into the programs
+# the static library that `fogu build` links into the programs
 [profile.std]
 inherits = "release"
 panic = "abort"

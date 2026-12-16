@@ -1,0 +1,18 @@
+struct Outcome { value: int = 0 failure: String? = nil }
+fn check(x) { if x > 2 { return nil, error("big " + str(x)) } return x, nil }
+fn task(x: int, out: chan<Outcome>) {
+    let o = new Outcome()
+    const v, err = check(x)
+    if err { o.failure = String(err.message) } else { o.value = v }
+    out <- o
+}
+
+fn main() {
+    const out: chan<Outcome> = chan()
+    for i in 1..5 { fg task(i, out) }
+    for i in 1..5 {
+        const o = <-out
+        if o { print(o.value, o.failure) }
+    }
+    select { case <-timeout(5ms): }
+}

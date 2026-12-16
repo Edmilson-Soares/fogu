@@ -5,31 +5,31 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import * as core from './core.ts'
 import * as types from './types.ts'
 
-const LANGUAGE = 'be'
-const settings = () => vscode.workspace.getConfiguration('be')
+const LANGUAGE = 'fogu'
+const settings = () => vscode.workspace.getConfiguration('fogu')
 let output: vscode.OutputChannel
 let warned = false
 /** The last types that the compiler gave for each file: the text being written may not be a program. */
 const known = new Map<string, types.Info>()
-/** `be:fs` -> its source, of the installed compiler. */
+/** `fogu:fs` -> its source, of the installed compiler. */
 let standard: Record<string, string> = {}
-const STANDARD = 'be-std'
+const STANDARD = 'fogu-std'
 
 async function loadStandard(): Promise<void> {
-  const be = vscode.workspace.isTrusted ? executable() : undefined
-  if (!be) return
+  const fogu = vscode.workspace.isTrusted ? executable() : undefined
+  if (!fogu) return
   try {
-    const r = await run(be, ['modules'], process.cwd())
+    const r = await run(fogu, ['modules'], process.cwd())
     if (r.status === 0) standard = JSON.parse(r.stdout) as Record<string, string>
-    else output.appendLine('This version of be does not describe its modules: install the latest one.')
+    else output.appendLine('This version of fogu does not describe its modules: install the latest one.')
   } catch (e) {
-    output.appendLine(`be modules: ${e}`)
+    output.appendLine(`fogu modules: ${e}`)
   }
 }
 
-/** `be:net/tcp` <-> be-std:/be/net/tcp.bex */
-const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.bex` })
-const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.bex$/, '')
+/** `fogu:net/tcp` <-> fogu-std:/fogu/net/tcp.fg */
+const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.fg` })
+const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.fg$/, '')
 
 function world(doc: vscode.TextDocument): types.World {
   const file = doc.uri.scheme === STANDARD ? standardName(doc.uri) : doc.uri.fsPath
@@ -57,14 +57,14 @@ function show(m: types.Member): vscode.MarkdownString {
 }
 
 function executable(): string | undefined {
-  const be = core.findBe(settings().get('path', ''))
-  if (!be && !warned) {
+  const fogu = core.findFogu(settings().get('path', ''))
+  if (!fogu && !warned) {
     warned = true
-    void vscode.window.showWarningMessage('BÊ: the "be" executable was not found. Install it, or set its path.', 'Open Settings').then((choice) => {
-      if (choice) void vscode.commands.executeCommand('workbench.action.openSettings', 'be.path')
+    void vscode.window.showWarningMessage('Fogu: the "fogu" executable was not found. Install it, or set its path.', 'Open Settings').then((choice) => {
+      if (choice) void vscode.commands.executeCommand('workbench.action.openSettings', 'fogu.path')
     })
   }
-  return be
+  return fogu
 }
 
 /** Shows the first error of each file, also before it is saved. */
@@ -82,8 +82,8 @@ class Checker implements vscode.Disposable {
   }
 
   private async check(doc: vscode.TextDocument): Promise<void> {
-    const be = executable()
-    if (!be || doc.isClosed) return
+    const fogu = executable()
+    if (!fogu || doc.isClosed) return
     const { version } = doc
     const typed = Object.keys(standard).length > 0
     const text = doc.getText()
@@ -92,12 +92,12 @@ class Checker implements vscode.Disposable {
     let report: core.Report | undefined
     let info: types.Info | undefined
     try {
-      const r = await run(be, args, dirname(file), text)
+      const r = await run(fogu, args, dirname(file), text)
       report = core.parseReport(r.stdout)
       info = types.parseInfo(r.stdout)
-      if (!report && r.status !== 0) output.appendLine(`be ${args.join(' ')}: exit ${r.status}\n${r.stderr}`)
+      if (!report && r.status !== 0) output.appendLine(`fogu ${args.join(' ')}: exit ${r.status}\n${r.stderr}`)
     } catch (e) {
-      output.appendLine(`be check: ${e}`)
+      output.appendLine(`fogu check: ${e}`)
       return
     }
     // the text changed meanwhile: another check is on its way
@@ -109,7 +109,7 @@ class Checker implements vscode.Disposable {
     const where = vscode.Uri.file(isAbsolute(report.file) ? report.file : resolve(dirname(file), report.file))
     const range = new vscode.Range(report.line - 1, report.column - 1, report.endLine - 1, report.endColumn - 1)
     const error = new vscode.Diagnostic(range, report.note ? `${report.message}\n${report.note}` : report.message)
-    error.source = 'be'
+    error.source = 'fogu'
     this.errors.set(where, [error])
     this.shown.set(doc.uri.toString(), where)
   }
@@ -135,9 +135,9 @@ class Checker implements vscode.Disposable {
   }
 }
 
-function run(be: string, args: string[], cwd: string, input = ''): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function run(fogu: string, args: string[], cwd: string, input = ''): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((done, fail) => {
-    const child = spawn(be, args, { cwd, timeout: 30_000 })
+    const child = spawn(fogu, args, { cwd, timeout: 30_000 })
     let stdout = ''
     let stderr = ''
     child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d))
@@ -149,16 +149,16 @@ function run(be: string, args: string[], cwd: string, input = ''): Promise<{ sta
   })
 }
 
-/** Runs `be` in a terminal, without a shell that could interpret the names of files. */
+/** Runs `fogu` in a terminal, without a shell that could interpret the names of files. */
 async function terminal(name: string, args: string[], cwd: string): Promise<void> {
-  const be = executable()
-  if (!be) return
-  const task = new vscode.Task({ type: LANGUAGE, args }, vscode.TaskScope.Workspace, name, 'BÊ', new vscode.ProcessExecution(be, args, { cwd }))
+  const fogu = executable()
+  if (!fogu) return
+  const task = new vscode.Task({ type: LANGUAGE, args }, vscode.TaskScope.Workspace, name, 'Fogu', new vscode.ProcessExecution(fogu, args, { cwd }))
   task.presentationOptions = { clear: true, focus: false, panel: vscode.TaskPanelKind.Shared, showReuseMessage: false }
   await vscode.tasks.executeTask(task)
 }
 
-/** `be test`, for one test, a file or the whole project. */
+/** `fogu test`, for one test, a file or the whole project. */
 async function runTests(uri?: vscode.Uri, name?: string): Promise<void> {
   await vscode.workspace.saveAll(false)
   const root = uri ? (core.projectOf(uri.fsPath) ?? dirname(uri.fsPath)) : currentProject()
@@ -179,22 +179,22 @@ function currentProject(): string | undefined {
   const active = vscode.window.activeTextEditor?.document.uri
   const from = active?.scheme === 'file' ? active.fsPath : join(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '', 'x')
   const root = isAbsolute(from) ? core.projectOf(from) : undefined
-  if (!root) void vscode.window.showErrorMessage('BÊ: this is not a project (no be.toml).')
+  if (!root) void vscode.window.showErrorMessage('Fogu: this is not a project (no fogu.toml).')
   return root
 }
 
 async function newProject(): Promise<void> {
-  const be = executable()
-  if (!be) return
-  const kind = await vscode.window.showQuickPick([{ label: 'Program', description: 'with fn main' }, { label: 'Library', description: 'a package for other projects' }], { title: 'New BÊ project' })
+  const fogu = executable()
+  if (!fogu) return
+  const kind = await vscode.window.showQuickPick([{ label: 'Program', description: 'with fn main' }, { label: 'Library', description: 'a package for other projects' }], { title: 'New Fogu project' })
   const name = kind && (await vscode.window.showInputBox({
     title: 'Name of the project',
     validateInput: (v) => (/^[A-Za-z][A-Za-z0-9_-]*$/.test(v) ? undefined : 'Letters, digits, - and _, starting with a letter'),
   }))
   const folder = name && (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: 'Create here' }))?.[0]
   if (!kind || !name || !folder) return
-  const r = await run(be, ['new', name, ...(kind.label === 'Library' ? ['--lib'] : [])], folder.fsPath)
-  if (r.status !== 0) void vscode.window.showErrorMessage(`BÊ: ${r.stderr}`)
+  const r = await run(fogu, ['new', name, ...(kind.label === 'Library' ? ['--lib'] : [])], folder.fsPath)
+  if (r.status !== 0) void vscode.window.showErrorMessage(`Fogu: ${r.stderr}`)
   else await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.joinPath(folder, name), { forceNewWindow: !!vscode.workspace.workspaceFolders })
 }
 
@@ -264,7 +264,7 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
   // the names of the modules, in `from "..."`
   if (/\bfrom\s*["'][^"']*$/.test(line)) {
     const start = at.translate(0, -/[^"']*$/.exec(line)![0].length)
-    return Object.keys(standard).filter((m) => m !== 'be:prelude').map((m) =>
+    return Object.keys(standard).filter((m) => m !== 'fogu:prelude').map((m) =>
       Object.assign(item(m, K.Module), { range: new vscode.Range(start, at), filterText: m }))
   }
   const members = types.completions(world(doc), doc.offsetAt(at))
@@ -289,14 +289,14 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
   return [
     ...core.declarations(text).filter((d) => !d.parent && d.name !== 'main').map(of),
     ...all.flatMap((i) => [...[...i.names.keys()].map((n) => item(n, K.Reference, i.path)), ...i.modules.map((n) => item(n, K.Module, i.path))]),
-    ...Object.entries(core.builtins).filter(([n]) => n !== 'be').map(([n, detail]) => item(n, K.Function, detail)),
+    ...Object.entries(core.builtins).filter(([n]) => n !== 'fg').map(([n, detail]) => item(n, K.Function, detail)),
     ...core.keywords.map((n) => item(n, K.Keyword)),
     ...core.types.map((n) => item(n, K.TypeParameter)),
   ]
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  output = vscode.window.createOutputChannel('BÊ')
+  output = vscode.window.createOutputChannel('Fogu')
   const checker = new Checker()
   const mode = () => settings().get('check', 'type')
   const checkAll = () => vscode.workspace.textDocuments.forEach((d) => mode() !== 'off' && checker.schedule(d, 0))
@@ -311,19 +311,19 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidCloseTextDocument((d) => checker.close(d)),
     vscode.workspace.onDidGrantWorkspaceTrust(() => void loadStandard().then(checkAll)),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('be')) return
+      if (!e.affectsConfiguration('fogu')) return
       warned = false
       if (mode() === 'off') vscode.workspace.textDocuments.forEach((d) => checker.close(d))
       void loadStandard().then(checkAll)
     }),
-    vscode.commands.registerCommand('be.run', (uri?: vscode.Uri) => program('run', uri)),
-    vscode.commands.registerCommand('be.buildRun', (uri?: vscode.Uri) => program('build run', uri)),
-    vscode.commands.registerCommand('be.build', (uri?: vscode.Uri) => program('build', uri)),
-    vscode.commands.registerCommand('be.test', () => runTests()),
-    vscode.commands.registerCommand('be.testOne', runTests),
-    vscode.commands.registerCommand('be.newProject', newProject),
-    vscode.commands.registerCommand('be.addPackage', addPackage),
-    vscode.commands.registerCommand('be.installPackages', async () => {
+    vscode.commands.registerCommand('fogu.run', (uri?: vscode.Uri) => program('run', uri)),
+    vscode.commands.registerCommand('fogu.buildRun', (uri?: vscode.Uri) => program('build run', uri)),
+    vscode.commands.registerCommand('fogu.build', (uri?: vscode.Uri) => program('build', uri)),
+    vscode.commands.registerCommand('fogu.test', () => runTests()),
+    vscode.commands.registerCommand('fogu.testOne', runTests),
+    vscode.commands.registerCommand('fogu.newProject', newProject),
+    vscode.commands.registerCommand('fogu.addPackage', addPackage),
+    vscode.commands.registerCommand('fogu.installPackages', async () => {
       const root = currentProject()
       if (root) await terminal('install', ['install'], root)
     }),
@@ -364,8 +364,8 @@ export function activate(context: vscode.ExtensionContext): void {
         core.declarations(doc.getText()).filter((d) => d.kind === 'function').flatMap((d) => {
           const at = doc.positionAt(d.start)
           const lens = (title: string, command: string, args: unknown[]) => [new vscode.CodeLens(new vscode.Range(at, at), { title, command, arguments: args })]
-          if (d.name === 'main') return lens('$(play) Run', 'be.run', [doc.uri])
-          if (core.isTest(doc.fileName) && d.name.startsWith('test_')) return lens('$(beaker) Run Test', 'be.testOne', [doc.uri, d.name])
+          if (d.name === 'main') return lens('$(play) Run', 'fogu.run', [doc.uri])
+          if (core.isTest(doc.fileName) && d.name.startsWith('test_')) return lens('$(beaker) Run Test', 'fogu.testOne', [doc.uri, d.name])
           return []
         }),
     }),

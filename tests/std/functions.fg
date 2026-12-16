@@ -1,0 +1,110 @@
+// Functions as values.
+
+struct Request { path: String = "/"  count: int = 0 }
+
+struct Server {
+    name: String = "s"
+    handler: fn(&Request): String = fn(r) { return "default " + r.path }
+    onEnd: (fn(int))? = nil
+
+    run(path: str): String {
+        let r = new Request()
+        r.path = String(path)
+        return self.handler(&r)
+    }
+}
+
+let total = 0
+
+fn twice(x: int): int { return x * 2 }
+fn apply(f: fn(int): int, x: int): int { return f(x) }
+fn any(f, x) { return f(x) }
+fn adder(n: int): fn(int): int { return fn(x: int): int { return x + n } }
+fn checked(f: fn(str): (int, error), s: str): (int, error) { return f(s)? + 1, nil }
+fn each(l: &list<int>, f: fn(int)) { for x in *l { f(x) } }
+fn worker(f: fn(int): int, out: chan<int>) { out <- f(20) }
+
+fn main() {
+    print(apply(twice, 4), apply(fn(x) { return x + 1 }, 4), any(twice, 5))
+    const add = adder(10)
+    print(add(1), adder(1)(2), make_table()["double"](3))
+
+    // it keeps copies of text and becomes the owner of the rest
+    const word = "a" + "b"
+    const names = ["x", "y"]
+    const p = new Request()
+    const limit: int? = 3
+    const join = fn(s: str): String { return word + s + names.join("") + p.path + str(limit ?? 0) }
+    print(join("-"), join("+"), word)
+    const again = join
+    print(again("="))
+
+    let s = new Server()
+    print(s.run("/a"))
+    s.handler = fn(r) { return word + " " + r.path }
+    print(s.run("/b"), s.handler(&new_request()))
+    if s.onEnd == nil { print("no end") }
+    s.onEnd = fn(n) { total += n }
+    const end = s.onEnd
+    if end != nil { end(5) }
+    print(total)
+
+    const parse = fn(s: str): (int, error) {
+        if s == "" { return 0, error("empty") }
+        return len(s), nil
+    }
+    print(checked(parse, "abc")?)
+    const _, e = checked(parse, "")
+    print(e.message)
+
+    each(&[1, 2, 3], fn(x) { total += x })
+    print(total)
+
+    // in lists, maps and channels
+    let all: list<fn(int): int> = [twice, add]
+    all.push(fn(x) { return -x })
+    for f in all { print(f(3)) }
+    print(all[2](1))
+    const table: map<str, fn(int): int> = {double: twice}
+    print(table["double"](8))
+
+    const out = chan<int>(2)
+    fg worker(add, out)
+    fg worker(fn(x) { return x * x }, out)
+    print((<-out ?? 0) + (<-out ?? 0))
+
+    const log = fn(x: String) { print("task", x) }
+    fg log("one")
+    select { case <-timeout(5): {} }
+    more()
+}
+
+struct Events {
+    table: map<str, list<fn(String)>> = {}
+
+    on(name: str, f: fn(String)) {
+        if !self.table.has(name) { self.table[name] = [] }
+        self.table[name].push(f)
+    }
+    emit(name: str, v: str) { for f in self.table[name] { f(String(v)) } }
+}
+
+fn compose(f: fn(int): int, g: fn(int): int): fn(int): int { return fn(x: int): int { return g(f(x)) } }
+
+fn more() {
+    let events = new Events()
+    const tag = "t" + "ag"
+    events.on("a", fn(v) { print(tag, v) })
+    events.on("a", fn(v) { total += len(v) })
+    events.emit("a", "hello")
+    print(total)
+
+    let f = adder(0)
+    for i in 1..5 { f = compose(f, adder(i)) }
+    print(f(1), (fn(a: float): float { return a / 2.0 })(3.0), (tag + "s").upper())
+    const deep = fn(a: int): fn(int): int { return fn(b: int): int { return a * 10 + b } }
+    print(deep(1)(2))
+}
+
+fn new_request(): Request { return new Request() }
+fn make_table(): map<str, fn(int): int> { return {double: twice} }

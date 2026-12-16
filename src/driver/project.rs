@@ -1,15 +1,15 @@
-//! Projects: `be new`, `be init` and the `be.toml` file.
+//! Projects: `fogu new`, `fogu init` and the `fogu.toml` file.
 //!
-//! `be.toml` says where a program starts, so that `be run` needs no file. It is a small subset of
+//! `fogu.toml` says where a program starts, so that `fogu run` needs no file. It is a small subset of
 //! TOML: one `key = "value"` per line, the sections `[dependencies]` (see `packages`), `[link]`
 //! (see `native`) and `[scripts]`, and comments.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const MANIFEST: &str = "be.toml";
-const ENTRY: &str = "src/main.bex";
-const LIBRARY: &str = "src/lib.bex";
+pub const MANIFEST: &str = "fogu.toml";
+const ENTRY: &str = "src/main.fg";
+const LIBRARY: &str = "src/lib.fg";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Project {
@@ -20,17 +20,17 @@ pub struct Project {
     pub dependencies: BTreeMap<String, String>,
     /// Name of a native library -> where it comes from.
     pub link: BTreeMap<String, String>,
-    /// `be <name>` -> a command for the shell.
+    /// `fogu <name>` -> a command for the shell.
     pub scripts: BTreeMap<String, String>,
 }
 
 impl Project {
-    /// The entry of a library is `lib.bex`: it has exports instead of a `main`.
+    /// The entry of a library is `lib.fg`: it has exports instead of a `main`.
     pub fn is_library(&self) -> bool {
-        self.entry.file_name().is_some_and(|f| f == "lib.bex")
+        self.entry.file_name().is_some_and(|f| f == "lib.fg")
     }
 
-    /// The executable that `be build` writes: in `build/`, or in a folder of its own for a target.
+    /// The executable that `fogu build` writes: in `build/`, or in a folder of its own for a target.
     pub(super) fn executable(&self, target: Option<&super::target::Target>) -> PathBuf {
         let folder = self.root.join("build");
         let folder = target.map_or(folder.clone(), |t| folder.join(t.name));
@@ -38,21 +38,21 @@ impl Project {
     }
 }
 
-/// `be new [--lib] <path>`: creates the folder and the project in it.
+/// `fogu new [--lib] <path>`: creates the folder and the project in it.
 pub fn create(path: &str, library: bool) -> Result<(), String> {
     let root = Path::new(path);
     let name = root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     check_name(name)?;
     if root.exists() {
-        return Err(format!("'{path}' already exists: use 'be init' inside it"));
+        return Err(format!("'{path}' already exists: use 'fogu init' inside it"));
     }
     std::fs::create_dir_all(root).map_err(|e| format!("{path}: {e}"))?;
     write_files(root, name, library)?;
-    println!("created project '{name}'\n\n    cd {path}\n    be {}", if library { "test" } else { "run" });
+    println!("created project '{name}'\n\n    cd {path}\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
 
-/// `be init`: the same in the current folder, without replacing any file.
+/// `fogu init`: the same in the current folder, without replacing any file.
 pub fn init(library: bool) -> Result<(), String> {
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     if root.join(MANIFEST).exists() {
@@ -61,7 +61,7 @@ pub fn init(library: bool) -> Result<(), String> {
     let name = root.file_name().and_then(|n| n.to_str()).unwrap_or_default().replace([' ', '.'], "-");
     check_name(&name)?;
     write_files(&root, &name, library)?;
-    println!("created project '{name}' in this folder\n\n    be {}", if library { "test" } else { "run" });
+    println!("created project '{name}' in this folder\n\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
 
@@ -80,15 +80,15 @@ fn write_files(root: &Path, name: &str, library: bool) -> Result<(), String> {
     } else {
         (ENTRY, format!("fn main() {{\n    print(\"Hello from {name}!\")\n}}\n"))
     };
-    let scripts = if library { "" } else { "\n[scripts]\ndev = \"be run --watch\"\n" };
+    let scripts = if library { "" } else { "\n[scripts]\ndev = \"fogu run --watch\"\n" };
     let mut files = vec![
         (MANIFEST, format!("name = \"{name}\"\nversion = \"0.1.0\"\nentry = \"{entry}\"\n{scripts}")),
         (entry, code),
         (".gitignore", "/build/\n.env\n".to_string()),
     ];
     if library {
-        let test = "import { equal } from \"be:test\"\nimport { greet } from \"../src/lib\"\n\nfn test_greet() {\n    equal(greet(\"Ana\"), \"Hello, Ana!\")\n}\n";
-        files.push(("tests/lib.test.bex", test.to_string()));
+        let test = "import { equal } from \"fogu:test\"\nimport { greet } from \"../src/lib\"\n\nfn test_greet() {\n    equal(greet(\"Ana\"), \"Hello, Ana!\")\n}\n";
+        files.push(("tests/lib.test.fg", test.to_string()));
     }
     for (file, text) in files {
         let path = root.join(file);
@@ -104,7 +104,7 @@ fn write_files(root: &Path, name: &str, library: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The project that contains `dir`: the closest `be.toml`, going up.
+/// The project that contains `dir`: the closest `fogu.toml`, going up.
 pub fn find(dir: &Path) -> Result<Option<Project>, String> {
     for root in dir.ancestors() {
         if let Some(project) = read(root)? {
@@ -114,7 +114,7 @@ pub fn find(dir: &Path) -> Result<Option<Project>, String> {
     Ok(None)
 }
 
-/// The folder of the project with `dir`, or `dir` if it is in none. `be.toml` may have mistakes: a file runs without it.
+/// The folder of the project with `dir`, or `dir` if it is in none. `fogu.toml` may have mistakes: a file runs without it.
 pub fn root_of(dir: &Path) -> Result<PathBuf, String> {
     let here = Path::new(".");
     let dir = std::path::absolute(if dir.as_os_str().is_empty() { here } else { dir }).map_err(|e| e.to_string())?;
@@ -139,7 +139,7 @@ pub struct Entry<'a> {
     pub value: &'a str,
 }
 
-/// Reads the subset of TOML that `be.toml` and `be.lock` use. Errors start with the line.
+/// Reads the subset of TOML that `fogu.toml` and `fogu.lock` use. Errors start with the line.
 pub fn entries(text: &str) -> Result<Vec<Entry<'_>>, String> {
     let mut out: Vec<Entry> = Vec::new();
     let mut section = "";
@@ -218,7 +218,7 @@ fn parse(text: &str, root: &Path) -> Result<Project, String> {
                     return fail(e.replace("project", "script"));
                 }
                 if super::cli::COMMANDS.contains(&script) {
-                    return fail(format!("'{script}' is a command of be: choose another name for the script"));
+                    return fail(format!("'{script}' is a command of fogu: choose another name for the script"));
                 }
                 scripts.insert(script.to_string(), e.value.to_string());
             }
@@ -229,7 +229,7 @@ fn parse(text: &str, root: &Path) -> Result<Project, String> {
     Ok(Project { root: root.to_path_buf(), name, entry: root.join(entry), dependencies, link, scripts })
 }
 
-/// The text of `be.toml` with one dependency more, changed, or less; the rest stays as the person wrote it.
+/// The text of `fogu.toml` with one dependency more, changed, or less; the rest stays as the person wrote it.
 pub fn set_dependency(text: &str, name: &str, source: Option<&str>) -> String {
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     let new = source.map(|s| format!("{name} = \"{s}\""));
@@ -265,10 +265,10 @@ mod tests {
 
     #[test]
     fn reads_the_manifest() {
-        let p = parse("# app\nname = \"hello\" # here\nversion = \"0.1.0\"\nentry = \"app.bex\"\n", Path::new("/p")).unwrap();
-        assert_eq!(p.entry, Path::new("/p/app.bex"));
+        let p = parse("# app\nname = \"hello\" # here\nversion = \"0.1.0\"\nentry = \"app.fg\"\n", Path::new("/p")).unwrap();
+        assert_eq!(p.entry, Path::new("/p/app.fg"));
         assert_eq!(p.executable(None), Path::new("/p/build/hello").with_extension(std::env::consts::EXE_EXTENSION));
-        assert_eq!(parse("name = \"a\"", Path::new("/p")).unwrap().entry, Path::new("/p/src/main.bex"));
+        assert_eq!(parse("name = \"a\"", Path::new("/p")).unwrap().entry, Path::new("/p/src/main.fg"));
     }
 
     #[test]
@@ -300,8 +300,8 @@ mod tests {
 
     #[test]
     fn scripts() {
-        let p = parse("name = \"a\"\n[scripts]\ndev = \"be run --watch\"\nsay = 'echo \"a b\"' # x\n", Path::new("/p")).unwrap();
-        assert_eq!((p.scripts["dev"].as_str(), p.scripts["say"].as_str()), ("be run --watch", "echo \"a b\""));
+        let p = parse("name = \"a\"\n[scripts]\ndev = \"fogu run --watch\"\nsay = 'echo \"a b\"' # x\n", Path::new("/p")).unwrap();
+        assert_eq!((p.scripts["dev"].as_str(), p.scripts["say"].as_str()), ("fogu run --watch", "echo \"a b\""));
         assert!(parse("name = \"a\"\n[scripts]\ntest = \"x\"", Path::new("/p")).unwrap_err().starts_with("3: 'test' is a command"));
         assert!(parse("name = \"a\"\n[scripts]\na b = \"x\"", Path::new("/p")).unwrap_err().starts_with("3: invalid script name"));
     }

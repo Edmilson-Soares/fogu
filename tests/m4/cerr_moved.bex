@@ -1,7 +1,0 @@
-fn f(l: list<int>) { print(l) }
-
-fn main() {
-    let l = [1]
-    be f(l)
-    print(l)
-}

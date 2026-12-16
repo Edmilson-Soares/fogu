@@ -1,8 +1,0 @@
-let cfg: map<str, str> = {name: "be" + ""}
-fn set(k: String, v: String) { cfg[k] = v return 1 }
-
-fn main() {
-    let n = cfg["name"]
-    print(cfg["name"], set("name", "other"), cfg["name"], n)
-    for k, v in cfg { print(k, v); set("x" + "", "y" + ""); break }
-}

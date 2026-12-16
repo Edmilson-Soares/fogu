@@ -1,4 +1,4 @@
-//! Recursive descent parser, with Fogu's precedences and line rules.
+//! Recursive descent parser, with Fogu 0.8's precedences and line rules.
 
 use super::ast::*;
 use super::lexer::{Part, Tok, Token};
@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
 
-/// Fogu reserved words that are not implemented yet.
+/// Fogu 0.8 reserved words that are not implemented yet.
 const NOT_YET: [&str; 4] = ["interface", "embed", "match", "defer"];
 const KEYWORDS: [&str; 22] =
     ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false"];
@@ -618,11 +618,11 @@ impl Parser {
         let start = self.span();
         let kind = if self.is("{") {
             StmtKind::Block(self.block()?)
-        } else if self.is_word("be") && matches!(self.peek_at(1), Tok::Ident(_)) && !self.toks[self.pos + 1].nl {
+        } else if self.is_word("fg") && matches!(self.peek_at(1), Tok::Ident(_)) && !self.toks[self.pos + 1].nl {
             self.bump();
             StmtKind::Spawn(self.expr()?)
-        } else if self.is_word("fg") && matches!(self.peek_at(1), Tok::Ident(_)) {
-            return self.error("BÊ launches tasks with `be f()`");
+        } else if self.is_word("be") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            return self.error("a task is launched with `fg f()`");
         } else if self.is_word("select") && matches!(self.peek_at(1), Tok::Punct("{")) {
             self.bump();
             self.select()?

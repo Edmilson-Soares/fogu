@@ -1,0 +1,2 @@
+import math from "fogu:math"
+export fn area(r: float): float { return math.roundTo(math.PI * math.pow(r, 2.0), 3) }

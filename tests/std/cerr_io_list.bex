@@ -1,5 +1,0 @@
-import * as io from "be:io"
-fn main() {
-    const o = io.process.run("git", [1, 2])?
-    print(o.ok)
-}

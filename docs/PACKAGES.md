@@ -3,36 +3,36 @@
 ## A project
 
 ```
-be new hello          # be.toml, src/main.bex and .gitignore, in a new folder
-be new --lib greet    # a library: src/lib.bex, with exports and no main, and tests/lib.test.bex
-be init [--lib]       # the same in the current folder; keeps the files that exist
+fogu new hello          # fogu.toml, src/main.fg and .gitignore, in a new folder
+fogu new --lib greet    # a library: src/lib.fg, with exports and no main, and tests/lib.test.fg
+fogu init [--lib]       # the same in the current folder; keeps the files that exist
 ```
 
 ```
-# be.toml
+# fogu.toml
 name = "hello"
 version = "0.1.0"
-entry = "src/main.bex"
+entry = "src/main.fg"
 
 [dependencies]
 greet = "github:user/greet#semver:^1.2.0"
 ```
 
-`be.toml` is a subset of TOML: one `key = "value"` per line and comments. Inside a project, `be run`, `be build`, `be build run` and `be check` need no file. A project whose entry is called `lib.bex` is a library: it can be checked, not run.
+`fogu.toml` is a subset of TOML: one `key = "value"` per line and comments. Inside a project, `fogu run`, `fogu build`, `fogu build run` and `fogu check` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
 
 ## Commands
 
 | Command | |
 |---|---|
-| `be add <source>...`, `be get` | adds to `be.toml` and installs; asking again for a package gets its latest version |
-| `be remove <name>...`, `be rm` | |
-| `be install [--frozen]`, `be i` | installs what `be.toml` says, in the versions of `be.lock`; `--frozen` fails if the lock would change |
-| `be update [name]...`, `be up` | moves to the latest versions that `be.toml` allows |
-| `be list`, `be ls` | |
+| `fogu add <source>...`, `fogu get` | adds to `fogu.toml` and installs; asking again for a package gets its latest version |
+| `fogu remove <name>...`, `fogu rm` | |
+| `fogu install [--frozen]`, `fogu i` | installs what `fogu.toml` says, in the versions of `fogu.lock`; `--frozen` fails if the lock would change |
+| `fogu update [name]...`, `fogu up` | moves to the latest versions that `fogu.toml` allows |
+| `fogu list`, `fogu ls` | |
 
 ## Sources
 
-| `be add` | In `be.toml` | |
+| `fogu add` | In `fogu.toml` | |
 |---|---|---|
 | `user/repo` | `github:user/repo` | the latest commit of the default branch |
 | `user/repo@^1.2.0` | `github:user/repo#semver:^1.2.0` | the highest tag `v1.2.3` in the range |
@@ -59,7 +59,7 @@ Names with `-` are fine in an import (`from "my-lib"`). A file of a package cann
 `extern fn` declares a function with the C calling convention, and `[link]` says which library has it:
 
 ```
-# be.toml
+# fogu.toml
 [link]
 engine = "./engine"        # a folder with Cargo.toml: Rust
 count = "./count.zig"      # Zig
@@ -77,7 +77,7 @@ pub extern "C" fn engine_add(a: i64, b: i64) -> i64 { a + b }
 ```
 
 ```
-// src/main.bex
+// src/main.fg
 extern fn engine_add(a: int, b: int): int
 
 fn main() {
@@ -94,21 +94,21 @@ fn main() {
 
 There is no `extern "rust"` nor `extern "go"`: languages have no fixed way to call their own functions, and all of them use the C convention to talk to the others. The types on each side must match (`int` is `i64`, `float` is `f64`, `str` is a `const char *`, text from C is `*u8`); nobody checks it. `docs/M2.md` has the rules, and `examples/native` a complete project with Rust and C.
 
-- It works in `be run`, `be build`, `be build run` and `be test`. `be check` compiles no library.
-- Rust needs `cargo`, and nothing in `Cargo.toml` besides the package: the kind of library is chosen by `be`. C needs the compiler that already links the programs, and is compiled with `-O2` and the folder as the place of its headers.
+- It works in `fogu run`, `fogu build`, `fogu build run` and `fogu test`. `fogu check` compiles no library.
+- Rust needs `cargo`, and nothing in `Cargo.toml` besides the package: the kind of library is chosen by `fogu`. C needs the compiler that already links the programs, and is compiled with `-O2` and the folder as the place of its headers.
 - What is compiled stays in `build/.native/`, and is compiled again when a file of the folder changes.
 - Zig needs `zig`, and Go needs `go`. A program has at most one Go library: each one brings a complete Go runtime, with its threads and garbage collector. On Windows, Go needs MinGW-w64.
-- While one of these functions runs, the other tasks of BÊ wait.
+- While one of these functions runs, the other tasks of Fogu wait.
 - A `system` library is searched with `pkg-config`, if it knows the name, and else with `-l<name>`.
-- With `be build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
+- With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
 - The native code of a package from git or an archive is not built until the project allows it, because to compile Rust runs programs of its author. A package cannot use files outside it.
 
-## `be.lock` and the store
+## `fogu.lock` and the store
 
-`be.lock` has the source, the commit and the SHA-256 of the files of each package, also of those that other packages ask for. Keep it in git. The files are in `~/.be/packages/<name>@<commit>` (`BE_HOME` replaces `~/.be`), shared by all projects. `be install` verifies them against the lock. Local folders are not verified.
+`fogu.lock` has the source, the commit and the SHA-256 of the files of each package, also of those that other packages ask for. Keep it in git. The files are in `~/.fogu/packages/<name>@<commit>` (`FOGU_HOME` replaces `~/.fogu`), shared by all projects. `fogu install` verifies them against the lock. Local folders are not verified.
 
 - Nothing of a package is executed when it is installed, and its native code is only compiled if the project allows it (`[link]`).
-- `be run`, `build` and `check` never use the network: a missing package says `run 'be install'`.
+- `fogu run`, `build` and `check` never use the network: a missing package says `run 'fogu install'`.
 - Private repositories use the credentials that git already has; nothing is asked, and a URL with a password is refused.
 - Each name has one version in a project. What the project asks for wins, then the first package that asks; a different version gives a warning. Two different repositories with the same name are an error, until the project chooses one.
 - A package from git or an archive cannot depend on a local folder.
@@ -117,19 +117,19 @@ It needs `git`, and for archives `curl` and `tar`.
 
 ## Publishing a library
 
-A git repository with `be.toml`, the entry file and a tag for each version:
+A git repository with `fogu.toml`, the entry file and a tag for each version:
 
 ```
-be new --lib greet && cd greet
+fogu new --lib greet && cd greet
 git init && git add . && git commit -m "greet 0.1.0" && git tag v0.1.0
 git push --tags origin main
 ```
 
-## Differences from Fogu
+## Differences from Fogu 0.8
 
-| Fogu | BÊ |
+| Fogu 0.8 | Fogu 0.9 |
 |---|---|
-| a bare name comes from the Fogu server | there is no server: always a source |
+| a bare name comes from the Fogu 0.8 server | there is no server: always a source |
 | `file:` copies a folder, `link:` uses it in place | `./folder` is always used in place |
 | a missing lock entry falls back to the newest version in the store | an error: the lock decides |
 | `-g`, `audit`, `pm` | do not exist |

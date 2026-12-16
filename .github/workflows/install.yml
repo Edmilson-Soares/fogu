@@ -25,14 +25,15 @@ jobs:
           touch ~/.bashrc
           sh install.sh
           sh install.sh # again: an update
-          [ "$(grep -c 'BÊ installer' ~/.bashrc)" = 1 ]
-          printf 'fn main() { print("installed") }\n' > a.bex
-          [ "$(~/.be/bin/be run a.bex)" = installed ]
+          [ "$(grep -c 'Fogu installer' ~/.bashrc)" = 1 ]
+          # the releases before 0.9 only take .bex
+          for f in a.fg a.bex; do printf 'fn main() { print("installed") }\n' > $f; done
+          [ "$(~/.fogu/bin/fogu run a.fg || ~/.fogu/bin/fogu run a.bex)" = installed ]
           # without the API, which has a limit for each network: the feed of the releases
           sed 's|api.github.com|api.github.invalid|' install.sh > other.sh
-          BE_INSTALL=$PWD/other sh other.sh --no-path && other/be --version
+          FOGU_INSTALL=$PWD/other sh other.sh --no-path && other/fogu --version
           sh install.sh --uninstall
-          [ ! -e ~/.be/bin/be ] && ! grep -q 'BÊ installer' ~/.bashrc
+          [ ! -e ~/.fogu/bin/fogu ] && ! grep -q 'Fogu installer' ~/.bashrc
 
   windows:
     strategy:
@@ -49,15 +50,17 @@ jobs:
           $ErrorActionPreference = "Stop"
           iex (Get-Content install.ps1 -Raw)   # as the command of the README does
           .\install.ps1                        # again: an update
-          $dir = "$env:USERPROFILE\.be\bin"
+          $dir = "$env:USERPROFILE\.fogu\bin"
           $path = [Environment]::GetEnvironmentVariable("Path", "User").Split(";")
           if (@($path | Where-Object { $_ -eq $dir }).Count -ne 1) { throw "the PATH is wrong: $path" }
-          Set-Content a.bex 'fn main() { print("installed") }'
-          $out = & "$dir\be.exe" run a.bex
-          if ($out -ne "installed") { throw "be run: $out" }
+          # the releases before 0.9 only take .bex
+          $file = if ("$(& "$dir\fogu.exe" --version)" -like "be *") { "a.bex" } else { "a.fg" }
+          Set-Content $file 'fn main() { print("installed") }'
+          $out = & "$dir\fogu.exe" run $file
+          if ($out -ne "installed") { throw "fogu run: $out" }
           # without the API, which has a limit for each network: the feed of the releases
           (Get-Content install.ps1 -Raw).Replace("api.github.com", "api.github.invalid") | Set-Content other.ps1
           .\other.ps1 -NoPath -Dir "$PWD\other"
-          & .\other\be.exe --version
+          & .\other\fogu.exe --version
           .\install.ps1 -Uninstall
-          if (Test-Path "$dir\be.exe") { throw "be.exe is still there" }
+          if (Test-Path "$dir\fogu.exe") { throw "fogu.exe is still there" }

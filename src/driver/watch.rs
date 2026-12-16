@@ -1,4 +1,4 @@
-//! `--watch`: runs again when a file of the project changes. The program runs in another `be`, so that nothing
+//! `--watch`: runs again when a file of the project changes. The program runs in another `fogu`, so that nothing
 //! of it stays: each time it begins as new.
 
 use super::project;
@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};
 
-/// For the `be` that runs the program: who started it.
-const PARENT: &str = "BE_WATCHED_BY";
+/// For the `fogu` that runs the program: who started it.
+const PARENT: &str = "FOGU_WATCHED_BY";
 /// For a program to end when it is asked, as a server that finishes its answers.
 const PATIENCE: Duration = Duration::from_secs(3);
 
 type Files = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
 
-/// `.bex`, `be.toml` and `.env`, without hidden folders nor those of what is generated.
+/// `.fg`, `fogu.toml` and `.env`, without hidden folders nor those of what is generated.
 fn look(folder: &Path, out: &mut Files) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
@@ -24,7 +24,7 @@ fn look(folder: &Path, out: &mut Files) {
             if !name.starts_with('.') && !["build", "node_modules", "target"].contains(&&*name) {
                 look(&entry.path(), out);
             }
-        } else if name.ends_with(".bex") || name == project::MANIFEST || name == ".env" {
+        } else if name.ends_with(".fg") || name == project::MANIFEST || name == ".env" {
             if let Ok(m) = std::fs::metadata(entry.path()) {
                 out.insert(entry.path(), (m.modified().ok(), m.len()));
             }
@@ -67,13 +67,13 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Runs `be` with these arguments, again and again. `checks`: it ends by itself, and is left to end.
+/// Runs `fogu` with these arguments, again and again. `checks`: it ends by itself, and is left to end.
 pub fn run(args: &[String], folder: &Path, checks: bool) -> Result<u8, String> {
-    let be = std::env::current_exe().map_err(|e| e.to_string())?;
+    let fogu = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = project::root_of(folder).unwrap_or(folder.to_path_buf());
     let mut before = files(&root);
     loop {
-        let mut command = Command::new(&be);
+        let mut command = Command::new(&fogu);
         let mut child = command.args(args).env(PARENT, std::process::id().to_string()).spawn().map_err(|e| format!("could not start: {e}"))?;
         let mut ended = false;
         let now = 'wait: loop {
@@ -81,7 +81,7 @@ pub fn run(args: &[String], folder: &Path, checks: bool) -> Result<u8, String> {
                 if let Ok(Some(status)) = child.try_wait() {
                     ended = true;
                     let how = status.code().map_or("stopped by the system".to_string(), |c| format!("exit code {c}"));
-                    eprintln!("be: it ended ({how}); waiting for a change");
+                    eprintln!("fogu: it ended ({how}); waiting for a change");
                 }
             }
             let start = Instant::now();
@@ -105,12 +105,12 @@ pub fn run(args: &[String], folder: &Path, checks: bool) -> Result<u8, String> {
         if !ended {
             stop(&mut child);
         }
-        eprintln!("be: {} changed, running again", path.unwrap_or_default());
+        eprintln!("fogu: {} changed, running again", path.unwrap_or_default());
         before = now;
     }
 }
 
-/// In the `be` that `run` started: without the first one, it would go on alone, for example with a port open.
+/// In the `fogu` that `run` started: without the first one, it would go on alone, for example with a port open.
 pub fn follow_parent() {
     let Some(parent) = std::env::var_os(PARENT) else { return };
     // the program does not see it
@@ -136,19 +136,19 @@ mod tests {
 
     #[test]
     fn what_is_watched() {
-        let dir = std::env::temp_dir().join(format!("be-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fogu-watch-{}", std::process::id()));
         for folder in ["src", "build", ".git", "node_modules/a"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
-            std::fs::write(dir.join(folder).join("a.bex"), "").unwrap();
+            std::fs::write(dir.join(folder).join("a.fg"), "").unwrap();
         }
         std::fs::write(dir.join(".env"), "A=1").unwrap();
         std::fs::write(dir.join("notes.txt"), "").unwrap();
         let before = files(&dir);
-        assert_eq!(before.keys().cloned().collect::<Vec<_>>(), [dir.join(".env"), dir.join("src/a.bex")]);
+        assert_eq!(before.keys().cloned().collect::<Vec<_>>(), [dir.join(".env"), dir.join("src/a.fg")]);
         assert_eq!(changed(&before, &files(&dir)), None);
-        std::fs::write(dir.join("src/a.bex"), "x").unwrap();
+        std::fs::write(dir.join("src/a.fg"), "x").unwrap();
         let after = files(&dir);
-        assert_eq!(changed(&before, &after), Some(&dir.join("src/a.bex")));
+        assert_eq!(changed(&before, &after), Some(&dir.join("src/a.fg")));
         std::fs::remove_file(dir.join(".env")).unwrap();
         assert_eq!(changed(&after, &files(&dir)), Some(&dir.join(".env")));
         std::fs::remove_dir_all(&dir).unwrap();

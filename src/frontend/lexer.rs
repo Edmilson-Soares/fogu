@@ -1,4 +1,4 @@
-//! Lexer with Fogu syntax. There is no newline token: each token records whether
+//! Lexer with Fogu 0.8 syntax. There is no newline token: each token records whether
 //! there was a line break before it (it only matters for `(`, `-` and `return`).
 
 use crate::diag::{Diagnostic, Span};
@@ -56,7 +56,7 @@ fn tokens(src: &str, base: usize, depth: usize) -> Result<Vec<Token>, Diagnostic
     if src.starts_with('\u{FEFF}') {
         i = 3;
     }
-    // `#!/usr/bin/env be`: the system reads this line, of a file that runs by itself
+    // `#!/usr/bin/env fogu`: the system reads this line, of a file that runs by itself
     if src[i..].starts_with("#!") {
         i = src.find('\n').unwrap_or(src.len());
     }

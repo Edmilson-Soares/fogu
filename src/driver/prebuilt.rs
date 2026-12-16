@@ -1,4 +1,4 @@
-//! What `be build` links into the programs, compiled for each target (`scripts/std.sh`) and inside the compiler.
+//! What `fogu build` links into the programs, compiled for each target (`scripts/std.sh`) and inside the compiler.
 
 static PACK: &[u8] = include_bytes!("../../prebuilt/std.pack");
 

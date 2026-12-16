@@ -1,8 +1,8 @@
-# Installs BE on Windows: downloads the compiler of the latest release, checks it, and adds it to your PATH.
+# Installs Fogu on Windows: downloads the compiler of the latest release, checks it, and adds it to your PATH.
 #
-#   powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/be/main/install.ps1)"
-#   $env:BE_VERSION = "0.5.0-beta.4"; iex (irm https://raw.githubusercontent.com/Edmilson-Soares/be/main/install.ps1)
-#   .\install.ps1 -Dir D:\tools\be      another folder (the default is %USERPROFILE%\.be\bin)
+#   powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
+#   $env:FOGU_VERSION = "0.9.0"; iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)
+#   .\install.ps1 -Dir D:\tools\fogu      another folder (the default is %USERPROFILE%\.fogu\bin)
 #   .\install.ps1 -NoPath               does not change the PATH
 #   .\install.ps1 -Uninstall
 #
@@ -10,9 +10,9 @@
 param([string]$Dir = "", [switch]$NoPath, [switch]$Uninstall)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-$repo = "Edmilson-Soares/be"
-if (-not $Dir) { $Dir = if ($env:BE_INSTALL) { $env:BE_INSTALL } else { Join-Path $env:USERPROFILE ".be\bin" } }
-$exe = Join-Path $Dir "be.exe"
+$repo = "Edmilson-Soares/fogu"
+if (-not $Dir) { $Dir = if ($env:FOGU_INSTALL) { $env:FOGU_INSTALL } else { Join-Path $env:USERPROFILE ".fogu\bin" } }
+$exe = Join-Path $Dir "fogu.exe"
 
 function Get-UserPath {
     $path = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -27,10 +27,10 @@ if ($Uninstall) {
     return
 }
 
-if (-not [Environment]::Is64BitOperatingSystem) { throw "there is no BE for 32-bit Windows" }
+if (-not [Environment]::Is64BitOperatingSystem) { throw "there is no Fogu for 32-bit Windows" }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$version = if ($env:BE_VERSION) { $env:BE_VERSION.TrimStart("v") } else { "" }
+$version = if ($env:FOGU_VERSION) { $env:FOGU_VERSION.TrimStart("v") } else { "" }
 if (-not $version) {
     # the newest one, also if it is a beta
     try {
@@ -54,12 +54,14 @@ if (-not $version) {
 }
 if ($version -notmatch '^[0-9A-Za-z.-]+$') { throw "invalid version: $version" }
 
-$name = "be-$version-windows-x86_64"
+# the releases before 0.9 were called BE
+$was = if ($version -like "0.5.*") { "be" } else { "fogu" }
+$name = "$was-$version-windows-x86_64"
 $url = "https://github.com/$repo/releases/download/v$version"
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("be-install-" + [Guid]::NewGuid())
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("fogu-install-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    Write-Host "downloading BE $version for windows x86_64"
+    Write-Host "downloading Fogu $version for windows x86_64"
     $zip = Join-Path $tmp "$name.zip"
     $sums = Join-Path $tmp "SHA256SUMS"
     Invoke-WebRequest "$url/$name.zip" -OutFile $zip -UseBasicParsing
@@ -71,22 +73,27 @@ try {
 
     Expand-Archive $zip -DestinationPath $tmp
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    # Fogu 0.8, another program with the same name, says only its version
+    if ((Test-Path $exe) -and ("$(& $exe --version)" -match '^0\.[0-8]\.')) {
+        Move-Item $exe (Join-Path $Dir "fogu-0.8.exe") -Force
+        Write-Host "kept the Fogu that was there as fogu-0.8.exe"
+    }
     # an executable that is running cannot be replaced, but it can have another name
     if (Test-Path $exe) {
         Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
         Move-Item $exe "$exe.old" -Force
     }
-    Copy-Item (Join-Path $tmp "$name\be.exe") $exe
+    Copy-Item (Join-Path $tmp "$name\$was.exe") $exe
     Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 $installed = & $exe --version
-if ($LASTEXITCODE -ne 0) { throw "BE $version does not run on this system" }
+if ($LASTEXITCODE -ne 0) { throw "Fogu $version does not run on this system" }
 Write-Host "installed $exe ($installed)"
 
 if (-not (Get-Command gcc, clang -ErrorAction SilentlyContinue)) {
-    Write-Host "note: 'be run' and 'be build' also need a C compiler: winget install BrechtSanders.WinLibs.POSIX.UCRT"
+    Write-Host "note: 'fogu run' and 'fogu build' also need a C compiler: winget install BrechtSanders.WinLibs.POSIX.UCRT"
 }
 if (-not $NoPath) {
     $path = @(Get-UserPath)
@@ -96,4 +103,4 @@ if (-not $NoPath) {
     }
     if (($env:Path -split ";") -notcontains $Dir) { $env:Path = "$Dir;$env:Path" }
 }
-Write-Host "try: be --version"
+Write-Host "try: fogu --version"

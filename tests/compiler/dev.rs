@@ -1,4 +1,4 @@
-//! What helps while a program is written: `.env`, the scripts of `be.toml` and `--watch`.
+//! What helps while a program is written: `.env`, the scripts of `fogu.toml` and `--watch`.
 
 use super::integration::code;
 use super::*;
@@ -6,17 +6,17 @@ use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 fn command(dir: &Path, args: &[&str]) -> Command {
-    let mut c = Command::new(be::driver::canonicalize(Path::new(BE)).unwrap());
+    let mut c = Command::new(fogu::driver::canonicalize(Path::new(FOGU)).unwrap());
     c.args(args).current_dir(dir);
-    for name in ["BE_DOTENV", "BE_T_A", "BE_T_B"] {
+    for name in ["FOGU_DOTENV", "FOGU_T_A", "FOGU_T_B"] {
         c.env_remove(name);
     }
     c
 }
 
-const SHOW: &str = "import * as process from \"be:process\"
+const SHOW: &str = "import * as process from \"fogu:process\"
 fn main() {
-    print(process.env(\"BE_T_A\") ?? \"nil\", process.env(\"BE_T_B\") ?? \"nil\", process.env(\"BE_FROM_DOTENV\") == nil)
+    print(process.env(\"FOGU_T_A\") ?? \"nil\", process.env(\"FOGU_T_B\") ?? \"nil\", process.env(\"FOGU_FROM_DOTENV\") == nil)
     print(process.args)
 }
 ";
@@ -24,9 +24,9 @@ fn main() {
 fn app(name: &str) -> Scratch {
     let dir = Scratch::new(name);
     std::fs::create_dir_all(dir.path("src")).unwrap();
-    dir.write("be.toml", "name = \"app\"\n[scripts]\nshow = \"be run --\"\none = 'be -p \"1 + 1\"'\n");
-    dir.write("src/main.bex", SHOW);
-    dir.write(".env", "BE_T_A=\"from the file\"\nBE_T_B=b\n");
+    dir.write("fogu.toml", "name = \"app\"\n[scripts]\nshow = \"fogu run --\"\none = 'fogu -p \"1 + 1\"'\n");
+    dir.write("src/main.fg", SHOW);
+    dir.write(".env", "FOGU_T_A=\"from the file\"\nBE_T_B=b\n");
     dir
 }
 
@@ -39,18 +39,18 @@ fn first(mut c: Command) -> String {
 #[test]
 fn the_program_receives_the_variables_of_the_file() {
     let dir = app("dev_env");
-    for args in [&["run"][..], &["build", "run"], &["show"], &["src/main.bex"]] {
+    for args in [&["run"][..], &["build", "run"], &["show"], &["src/main.fg"]] {
         assert_eq!(first(command(&dir.path(""), args)), "from the file b true", "{args:?}");
     }
     // the folder of the project, from any other of it
-    assert_eq!(first(command(&dir.path("src"), &["main.bex"])), "from the file b true");
+    assert_eq!(first(command(&dir.path("src"), &["main.fg"])), "from the file b true");
     let mut system = command(&dir.path(""), &["run"]);
-    system.env("BE_T_A", "from the system");
+    system.env("FOGU_T_A", "from the system");
     assert_eq!(first(system), "from the system b true");
     let mut none = command(&dir.path(""), &["run"]);
-    none.env("BE_DOTENV", "0");
+    none.env("FOGU_DOTENV", "0");
     assert_eq!(first(none), "nil nil true");
-    dir.write(".env", "BE_T_A=1\nwrong\n");
+    dir.write(".env", "FOGU_T_A=1\nwrong\n");
     let o = command(&dir.path(""), &["run"]).output().unwrap();
     assert!(code(&o) == 1 && stderr(&o).contains(".env:2: expected NAME=value"), "{}", stderr(&o));
 }
@@ -78,8 +78,8 @@ impl Drop for Running {
 #[test]
 fn watch_runs_again_after_a_change() {
     let dir = app("dev_watch");
-    let program = |text: &str| format!("import * as process from \"be:process\"\nimport * as time from \"be:time\"\nfn main() {{ print(\"{text}\", process.env(\"BE_T_B\") ?? \"nil\") time.sleep(60000) }}\n");
-    dir.write("src/main.bex", &program("one"));
+    let program = |text: &str| format!("import * as process from \"fogu:process\"\nimport * as time from \"fogu:time\"\nfn main() {{ print(\"{text}\", process.env(\"FOGU_T_B\") ?? \"nil\") time.sleep(60000) }}\n");
+    dir.write("src/main.fg", &program("one"));
     let log = dir.path("log.txt");
     let file = std::fs::File::create(&log).unwrap();
     let child = command(&dir.path(""), &["run", "--watch"]).stdin(Stdio::null()).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
@@ -92,16 +92,16 @@ fn watch_runs_again_after_a_change() {
         }
     };
     wait("one b\n");
-    dir.write("src/main.bex", &program("second"));
+    dir.write("src/main.fg", &program("second"));
     wait("changed, running again");
     wait("second b\n");
-    dir.write(".env", "BE_T_B=new value\n");
+    dir.write(".env", "FOGU_T_B=new value\n");
     wait("second new value\n");
     // a mistake does not end it
-    dir.write("src/main.bex", "fn main() { print(nothing) }\n");
+    dir.write("src/main.fg", "fn main() { print(nothing) }\n");
     wait("undefined variable 'nothing'");
     wait("waiting for a change");
-    dir.write("src/main.bex", &program("third"));
+    dir.write("src/main.fg", &program("third"));
     wait("third new value\n");
 }
 
@@ -110,7 +110,7 @@ fn watch_only_where_it_makes_sense() {
     let dir = app("dev_watch_wrong");
     for (args, message) in [
         (&["build", "--watch"][..], "`--watch` is for"),
-        (&["run", "--watch", "nothing.bex"], "there is no such file or folder"),
+        (&["run", "--watch", "nothing.fg"], "there is no such file or folder"),
         (&["-e", "print(1)", "--", "--watch"], ""),
     ] {
         let o = command(&dir.path(""), args).output().unwrap();

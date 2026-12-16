@@ -1,6 +1,6 @@
 > Historical data: measured with the programs in the previous syntax (v0.4 or earlier), which no longer exists.
 
-## Compilation and IR (median of 15 `-O0` builds; `passes` = time of BÊ's passes)
+## Compilation and IR (median of 15 `-O0` builds; `passes` = time of Fogu's passes)
 
 | program | configuration | insts | phis | blocks | GVN | SCCP consts | SCCP blocks | passes (ms) | build total (ms) | exe -O0 (B) |
 |---|---|---|---|---|---|---|---|---|---|---|

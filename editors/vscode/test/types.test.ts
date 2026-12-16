@@ -6,16 +6,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as types from '../src/types.ts'
 
-const be = join(import.meta.dirname, '../../../bin/be')
-const skip = !existsSync(be) && 'bin/be does not exist'
-const folder = mkdtempSync(join(tmpdir(), 'be-types-'))
-writeFileSync(join(folder, 'shapes.bex'), '// Shapes.\n\n// A square.\nexport struct Square {\n    side: int = 1\n    // Its area.\n    area(): int { return self.side * self.side }\n}\nexport fn square(side: int): Square {\n    let s = new Square()\n    s.side = side\n    return s\n}\n')
-const file = join(folder, 'main.bex')
+const fogu = join(import.meta.dirname, '../../../bin/fogu')
+const skip = !existsSync(fogu) && 'bin/fogu does not exist'
+const folder = mkdtempSync(join(tmpdir(), 'fogu-types-'))
+writeFileSync(join(folder, 'shapes.fg'), '// Shapes.\n\n// A square.\nexport struct Square {\n    side: int = 1\n    // Its area.\n    area(): int { return self.side * self.side }\n}\nexport fn square(side: int): Square {\n    let s = new Square()\n    s.side = side\n    return s\n}\n')
+const file = join(folder, 'main.fg')
 
-const VALID = `import std from "be:std"
-import { fs } from "be:io"
-import * as process from "be:process"
-import { json } from "be:std"
+const VALID = `import std from "fogu:std"
+import { fs } from "fogu:io"
+import * as process from "fogu:process"
+import { json } from "fogu:std"
 import * as shapes from "./shapes"
 
 struct Person {
@@ -41,8 +41,8 @@ fn main() {
 
 /** The text being written has `line` where the comment is; the types are from before. */
 function world(line: string): { w: types.World; at: number } {
-  const standard = JSON.parse(execFileSync(be, ['modules'], { encoding: 'utf8', maxBuffer: 1 << 24 })) as Record<string, string>
-  const r = spawnSync(be, ['check', '--json', '--types', '--stdin', file], { input: VALID, encoding: 'utf8' })
+  const standard = JSON.parse(execFileSync(fogu, ['modules'], { encoding: 'utf8', maxBuffer: 1 << 24 })) as Record<string, string>
+  const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: VALID, encoding: 'utf8' })
   const info = types.parseInfo(r.stdout)
   assert.ok(info, r.stdout + r.stderr)
   const text = VALID.replace('// here', line.replace('|', ''))
@@ -90,14 +90,14 @@ test('what a name is', { skip }, () => {
   }
   const read = at('fs.re|adText("x")')!
   assert.equal(read.detail, 'fn readText(path: str): (String, error)')
-  assert.equal(read.module, 'be:fs')
+  assert.equal(read.module, 'fogu:fs')
   assert.ok(at('process.ru|n("a", [])')!.doc.includes('Runs a program'))
   assert.equal(at('sta|t.size')!.detail, 'stat: Stat')
   assert.equal(at('stat.si|ze')!.kind, 'field')
   assert.equal(at('"a".slic|e(1)')!.detail, 'slice(from: int, to: int): String')
   assert.equal(at('p.gre|et("x")')!.doc, 'Says hello.')
   assert.equal(at('square.are|a()')!.doc, 'Its area.')
-  assert.ok(at('std.i|o')!.doc.includes('be:io'))
+  assert.ok(at('std.i|o')!.doc.includes('fogu:io'))
 })
 
 test('the arguments of a call', { skip }, () => {

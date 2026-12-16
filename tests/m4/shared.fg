@@ -1,0 +1,18 @@
+// Tasks that reach a global variable, each in a different way, never run at the same time (FOGU_CORES).
+let n = 0
+let names = ["a"]
+struct S { v: int = 0  bump() { n += 1 } }
+fn direct(d: chan<int>) { for i in 0..20000 { n += 1 } d <- 1 }
+fn inner() { n += 1 }
+fn nested(d: chan<int>) { for i in 0..20000 { inner() } d <- 1 }
+fn method(d: chan<int>) { let s = new S() for i in 0..20000 { s.bump() } d <- 1 }
+fn call(f: fn(), d: chan<int>) { for i in 0..20000 { f() } d <- 1 }
+fn reads(d: chan<int>) { let t = 0 for i in 0..20000 { for x in names { t += len(x) } } d <- 1 }
+fn far(d: chan<int>) { fg direct(d) }
+fn main() {
+    const d = chan<int>(0)
+    const f = () => { n += 1 }
+    for i in 0..3 { fg direct(d) fg nested(d) fg method(d) fg call(f, d) fg reads(d) fg far(d) }
+    for i in 0..18 { const x = <-d }
+    print(n)
+}

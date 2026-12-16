@@ -9,7 +9,7 @@ const ALL: Passes = Passes { opt: true, ssa: true, gvn: true, sccp: true };
 const PIECES: [&str; 64] = [
     "{", "}", "(", ")", "[", "]", ";", ",", ":", ".", "..", "->", "=>", "=", "+=", "-", "*", "**", "/", "%", "&&", "||", "!",
     "?", "??", "&", "&mut ", "<-", "<", ">", "`", "${", "'", "\"", "\\", "/*", "*/", "//", "\n", "á", "ç", "漢", "\u{FEFF}",
-    "\0", "0x1", "1_0", "1.5", "10ms", "99999999999999999999", "fn ", "let ", "const ", "return ", "for ", "in ", "loop ", "be ",
+    "\0", "0x1", "1_0", "1.5", "10ms", "99999999999999999999", "fn ", "let ", "const ", "return ", "for ", "in ", "loop ", "fg ",
     "select ", "new ", "nil", "self", "struct ", "import ", "export ",
 ];
 
@@ -54,8 +54,8 @@ fn mutate(src: &str, rng: &mut Rng) -> String {
 /// Compiles and runs every pass; true if the program is accepted.
 fn survives(src: &str, file: &str) -> bool {
     let compiled = catch_unwind(AssertUnwindSafe(|| {
-        let (mut m, _) = be::frontend::compile(src, file)?;
-        be::driver::run_passes(&mut m, &ALL).map(|_| ())
+        let (mut m, _) = fogu::frontend::compile(src, file)?;
+        fogu::driver::run_passes(&mut m, &ALL).map(|_| ())
     }));
     match compiled.unwrap_or_else(|_| panic!("the compiler panicked:\n{src}")) {
         Ok(()) => true,
@@ -67,14 +67,14 @@ fn survives(src: &str, file: &str) -> bool {
     }
 }
 
-/// Every `.bex` below a folder, in a fixed order.
+/// Every `.fg` below a folder, in a fixed order.
 fn sources(dir: &Path) -> Vec<PathBuf> {
     let mut all = Vec::new();
     for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
         let p = e.unwrap().path();
         if p.is_dir() {
             all.extend(sources(&p));
-        } else if p.extension().is_some_and(|x| x == "bex") {
+        } else if p.extension().is_some_and(|x| x == "fg") {
             all.push(p);
         }
     }
@@ -94,7 +94,7 @@ fn mutated_programs_never_panic_and_errors_are_always_shown() {
     for f in files {
         let src = std::fs::read_to_string(&f).unwrap();
         for _ in 0..20 {
-            if survives(&mutate(&src, &mut rng), "m.bex") {
+            if survives(&mutate(&src, &mut rng), "m.fg") {
                 accepted += 1;
             } else {
                 rejected += 1;
@@ -109,7 +109,7 @@ fn mutated_modules_never_panic_and_errors_are_always_shown() {
     let mut rng = Rng::new(0xC2B2_AE3D_27D4_EB4F);
     let m5 = root().join("tests/m5");
     let (mut accepted, mut rejected) = (0, 0);
-    for main in sources(&m5).into_iter().filter(|p| p.ends_with("main.bex")) {
+    for main in sources(&m5).into_iter().filter(|p| p.ends_with("main.fg")) {
         let from = main.parent().unwrap();
         let dir = Scratch::new(&format!("robust_{}", from.file_name().unwrap().to_string_lossy()));
         // a copy of the program, with one file changed each time
@@ -121,7 +121,7 @@ fn mutated_modules_never_panic_and_errors_are_always_shown() {
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::write(to, text).unwrap();
         }
-        let entry = dir.path("main.bex");
+        let entry = dir.path("main.fg");
         for _ in 0..40 {
             let (changed, text) = &files[rng.below(files.len())];
             std::fs::write(changed, mutate(text, &mut rng)).unwrap();
@@ -141,18 +141,18 @@ fn incomplete_programs_are_errors() {
     // every prefix of a program with a bit of everything
     let src = "import { a } from \"./a\"\nextern fn abs(x: i32): i32\nstruct P {\n x: int = 1\n new(x) { self.x = x }\n fn f(): int { return self.x }\n}\n\
                fn g(l: list<int>, m: map<str, int>): (int, error) {\n for i, x in l { if x > 1 && i != 2 { return m[\"á\"], nil } }\n return 0, error(`n ${l.len() + 1}`)\n}\n\
-               fn main() {\n let c = chan<int>(1)\n be g([1], {a: 1})\n select { case v = <-c: print(v) case <-timeout(1ms): default: }\n const p = new P(-2 ** 2)\n print(p.f() ?? 3, true ? 1.5 : 2.0)\n}\n";
+               fn main() {\n let c = chan<int>(1)\n fg g([1], {a: 1})\n select { case v = <-c: print(v) case <-timeout(1ms): default: }\n const p = new P(-2 ** 2)\n print(p.f() ?? 3, true ? 1.5 : 2.0)\n}\n";
     for (at, _) in src.char_indices() {
-        assert!(!survives(&src[..at], "p.bex"), "{}", &src[..at]);
+        assert!(!survives(&src[..at], "p.fg"), "{}", &src[..at]);
     }
     for src in [
         "\n\n", ";;;", "{", "}", "(", "fn", "fn f", "fn f(", "fn f()", "fn f() {", "extern", "extern fn", "struct", "struct S",
         "struct S {", "struct S { x", "import", "import {", "export", "let", "if", "\"", "/*", "`", "`${", "`${`${", "'", "\\", "\0",
         "\u{FEFF}", "á", "fn main() { return", "fn main() { if a { } else", "fn main() { let", "fn main() { int(", "fn main() { f(1,",
-        "fn main() { select { case", "fn main() { x.", "fn main() { x[", "fn main() { <-", "fn main() { be", "fn main() { new",
+        "fn main() { select { case", "fn main() { x.", "fn main() { x[", "fn main() { <-", "fn main() { fg", "fn main() { new",
         "fn main() { for", "fn main() { for i in", "fn main() { for i in 0..", "fn main() { a ?", "fn main() { a ? b :", "fn main() { &",
     ] {
-        assert!(!survives(src, "p.bex"), "{src}");
+        assert!(!survives(src, "p.fg"), "{src}");
     }
 }
 
@@ -184,14 +184,14 @@ fn nesting_has_a_limit_instead_of_overflowing_the_stack() {
                 "[" => 80,
                 _ => 150,
             };
-            assert!(survives(&program(accepted), "p.bex"), "{what}");
+            assert!(survives(&program(accepted), "p.fg"), "{what}");
             for n in [1000, 5000] {
-                let e = be::frontend::compile(&program(n), "p.bex").unwrap_err();
+                let e = fogu::frontend::compile(&program(n), "p.fg").unwrap_err();
                 assert!(e.starts_with("error: program is nested too deeply"), "{what}: {}", e.lines().next().unwrap());
             }
         }
         // the types also nest
-        let e = be::frontend::compile(&format!("fn f(x: {}int{}) {{ }}\nfn main() {{ }}", "list<".repeat(5000), ">".repeat(5000)), "p.bex");
+        let e = fogu::frontend::compile(&format!("fn f(x: {}int{}) {{ }}\nfn main() {{ }}", "list<".repeat(5000), ">".repeat(5000)), "p.fg");
         assert!(e.unwrap_err().starts_with("error: "));
     });
 }
@@ -200,15 +200,15 @@ fn nesting_has_a_limit_instead_of_overflowing_the_stack() {
 fn long_expressions_have_a_limit_instead_of_overflowing_the_stack() {
     with_main_stack(|| {
         let sum = |n: usize| format!("fn main() {{ print(1{}) }}", " + 1".repeat(n));
-        assert!(survives(&sum(1000), "p.bex"));
+        assert!(survives(&sum(1000), "p.fg"));
         for src in [sum(1001), sum(100_000)] {
-            let e = be::frontend::compile(&src, "p.bex").unwrap_err();
+            let e = fogu::frontend::compile(&src, "p.fg").unwrap_err();
             assert!(e.starts_with("error: expression is too long"), "{}", e.lines().next().unwrap());
         }
         // many statements and functions are not a problem
         let functions: String = (0..2000).map(|n| format!("fn f{n}() {{ }}\n")).collect();
         let long = format!("{functions}fn main() {{ {} }}", "print(1) ".repeat(2000));
-        assert!(survives(&long, "p.bex"));
+        assert!(survives(&long, "p.fg"));
     });
 }
 
@@ -222,7 +222,7 @@ fn the_cost_does_not_double_with_each_level() {
         format!("fn s(): (int, error) {{ return 1, nil }}\nfn main() {{ print({}) }}", vec!["s()?"; 60].join(" - ")),
         format!("fn b() {{ return true }}\nfn main() {{ print({}1{}) }}", "b() ? ".repeat(60), " : 2".repeat(60)),
     ] {
-        be::frontend::compile(&src, "p.bex").unwrap();
+        fogu::frontend::compile(&src, "p.fg").unwrap();
     }
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
@@ -232,8 +232,8 @@ fn long_expressions_inside_parentheses_fit_in_the_stack() {
     let n = 50;
     let src = format!("fn main() {{ print({}1{}) }}", "(".repeat(n), format!("{})", " + 1".repeat(1000)).repeat(n));
     with_main_stack(move || {
-        be::frontend::compile(&src, "p.bex").unwrap();
+        fogu::frontend::compile(&src, "p.fg").unwrap();
     });
     let src = format!("fn main() {{ print({}1{}) }}", "`${".repeat(20_000), "}`".repeat(20_000));
-    assert!(be::frontend::compile(&src, "p.bex").unwrap_err().contains("strings are nested too deeply"));
+    assert!(fogu::frontend::compile(&src, "p.fg").unwrap_err().contains("strings are nested too deeply"));
 }

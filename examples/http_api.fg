@@ -1,0 +1,71 @@
+// An HTTP API with JSON, and a client that uses it. In a service, `signal.wait()` (fogu:signal) takes the
+// place of the client.
+// expect-out: 201 {"id":1,"title":"write the docs"}
+// expect-out: 200 {"tasks":[{"id":1,"title":"write the docs"}]}
+// expect-out: 404 {"error":"no task 7"}
+// expect-out: 422 {"error":"JSON: there is no 'title'"}
+// expect-exit: 0
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+
+let titles: list<String> = []
+
+fn task(i: int): json.Json {
+    let v = json.object()
+    v.setInt("id", i + 1)
+    v.setText("title", titles[i])
+    return v
+}
+
+fn all(req: &http.Request): (http.Response, error) {
+    let found = json.array()
+    for i in 0..titles.len() { found.push(task(i)) }
+    let v = json.object()
+    v.set("tasks", found)
+    return http.json(&v), nil
+}
+
+fn create(req: &http.Request): (http.Response, error) {
+    const body = req.json()?                // a body that is not JSON is answered with 400
+    const title, err = body.text("title")
+    if err { return nil, http.problem(422, err.message) }
+    titles.push(String(title))
+    const made = task(titles.len() - 1)
+    let r = http.json(&made)
+    r.status = 201
+    return r, nil
+}
+
+fn one(req: &http.Request): (http.Response, error) {
+    const id = req.params["id"]
+    for i in 0..titles.len() {
+        if str(i + 1) == id {
+            const v = task(i)
+            return http.json(&v), nil
+        }
+    }
+    return nil, http.problem(404, "no task " + id)
+}
+
+fn main() {
+    let app = http.server()
+    app.get("/tasks", all)
+    app.post("/tasks", create)
+    app.get("/tasks/:id", one)
+    app.listen("127.0.0.1:0")?
+
+    let api = http.client("http://" + app.addr())
+    let body = json.object()
+    body.setText("title", "write the docs")
+    const made = api.post("/tasks", &body)?
+    print(made.status, made.body)
+    const tasks = api.get("/tasks")?
+    print(tasks.status, tasks.body)
+    const missing = api.get("/tasks/7")?
+    print(missing.status, missing.body)
+    const empty = json.object()
+    const wrong = api.post("/tasks", &empty)?
+    print(wrong.status, wrong.body)
+    api.close()
+    app.close()
+}

@@ -1,0 +1,7 @@
+import math from "fogu:math"
+
+fn main() {
+    print("before")
+    const none: list<float> = []
+    print(math.mean(&none))
+}

@@ -1,12 +1,12 @@
-//! A program may have another Rust library (`[link]` in be.toml), with its own copy of the standard
+//! A program may have another Rust library (`[link]` in fogu.toml), with its own copy of the standard
 //! library of Rust: the linker would find the same names twice. So, of the runtime, only the functions
-//! `be_*` are for others. In ELF the other names become weak, which give way to those of the program. In
+//! `fogu_*` are for others. In ELF the other names become weak, which give way to those of the program. In
 //! COFF they become local, or get another name if a second object of the archive uses them. In Mach-O
 //! nothing changes: its linker takes the first one.
 
 use std::collections::HashSet;
 
-const PREFIX: &[u8] = b"be_";
+const PREFIX: &[u8] = b"fogu_";
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))

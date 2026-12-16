@@ -1,19 +1,19 @@
 #!/bin/sh
-# Installs BÊ on Linux and macOS: downloads the compiler of the latest release, checks it, and adds it to the PATH.
+# Installs Fogu on Linux and macOS: downloads the compiler of the latest release, checks it, and adds it to the PATH.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/be/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/be/main/install.sh | BE_VERSION=0.5.0-beta.1 sh
-#   sh install.sh --dir /opt/be/bin     another folder (the default is ~/.be/bin)
+#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.sh | FOGU_VERSION=0.9.0 sh
+#   sh install.sh --dir /opt/fogu/bin     another folder (the default is ~/.fogu/bin)
 #   sh install.sh --no-path             does not change the files of the shell
 #   sh install.sh --uninstall
 #
 # It writes only to that folder and, for the PATH, one line in the files of your shell. To update, run it again.
 set -eu
 
-REPO=Edmilson-Soares/be
-DIR=${BE_INSTALL:-$HOME/.be/bin}
-VERSION=${BE_VERSION:-latest}
-MARK="# added by the BÊ installer"
+REPO=Edmilson-Soares/fogu
+DIR=${FOGU_INSTALL:-$HOME/.fogu/bin}
+VERSION=${FOGU_VERSION:-latest}
+MARK="# added by the Fogu installer"
 set_path=1
 uninstall=0
 
@@ -44,8 +44,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 if [ "$uninstall" = 1 ]; then
-  rm -f "$DIR/be"
-  echo "removed $DIR/be"
+  rm -f "$DIR/fogu"
+  echo "removed $DIR/fogu"
   profiles | while read -r f; do
     if grep -qsF "$MARK" "$f"; then
       grep -vF "$MARK" "$f" > "$tmp/profile" || true
@@ -67,12 +67,12 @@ fi
 case $(uname -s) in
   Linux) system=linux ;;
   Darwin) system=macos ;;
-  *) die "there is no BÊ for $(uname -s); on Windows use install.ps1" ;;
+  *) die "there is no Fogu for $(uname -s); on Windows use install.ps1" ;;
 esac
 case $(uname -m) in
   x86_64 | amd64) processor=x86_64 ;;
   arm64 | aarch64) processor=arm64 ;;
-  *) die "there is no BÊ for the processor $(uname -m)" ;;
+  *) die "there is no Fogu for the processor $(uname -m)" ;;
 esac
 # a terminal that runs through Rosetta says x86_64
 if [ "$system" = macos ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then processor=arm64; fi
@@ -89,16 +89,18 @@ if [ "$VERSION" = latest ]; then
       if get "https://github.com/$REPO/releases/download/v$v/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null; then VERSION=$v; break; fi
     done
   else
-    die "cannot ask GitHub for the latest version: choose one with BE_VERSION"
+    die "cannot ask GitHub for the latest version: choose one with FOGU_VERSION"
   fi
   [ -n "$VERSION" ] || die "there is no release yet"
 fi
 VERSION=${VERSION#v}
 case $VERSION in *[!0-9A-Za-z.-]* | "") die "invalid version: $VERSION" ;; esac
 
-name=be-$VERSION-$system-$processor
+# the releases before 0.9 were called BÊ
+case $VERSION in 0.5.*) was=be ;; *) was=fogu ;; esac
+name=$was-$VERSION-$system-$processor
 url=https://github.com/$REPO/releases/download/v$VERSION
-echo "downloading BÊ $VERSION for $system $processor"
+echo "downloading Fogu $VERSION for $system $processor"
 get "$url/$name.tar.gz" "$tmp/$name.tar.gz" || die "download failed: $url/$name.tar.gz"
 get "$url/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $url/SHA256SUMS"
 expected=$(awk -v file="$name.tar.gz" '$2 == file || $2 == "*" file { print $1 }' "$tmp/SHA256SUMS")
@@ -111,24 +113,30 @@ actual=${actual%% *}
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "the file is not the published one (sha256 $actual, expected ${expected:-none})"
 
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-be=$tmp/$name/be
-"$be" --version >/dev/null 2>"$tmp/problem" || { cat "$tmp/problem" >&2; die "BÊ $VERSION does not run on this system"; }
+fogu=$tmp/$name/$was
+"$fogu" --version >/dev/null 2>"$tmp/problem" || { cat "$tmp/problem" >&2; die "Fogu $VERSION does not run on this system"; }
 mkdir -p "$DIR" 2>/dev/null && [ -w "$DIR" ] || die "cannot write to $DIR: choose another folder with --dir"
+# Fogu 0.8, another program with the same name, says only its version
+if [ -x "$DIR/fogu" ]; then
+  case $("$DIR/fogu" --version 2>/dev/null || true) in
+    0.[0-8].*) mv "$DIR/fogu" "$DIR/fogu-0.8"; echo "kept the Fogu that was there as $DIR/fogu-0.8" ;;
+  esac
+fi
 # a new file and not the old one changed: it may be running
-cp "$be" "$DIR/.be.new"
-mv -f "$DIR/.be.new" "$DIR/be"
-echo "installed $DIR/be ($("$DIR/be" --version))"
+cp "$fogu" "$DIR/.fogu.new"
+mv -f "$DIR/.fogu.new" "$DIR/fogu"
+echo "installed $DIR/fogu ($("$DIR/fogu" --version))"
 
 command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 || {
   if [ "$system" = macos ]; then how="xcode-select --install"; else how="your package manager, such as: sudo apt install gcc"; fi
-  echo "note: 'be run' and 'be build' also need a C compiler: $how"
+  echo "note: 'fogu run' and 'fogu build' also need a C compiler: $how"
 }
 
-case ":$PATH:" in *":$DIR:"*) echo "try: be --version"; exit 0 ;; esac
+case ":$PATH:" in *":$DIR:"*) echo "try: fogu --version"; exit 0 ;; esac
 if [ "$set_path" = 1 ]; then
   profiles | while read -r f; do
     grep -qsF "$MARK" "$f" || { printf '\nexport PATH="%s:$PATH" %s\n' "$DIR" "$MARK" >> "$f"; echo "added to the PATH in $f"; }
   done
 fi
 echo "in this terminal, run:  export PATH=\"$DIR:\$PATH\""
-echo "then try:  be --version"
+echo "then try:  fogu --version"

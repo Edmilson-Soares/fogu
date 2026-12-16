@@ -1,10 +1,10 @@
 //! The static rules: inferred types, conversions, constants, scopes, loops, returns, calls.
 
 use super::*;
-use be::frontend::{check, modules};
+use fogu::frontend::{check, modules};
 
 fn accepts(src: &str) {
-    if let Err(e) = be::frontend::compile(src, "t.bex") {
+    if let Err(e) = fogu::frontend::compile(src, "t.fg") {
         panic!("should be accepted: {src}\n{e}");
     }
 }
@@ -12,7 +12,7 @@ fn accepts(src: &str) {
 /// The message, and the text it points at.
 fn error(src: &str) -> (String, String) {
     let mut sources = modules::Sources::default();
-    let checked = modules::load(src, "t.bex", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).and_then(|p| check::check(&p, &be::frontend::Seen::default()));
+    let checked = modules::load(src, "t.fg", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).and_then(|p| check::check(&p, &fogu::frontend::Seen::default()));
     let Err(d) = checked else { panic!("should be rejected: {src}") };
     (d.message, src[d.span.start..d.span.end].to_string())
 }
@@ -40,8 +40,8 @@ fn main_accepts(cases: &[&str]) {
 /// The types of the variables of `main`, in order.
 fn types(src: &str) -> String {
     let mut sources = modules::Sources::default();
-    let p = modules::load(src, "t.bex", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
-    let t = check::check(&p, &be::frontend::Seen::default()).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
+    let p = modules::load(src, "t.fg", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
+    let t = check::check(&p, &fogu::frontend::Seen::default()).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
     t.main.locals.iter().map(|(name, ty)| format!("{name}:{}", ty.name())).collect::<Vec<_>>().join(" ")
 }
 
@@ -115,7 +115,7 @@ fn there_are_no_implicit_conversions() {
         ("fn f(): u8 { const a = 1 return a } fn main() { }", "type mismatch: expected u8, got int", "a"),
     ]);
     // the error says how to convert
-    let e = be::frontend::compile("fn main() { let a = 1 let b: u8 = 2 print(a + b) }", "t.bex").unwrap_err();
+    let e = fogu::frontend::compile("fn main() { let a = 1 let b: u8 = 2 print(a + b) }", "t.fg").unwrap_err();
     assert!(e.contains("= note: there are no implicit number conversions: convert one side"), "{e}");
 }
 
@@ -342,16 +342,16 @@ fn c_functions() {
 
 #[test]
 fn errors_are_shown_with_their_line() {
-    let show = |src: &str| be::frontend::compile(src, "t.bex").unwrap_err();
+    let show = |src: &str| fogu::frontend::compile(src, "t.fg").unwrap_err();
     assert_eq!(
         show("fn main() {\n    const ação = 1\n    ação = 2\n}\n"),
-        "error: cannot assign to the constant 'ação'\n --> t.bex:3:5\n  |\n3 |     ação = 2\n  |     ^^^^^^^^\n\naborting due to 1 error\n"
+        "error: cannot assign to the constant 'ação'\n --> t.fg:3:5\n  |\n3 |     ação = 2\n  |     ^^^^^^^^\n\naborting due to 1 error\n"
     );
     // the columns are characters, and the width of the line number moves the margin
     let src = format!("{}fn main() {{ print(`é ${{ x }}`) }}", "\n".repeat(9));
     assert_eq!(
         show(&src),
-        "error: undefined variable 'x'\n  --> t.bex:10:25\n   |\n10 | fn main() { print(`é ${ x }`) }\n   |                         ^\n\naborting due to 1 error\n"
+        "error: undefined variable 'x'\n  --> t.fg:10:25\n   |\n10 | fn main() { print(`é ${ x }`) }\n   |                         ^\n\naborting due to 1 error\n"
     );
     // an error that goes on to the next line is underlined to the end of the first
     assert!(show("fn main() {\n    let a = 1 +\n        true\n}").contains("2 |     let a = 1 +\n  |             ^^^\n"));
@@ -360,7 +360,7 @@ fn errors_are_shown_with_their_line() {
 #[test]
 fn the_first_error_is_the_one_reported() {
     let body = "const a = 1\n    a = 2\n    let b: bool = 1\n    break\n";
-    let e = be::frontend::compile(&format!("fn main() {{\n    {body}}}"), "t.bex").unwrap_err();
+    let e = fogu::frontend::compile(&format!("fn main() {{\n    {body}}}"), "t.fg").unwrap_err();
     assert_eq!(e.matches("error: ").count(), 1, "{e}");
-    assert!(e.contains("cannot assign to the constant 'a'") && e.contains("t.bex:3:5"), "{e}");
+    assert!(e.contains("cannot assign to the constant 'a'") && e.contains("t.fg:3:5"), "{e}");
 }

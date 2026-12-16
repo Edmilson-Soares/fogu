@@ -1,4 +1,4 @@
-//! Puts the files that `be build` links into one compressed file, which `src/driver/prebuilt.rs` reads.
+//! Puts the files that `fogu build` links into one compressed file, which `src/driver/prebuilt.rs` reads.
 //! usage: std-pack <out> <target>/<name>=<file>…
 //!
 //! Each entry has three lengths (name, content, compressed content; 64 bits, little endian), the name

@@ -16,10 +16,10 @@ pub struct Toolchain {
 }
 
 fn chosen() -> Option<String> {
-    std::env::var("BE_CC").ok().filter(|c| !c.is_empty())
+    std::env::var("FOGU_CC").ok().filter(|c| !c.is_empty())
 }
 
-/// For a target: `BE_CC`, the C compiler of Apple between two Macs, the cross compiler of GCC, or `zig`.
+/// For a target: `FOGU_CC`, the C compiler of Apple between two Macs, the cross compiler of GCC, or `zig`.
 pub(super) fn find_for(target: Option<&'static Target>) -> Result<Toolchain, String> {
     let Some(target) = target.filter(|t| !t.is_host()) else { return find() };
     let toolchain = |command: &str, arguments: &[&str]| Toolchain {
@@ -35,10 +35,10 @@ pub(super) fn find_for(target: Option<&'static Target>) -> Result<Toolchain, Str
         return Ok(toolchain(chosen().as_deref().unwrap_or("cc"), &["-arch", arch]));
     }
     if let Some(command) = chosen() {
-        let o = Command::new(&command).arg("-dumpmachine").output().map_err(|e| format!("could not run `{command}` (BE_CC): {e}"))?;
+        let o = Command::new(&command).arg("-dumpmachine").output().map_err(|e| format!("could not run `{command}` (FOGU_CC): {e}"))?;
         let machine = String::from_utf8_lossy(&o.stdout);
         if !target.matches(machine.trim()) {
-            return Err(format!("`{command}` (BE_CC) compiles for `{}`, not for `{}`", machine.trim(), target.name));
+            return Err(format!("`{command}` (FOGU_CC) compiles for `{}`, not for `{}`", machine.trim(), target.name));
         }
         return Ok(toolchain(&command, &[]));
     }
@@ -58,7 +58,7 @@ pub(super) fn find_for(target: Option<&'static Target>) -> Result<Toolchain, Str
     Err(format!("no C compiler for `{}`: install zig (https://ziglang.org/download){or}", target.name))
 }
 
-/// For this machine: `BE_CC`, or the first one that exists.
+/// For this machine: `FOGU_CC`, or the first one that exists.
 pub fn find() -> Result<Toolchain, String> {
     let chosen = chosen();
     let toolchain = |command: &str, triple| Toolchain { command: command.to_string(), arguments: Vec::new(), system: target::host(), is_static: false, triple, target: None };
@@ -185,7 +185,7 @@ impl Toolchain {
         let mut command = Command::new(&self.command);
         command.args(&self.arguments).args(["-O2", "-c"]).arg("-I").arg(include);
         if self.system != System::Windows {
-            command.arg("-fPIC"); // `be jit` makes a shared library of it
+            command.arg("-fPIC"); // `fogu jit` makes a shared library of it
         }
         command.arg(source).arg("-o").arg(out);
         self.run(command, "C compiler")

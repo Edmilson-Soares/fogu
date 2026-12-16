@@ -1,0 +1,16 @@
+[package]
+name = "fogu-std"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+description = "The native side of the runtime and the standard library of Fogu (fogu:*)"
+publish = false
+
+[lib]
+name = "fogu_std"
+path = "src/lib.rs"
+
+[dependencies]
+getrandom = "0.4"
+libc = "0.2"
+socket2 = { version = "0.6", features = ["all"] }

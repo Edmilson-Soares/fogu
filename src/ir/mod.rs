@@ -1,4 +1,4 @@
-//! BÊ IR: our own intermediate representation (CFG of basic blocks,
+//! Fogu IR: our own intermediate representation (CFG of basic blocks,
 //! variables in memory "slots", single-assignment temporaries).
 //!
 //! Semantics defined by the IR itself (not by LLVM):

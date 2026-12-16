@@ -1,7 +1,0 @@
-fn down(n: int): int { const here = [n] return down(n + 1) + here[0] }
-fn task() { print(down(0)) }
-
-fn main() {
-    be task()
-    print("unreachable")
-}

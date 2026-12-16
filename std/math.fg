@@ -1,0 +1,262 @@
+// fogu:math - constants, rounding, trigonometry, logarithms, integers, bits, statistics and random numbers.
+// The functions in Rust are in `base/math.rs`, with the same names after `fogu_math_`.
+
+extern fn fogu_math_sqrt(x: float): float
+extern fn fogu_math_cbrt(x: float): float
+extern fn fogu_math_pow(x: float, y: float): float
+extern fn fogu_math_hypot(x: float, y: float): float
+extern fn fogu_math_floor(x: float): float
+extern fn fogu_math_ceil(x: float): float
+extern fn fogu_math_trunc(x: float): float
+extern fn fogu_math_round(x: float): float
+extern fn fogu_math_sin(x: float): float
+extern fn fogu_math_cos(x: float): float
+extern fn fogu_math_tan(x: float): float
+extern fn fogu_math_asin(x: float): float
+extern fn fogu_math_acos(x: float): float
+extern fn fogu_math_atan(x: float): float
+extern fn fogu_math_atan2(y: float, x: float): float
+extern fn fogu_math_sinh(x: float): float
+extern fn fogu_math_cosh(x: float): float
+extern fn fogu_math_tanh(x: float): float
+extern fn fogu_math_asinh(x: float): float
+extern fn fogu_math_acosh(x: float): float
+extern fn fogu_math_atanh(x: float): float
+extern fn fogu_math_exp(x: float): float
+extern fn fogu_math_exp2(x: float): float
+extern fn fogu_math_expm1(x: float): float
+extern fn fogu_math_log(x: float): float
+extern fn fogu_math_log2(x: float): float
+extern fn fogu_math_log10(x: float): float
+extern fn fogu_math_log1p(x: float): float
+extern fn fogu_math_band(a: int, b: int): int
+extern fn fogu_math_bor(a: int, b: int): int
+extern fn fogu_math_bxor(a: int, b: int): int
+extern fn fogu_math_shl(a: int, n: int): int
+extern fn fogu_math_shr(a: int, n: int): int
+extern fn fogu_math_ushr(a: int, n: int): int
+extern fn fogu_math_popcount(a: int): int
+extern fn fogu_math_clz(a: int): int
+extern fn fogu_math_ctz(a: int): int
+extern fn fogu_math_seed(n: int)
+extern fn fogu_math_random(): float
+extern fn fogu_math_random_int(lo: int, hi: int): int
+extern fn fogu_math_fail(message: str)
+
+export const PI = 3.141592653589793
+export const E = 2.718281828459045
+export const TAU = 6.283185307179586
+export const LN2 = 0.6931471805599453
+export const LN10 = 2.302585092994046
+export const SQRT2 = 1.4142135623730951
+export const EPSILON = 2.220446049250313e-16
+export const INF = 1.0 / 0.0
+export const NAN = 0.0 / 0.0
+export const MAX_INT = 9223372036854775807
+export const MIN_INT = -9223372036854775807 - 1
+
+// The program ends with the message: for a mistake in the arguments.
+fn require(ok: bool, message: str) {
+    if !ok { unsafe { fogu_math_fail(message) } }
+}
+
+// Any type of number, the same for all arguments.
+
+export fn abs(x) {
+    if x == -x { return x - x }     // also -0.0
+    return x < -x ? -x : x
+}
+
+// -1, 0 or 1.
+export fn sign(x): int {
+    const _ = x - x                 // refuses what is not a number
+    const f = float(x)
+    if f > 0.0 { return 1 }
+    return f < 0.0 ? -1 : 0
+}
+
+// A NaN is ignored if the other one is a number.
+export fn min(a, b) {
+    if a != a { return b }
+    return b < a ? b : a
+}
+
+export fn max(a, b) {
+    if a != a { return b }
+    return b > a ? b : a
+}
+
+export fn clamp(x, lo, hi) {
+    require(lo <= hi, "math.clamp(x, lo, hi): lo is greater than hi")
+    if x < lo { return lo }
+    return x > hi ? hi : x
+}
+
+// Rounding to int: a NaN, or what does not fit, ends the program.
+
+export fn floor(x: float): int { unsafe { return int(fogu_math_floor(x)) } }
+export fn ceil(x: float): int { unsafe { return int(fogu_math_ceil(x)) } }
+export fn trunc(x: float): int { unsafe { return int(fogu_math_trunc(x)) } }
+// Halves go away from zero.
+export fn round(x: float): int { unsafe { return int(fogu_math_round(x)) } }
+
+// `digits` after the point; negative, before it.
+export fn roundTo(x: float, digits: int): float {
+    const d = clamp(digits, -308, 308)
+    unsafe {
+        // 10^-2 is not exact, so it is never used
+        const p = fogu_math_pow(10.0, float(abs(d)))
+        const scaled = d >= 0 ? x * p : x / p
+        if !isFinite(scaled) { return x }
+        return d >= 0 ? fogu_math_round(scaled) / p : fogu_math_round(scaled) * p
+    }
+}
+
+export fn fract(x: float): float { unsafe { return x - fogu_math_trunc(x) } }
+
+export fn sqrt(x: float): float { unsafe { return fogu_math_sqrt(x) } }
+export fn cbrt(x: float): float { unsafe { return fogu_math_cbrt(x) } }
+export fn pow(x: float, y: float): float { unsafe { return fogu_math_pow(x, y) } }
+export fn hypot(x: float, y: float): float { unsafe { return fogu_math_hypot(x, y) } }
+export fn lerp(a: float, b: float, t: float): float { return a + (b - a) * t }
+
+export fn sin(x: float): float { unsafe { return fogu_math_sin(x) } }
+export fn cos(x: float): float { unsafe { return fogu_math_cos(x) } }
+export fn tan(x: float): float { unsafe { return fogu_math_tan(x) } }
+export fn asin(x: float): float { unsafe { return fogu_math_asin(x) } }
+export fn acos(x: float): float { unsafe { return fogu_math_acos(x) } }
+export fn atan(x: float): float { unsafe { return fogu_math_atan(x) } }
+export fn atan2(y: float, x: float): float { unsafe { return fogu_math_atan2(y, x) } }
+export fn sinh(x: float): float { unsafe { return fogu_math_sinh(x) } }
+export fn cosh(x: float): float { unsafe { return fogu_math_cosh(x) } }
+export fn tanh(x: float): float { unsafe { return fogu_math_tanh(x) } }
+export fn asinh(x: float): float { unsafe { return fogu_math_asinh(x) } }
+export fn acosh(x: float): float { unsafe { return fogu_math_acosh(x) } }
+export fn atanh(x: float): float { unsafe { return fogu_math_atanh(x) } }
+export fn degrees(x: float): float { return x * (180.0 / PI) }
+export fn radians(x: float): float { return x * (PI / 180.0) }
+
+export fn exp(x: float): float { unsafe { return fogu_math_exp(x) } }
+export fn exp2(x: float): float { unsafe { return fogu_math_exp2(x) } }
+export fn expm1(x: float): float { unsafe { return fogu_math_expm1(x) } }
+export fn log(x: float): float { unsafe { return fogu_math_log(x) } }
+export fn log2(x: float): float { unsafe { return fogu_math_log2(x) } }
+export fn log10(x: float): float { unsafe { return fogu_math_log10(x) } }
+export fn log1p(x: float): float { unsafe { return fogu_math_log1p(x) } }
+
+export fn isNaN(x: float): bool { return x != x }
+export fn isInf(x: float): bool { return x == INF || x == -INF }
+export fn isFinite(x: float): bool { return x - x == 0.0 }
+
+// Integers: a result that does not fit ends the program, as with `*`.
+
+export fn gcd(a: int, b: int): int {
+    let x = a
+    let y = b
+    while y != 0 {
+        const rest = y == -1 ? 0 : x % y
+        x = y
+        y = rest
+    }
+    return abs(x)
+}
+
+export fn lcm(a: int, b: int): int {
+    if a == 0 || b == 0 { return 0 }
+    return abs(a / gcd(a, b) * b)
+}
+
+export fn factorial(n: int): int {
+    require(n >= 0, "math.factorial(n): n is negative")
+    let result = 1
+    let i = 2
+    while i <= n {
+        result *= i
+        i += 1
+    }
+    return result
+}
+
+export fn isPrime(n: int): bool {
+    if n < 2 { return false }
+    if n % 2 == 0 || n % 3 == 0 { return n < 4 }
+    let k = 5
+    while k <= n / k {
+        if n % k == 0 || n % (k + 2) == 0 { return false }
+        k += 6
+    }
+    return true
+}
+
+// Bits of an int, in two's complement. Shifting by 64 or more gives 0 (shr keeps the sign),
+// and a negative count shifts the other way.
+
+export fn band(a: int, b: int): int { unsafe { return fogu_math_band(a, b) } }
+export fn bor(a: int, b: int): int { unsafe { return fogu_math_bor(a, b) } }
+export fn bxor(a: int, b: int): int { unsafe { return fogu_math_bxor(a, b) } }
+export fn bnot(a: int): int { return -1 - a }
+export fn shl(a: int, n: int): int { unsafe { return fogu_math_shl(a, n) } }
+export fn shr(a: int, n: int): int { unsafe { return fogu_math_shr(a, n) } }
+export fn ushr(a: int, n: int): int { unsafe { return fogu_math_ushr(a, n) } }
+export fn popcount(a: int): int { unsafe { return fogu_math_popcount(a) } }
+export fn clz(a: int): int { unsafe { return fogu_math_clz(a) } }
+export fn ctz(a: int): int { unsafe { return fogu_math_ctz(a) } }
+
+export fn sum(list: &list<float>): float {
+    let total = 0.0
+    for x in list { total += x }
+    return total
+}
+
+export fn mean(list: &list<float>): float {
+    require(len(list) > 0, "math.mean(list): the list is empty")
+    return sum(list) / float(len(list))
+}
+
+export fn median(list: &list<float>): float {
+    require(len(list) > 0, "math.median(list): the list is empty")
+    // heap sort of a copy
+    let sorted: list<float> = []
+    for x in list { sorted.push(x) }
+    const n = len(sorted)
+    let start = n / 2 - 1
+    while start >= 0 {
+        sift(&mut sorted, start, n)
+        start -= 1
+    }
+    let end = n - 1
+    while end > 0 {
+        const top = sorted[0]
+        sorted[0] = sorted[end]
+        sorted[end] = top
+        sift(&mut sorted, 0, end)
+        end -= 1
+    }
+    const middle = n / 2
+    return n % 2 == 1 ? sorted[middle] : sorted[middle - 1] / 2.0 + sorted[middle] / 2.0
+}
+
+fn sift(heap: &mut list<float>, from: int, end: int) {
+    let root = from
+    while root * 2 + 1 < end {
+        let child = root * 2 + 1
+        if child + 1 < end && heap[child] < heap[child + 1] { child += 1 }
+        if !(heap[root] < heap[child]) { return }
+        const value = heap[root]
+        heap[root] = heap[child]
+        heap[child] = value
+        root = child
+    }
+}
+
+// Random numbers (xoshiro256**): not for passwords or keys. Without `seed`, each run is different.
+
+export fn seed(n: int) { unsafe { fogu_math_seed(n) } }
+// In [0, 1).
+export fn random(): float { unsafe { return fogu_math_random() } }
+export fn uniform(lo: float, hi: float): float { return lo + (hi - lo) * random() }
+// Both ends included.
+export fn randomInt(lo: int, hi: int): int {
+    require(lo <= hi, "math.randomInt(lo, hi): lo is greater than hi")
+    unsafe { return fogu_math_random_int(lo, hi) }
+}

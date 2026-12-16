@@ -1,0 +1,14 @@
+import * as io from "fogu:io"
+
+// nothing else runs after `exit`, not even with values alive
+fn main() {
+    const text = "a" + "b"
+    leave()
+    print("never", text)
+    io.system.writeError("never")
+}
+
+fn leave() {
+    io.system.writeError("leaving\n")
+    io.system.exit(1)
+}

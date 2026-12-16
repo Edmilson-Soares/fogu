@@ -1,0 +1,5 @@
+import * as json from "fogu:json"
+fn main() {
+    let o = json.object()
+    o.push(json.ofInt(1))
+}

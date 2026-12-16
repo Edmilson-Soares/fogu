@@ -1,0 +1,41 @@
+// The methods of text and lists, and what is taken directly from a temporary value.
+
+struct In { v: int = 7  name: String = "in" }
+struct P {
+    name: String = "Ana"
+    tags: list<String> = ["x", "y"]
+    inner: In = new In()
+    opt: String? = nil
+    n: int = 0
+    up(): String { return self.name.upper() }
+    add(k: int) { self.n = self.n + k }
+    total(k: int): (int, error) {
+        if k < 0 { return 0, error("negative") }
+        return self.n + k, nil
+    }
+}
+fn make(): P { return new P() }
+fn can(ok: bool): (P, error) {
+    if !ok { return new P(), error("no") }
+    return new P(), nil
+}
+fn nested(ok: bool): (String, error) {
+    return make().name + can(ok)?.inner.name + str(make().total(can(ok)?.total(3)?)?), nil
+}
+
+fn main() {
+    const s = "  Olá, mundo & paz  "
+    print(s.trim().upper(), s.trim().split(", "), s.len())
+    print("a-b-c".replace("-", "+"), "ab".repeat(3), "olá mundo".slice(4), "olá mundo".slice(-5, -1))
+    print("main.fogu".ends_with(".fogu"), "fogu".index_of("g"), "x\ny".lines(), "abc".chars(), "aXbX".last_index_of("X"))
+    print("7".pad_start(3, "0"), "7".pad_end(3, ".") + "|", ["a", "b"].join("-"), [1, 2].join(", "))
+    print(make().name, make().inner.v, make().tags[1], make().tags.len(), make().up().lower(), make().opt ?? "none")
+    make().add(3)
+    print(make().tags.contains("x"), make().inner.name.upper(), "a,b".split(",")[1], make().tags.join("/"))
+    print(nested(true)?)
+    const _, e = nested(false)
+    print(e.message)
+    for i in 0..3 { print(`${make().tags.first() ?? "?"} ${i}`) }
+    const t = make().name
+    print(t, "a,b".split(",").last() ?? "")
+}
