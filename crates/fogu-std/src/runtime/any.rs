@@ -484,7 +484,12 @@ fn mismatch(wanted: Str, v: Value) -> ! {
 pub unsafe extern "C" fn fogu_any_to_int(v: Any, lo: i64, hi: i64, wanted: Str) -> i64 {
     match read(v) {
         Value::Int(i) if (lo..=hi).contains(&i) => i,
-        Value::Int(i) => die([format!("{i} does not fit in ").as_bytes(), text::bytes(wanted), format!(" ({lo}..{hi})").as_bytes()].concat()),
+        Value::Int(i) => {
+            // an `any` has no int above i64::MAX, but the type goes further
+            let unsigned = matches!(text::bytes(wanted).split(|c| !c.is_ascii_alphanumeric()).next(), Some(b"u64" | b"usize"));
+            let range = if unsigned { format!("0..{}", u64::MAX) } else { format!("{lo}..{hi}") };
+            die([format!("{i} does not fit in ").as_bytes(), text::bytes(wanted), format!(" ({range})").as_bytes()].concat())
+        }
         v => mismatch(wanted, v),
     }
 }
