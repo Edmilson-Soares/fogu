@@ -50,7 +50,7 @@ Freeing (also through structs and functions that keep an `any`), freezing, the c
 - It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
 - At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
 
-Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 30 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 31 MB; 300,000 such objects sent between two tasks, 30 MB; 300,000 structs in their own `list<any>` field, 21 MB; 300,000 maps with a function that two of their keys share, 47 MB, and 52 MB with 1,200,000 of them.
+Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 28 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 31 MB; 300,000 such objects sent between two tasks, 29 MB; 300,000 structs in their own `list<any>` field, 21 MB; 300,000 maps with a function that two of their keys share, 36 MB, and 49 MB with 1,200,000 of them.
 
 ## Several cores
 

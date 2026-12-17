@@ -68,6 +68,11 @@ impl Keepers {
 }
 
 impl Free {
+    /// Does a value of this type lead to an `any`?
+    pub fn kept(&self, t: Type) -> bool {
+        self.keepers.kept(t)
+    }
+
     /// May the task of this call run on any core?
     pub fn task(&self, call: &TExpr) -> bool {
         !self.keepers.launched(call) && match &call.kind {

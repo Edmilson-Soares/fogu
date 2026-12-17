@@ -561,17 +561,10 @@ impl FnLower<'_> {
         })
     }
 
-    /// May a value of this type have an `any` inside? What a channel has is not reached.
+    /// May a value of this type have an `any` inside? A function only if a closure of its type keeps one,
+    /// or if functions come out of an `any`.
     pub(super) fn holds_any(&self, t: Type) -> bool {
-        fn lead(l: &FnLower, t: Type, seen: &mut HashSet<Type>) -> bool {
-            match t {
-                Type::Any | Type::Fn(_) => true,
-                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => lead(l, *t, seen),
-                Type::Struct(id, _) => seen.insert(t) && l.m.fields[id as usize].iter().any(|f| lead(l, *f, seen)),
-                _ => false,
-            }
-        }
-        lead(self, t, &mut HashSet::new())
+        self.m.free.kept(t)
     }
 
     /// Shows the runtime each `any` in the value of type `t` that is at `at`.
