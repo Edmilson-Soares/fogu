@@ -552,6 +552,8 @@ struct Frame {
     unchecked: Vec<(usize, usize)>,
     /// `T?` locals known not to be `nil` at this point.
     narrowed: HashSet<usize>,
+    /// What was known at each `break` and `continue` of the loop being checked.
+    exits: Vec<HashSet<usize>>,
 }
 
 /// A function that is also a value: its first parameters are what it keeps.
@@ -1139,6 +1141,28 @@ fn known_some<'e>(cond: &'e Expr, when: bool, out: &mut Vec<&'e str>) {
             known_some(b, false, out);
         }
         _ => {}
+    }
+}
+
+/// What is known about the variables where a loop starts.
+struct Known {
+    narrowed: HashSet<usize>,
+    unchecked: Vec<(usize, usize)>,
+    exits: Vec<HashSet<usize>>,
+}
+
+impl Known {
+    fn of(fr: &mut Frame) -> Known {
+        Known { narrowed: fr.narrowed.clone(), unchecked: fr.unchecked.clone(), exits: std::mem::take(&mut fr.exits) }
+    }
+
+    /// After the loop only what every way out guarantees holds: the body did not run, it reached its end,
+    /// or it left with `break` or `continue`.
+    fn join(self, fr: &mut Frame) {
+        let exits = std::mem::replace(&mut fr.exits, self.exits);
+        let end = std::mem::replace(&mut fr.narrowed, self.narrowed);
+        fr.narrowed.retain(|l| end.contains(l) && exits.iter().all(|e| e.contains(l)));
+        fr.unchecked = self.unchecked;
     }
 }
 
@@ -1983,10 +2007,10 @@ impl<'a> Checker<'a> {
                 out.push(TStmt::SetIndex(obj, at, coerce(v, want, value.span)?));
             }
             StmtKind::ForIn { index, var, list, body } => {
+                let before = Known::of(fr);
                 self.widen(fr, body);
-                let before = fr.narrowed.clone();
                 self.for_in(fr, index.as_deref(), var, list, body, s.span, out)?;
-                fr.narrowed = before;
+                before.join(fr);
             }
             StmtKind::AssignThrough { target, op, value } => {
                 let ptr = self.value(fr, target)?;
@@ -2079,31 +2103,30 @@ impl<'a> Checker<'a> {
                 out.push(TStmt::If(c, a, b));
             }
             StmtKind::While { cond, body } => {
+                let before = Known::of(fr);
                 self.widen(fr, body);
                 let c = self.condition(fr, cond)?;
-                let before = fr.narrowed.clone();
                 let mut names = Vec::new();
                 known_some(cond, true, &mut names);
                 self.narrow(fr, &names);
                 fr.loops.push(fr.scopes.len());
                 let checked = self.block(fr, body)?;
                 fr.loops.pop();
-                fr.narrowed = before;
+                before.join(fr);
                 let body = checked;
                 out.push(TStmt::Loop { cond: Some(c), body, step: Vec::new() });
             }
             StmtKind::Loop { body } => {
+                let before = Known::of(fr);
                 self.widen(fr, body);
-                let before = fr.narrowed.clone();
                 fr.loops.push(fr.scopes.len());
                 let checked = self.block(fr, body)?;
                 fr.loops.pop();
-                fr.narrowed = before;
+                before.join(fr);
                 let body = checked;
                 out.push(TStmt::Loop { cond: None, body, step: Vec::new() });
             }
             StmtKind::For { var, start, end, body } => {
-                self.widen(fr, body);
                 let (a, b) = self.operands(fr, start, end)?;
                 let ity = if a.ty == Type::Unknown { b.ty } else { a.ty };
                 let ity = if ity == Type::Unknown { Type::Int } else { ity };
@@ -2145,7 +2168,10 @@ impl<'a> Checker<'a> {
                 // the loop variable belongs to each iteration
                 fr.loops.push(fr.scopes.len() - 1);
                 let end = scoped(fr, fr.scopes.len() - 1);
+                let before = Known::of(fr);
+                self.widen(fr, body);
                 let rest = self.block(fr, body);
+                before.join(fr);
                 fr.loops.pop();
                 fr.scopes.pop();
                 inner.extend(rest?);
@@ -2162,6 +2188,7 @@ impl<'a> Checker<'a> {
                 let Some(&depth) = fr.loops.last() else {
                     return fail("'break' and 'continue' are only valid inside a loop", s.span);
                 };
+                fr.exits.push(fr.narrowed.clone());
                 let places = scoped(fr, depth);
                 if !places.is_empty() {
                     out.push(TStmt::Drop { places, end: false });
@@ -3186,12 +3213,14 @@ impl<'a> Checker<'a> {
         let counter = Place::Local(fr.locals.len());
         fr.locals.push(("$for".into(), Type::Int));
         out.push(TStmt::Store(counter, int(TKind::Int(0))));
+        // what the body adds is not visited, as in Fogu 0.8; it can also remove, so both lengths count
         let len = int(TKind::Len(Box::new(l.clone())));
-        let cond = TExpr {
-            kind: TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(len)),
-            ty: Type::Bool,
-            span,
-        };
+        let first_len = Place::Local(fr.locals.len());
+        fr.locals.push(("$length".into(), Type::Int));
+        out.push(TStmt::Store(first_len, len.clone()));
+        let test = |kind| TExpr { kind, ty: Type::Bool, span };
+        let below = |n| test(TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(n)));
+        let cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
         let next = int(TKind::Binary(BinOp::Add, Box::new(int(TKind::Load(counter))), Box::new(int(TKind::Int(1)))));
 
         fr.scopes.push(HashMap::new());
@@ -3685,6 +3714,11 @@ impl<'a> Checker<'a> {
                 let mut acc: Option<TExpr> = None;
                 for p in parts {
                     let v = self.value(fr, p)?;
+                    let inner = if let Type::Optional(t) = v.ty { *t } else { v.ty };
+                    let opaque = matches!(inner, Type::Chan(_) | Type::Ref(..) | Type::Ptr(..) | Type::Fn(_));
+                    if opaque || inner.is_compound() {
+                        return fail(format!("a template does not take {}", v.ty.name()), p.span);
+                    }
                     let v = if v.ty.is_text() {
                         v
                     } else {

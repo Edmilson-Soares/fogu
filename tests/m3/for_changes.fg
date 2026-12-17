@@ -1,0 +1,34 @@
+// A list or a map that the body of its own loop changes.
+fn add(l: &mut list<int>) { l.push(len(l)) }
+
+fn main() {
+    let c = [1, 2, 3]
+    for x in c { c.push(x * 10) }
+    print(c)
+    for i, x in c { add(&mut c) print(i, x) }
+    print(len(c))
+    let d = [1, 2, 3, 4]
+    for x in d {                    // the last two are not there when their turn comes
+        print(x)
+        if len(d) > 2 { d.pop() }
+    }
+    let e = [1, 2, 3]
+    for x in e { e[2] = 9 print(x) }
+    let f = [1, 2, 3]
+    for x in f { f = [7, 8] print(x) }
+    let m = {"a": 1, "b": 2}
+    for k, v in m { m["k" + str(len(m))] = v }
+    print(m)
+    let n: list<int> = []
+    for x in n { n.push(x) }
+    print(len(n))
+    let words = ["a" + str(1), "b" + str(2)]
+    for i, _ in words { words.push("c" + str(i)) }
+    print(words)
+    for x in c {
+        if x == 2 { continue }
+        if x == 3 { break }
+        c.push(x)
+    }
+    print(len(c))
+}

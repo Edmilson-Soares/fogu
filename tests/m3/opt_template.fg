@@ -1,0 +1,31 @@
+// A `T?` in a template: the value, or `nil` as `print` shows it.
+fn find(ok: bool): String? {
+    if ok { return "found" + str(1) }
+    return nil
+}
+fn number(ok: bool): int? {
+    if ok { return 5 }
+    return nil
+}
+fn through(s: &String?) { print(`through ${s}`) }
+
+fn main() {
+    let s: String? = nil
+    print(s)
+    print(`${s}`)
+    print(`a ${s} b ${s}`)
+    s = "text" + str(2)
+    print(`${s}`, `a ${s} b`, s)
+    through(&s)
+    s = nil
+    through(&s)
+    print(`${find(true)} ${find(false)}`)
+    print(`${number(true)} ${number(false)}`)
+    const b: bool? = true
+    const c: char? = 'x'
+    const f: float? = 1.5
+    const u: u64? = nil
+    print(`${b} ${c} ${f} ${u}`)
+    const t = `${s}`
+    print(len(t))
+}

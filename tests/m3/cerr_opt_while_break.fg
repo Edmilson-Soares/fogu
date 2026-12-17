@@ -1,0 +1,15 @@
+// The same in the other loops.
+fn main() {
+    let s: String? = "a" + "b"
+    if s == nil { return }
+    let i = 0
+    while i < 3 {
+        i += 1
+        if i == 2 {
+            s = nil
+            break
+        }
+        s = "c" + "d"
+    }
+    print(len(s))
+}
