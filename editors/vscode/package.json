@@ -12,7 +12,7 @@
   "keywords": ["fogu", "fg", "language"],
   "extensionKind": ["workspace"],
   "main": "./dist/extension.js",
-  "activationEvents": ["workspaceContains:fogu.json"],
+  "activationEvents": ["workspaceContains:fogu.json", "onLanguage:fogu-json", "onLanguage:fogu-lock"],
   "capabilities": {
     "untrustedWorkspaces": { "supported": "limited", "description": "The fogu executable only runs in trusted workspaces.", "restrictedConfigurations": ["fogu.path"] },
     "virtualWorkspaces": { "supported": "limited", "description": "Errors and running need the files on disk." }
