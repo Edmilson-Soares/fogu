@@ -35,6 +35,19 @@ fn main() {
     show("ação,日本\né,\"語\"\n")
     print(csv.rows("a,b\n1\n2,3,4\n")?)
 
+    // a small text does not become a table that fills the memory; names that repeat take no long time
+    const wide = ",".repeat(200000)
+    const thin = "\nx".repeat(100000)
+    const _, many = csv.parse(wide + thin)
+    print(many)
+    const _, long = csv.parse("n".repeat(200000) + ",b" + thin)
+    print(long)
+    const every = csv.rows(wide + thin)?
+    print(len(every))
+    const same = csv.parse("a" + ",a".repeat(50000) + "\n1")?
+    const names = same[0].keys()
+    print(len(same), len(names), names[50000])
+
     let f = new csv.Format(";")
     f.trim = true
     print(f.parse(" a ; b,c \n 1 ; 2 ")?)
@@ -65,7 +78,7 @@ fn main() {
     print(io.fs.readText(path)?)
     io.fs.remove(path)?
     const no, missing = csv.read("no/such.csv")
-    print(missing)
+    print(missing != nil && missing.message.starts_with("no/such.csv: "))        // the rest is of the system
 
     const out = chan<int>(20)
     for n in 0..20 { fg several(out, n) }

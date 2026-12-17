@@ -216,6 +216,8 @@ git push --tags origin main
 
 ## Differences from Fogu 0.8
 
+Before a program moves to 0.9, keep a copy of the files that it encrypts: 0.9 reads those of 0.8, but 0.8 cannot read what 0.9 writes (`docs/STDLIB.md`, `fogu:crypto`).
+
 | Fogu 0.8 | Fogu 0.9 |
 |---|---|
 | a package that is neither in the lock nor global is the newest one in the store | an error: the store of one machine is not that of another |

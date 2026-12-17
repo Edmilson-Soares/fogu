@@ -236,7 +236,7 @@ pub fn to_base64(data: &[u8], url: bool) -> Vec<u8> {
     out
 }
 
-fn from_hex(s: &[u8]) -> Result<Vec<u8>, String> {
+pub fn from_hex(s: &[u8]) -> Result<Vec<u8>, String> {
     let digit = |i: usize| {
         let c = char::from(s[i]);
         c.to_digit(16).ok_or_else(|| format!("invalid hex: {} at position {i}", shown(s, i)))
@@ -254,7 +254,7 @@ fn shown(s: &[u8], i: usize) -> String {
 }
 
 /// Both alphabets, with or without the `=`. Ends of lines are left out: files often have them.
-fn from_base64(s: &[u8]) -> Result<Vec<u8>, String> {
+pub fn from_base64(s: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let (mut bits, mut n, mut padding) = (0u32, 0, 0);
     for (i, &c) in s.iter().enumerate() {

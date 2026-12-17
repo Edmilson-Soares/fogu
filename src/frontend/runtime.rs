@@ -53,7 +53,7 @@ symbols!(
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,
     // fogu:crypto, fogu:password
     fogu_crypto_decrypt, fogu_crypto_encrypt, fogu_crypto_equal, fogu_crypto_from_jwk, fogu_crypto_generate,
-    fogu_crypto_hash, fogu_crypto_hmac, fogu_crypto_job_done, fogu_crypto_job_take, fogu_crypto_jwk,
+    fogu_crypto_hash, fogu_crypto_hmac, fogu_crypto_is_public, fogu_crypto_job_done, fogu_crypto_job_take, fogu_crypto_jwk,
     fogu_crypto_key_algorithm, fogu_crypto_open, fogu_crypto_password_generate, fogu_crypto_password_hash,
     fogu_crypto_password_info, fogu_crypto_password_memory, fogu_crypto_password_number, fogu_crypto_password_old, fogu_crypto_password_phrase,
     fogu_crypto_password_verify, fogu_crypto_password_version, fogu_crypto_problem, fogu_crypto_public,

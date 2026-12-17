@@ -119,6 +119,19 @@ fn files() {
     const _, e2 = crypto.encryptFile(path, path + "-none/out", KEY)
     const _, e3 = crypto.decryptFile(path, box, KEY)
     print(e1 != nil, e2 != nil, e3, crypto.decryptFile(box, path, KEY)?)
+    // an empty key may be what a user wrote
+    const _, n1 = crypto.decrypt(crypto.encrypt("x", KEY), "")
+    const _, n2 = crypto.decryptBytes(crypto.encrypt("x", KEY), "")
+    const _, n3 = crypto.decryptFile(box, path, "")
+    print(n1, n2, n3)
+    // a file of Fogu 0.8: to read it does not change it, and when it is written again it has the new version
+    const OLD_KEY = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    fs.writeBytes(box, bytes("AUFTeTrDYnpyq7zR5Im2Z+i/m623yA5iB/IRdJyxGuxCuAfZLCRWfbw9sA40DLPf4w==", "base64")?)?
+    crypto.decryptFile(box, path, OLD_KEY)?
+    const before = fs.readBytes(box)?
+    crypto.encryptFile(path, box, OLD_KEY)?
+    const after = fs.readBytes(box)?
+    print(before[0], after[0], fs.readText(path)?, crypto.decryptFile(box, path, OLD_KEY)?, fs.readText(path)?)
     fs.remove(path)?
     fs.remove(box)?
     const _, missing = crypto.hashFile("sha256", path)

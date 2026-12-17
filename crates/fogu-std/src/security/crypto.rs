@@ -174,19 +174,14 @@ fn cipher_of(secret: &str, salt: &[u8]) -> Result<Aes256Gcm, String> {
 /// What a password needs.
 const MEMORY: u64 = argon2::Params::DEFAULT_M_COST as u64 * 1024;
 
-/// An empty one is a mistake of the program, such as a variable that nobody set.
-unsafe fn secret_of(secret: Str, what: Str) -> Zeroizing<String> {
-    let secret = words(secret);
-    if secret.is_empty() {
-        die(format!("crypto.{}: the key is empty", words(what)));
-    }
-    Zeroizing::new(secret.into_owned())
-}
-
 /// `what`: the name of the function in the messages.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_encrypt(data: i64, secret: Str, what: Str) -> i64 {
-    let (data, secret, what) = (Zeroizing::new(view(data).to_vec()), secret_of(secret, what), words(what).into_owned());
+    let (data, secret, what) = (Zeroizing::new(view(data).to_vec()), Zeroizing::new(words(secret).into_owned()), words(what).into_owned());
+    // without this, a variable that nobody set would leave the data open to anyone
+    if secret.is_empty() {
+        die(format!("crypto.{what}: the key is empty"));
+    }
     let quick = whole_key(&secret).is_some();
     let work = move || {
         let start = [&[VERSION][..], &random::<SALT>()].concat();
@@ -198,7 +193,11 @@ pub unsafe extern "C" fn fogu_crypto_encrypt(data: i64, secret: Str, what: Str) 
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_decrypt(sealed: i64, secret: Str, what: Str) -> i64 {
-    let (sealed, secret, what) = (view(sealed).to_vec(), secret_of(secret, what), words(what).into_owned());
+    let (sealed, secret, what) = (view(sealed).to_vec(), Zeroizing::new(words(secret).into_owned()), words(what).into_owned());
+    // an error, as a wrong one: it may be what a user wrote
+    if secret.is_empty() {
+        return job::ready(Err(format!("crypto.{what}: the key is empty")));
+    }
     if sealed.len() < 1 + SALT + NONCE + TAG || ![VERSION, OLD_VERSION].contains(&sealed[0]) {
         return job::ready(Err(format!("crypto.{what}: the data was not made by crypto.encrypt or crypto.encryptFile")));
     }

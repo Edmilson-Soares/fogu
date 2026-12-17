@@ -140,21 +140,14 @@ pub unsafe extern "C" fn fogu_io_split_lines() {
     *ITEMS.get() = TEXT.get().0.split_inclusive(|c| *c == b'\n').map(line).collect();
 }
 
-/// `private`: if it is new, only its user can read it.
-fn write(p: &[u8], data: &[u8], append: bool, private: bool) -> Done {
+fn write(p: &[u8], data: &[u8], append: bool) -> Done {
     let mut options = OpenOptions::new();
     options.create(true).append(append).write(true).truncate(!append);
-    #[cfg(unix)]
-    if private {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = private;
     options.open(path(p)).and_then(|mut f| f.write_all(data)).at(p)
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_write(p: Str, data: i64, append: i64) -> i64 {
-    tell(write(bytes(p), view(data), append != 0, false))
+    tell(write(bytes(p), view(data), append != 0))
 }
 
 /// What was written to the file, or the names in the folder, are on the disk when it returns.
@@ -190,7 +183,6 @@ pub unsafe extern "C" fn fogu_io_fsync(p: Str) -> i64 {
 
 /// The file has the old text or the new one, never a part: also if the power goes.
 fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
-    static COUNT: Global<u32> = Global::new(0);
     let start = p.iter().rposition(|c| is_slash(*c) || (cfg!(windows) && *c == b':')).map_or(0, |n| n + 1);
     let (folder, file) = p.split_at(start);
     if file.is_empty() {
@@ -199,14 +191,25 @@ fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
     if path(p).is_dir() {
         return Err(io::Error::from_raw_os_error(libc::EISDIR)).at(p);
     }
-    let count = unsafe { COUNT.get() };
-    *count += 1;
-    // in the same folder, or the rename would be a copy
-    let temporary = [folder, b".", file, format!(".{}-{count}.tmp", std::process::id()).as_bytes()].concat();
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).map_err(|e| problem(p, e.to_string()))?;
+    // in the same folder, or the rename would be a copy; no one can know the name and put a link there
+    let temporary = [folder, b".", file, format!(".{:016x}.tmp", u64::from_ne_bytes(random)).as_bytes()].concat();
+    let old = fs::metadata(path(p)).ok();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private || old.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = (private, &old);
+    let mut new = options.open(path(&temporary)).at(&temporary)?;
     let replace = || {
-        write(&temporary, data, false, private)?;
+        new.write_all(data).at(&temporary)?;
+        drop(new);
         #[cfg(unix)]
-        if let Ok(old) = fs::metadata(path(p)) {
+        if let Some(old) = old {
             let _ = fs::set_permissions(path(&temporary), old.permissions());
         }
         sync(&temporary)?;
@@ -587,7 +590,14 @@ pub extern "C" fn fogu_io_os() -> Str {
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_arch() -> Str {
-    if cfg!(target_arch = "aarch64") { c"aarch64" } else { c"x86_64" }.as_ptr()
+    if cfg!(target_arch = "aarch64") {
+        c"aarch64"
+    } else if cfg!(target_arch = "arm") {
+        c"arm"
+    } else {
+        c"x86_64"
+    }
+    .as_ptr()
 }
 
 static INPUT: Global<(Vec<u8>, bool)> = Global::new((Vec::new(), false));
@@ -701,4 +711,31 @@ pub unsafe extern "C" fn fogu_io_unset_env(key: Str) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_exec_path() {
     set_text(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default().as_bytes());
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn who_can_read_what_is_replaced() {
+        let folder = std::env::temp_dir().join(format!("fogu-atomic-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("a");
+        let name = path_text(file.clone());
+        let mode = || fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert!(write_atomic(&name, b"one", true).is_ok());
+        assert_eq!(mode(), 0o600);
+        for old in [0o640, 0o600, 0o644] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(old)).unwrap();
+            for private in [true, false] {
+                assert!(write_atomic(&name, b"two", private).is_ok());
+                assert_eq!(mode(), old);
+            }
+        }
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "the temporary file stays");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

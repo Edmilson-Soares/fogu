@@ -28,6 +28,8 @@ nbf error: jwt: token not active yet
 {"exp":9e99} {"exp":9e99}
 {"iat":[]} error: jwt: invalid 'iat' claim (not a number)
 true
+true
+iat error: jwt: token made in the future (iat)
 no iat error: jwt: token without 'iat', for maxAge
 confusion error: jwt: algorithm HS256 not allowed: the key is for RS256
 asked for error: jwt: HS256 needs a secret, not a key in PEM
@@ -50,6 +52,19 @@ text error: jwt: malformed token
 text error: jwt: malformed token
 text error: jwt: malformed token
 text error: jwt: malformed token
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
+error: jwt: the key is a public key, not a secret: it has to be in PEM
+empty secret error: jwt: the key is empty
 not text {"a":"�"}
 {"alg":"RS256","typ":"JWT"} ana
 {"alg":"ES256","typ":"JWT"} ana
@@ -59,6 +74,12 @@ RS256 only error: jwt: algorithm PS256 not allowed: the key is for RS256
 [iat]
 [iat]
 error: jwt: there is no key for this token error: jwt: algorithm PS256 not allowed: the key is for ES256 error: jwt: more than one key serves for this token error: jwt: the set of keys has no list 'keys'
+"Ed25519" error: jwt: the algorithm 'Ed25519' of the key is not supported
+"RSA-OAEP-256" error: jwt: the algorithm 'RSA-OAEP-256' of the key is not supported
+"none" error: jwt: the algorithm 'none' of the key is not supported
+"HS256" error: jwt: HS256 needs a secret, not a key in PEM
+"" error: jwt: algorithm PS256 not allowed: the key is for RS256
+7 error: JSON: 'alg' is int, not text
 error: crypto.sign: a private key was expected, not 'PUBLIC KEY' error: crypto.sign: ES256 does not work with a key of type RSA
 type error: jwt: algorithm PS256 not allowed: the key is for ES256
 type error: jwt: invalid signature

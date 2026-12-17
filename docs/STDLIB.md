@@ -119,10 +119,13 @@ fn main() {
 | `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options |
 | `decode(token)` | `(Token, error)`: `header` and `payload`, without verifying anything |
 | `new Signer(key)` `s.sign(&claims)` | `algorithm`, `expiresIn` and `notBefore` (seconds), `issuer`, `audience`, `subject`, `id`, `keyId` (`kid`), `typ`, and `timestamp` (`iat`, which is added) |
-| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`), `ignoreExpiration` |
+| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`, which cannot be in the future), `ignoreExpiration` |
 | `v.verifyWith(token, &keys)` | with a set of public keys, as an identity provider publishes it: the `kid` of the token chooses the key |
 
-- The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program.
+- The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program in `sign`, and is an error in `verify`.
+- A secret for HS256 needs 32 random bytes or more, as `crypto.randomHex(32)`: who has a token can try words against it, with no limit. A short one is not refused.
+- A public key that is not PEM (its base64 or hexadecimal, a certificate, a line of OpenSSH, a JWK) is refused as a secret, because who knows it could make tokens. The 32 bytes of an Ed25519 key alone cannot be told from a secret.
+- **Set `audience`** if the one that makes the tokens also makes them for other programs. Without it, as in Fogu 0.8, the `aud` of a token is not looked at, and one that was made for another program is accepted (RFC 7519, 4.1.3, says to refuse it).
 - The algorithm is that of the program, or else that of the key: HS256 for a secret, RS256, ES256, ES384 or EdDSA for PEM. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
 - `exp` and `nbf` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
 - A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
@@ -150,7 +153,9 @@ fn main() {
 | `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
 | `setTime(show)` | whether the lines start with the date, in UTC |
 
-- What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`.
+- What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`, and so are the marks that change the order of the text.
+- In `text`, a message can still have what looks like a field (`paid user=ana`). If other programs read the lines, use `json`, or put what comes from outside in fields, where it goes in quotes.
+- Nothing is hidden: do not write passwords, tokens or keys.
 - In JSON a field named `time`, `level` or `msg` is `fields.time`, `fields.level` or `fields.msg`.
 - The lines have colours in a terminal, except on Windows or with `NO_COLOR`.
 - Any task may write, in any core: the lines do not mix. If a file can no longer be written, the program goes on.
@@ -178,6 +183,9 @@ fn main() {
 | `new Format(delimiter)` | the same functions, with another delimiter (`""` to guess it), `trim` (the spaces around each cell) and `columns` (which ones to write, and their order) |
 
 To read, the delimiter is the one of `,` `;` tab and `|` that the first line has more times, and to write, a comma. A cell in quotes may have delimiters, lines and quotes (twice). Empty lines and the mark that Excel writes at the start do not count; a name that comes again is `name_2`.
+
+- Each row of `parse` has a copy of the names. If they would take more than 16 MiB and 100 times the size of the text, it is an error; `rows` has no such limit.
+- A cell that starts with `=`, `+`, `-` or `@` is written as it is, and Excel and others run it as a formula. If the cells come from outside and the file is for a spreadsheet, put a `'` before them.
 
 Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cell)` make numbers of them, and end the program if they are not one), a missing one is `""` and not `nil`, and the options are those of a `Format`.
 
@@ -253,7 +261,7 @@ A file with a zero byte is not text, and `readText` refuses it: `readBytes` take
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
 | `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
-| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`; `args`: `fogu run app.fg -- a b`, without the name of the program |
+| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
 | `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
 | `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
@@ -302,7 +310,7 @@ The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system
 | `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms. An empty key ends the program: it is a variable that nobody set |
 | `equal(a, b)` | in a time that does not say where they differ, for tokens and codes |
 | `randomBytes(n)` `randomHex(n)` `randomInt(min, max)` | from the system, for keys; `randomInt` includes both ends |
-| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. A wrong key or altered data is an error. It reads what Fogu 0.8 wrote, but 0.8 does not read what this one writes: here the salt is authenticated too |
+| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. To decrypt, a wrong or empty key and altered data are errors; to encrypt, an empty key ends the program. With Fogu 0.8 it goes only one way: see below |
 | `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, `to` stays as it was, and it can be the same file. What `decryptFile` creates can only be read by its user, as with `fs.writePrivate` |
 | `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 random bytes), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same. Use a key for 2^32 messages at most: with more, two could have the same nonce, which breaks it |
 | `generateKeyPair(algorithm)` | `KeyPair`: `algorithm`, `privateKey` and `publicKey`, in PEM. `ed25519`, `p256`, `p384`, `rsa` (2048 bits), `rsa-3072`, `rsa-4096` |
@@ -313,7 +321,14 @@ The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system
 | `hex(data)` `base64(data)` `base64url(data)` `fromHex(text)` `fromBase64(text)` | the last two are for text; for any bytes, `bytes(text, "base64")` |
 | `hashPassword(pw)` `verifyPassword(pw, hash)` | those of `fogu:password` |
 
-An unknown algorithm or an empty key ends the program. What takes long (a password, the primes of RSA) goes to other threads, and the other tasks go on. The native side erases its copies of keys and passwords, but not the texts of the program.
+An unknown algorithm ends the program, and so does an empty key, except to decrypt: there it may be what a user wrote, and it is an error. What takes long (a password, the primes of RSA) goes to other threads, and the other tasks go on. The native side erases its copies of keys and passwords, but not the texts of the program.
+
+### Coming from Fogu 0.8: keep a copy of what is encrypted
+
+- Fogu 0.9 reads what 0.8 encrypted, with `encrypt` or `encryptFile`.
+- **Fogu 0.8 cannot read what 0.9 encrypts.** The format has another version, where the salt is authenticated too.
+- To read does not change a file. When a program reads one of 0.8 and writes it again with `encrypt` or `encryptFile`, it is in the new format, and 0.8 answers that the data was not made by `crypto.encrypt`: there is no way to write the old one.
+- So, **before a program of 0.9 writes files that 0.8 made, keep a copy of them**, until nothing with 0.8 needs them. While both versions use the same files, only 0.8 can write them.
 
 ### Differences from Fogu 0.8
 

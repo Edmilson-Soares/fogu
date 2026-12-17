@@ -12,6 +12,9 @@ extern fn fogu_csv_start()
 extern fn fogu_csv_add(cell: str, i: int, count: int, delimiter: str)
 extern fn fogu_csv_out(): *u8
 
+// Bytes that the names of the rows may take, besides 100 for each one of the text.
+const MOST = 16777216
+
 export struct Format {
     delimiter: String = ""          // "": a comma to write; to read, what the first line has
     trim: bool = false              // without the spaces around each cell
@@ -28,10 +31,22 @@ export struct Format {
             const cells = row(r, self.trim)
             if r == 0 {
                 names = unique(&cells)
+                // each row has a copy of the names: a small text could fill the memory
+                let cost = 0
+                for name in names { cost += len(name) + 16 }
+                if count * cost > MOST + 100 * len(text) {
+                    unsafe { fogu_csv_forget() }
+                    return nil, error(`csv: ${len(names)} names for ${count} rows need too much memory (rows() reads them)`)
+                }
                 continue
             }
             if len(cells) > len(names) {
-                unsafe { return nil, error(`csv: line ${fogu_csv_line(r)} has ${len(cells)} cells, and the first one has ${len(names)}`) }
+                let line = 0
+                unsafe {
+                    line = fogu_csv_line(r)
+                    fogu_csv_forget()
+                }
+                return nil, error(`csv: line ${line} has ${len(cells)} cells, and the first one has ${len(names)}`)
             }
             let named: map<String, String> = {}
             for i in 0..len(names) { named[names[i]] = String(i < len(cells) ? cells[i] : "") }
@@ -113,13 +128,15 @@ fn row(r: int, trim: bool): list<String> {
 fn unique(cells: &list<String>): list<String> {
     let names: list<String> = []
     let seen: map<String, bool> = {}
+    let next: map<String, int> = {}
     for cell in cells {
         let name = String(cell)
-        let n = 2
+        let n = next.has(cell) ? next[cell] : 2
         while seen.has(name) {
             name = `${cell}_${n}`
             n += 1
         }
+        next[String(cell)] = n
         seen[name] = true
         names.push(String(name))
     }

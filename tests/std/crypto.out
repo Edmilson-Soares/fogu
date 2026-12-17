@@ -43,6 +43,8 @@ error: crypto.decryptFile: wrong key or corrupted data false
 4 <4 bytes: 00 01 02 ff>
 49 4 <4 bytes: 00 01 02 ff>
 true true error: crypto.decryptFile: the data was not made by crypto.encrypt or crypto.encryptFile 4
+error: crypto.decrypt: the key is empty error: crypto.decrypt: the key is empty error: crypto.decryptFile: the key is empty
+1 2 olá 4 olá
 true
 RS256 true false
 RS256 true false

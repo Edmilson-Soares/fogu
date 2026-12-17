@@ -14,6 +14,10 @@ error: csv: line 5 has 3 cells, and the first one has 2
 error: csv: the quote opened in line 3 is not closed
 [{ação: é, 日本: 語}]
 [[a, b], [1], [2, 3, 4]]
+error: csv: 200001 names for 100001 rows need too much memory (rows() reads them)
+error: csv: 2 names for 100001 rows need too much memory (rows() reads them)
+100001
+1 50001 a_50001
 [{a: 1, b,c: 2}]
 name,note
 Ana,"says ""hi"", ok"
@@ -38,5 +42,5 @@ c;a;no
 "l
 m";;
 
-error: no/such.csv: No such file or directory
+true
 4000

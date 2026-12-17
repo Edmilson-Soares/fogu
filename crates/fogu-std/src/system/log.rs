@@ -118,6 +118,11 @@ pub unsafe extern "C" fn fogu_log_field(name: Str, value: Str) {
     FIELDS.get().push((words(name), words(value)));
 }
 
+/// Control characters, other ends of line, and marks that change the order in which the text is seen.
+fn hidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// What comes from outside cannot start a line of its own, nor give orders to the terminal.
 fn plain(out: &mut Buffer, text: &str) {
     for c in text.chars() {
@@ -125,20 +130,25 @@ fn plain(out: &mut Buffer, text: &str) {
             '\n' => out.add("\\n"),
             '\r' => out.add("\\r"),
             '\t' => out.add("\\t"),
-            c if c.is_control() => out.add(format!("\\u{:04x}", c as u32)),
+            c if hidden(c) => out.add(format!("\\u{:04x}", c as u32)),
             c => out.add(c.encode_utf8(&mut [0; 4])),
         }
     }
 }
 
-/// A name or a value: in quotes, if without them it would not be clear where it ends.
-fn word(out: &mut Buffer, text: &str) {
-    if !text.is_empty() && !text.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '=' | '"')) {
-        return out.add(text);
-    }
+/// As JSON, where the same characters are written in the same way.
+fn quoted(out: &mut Buffer, text: &str) {
     let mut quoted = Buffer::new();
     quote(&mut quoted, text.as_bytes());
     plain(out, &String::from_utf8_lossy(&quoted.0));
+}
+
+/// A name or a value: in quotes, if without them it would not be clear where it ends.
+fn word(out: &mut Buffer, text: &str) {
+    if !text.is_empty() && !text.contains(|c: char| c.is_whitespace() || hidden(c) || matches!(c, '=' | '"')) {
+        return out.add(text);
+    }
+    quoted(out, text);
 }
 
 fn text_line(level: usize, message: &str, fields: &[(String, String)], now: Option<&Buffer>, colors: bool) -> Buffer {
@@ -169,14 +179,14 @@ fn json_line(level: usize, message: &str, fields: &[(String, String)], now: Opti
         out.add(",");
     }
     out.add(format!("\"level\":\"{}\",\"msg\":", LEVELS[level]));
-    quote(&mut out, message.as_bytes());
+    quoted(&mut out, message);
     for (name, value) in fields {
         out.add(",");
         // a field does not take the place of what is in every line
         let taken = matches!(name.as_str(), "time" | "level" | "msg");
-        quote(&mut out, format!("{}{name}", if taken { "fields." } else { "" }).as_bytes());
+        quoted(&mut out, &format!("{}{name}", if taken { "fields." } else { "" }));
         out.add(":");
-        quote(&mut out, value.as_bytes());
+        quoted(&mut out, value);
     }
     out.add("}\n");
     out

@@ -1,7 +1,7 @@
 //! Key pairs and signatures: RSA, ECDSA (P-256 and P-384) and Ed25519. Keys are text in PEM.
 
 use super::{give, job, random, words};
-use crate::runtime::bytes::{to_base64, view};
+use crate::runtime::bytes::{from_base64, from_hex, to_base64, view};
 use crate::runtime::output::die;
 use crate::runtime::text::Str;
 use getrandom::SysRng;
@@ -307,6 +307,38 @@ pub unsafe extern "C" fn fogu_crypto_key_algorithm(pem: Str) -> i64 {
     give(Public::read(&words(pem)).map(|key| key.algorithm()))
 }
 
+/// Is it a public key, or a set of them, in a form that is not PEM? It is no secret. 32 bytes alone, as
+/// some programs write those of Ed25519, are not recognised: a secret can be like that.
+fn is_public(text: &str) -> bool {
+    let text = text.trim();
+    if text.contains("BEGIN ") && (text.contains("PUBLIC KEY") || text.contains("CERTIFICATE")) {
+        return true;
+    }
+    if text.starts_with(['{', '[']) && text.contains("\"kty\"") {
+        return true;
+    }
+    // OpenSSH: the data starts with the length and the name of the type
+    let ssh = |word: &str| {
+        let data = from_base64(word.as_bytes()).unwrap_or_default();
+        let name = data.get(4..4 + usize::from(*data.get(3).unwrap_or(&0))).unwrap_or_default();
+        data.starts_with(&[0, 0, 0]) && [&b"ssh-"[..], b"ecdsa-", b"sk-"].iter().any(|start| name.starts_with(start))
+    };
+    if text.split_whitespace().any(ssh) {
+        return true;
+    }
+    // the same data as in PEM, in base64 or hexadecimal, also with the lines written as `\n`
+    let letters: String = text.replace("\\n", "").split_whitespace().collect();
+    [from_base64(letters.as_bytes()), from_hex(letters.as_bytes())].into_iter().flatten().any(|der| {
+        SubjectPublicKeyInfoRef::from_der(&der).is_ok()
+            || rsa::PublicKey::from_pkcs1_der(&der).is_ok()
+            || x509_cert::Certificate::from_der(&der).is_ok()
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_crypto_is_public(text: Str) -> i64 {
+    i64::from(is_public(&words(text)))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fogu_crypto_jwk(pem: Str) -> i64 {
     give(Public::read(&words(pem)).map(|key| key.jwk()).map_err(|why| format!("crypto.jwk: {why}")))
@@ -335,5 +367,39 @@ pub unsafe extern "C" fn fogu_crypto_verify(algorithm: Str, pem: Str, data: i64,
             give::<&[u8]>(Err(format!("crypto.verify: {why}")));
             -1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::bytes::to_hex;
+
+    #[test]
+    fn a_public_key_is_not_a_secret() {
+        let signer = Private::P256(p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap());
+        let pem = signer.public().pem();
+        let lines: Vec<&str> = pem.lines().filter(|l| !l.starts_with('-')).collect();
+        let der = from_base64(lines.concat().as_bytes()).unwrap();
+        let text = |data: Vec<u8>| String::from_utf8(data).unwrap();
+        let ssh = |name: &str| text(to_base64(&[&[0, 0, 0, name.len() as u8], name.as_bytes(), &[0, 0, 0, 32], &[9; 32]].concat(), false));
+        for key in [
+            lines.concat(),
+            format!(" {}\n", lines.join("\r\n")),
+            lines.join("\\n"),
+            text(to_base64(&der, true)),
+            text(to_hex(&der)),
+            pem.replace("-----", ""),
+            format!("ssh-ed25519 {} ana@example", ssh("ssh-ed25519")),
+            ssh("ecdsa-sha2-nistp256"),
+            r#"{ "kty": "EC", "crv": "P-256" }"#.into(),
+            r#"{"keys":[{"kty":"RSA"}]}"#.into(),
+        ] {
+            assert!(is_public(&key), "{key}");
+        }
+        for secret in ["secret", "ssh-tunnel of the BEGIN", "AAAA", "AAAAA3NzaA==", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", "{\"a\":1}", "30", "", "\u{e9}"] {
+            assert!(!is_public(secret), "{secret}");
+        }
+        assert!(!is_public(&text(to_base64(&[0x30; 64], false))));
     }
 }

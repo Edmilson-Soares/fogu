@@ -26,7 +26,11 @@ fn main() {
     // nothing of what comes from outside starts a line or changes the colours of the terminal
     db.child(&{ "k\nk": "v\n\u{1b}[31m" }).info("one\nINFO  two\r\t\u{1b}[2J\u{9b}1m é \"q\" \\")
 
+    // DEL, the codes after it, other ends of line, and marks that change the order
+    const odd = String("\u{7f}\u{9b}\u{2028}\u{2029}\u{202e}\u{2066}\u{200f}\u{61c}é👩‍👧")
+    log.info(odd)
     log.setFormat("json")
+    log.child(&{ "k": String(odd) }).info(odd)
     deep.error("fail\ned")
     log.child(&{ "time": "x", "level": "y", "msg": "z" }).info("names")
     log.setFormat("text")

@@ -83,6 +83,8 @@ fn times() {
     v.leeway = 60
     print(v.verify(forged(h, `{"exp":${now - 5},"nbf":${now + 5}}`, "secret"))?.has("exp"))
     v.maxAge = 10
+    print(v.verify(forged(h, `{"iat":${now + 50}}`, "secret"))?.has("iat"))
+    show("iat", forged(h, `{"iat":${now + 500}}`, "secret"), &v)
     show("no iat", forged(h, "{}", "secret"), &v)
     return nil, nil
 }
@@ -105,6 +107,19 @@ fn attacks() {
     const good = forged(h, "{\"a\":1}", "secret")
     show("good", good, &secret)
     for bad in [good + "=", " " + good, good + ".", good + "\n", good.slice(0, -1), "", "..", "a.b", good.replace(".", "..")] { show("text", bad, &secret) }
+    // a public key that is not PEM is not a secret either
+    let bare = String("")
+    for line in pair.publicKey.split("\n") { if !line.starts_with("-") { bare += line } }
+    const ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ ana"
+    for key in [String(bare), bytes(bare, "base64")?.hex(), crypto.jwk(pair.publicKey)?.stringify(), String(ssh)] {
+        let v2 = new jwt.Verifier(String(key))
+        show("not a secret", forged(h, "{}", key), &v2)
+        v2.algorithm = "HS256"
+        show("not a secret", forged(h, "{}", key), &v2)
+        const _, err = jwt.sign(&json.object(), key)
+        print(err)
+    }
+    show("empty secret", good, &new jwt.Verifier(""))
     show("not text", forged(h, "{\"a\":\"" + "\u{FFFD}" + "\"}", "secret"), &secret)
     return nil, nil
 }
@@ -145,6 +160,17 @@ fn keys() {
     const _, e3 = any.verifyWith(s.sign(&json.object())?, &set)
     const _, e4 = any.verifyWith(token, &json.object())
     print(e1, e2, e3, e4)
+    // what the set says of a key is not of the program: it cannot stop it
+    s.keyId = String("k2")
+    for alg in ["\"Ed25519\"", "\"RSA-OAEP-256\"", "\"none\"", "\"HS256\"", "\"\"", "7"] {
+        let odd = crypto.jwk(pair.publicKey)?
+        odd.setText("kid", "k2")
+        odd.set("alg", object(`[${alg}]`).get("[0]")?)
+        let only = json.array()
+        only.push(odd)
+        const _, err = any.verifyWith(s.sign(&json.object())?, &only)
+        print(alg, err)
+    }
     const _, e5 = jwt.sign(&json.object(), pair.publicKey)
     s.algorithm = "ES256"
     const _, e6 = s.sign(&json.object())

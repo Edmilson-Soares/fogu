@@ -1,1 +1,1 @@
-jwt: the key is empty
+error: jwt.sign: the key is empty

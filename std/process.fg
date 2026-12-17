@@ -62,7 +62,7 @@ fn own(): int { unsafe { return fogu_io_pid() } }
 export const pid = own()
 // "linux", "macos" or "windows".
 export const os = systemName()
-// "x86_64" or "aarch64".
+// "x86_64", "aarch64" or "arm".
 export const arch = processor()
 // What comes after the name of the program: `fogu run app.fg -- a b`.
 export const args = words()

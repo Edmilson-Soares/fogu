@@ -8,6 +8,7 @@ import * as time from "fogu:time"
 
 extern fn fogu_crypto_stop(message: str)
 extern fn fogu_crypto_key_algorithm(pem: str): u64
+extern fn fogu_crypto_is_public(text: str): int
 
 // With a secret, HS256; with a private key in PEM, the algorithm of its type. `iat` is added.
 export fn sign(claims: &json.Json, key: str): (String, error) { return new Signer(String(key)).sign(claims)?, nil }
@@ -51,7 +52,8 @@ export struct Signer {
 
     sign(claims: &json.Json): (String, error) {
         if claims.kind("") != "object" { stop("jwt.sign: the claims have to be an object") }
-        const algorithm = chosen(self.algorithm, self.key)?
+        if self.key == "" { stop("jwt.sign: the key is empty") }
+        const algorithm = chosen(asked(self.algorithm), self.key)?
         let all = claims.get("")?
         const now = time.now() / 1000
         if self.timestamp && !all.has("iat") { all.setInt("iat", now) }
@@ -77,7 +79,8 @@ fn put(to: &mut json.Json, name: str, value: &String?) {
     if value != nil { to.setText(name, value) }
 }
 
-// For more than `verify` does. What is not set is not looked at, except `exp` and `nbf`.
+// For more than `verify` does. What is not set is not looked at, except `exp` and `nbf`: without
+// `audience`, a token made for another program is accepted.
 export struct Verifier {
     key: String = ""
     algorithm: String = ""          // empty, that of the key: HS256 for a secret
@@ -91,7 +94,7 @@ export struct Verifier {
     new(key: String) { self.key = key }
 
     verify(token: str): (json.Json, error) {
-        const algorithm = chosen(self.algorithm, self.key)?
+        const algorithm = chosen(asked(self.algorithm), self.key)?
         const parts = split(token)?
         const header = part(parts[0])?
         signed(&parts, &header, algorithm, self.key)?
@@ -105,7 +108,7 @@ export struct Verifier {
         const header = part(parts[0])?
         const key = keyOf(keys, &header)?
         const pem = crypto.fromJwk(&key)?
-        let algorithm = String(self.algorithm)
+        let algorithm = asked(self.algorithm)
         if algorithm == "" && key.has("alg") { algorithm = key.text("alg")? }
         signed(&parts, &header, chosen(algorithm, pem)?, pem)?
         return self.accept(part(parts[1])?)?, nil
@@ -122,6 +125,7 @@ export struct Verifier {
         const most = self.maxAge
         if most != nil {
             if made == nil { return nil, error("jwt: token without 'iat', for maxAge") }
+            if made > now + leeway { return nil, error("jwt: token made in the future (iat)") }
             if now - made > float(most) + leeway { return nil, error("jwt: token too old (maxAge)") }
         }
         if !same(&claims, "iss", &self.issuer) { return nil, error("jwt: invalid issuer") }
@@ -164,19 +168,27 @@ fn isSecret(algorithm: str): bool { return algorithm == "HS256" || algorithm == 
 
 fn code(algorithm: str, key: str, text: str): bytes { return crypto.hmacBytes("sha" + algorithm.slice(2), key, text) }
 
-// The algorithm to use with a key. A public key is never a secret: who has it could sign.
-fn chosen(asked: str, key: str): (String, error) {
-    if key == "" { stop("jwt: the key is empty") }
+fn isKnown(algorithm: str): bool {
+    return ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA"].contains(algorithm)
+}
+
+// The algorithm that the program wrote, or "": another one is a mistake in it.
+fn asked(algorithm: str): String {
+    if algorithm != "" && !isKnown(algorithm) { stop(`jwt: unknown algorithm '${algorithm}'`) }
+    return String(algorithm)
+}
+
+// The algorithm to use with a key. `wanted` may come from a set of keys, and so from outside.
+fn chosen(wanted: str, key: str): (String, error) {
+    if key == "" { return nil, error("jwt: the key is empty") }
     const pem = key.contains("-----BEGIN")
-    if asked == "" {
-        if !pem { return String("HS256"), nil }
-        unsafe { return job.text(fogu_crypto_key_algorithm(key))?, nil }
-    }
-    if !["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA"].contains(asked) {
-        stop(`jwt: unknown algorithm '${asked}'`)
-    }
-    if isSecret(asked) == pem { return nil, error(pem ? `jwt: ${asked} needs a secret, not a key in PEM` : `jwt: ${asked} needs a key in PEM, not a secret`) }
-    return String(asked), nil
+    if wanted == "" && pem { unsafe { return job.text(fogu_crypto_key_algorithm(key))?, nil } }
+    const algorithm = String(wanted == "" ? "HS256" : wanted)
+    if !isKnown(algorithm) { return nil, error(`jwt: the algorithm '${algorithm}' of the key is not supported`) }
+    if isSecret(algorithm) == pem { return nil, error(pem ? `jwt: ${algorithm} needs a secret, not a key in PEM` : `jwt: ${algorithm} needs a key in PEM, not a secret`) }
+    // who has a public key could sign with it
+    unsafe { if !pem && fogu_crypto_is_public(key) != 0 { return nil, error("jwt: the key is a public key, not a secret: it has to be in PEM") } }
+    return algorithm, nil
 }
 
 // The signature, with the algorithm that the program chose.
