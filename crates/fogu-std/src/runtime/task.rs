@@ -152,6 +152,11 @@ fn new_core(number: usize) -> *mut Core {
     c
 }
 
+/// The task that runs on this core, as a number that no other task has while it lives.
+pub unsafe fn current() -> usize {
+    (*core()).current as usize
+}
+
 /// Do several cores run? Once they do, it does not go back.
 #[inline]
 pub fn several() -> bool {

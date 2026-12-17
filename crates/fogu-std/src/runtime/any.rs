@@ -16,7 +16,7 @@ use super::map::{self, fogu_map_find, fogu_map_free, fogu_map_new, fogu_map_put}
 use super::memory::{drop_value, value};
 use super::number::{self, Digits};
 use super::output::{die, fogu_panic, Stream};
-use super::task::several;
+use super::task::{self, several};
 use super::text::{self, fogu_err_set, fogu_str_copy, fogu_str_drop, Str};
 use std::cmp::Ordering;
 use std::ptr::{null, null_mut};
@@ -97,8 +97,9 @@ pub struct Object {
     /// How many references to it are in use that only read it: a call that has `&T` from an `any`, or a
     /// method that does not change it.
     shared: u32,
-    /// A reference that changes it is in use: `&mut T` from an `any`, or a method that changes it.
-    exclusive: bool,
+    /// The task that has a reference that changes it, `&mut T` from an `any` or a method that changes it,
+    /// or 0.
+    holder: usize,
 }
 
 impl Object {
@@ -139,18 +140,21 @@ impl Value {
 per_thread! { static BORROWED: Vec<(Any, bool)> = Vec::new(); }
 
 /// While a reference to a struct of an `any` is in use, no other path to it (another argument, `self`, a
-/// global) may change it: what the reference reads (a `str` of a field, a loop over a list) would be freed.
-/// Like a `RefCell`: one that changes it, or any number that read it. `strict`: a reference that reads it
-/// cannot begin while one that changes it is in use; a method that only reads may, because it ends first.
+/// global, another task) may change it: what the reference reads (a `str` of a field, a loop over a list)
+/// would be freed. Like a `RefCell`: one that changes it, or any number that read it. `strict`: a reference
+/// that reads it cannot begin while one that changes it is in use. A method that only reads may, in the
+/// task that changes it, because it ends before that task goes on; in another task it may not, since the
+/// method may wait and the one that changes it go on meanwhile.
 unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
     let frozen = !matches!((*node(v)).frozen, Frozen::No);
+    let me = task::current();
     if exclusive {
         change(v);
-        if (*o).exclusive || (*o).shared > 0 {
-            die([&b"cannot change this "[..], &shown((*o).name), b": a reference to it is in use (a parameter, or the self of a method)"].concat());
+        if (*o).holder != 0 || (*o).shared > 0 {
+            die([&b"cannot change this "[..], &shown((*o).name), b": a reference to it is in use (a parameter, the self of a method, or another task)"].concat());
         }
-        (*o).exclusive = true;
-    } else if (*o).exclusive && strict {
+        (*o).holder = me;
+    } else if (*o).holder != 0 && (strict || (*o).holder != me) {
         die([&b"cannot take a reference to this "[..], &shown((*o).name), b": a reference that changes it is in use"].concat());
     } else if !frozen {
         // what a const froze never changes, and several cores may read it
@@ -161,7 +165,7 @@ unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
 /// The end of what `lend` began.
 unsafe fn give_back(v: Any, o: *mut Object, exclusive: bool) {
     if exclusive {
-        (*o).exclusive = false;
+        (*o).holder = 0;
     } else if matches!((*node(v)).frozen, Frozen::No) && (*o).shared > 0 {
         (*o).shared -= 1;
     }
@@ -441,7 +445,7 @@ pub unsafe extern "C" fn fogu_any_struct(handle: i64, name: Str, fields: Str, me
     let o: *mut Object = value(size_of::<Object>()).cast();
     let (access, call) = (transmute(access as usize), transmute(call as usize));
     let (end, see) = (transmute(end as usize), transmute(see as usize));
-    o.write(Object { handle, name, fields, methods, access, call, end, see, shared: 0, exclusive: false });
+    o.write(Object { handle, name, fields, methods, access, call, end, see, shared: 0, holder: 0 });
     make(Value::Struct(o))
 }
 /// Takes a channel. `name`: "chan<int>"; `receive` gives what it receives as a new `any`, or 0 when it

@@ -24,12 +24,21 @@ for f in "$dir"/*.fg; do
   echo "done $name"
 done
 # what goes wrong with several cores depends on the moment
-for name in tasks globals cores cycles const_cores const_race; do
+for name in tasks globals cores cycles const_cores const_race borrow_tasks; do
   $fogu build "$dir/$name.fg" -o "$tmp/$name" >/dev/null || fail=1
   for n in 2 4 4 4 16; do
     FOGU_CORES=$n FOGU_MEMCHECK=1 "$tmp/$name" >"$tmp/out" 2>"$tmp/err"; got=$?
     [ $got = 0 ] && cmp -s "$tmp/out" "$dir/$name.out" && grep -qx "fogu: 0 strings live" "$tmp/err" \
       || { echo "FAIL $name (FOGU_CORES=$n): exit $got"; diff "$dir/$name.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1; }
+  done
+done
+# tasks that share a struct of an any stop with the error, on one core or several
+for name in err_borrow_task err_borrow_task_reader_method err_borrow_task_method_vs_reader err_borrow_task_reader_first; do
+  $fogu build "$dir/$name.fg" -o "$tmp/$name" >/dev/null || fail=1
+  for n in 1 4; do
+    FOGU_CORES=$n "$tmp/$name" >"$tmp/out" 2>"$tmp/err"; got=$?
+    [ $got = 1 ] && grep -qF -- "$(cat "$dir/$name.msg")" "$tmp/err" \
+      || { echo "FAIL $name (FOGU_CORES=$n): exit $got"; head -5 "$tmp/err"; fail=1; }
   done
 done
 echo "done cores"
