@@ -3293,6 +3293,12 @@ impl<'a> Checker<'a> {
         if WITH_FUNCTION.contains(&name) {
             return self.list_with(fr, obj, elem, name, args, span);
         }
+        if matches!(name, "contains" | "index_of") && elem == Type::Any && args.len() == 1 {
+            // as those of an `any`: the argument's `equals`, until one is equal
+            let x = self.value_as(fr, &args[0], Type::Any)?;
+            let (call, ret) = if name == "contains" { ("list_contains", Type::Bool) } else { ("list_index_of", Type::Int) };
+            return Ok(any::any_call(call, vec![obj, x], ret, span));
+        }
         if matches!(name, "contains" | "index_of") && elem.is_compound() {
             // a list literal without a type is an `any`, as in 0.8.9, whose elements' `equals` is called
             self.loosen(fr, object);

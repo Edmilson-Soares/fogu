@@ -1,0 +1,29 @@
+// contains and index_of of a typed list<any> do what those of an any do: the argument's equals, until one is equal
+struct K {
+    name = nil
+    equals(other) {
+        print(`  ${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+struct Box {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+    has(x): bool { return self.items.contains(x) }
+    at(x): int { return self.items.index_of(x) }
+}
+fn main() {
+    let b = new Box()
+    b.add(k("p"))
+    b.add(k("q"))
+    b.add(k("r"))
+    print(b.has(k("q")))
+    print(b.at(k("q")))
+    let l: list<any> = [1, "a", k("z")]
+    print(l.contains("a"), l.index_of("a"), l.contains(2))
+}

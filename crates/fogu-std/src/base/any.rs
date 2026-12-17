@@ -167,6 +167,20 @@ unsafe fn of_text(s: Str, method: &str, args: &Args) -> Option<Any> {
 /// Values that a method goes through while the functions it calls may change the list.
 struct Held(Vec<Any>);
 
+/// Where `x` is in a typed `list<any>`, as `index_of` of an `any` finds it.
+unsafe fn find(l: i64, x: Any) -> Option<usize> {
+    let held = Held::of(l);
+    held.0.iter().position(|v| equal(x, *v))
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_list_contains(l: i64, x: Any) -> i64 {
+    find(l, x).is_some().into()
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_list_index_of(l: i64, x: Any) -> i64 {
+    find(l, x).map_or(-1, |i| i as i64)
+}
+
 impl Held {
     unsafe fn of(l: i64) -> Held {
         Held(items(l).iter().map(|v| retain(*v)).collect())
@@ -233,8 +247,7 @@ unsafe fn of_list(v: Any, l: i64, method: &str, args: &Args) -> Option<Any> {
         // as in 0.8.9: `x.equals(element)` of the argument, until one is equal. The `equals` of a struct
         // may change the list
         "contains" | "index_of" => {
-            let (x, held) = (args.get(0), Held::of(l));
-            let first = held.0.iter().position(|v| equal(x, *v));
+            let first = find(l, args.get(0));
             if method == "contains" { bool(first.is_some()) } else { int(first.map_or(-1, |i| i as i64)) }
         }
         "join" => {
