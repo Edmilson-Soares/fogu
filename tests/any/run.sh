@@ -33,5 +33,27 @@ for name in tasks globals cores cycles const_cores const_race; do
   done
 done
 echo "done cores"
+# the time of checking grows about linearly with the variables that become `any`: 400 lists that are
+# given a second name take 0.15 s (27 s before, 4.5 s in 0.9.0-beta.1); the bound is generous
+{
+  echo "fn main() {"
+  i=0; while [ $i -lt 400 ]; do echo "    let l$i = [$i]"; echo "    l$i.push($i)"; i=$((i+1)); done
+  i=0; while [ $i -lt 400 ]; do echo "    let m$i = l$i"; i=$((i+1)); done
+  echo "}"
+} >"$tmp/many.fg"
+start=$(date +%s)
+$fogu check "$tmp/many.fg" >"$tmp/out" 2>&1 || { echo "FAIL many: $(head -3 "$tmp/out")"; fail=1; }
+took=$(($(date +%s) - start))
+[ $took -le 10 ] || { echo "FAIL many: checking took ${took} s"; fail=1; }
+echo "done many"
+# each variable that a pass finds wrong is one more pass: their limit grows with the program, so that
+# a correct program is never refused (1100 passes; before `any`, this program was an error)
+{
+  echo "fn main() {"
+  i=0; while [ $i -lt 1100 ]; do echo "    let a$i = [$i]"; echo "    a$i.push(\"x\")"; i=$((i+1)); done
+  echo "}"
+} >"$tmp/passes.fg"
+$fogu check "$tmp/passes.fg" >"$tmp/out" 2>&1 || { echo "FAIL passes: $(head -3 "$tmp/out")"; fail=1; }
+echo "done passes"
 rm -rf "$tmp"
 exit $fail

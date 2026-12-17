@@ -272,16 +272,11 @@ impl Checker<'_> {
 
     /// The variable of this declaration is of type `to`, and the program is checked again.
     pub(super) fn promote(&mut self, decl: Span, to: Type) {
-        if !self.promoted.contains(&(decl, to)) {
-            self.promoted.push((decl, to));
-        }
+        self.promoted.insert(decl, to);
     }
 
     pub(super) fn promotion(&self, decl: Span) -> Option<Type> {
-        let of = |t| self.promoted.contains(&(decl, t)).then_some(t);
-        // a type that the program wrote goes first
-        let written = self.promoted.iter().find(|(d, t)| *d == decl && !matches!(t, Type::Any | Type::String));
-        written.map(|(_, t)| *t).or(of(Type::Any)).or(of(Type::String))
+        self.promoted.of(decl)
     }
 
     /// `f(&mut m)`, where `f` wants a `map<str, int>`: so is the variable, if it has no type of its own.
@@ -698,5 +693,36 @@ impl Checker<'_> {
             Some(local) => hold(local, key, set),
             None => set,
         }))
+    }
+}
+
+/// The declarations whose variables have another type than that of their value, found by the passes so far.
+#[derive(Clone, Default)]
+pub(super) struct Promoted {
+    /// For each declaration, its types in the order they were found.
+    types: HashMap<Span, Vec<Type>>,
+    len: usize,
+}
+
+impl Promoted {
+    pub(super) fn insert(&mut self, decl: Span, to: Type) {
+        let types = self.types.entry(decl).or_default();
+        if !types.contains(&to) {
+            types.push(to);
+            self.len += 1;
+        }
+    }
+
+    /// How many (declaration, type) there are: it only grows.
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(super) fn of(&self, decl: Span) -> Option<Type> {
+        let types = self.types.get(&decl)?;
+        let has = |t| types.contains(&t).then_some(t);
+        // a type that the program wrote goes first
+        let written = types.iter().find(|t| !matches!(t, Type::Any | Type::String)).copied();
+        written.or(has(Type::Any)).or(has(Type::String))
     }
 }

@@ -160,10 +160,11 @@ impl Func<'_> {
         &self.locals[local].0
     }
 
-    /// Variable (view or reference) that still borrows from `local`.
+    /// Variable (view or reference) that still borrows from `local`: of several, the one declared first,
+    /// so that the messages do not depend on the order of a `HashMap`.
     fn viewer(&self, local: usize) -> Option<usize> {
-        let view = self.views.iter().find(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
-        view.or_else(|| self.refs.iter().find(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k))
+        let view = self.views.iter().filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k).min();
+        view.or_else(|| self.refs.iter().filter(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k).min())
     }
 
     /// The reference through which `obj` is reached, if any, and what it borrows.
@@ -181,12 +182,14 @@ impl Func<'_> {
         let views = self.views.iter().filter(|_| !only_mut);
         let views = views.filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
         let refs = self.refs.iter().filter(|(_, l)| (!only_mut || l.mutable) && l.owners.contains(&local)).map(|(k, _)| *k);
-        views.chain(refs).find(|v| !own.contains(v))
+        // a view goes before a reference, as it always did; of several, the one declared first
+        let view = views.filter(|v| !own.contains(v)).min();
+        view.or_else(|| refs.filter(|v| !own.contains(v)).min())
     }
 
     /// `&mut` reference that still borrows from `local`.
     fn exclusive(&self, local: usize) -> Option<usize> {
-        self.refs.iter().find(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k)
+        self.refs.iter().filter(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k).min()
     }
 
     /// Targets of an expression of reference type. What is not listed here is refused: without its
@@ -227,7 +230,7 @@ impl Func<'_> {
     /// The object `obj` is about to change: nothing may be viewing it.
     fn change(&mut self, obj: &TExpr, span: Span) -> R<()> {
         let roots = self.roots(obj)?;
-        for &l in &roots {
+        for l in in_order(&roots) {
             self.alive(l, span)?;
             if let Some(v) = self.foreign(l, &self.through_ref(obj), false) {
                 return Err(Diagnostic::new(
@@ -253,7 +256,7 @@ impl Func<'_> {
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if let Some(r) = self.foreign(l, &self.through_ref(obj), true) {
                 return Err(Diagnostic::new(
@@ -275,7 +278,7 @@ impl Func<'_> {
     fn part_address(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
         let mutable = matches!(ty, Type::Ref(true, _));
         let own = self.through_ref(obj);
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if self.borrowed_mut.contains(&l) || (mutable && self.borrowed.contains(&l)) {
                 return Err(self.conflict("borrow", l, span));
@@ -301,16 +304,24 @@ impl Func<'_> {
     }
 
     fn stmts(&mut self, stmts: &mut [TStmt]) -> R<()> {
-        // a borrow declared in this block ends after its last use
+        // a borrow declared in this block ends after its last use: the last statement that mentions
+        // each variable, found once (`stmt` only changes the statement it checks)
+        let mut last: HashMap<usize, usize> = HashMap::new();
+        if stmts.iter().any(|s| matches!(s, TStmt::Store(Place::Local(_), _))) {
+            for (j, s) in stmts.iter().enumerate() {
+                mentioned(s, &mut |l| {
+                    last.insert(l, j);
+                });
+            }
+        }
         let mut declared = Vec::new();
         for i in 0..stmts.len() {
             if let TStmt::Store(Place::Local(l), _) = &stmts[i] {
                 declared.push(*l);
             }
             self.stmt(&mut stmts[i])?;
-            let rest = &stmts[i + 1..];
             declared.retain(|&l| {
-                let used = rest.iter().any(|s| mentions(s, l));
+                let used = last.get(&l).is_some_and(|&j| j > i);
                 if !used {
                     self.views.remove(&l);
                     self.refs.remove(&l);
@@ -654,7 +665,7 @@ impl Func<'_> {
                     }
                     let mut all = self.refs.get(&l).map(|x| x.owners.clone()).unwrap_or_default();
                     all.insert(l);
-                    for x in all {
+                    for x in in_order(&all) {
                         if self.borrowed_mut.contains(&x) || (mutable && self.borrowed.contains(&x)) {
                             return Err(self.conflict("borrow", x, span));
                         }
@@ -923,39 +934,77 @@ impl Func<'_> {
     }
 }
 
-/// Does the statement use the variable `l`?
-fn mentions(s: &TStmt, l: usize) -> bool {
-    let is = |p: &Place| matches!(p, Place::Local(x) if *x == l);
-    let any = |v: &[TStmt]| v.iter().any(|s| mentions(s, l));
-    match s {
-        TStmt::Store(p, e) | TStmt::Assign(p, e) => is(p) || uses(e, l),
-        TStmt::Poke(p, v) | TStmt::SetField(p, _, v) => uses(p, l) || uses(v, l),
-        TStmt::SetIndex(o, i, v) => uses(o, l) || uses(i, l) || uses(v, l),
-        TStmt::Print(args) => args.iter().any(|e| uses(e, l)),
-        TStmt::Expr(e) => uses(e, l),
-        TStmt::If(c, a, b) => uses(c, l) || any(a) || any(b),
-        TStmt::Loop { cond, body, step } => cond.iter().any(|c| uses(c, l)) || any(body) || any(step),
-        TStmt::Return(e, _) => e.iter().any(|e| uses(e, l)),
-        TStmt::ReturnPair(v, e, _) => v.iter().any(|v| uses(v, l)) || uses(e, l),
-        TStmt::StorePair(v, e, call) => v.iter().any(is) || is(e) || uses(call, l),
-        TStmt::Spawn(call) => uses(call, l),
-        TStmt::Send(c, v) => uses(c, l) || uses(v, l),
-        TStmt::Select { cases, default } => {
-            cases.iter().any(|c| {
-                let op = match &c.op {
-                    TOp::Receive(ch, p) => is(p) || uses(ch, l),
-                    TOp::Send(ch, v) => uses(ch, l) || uses(v, l),
-                    TOp::Timeout(d) => uses(d, l),
-                };
-                op || any(&c.body)
-            }) || default.as_ref().is_some_and(|b| any(b))
+/// Calls `see` with each variable that the statement uses (a variable may come more than once).
+fn mentioned(s: &TStmt, see: &mut dyn FnMut(usize)) {
+    let is = |p: &Place, see: &mut dyn FnMut(usize)| {
+        if let Place::Local(x) = p {
+            see(*x)
         }
-        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => false,
+    };
+    let all = |v: &[TStmt], see: &mut dyn FnMut(usize)| v.iter().for_each(|s| mentioned(s, see));
+    match s {
+        TStmt::Store(p, e) | TStmt::Assign(p, e) => {
+            is(p, see);
+            used(e, see)
+        }
+        TStmt::Poke(p, v) | TStmt::SetField(p, _, v) => [p, v].into_iter().for_each(|e| used(e, see)),
+        TStmt::SetIndex(o, i, v) => [o, i, v].into_iter().for_each(|e| used(e, see)),
+        TStmt::Print(args) => args.iter().for_each(|e| used(e, see)),
+        TStmt::Expr(e) => used(e, see),
+        TStmt::If(c, a, b) => {
+            used(c, see);
+            all(a, see);
+            all(b, see)
+        }
+        TStmt::Loop { cond, body, step } => {
+            cond.iter().for_each(|c| used(c, see));
+            all(body, see);
+            all(step, see)
+        }
+        TStmt::Return(e, _) => e.iter().for_each(|e| used(e, see)),
+        TStmt::ReturnPair(v, e, _) => {
+            v.iter().for_each(|v| used(v, see));
+            used(e, see)
+        }
+        TStmt::StorePair(v, e, call) => {
+            v.iter().for_each(|p| is(p, see));
+            is(e, see);
+            used(call, see)
+        }
+        TStmt::Spawn(call) => used(call, see),
+        TStmt::Send(c, v) => {
+            used(c, see);
+            used(v, see)
+        }
+        TStmt::Select { cases, default } => {
+            for c in cases {
+                match &c.op {
+                    TOp::Receive(ch, p) => {
+                        is(p, see);
+                        used(ch, see)
+                    }
+                    TOp::Send(ch, v) => {
+                        used(ch, see);
+                        used(v, see)
+                    }
+                    TOp::Timeout(d) => used(d, see),
+                }
+                all(&c.body, see)
+            }
+            if let Some(b) = default {
+                all(b, see)
+            }
+        }
+        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => {}
     }
 }
 
-fn uses(e: &TExpr, l: usize) -> bool {
-    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if *x == l))
+/// Calls `see` with each variable that `e` loads, moves or takes the address of.
+fn used(e: &TExpr, see: &mut dyn FnMut(usize)) {
+    if let TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) = e.kind {
+        see(x)
+    }
+    children(e).into_iter().for_each(|c| used(c, see))
 }
 
 /// Is there a part of `e` that satisfies `hit`?
@@ -985,6 +1034,13 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
     }
+}
+
+/// The variables in the order they were declared: the first one found wrong is always the same.
+fn in_order(set: &HashSet<usize>) -> Vec<usize> {
+    let mut v: Vec<usize> = set.iter().copied().collect();
+    v.sort_unstable();
+    v
 }
 
 fn temporary(span: Span) -> Diagnostic {
