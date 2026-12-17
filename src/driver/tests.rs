@@ -4,8 +4,8 @@
 //! A function `test_*` is a program of its own, in another process: its body takes the place of `main`.
 //! The registered tests of a file run in one process, one after the other, as in Fogu 0.8; `fogu:test`
 //! tells where it is with events, lines with a mark. A test that ends the process (a failed expectation,
-//! a runtime error, a crash, the time limit) has failed, and the file starts again after it. Either way,
-//! a failure says nothing about the other tests.
+//! a runtime error, a crash, the time limit) has failed, and the file starts again after it, in a copy of
+//! the process that compiled it (on Unix). Either way, a failure says nothing about the other tests.
 
 use super::{packages, project};
 use crate::frontend::{self, modules::{Start, TEST_FILE as SUFFIX, TEST_PREFIX}};
@@ -383,6 +383,10 @@ impl Registered {
 /// The tests that a file registers: they run in one process, and after a test or a hook that ends it, in
 /// another one that first does the cleanup that it owed, and then goes on.
 fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> Vec<Report> {
+    #[cfg(unix)]
+    let mut runs = Runs { fogu, file, filter, timeout, server: None };
+    #[cfg(not(unix))]
+    let mut runs = Runs { fogu, file, filter, timeout };
     let mut file_state = Registered::default();
     let state = &mut file_state;
     loop {
@@ -394,7 +398,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         let mut events = 0;
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
         let (cleanup, groups) = state.owed.settings();
-        let ended = launch(fogu, file, filter, &list, &cleanup, &groups, timeout, &mut |line, now| {
+        let ended = runs.run(&list, &cleanup, &groups, &mut |line, now| {
             let Some(at) = line.find(EVENT) else {
                 output += line;
                 return false;
@@ -579,28 +583,14 @@ enum Ended {
 /// The longest that `fogu jit` may take to compile a test file, before it runs.
 const COMPILING: Duration = Duration::from_secs(300);
 
-/// Runs the registered tests of a file once; `event` sees each line that it writes, and says whether it was
-/// an event. Each event starts the time limit again: each call of a test or a hook has its own.
-fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: &str, groups: &str, timeout: Duration, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
-    let (reader, writer) = match std::io::pipe() {
-        Ok(pair) => pair,
-        Err(e) => return Ended::NotStarted(e.to_string()),
-    };
-    let mut command = Command::new(fogu);
-    command.args(["jit"]).arg(file).stdin(Stdio::null());
-    command.env("FOGU_TEST_EVENTS", "1").env("FOGU_TEST_FILTER", filter).env("FOGU_TEST_DONE", done);
-    command.env("FOGU_TEST_CLEANUP", cleanup).env("FOGU_TEST_GROUPS", groups);
-    // what the tests write and the events, in one stream, in order
-    match writer.try_clone() {
-        Ok(copy) => command.stdout(copy).stderr(writer),
-        Err(e) => return Ended::NotStarted(e.to_string()),
-    };
-    let child = command.spawn();
-    drop(command);
-    let mut child = match child {
-        Ok(child) => child,
-        Err(e) => return Ended::NotStarted(e.to_string()),
-    };
+/// A process with what it writes, out and error, in one stream and in order, a line at a time.
+fn start(command: &mut Command) -> Result<(std::process::Child, mpsc::Receiver<String>), String> {
+    let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    command.stdout(writer.try_clone().map_err(|e| e.to_string())?).stderr(writer);
+    let child = command.spawn().map_err(|e| e.to_string());
+    // the ends of the pipe that the process has: the stream ends with it
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let child = child?;
     let (send, lines) = mpsc::channel();
     std::thread::spawn(move || {
         use std::io::BufRead;
@@ -613,29 +603,156 @@ fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: &str, grou
             line.clear();
         }
     });
-    // until `begin`, the program is compiled: the time limit is for what it runs
-    let mut since = Instant::now();
-    let mut limit = timeout.max(COMPILING);
-    loop {
-        let left = limit.saturating_sub(since.elapsed());
-        match lines.recv_timeout(left) {
-            Ok(line) => {
-                let now = Instant::now();
-                if event(&line, now) {
-                    since = now;
-                    limit = timeout;
+    Ok((child, lines))
+}
+
+/// The processes that run the registered tests of a file. On Unix, `fogu jit` compiles the file once and
+/// waits (`fogu_std::base::test::serve`); each run is a copy of that process, made with `fork`, which only
+/// has to run. Elsewhere, each run compiles the file again.
+struct Runs<'a> {
+    fogu: &'a Path,
+    file: &'a str,
+    filter: &'a str,
+    timeout: Duration,
+    #[cfg(unix)]
+    server: Option<Server>,
+}
+
+#[cfg(unix)]
+struct Server {
+    process: std::process::Child,
+    input: std::process::ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+#[cfg(unix)]
+impl Drop for Server {
+    fn drop(&mut self) {
+        // the end of its input ends it
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `exit`, with its number and what came before
+/// it in the line (what a copy wrote without ending the line).
+#[cfg(unix)]
+fn server_event(line: &str) -> Option<(&str, i64, &str)> {
+    let at = line.find(EVENT)?;
+    let event = line[at + EVENT.len()..].trim_end_matches(['\n', '\r']);
+    let (kind, number) = event.split_once(' ').unwrap_or((event, "0"));
+    ["ready", "pid", "exit"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0), &line[..at]))
+}
+
+impl Runs<'_> {
+    fn command(&self) -> Command {
+        let mut command = Command::new(self.fogu);
+        command.args(["jit"]).arg(self.file).stdin(Stdio::null());
+        command.env("FOGU_TEST_EVENTS", "1").env("FOGU_TEST_FILTER", self.filter);
+        command
+    }
+
+    /// Runs the registered tests of the file once; `event` sees each line that they write, and says whether
+    /// it was an event. Each event starts the time limit again: each call of a test or a hook has its own.
+    #[cfg(unix)]
+    fn run(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+        use std::io::Write;
+        use std::os::unix::process::ExitStatusExt;
+        if self.server.is_none() {
+            let mut command = self.command();
+            command.env("FOGU_TEST_SERVER", "1").stdin(Stdio::piped());
+            let (mut process, lines) = match start(&mut command) {
+                Ok(started) => started,
+                Err(e) => return Ended::NotStarted(e),
+            };
+            let input = process.stdin.take().expect("piped");
+            let server = Server { process, input, lines };
+            // what it says before it is ready is why it is not
+            let mut said = String::new();
+            loop {
+                match server.lines.recv_timeout(COMPILING) {
+                    Ok(line) if server_event(&line).is_some_and(|(kind, ..)| kind == "ready") => break,
+                    Ok(line) => said += &line,
+                    Err(_) => return Ended::NotStarted(said),
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return match child.wait() {
-                    Ok(status) => Ended::Status(status),
-                    Err(e) => Ended::NotStarted(e.to_string()),
-                };
+            self.server = Some(server);
+        }
+        let server = self.server.as_mut().expect("started");
+        if writeln!(server.input, "{done}\t{cleanup}\t{groups}").and_then(|_| server.input.flush()).is_err() {
+            self.server = None;
+            return Ended::NotStarted("the process of the tests ended".into());
+        }
+        let (mut pid, mut killed) = (0, None);
+        let mut since = Instant::now();
+        loop {
+            // after the copy is ended, its status comes at once
+            let left = if killed.is_some() { Duration::from_secs(5).saturating_sub(since.elapsed()) } else { self.timeout.saturating_sub(since.elapsed()) };
+            match server.lines.recv_timeout(left) {
+                Ok(line) => {
+                    let now = Instant::now();
+                    let server = server_event(&line);
+                    if let Some((_, _, before)) = server.filter(|(_, _, before)| !before.is_empty()) {
+                        event(before, now);
+                    }
+                    match server {
+                        Some(("pid", n, _)) => {
+                            pid = n;
+                            since = now;
+                        }
+                        Some(("exit", status, _)) => return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32))),
+                        _ => {
+                            if event(&line, now) && killed.is_none() {
+                                since = now;
+                            }
+                        }
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if killed.is_none() && pid > 0 => {
+                    fogu_std::base::test::kill(pid as i32);
+                    killed = Some(Ended::TimedOut);
+                    since = Instant::now();
+                }
+                Err(_) => {
+                    self.server = None;
+                    return killed.unwrap_or(Ended::NotStarted("the process of the tests ended".into()));
+                }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ended::TimedOut;
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn run(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+        let mut command = self.command();
+        command.env("FOGU_TEST_DONE", done).env("FOGU_TEST_CLEANUP", cleanup).env("FOGU_TEST_GROUPS", groups);
+        let (mut child, lines) = match start(&mut command) {
+            Ok(started) => started,
+            Err(e) => return Ended::NotStarted(e),
+        };
+        // until `begin`, the program is compiled: the time limit is for what it runs
+        let mut since = Instant::now();
+        let mut limit = self.timeout.max(COMPILING);
+        loop {
+            let left = limit.saturating_sub(since.elapsed());
+            match lines.recv_timeout(left) {
+                Ok(line) => {
+                    let now = Instant::now();
+                    if event(&line, now) {
+                        since = now;
+                        limit = self.timeout;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return match child.wait() {
+                        Ok(status) => Ended::Status(status),
+                        Err(e) => Ended::NotStarted(e.to_string()),
+                    };
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ended::TimedOut;
+                }
             }
         }
     }

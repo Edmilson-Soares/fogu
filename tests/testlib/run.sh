@@ -39,6 +39,14 @@ check 1 crash.expected crash --timeout 1s
 unset FOGU_TESTLIB_LOG
 cmp -s "$tmp/log" "$dir/cleanup.log" || { echo "FAIL the cleanup of crash/cleanup.test.fg"; diff "$dir/cleanup.log" "$tmp/log" | head -20; fail=1; }
 echo "done crash"
+# the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
+ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+t0=$(ms); (cd "$dir" && $fogu jit once/many.test.fg) >/dev/null 2>&1; t1=$(ms)
+(cd "$dir" && $fogu test once/many.test.fg) >"$tmp/out" 2>&1; got=$?; t2=$(ms)
+if [ $got != 1 ] || ! grep -q "^0 passed, 20 failed" "$tmp/out" || [ $((t2 - t1)) -gt $((10 * (t1 - t0))) ]; then
+  echo "FAIL once/many.test.fg: exit $got, $((t2 - t1)) ms, and one fogu jit $((t1 - t0)) ms"; tail -3 "$tmp/out"; fail=1
+fi
+echo "done once"
 # -t: the full name, with the groups
 check 0 filter.expected hooks.test.fg modes.test.fg -t "group 2 >"
 check 0 filter_nested.expected matchers.test.fg hooks.test.fg modes.test.fg only.test.fg -t "outer > inner"
