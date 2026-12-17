@@ -46,7 +46,7 @@ Without the `import`, the name does not exist. Names use `fogu:` (like `fogu:`),
 | `fogu:io` | files, directories, paths (fs, path), processes, environment |
 | `fogu:net` | TCP and UDP (client and server), integrated into the scheduler |
 | `fogu:stream` | read and write streams with backpressure, common to files, sockets, HTTP and gRPC |
-| `fogu:http` | server and client: HTTP/1.1 **done**; TLS and HTTP/2 after `fogu:tls` |
+| `fogu:http` | server and client: HTTP/1.1 **done**, also with TLS (`fogu:tls`); HTTP/2 to do |
 | `fogu:protobuff` | Protocol Buffers (proto3): encoding, decoding and Fogu code generation from `.proto` |
 | `fogu:grpc` | server and client: unary and streaming in both directions, deadlines, cancellation, statuses |
 | `fogu:cli` | the same style and API as `fogu:cli`: prompts (`input`, `password`, `confirm`, `select`, `multiSelect`), colors and styles, terminal, spinners and bars, tables, arguments (needs lists, structs and errors, M3; and modules, M5) |
@@ -195,7 +195,7 @@ To be closed before the indicated milestone.
 | Memory model | no GC: ownership and borrowing (rules to be formalized) | M2 |
 | Errors and optionals | **decided:** as in Fogu 0.8 (`return v, err`, `const v, err = f()`, `?`), with a separate `T?` for absence; there is no `Result<T, E>` | M3 |
 | Concurrency | **decided and applied** (`docs/M4.md`): cooperative tasks on one thread, the program ends with `main`, no borrows between tasks; cancellation is left to M5 | M4 |
-| TLS and HTTP/2 | link existing C libraries (OpenSSL and nghttp2) instead of writing them from scratch | M7 |
+| TLS and HTTP/2 | TLS **decided and applied** (`docs/STDLIB.md`): `rustls` with `ring`, so that programs still depend on nothing; HTTP/2 with a library in Rust | M7 |
 
 ## Milestones
 
@@ -218,15 +218,14 @@ Each milestone closes with tests in JIT and native, on macOS and Linux, comparin
 |---|---|
 | `fogu:stream` | interfaces and generics (M6), channels (M4), `[u8]` and ownership (M2, M3) |
 | `fogu:protobuff` | structs, lists, maps (M3), modules (M5) |
-| `fogu:http` | `fogu:net` (M5), `fogu:stream`, FFI for TLS and HTTP/2 |
+| `fogu:http` | `fogu:net` (M5), `fogu:stream`, HTTP/2 |
 | `fogu:grpc` | `fogu:http` (HTTP/2) and `fogu:protobuff` |
 
-### TLS and HTTP/2: to close before M7
+### HTTP/2: to close before M7
 
-Proposal: OpenSSL (TLS) and nghttp2 (HTTP/2) via FFI, instead of writing them from scratch. Still to close:
+A library in Rust over the connections of `fogu:net`, with the protocol chosen by ALPN. Still to close:
 
 1. Library versions and update policy.
 2. Integration and dependency management on macOS and Linux.
 3. FFI boundary, ownership and release of resources.
-4. Errors, certificates and TLS configuration.
-5. Interoperability and security tests.
+4. Interoperability and security tests.
