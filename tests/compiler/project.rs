@@ -357,3 +357,17 @@ fn other_systems_do_not_change() {
         assert!(built.iter().all(|b| *b == built[0]), "{target:?}");
     }
 }
+
+/// `fogu.exe` has the icon of the toolchain and its version (`build.rs`).
+#[test]
+fn the_toolchain_has_its_icon() {
+    if !cfg!(windows) {
+        return;
+    }
+    let bytes = std::fs::read(FOGU).unwrap();
+    let file = std::fs::read(root().join("assets/branding/fogu/toolchain/fogu-toolchain.ico")).unwrap();
+    let icon = fogu::driver::resources::Icon::read(&file).unwrap();
+    let images: Vec<_> = icon.images.into_iter().map(|i| i.data).collect();
+    assert_eq!(fogu::driver::resources::icon_of_pe(&bytes).unwrap(), Some(images));
+    assert!(fogu::driver::resources::read_pe(&bytes).unwrap().iter().any(|(kind, _, _)| *kind == 16));
+}
