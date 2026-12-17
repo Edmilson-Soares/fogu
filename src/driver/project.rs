@@ -32,6 +32,27 @@ pub struct Project {
     pub service: Json,
     /// Files that Fogu 0.8 puts inside the executable.
     pub embed: bool,
+    /// `app`: what the executables show of themselves (see `app`).
+    pub app: App,
+}
+
+/// `"app": { "name": "My App", "icon": "assets/icon.png" }`
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct App {
+    /// The name that people see, which may have spaces: `name` is that of the files.
+    pub name: Option<String>,
+    pub icon: IconSetting,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub enum IconSetting {
+    /// The icon of Fogu: no `icon`, or `true`.
+    #[default]
+    Default,
+    /// `false`: none.
+    Off,
+    /// A `.png` or `.ico` file, relative to the project.
+    File(String),
 }
 
 impl Project {
@@ -306,7 +327,28 @@ fn parse(json: &Json, root: &Path) -> Result<Project, String> {
         scripts: texts("scripts")?,
         service: json.get("service").cloned().unwrap_or_default(),
         embed: json.get("embed").is_some_and(|e| !matches!(e, Json::Null) && *e != Json::List(Vec::new())),
+        app: app(json.get("app"))?,
     })
+}
+
+fn app(json: Option<&Json>) -> Result<App, String> {
+    let json = match json {
+        None | Some(Json::Null) => return Ok(App::default()),
+        Some(json @ Json::Object(_)) => json,
+        Some(_) => return Err("\"app\" must be an object: { \"name\": \"My App\", \"icon\": \"assets/icon.png\" }".into()),
+    };
+    let name = match json.get("name") {
+        None | Some(Json::Null) => None,
+        Some(Json::Text(name)) if !name.trim().is_empty() => Some(name.trim().to_string()),
+        Some(_) => return Err("\"name\", in \"app\", must be a text".into()),
+    };
+    let icon = match json.get("icon") {
+        None | Some(Json::Null) | Some(Json::Bool(true)) => IconSetting::Default,
+        Some(Json::Bool(false)) => IconSetting::Off,
+        Some(Json::Text(path)) if !path.is_empty() => IconSetting::File(path.clone()),
+        Some(_) => return Err("\"icon\", in \"app\", must be the path of a .png or .ico file, or false".into()),
+    };
+    Ok(App { name, icon })
 }
 
 #[cfg(test)]
@@ -326,6 +368,11 @@ mod tests {
         assert_eq!((p.entry.as_path(), p.name.as_str()), (Path::new("/p/main.fg"), "p"));
         assert_eq!(project(r#"{"main": "a.fg"}"#).unwrap().entry, Path::new("/p/a.fg"));
         assert_eq!(project(r#"{"name": "../My App"}"#).unwrap().name, "My-App");
+        assert_eq!(project("{}").unwrap().app, App { name: None, icon: IconSetting::Default });
+        let app = |text: &str| project(text).unwrap().app;
+        assert_eq!(app(r#"{"app": {"name": " Notas Çã ", "icon": "assets/icon.png"}}"#), App { name: Some("Notas Çã".into()), icon: IconSetting::File("assets/icon.png".into()) });
+        assert_eq!(app(r#"{"app": {"icon": false}}"#).icon, IconSetting::Off);
+        assert_eq!(app(r#"{"app": {"icon": true, "more": 1}}"#).icon, IconSetting::Default);
     }
 
     #[test]
@@ -339,6 +386,10 @@ mod tests {
             (r#"{"link": {"": "system"}}"#, "invalid library name ''"),
             (r#"{"link": {"../x": "system"}}"#, "invalid library name '../x'"),
             (r#"{"link": {"a b": "system"}}"#, "invalid library name 'a b'"),
+            (r#"{"app": "x"}"#, "\"app\" must be an object"),
+            (r#"{"app": {"name": 1}}"#, "\"name\", in \"app\", must be a text"),
+            (r#"{"app": {"icon": 1}}"#, "\"icon\", in \"app\", must be the path"),
+            (r#"{"app": {"icon": ""}}"#, "\"icon\", in \"app\", must be the path"),
         ] {
             assert!(project(text).unwrap_err().contains(message), "{text}");
         }

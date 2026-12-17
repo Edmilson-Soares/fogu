@@ -38,6 +38,7 @@ In a terminal, `fogu init` asks for the name and the entry file; with `-y` it do
 | `dependencies` | the packages: name in the imports, and source |
 | `link` | code in other languages: see below. Fogu 0.8 does not have it |
 | `service` | the program as a service: see `fogu --compile` |
+| `app` | the icon and the name that a Windows executable shows: see `fogu --compile`. Fogu 0.8 does not have it |
 | `exclude` | a list of files and folders of a package that Fogu 0.8 leaves out of an executable. Here only the code that the program uses goes in, so it changes nothing |
 
 Any other key is kept when `fogu` writes the file, and ignored; only `embed` is an error in `fogu --compile`, which does not put files inside the executable yet. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
@@ -93,6 +94,33 @@ With `"service": true` in `fogu.json`, or `--service`, a Linux target also write
 ```
 
 `--service-name`, `--display-name`, `--description` and `--start-type` change it. The executables do not have the commands of Fogu 0.8 (`app install`, `app start`), and for macOS and Windows the settings only give a warning.
+
+### The icon and the name (`app`)
+
+```json
+"app": { "name": "My App", "icon": "assets/icon.png" }
+```
+
+| `app` key | |
+|---|---|
+| `icon` | a `.png` or `.ico` file, relative to `fogu.json`. Without it (or with `true`) the executable gets the icon of Fôgu; `false`: no icon |
+| `name` | the name that people see, which may have spaces and accents. Windows shows it in the Task Manager and in the properties of the file, with `version`. Without it the executable has no version information |
+
+The `name` at the top stays what it was: the name of the files (`dist/<name>.exe`), made of letters, digits, `-`, `_` and `.`. `app.name` is the one for people, as `desktop.title` in the desktop apps of Fogu 0.8.
+
+- A PNG is 256 x 256 pixels, RGBA (or RGB) with 8 bits per channel; it goes in as it is, and Windows makes the smaller sizes from it. An `.ico` brings its own sizes (16, 32, 48 and 256 is the usual set): each image square, the largest one at least 32 x 32. Either file has at most 1 MiB.
+- `fogu build`, `fogu build run` and `fogu --compile` read and check the icon before compiling, for any system: a file that is missing, is not a PNG nor an ICO, is not square or is too small is an error, with the place in `fogu.json`. An icon is never needed to compile.
+- The icon of Fôgu is inside `fogu`: nothing more is installed for it. It adds about 16 kB to a Windows executable.
+
+Only a Windows executable has a place for an icon:
+
+| System | |
+|---|---|
+| Windows | in the executable, as resources (`RT_GROUP_ICON`, `RT_ICON` and, with `app.name`, `RT_VERSION`): the Explorer, the task bar and the properties of the file show them. Every executable that `fogu` makes for Windows has one, also from a single file without a project. `fogu` writes them itself, for MinGW-w64, zig and Microsoft's linker: `windres` and `rc` are not needed |
+| macOS | none: a Mach-O executable cannot show an icon; only an `.app` bundle, which `fogu` does not make, can |
+| Linux | none: ELF has no standard icon. A desktop launcher (a `.desktop` file with `Icon=`) is what gives a program one |
+
+For macOS and Linux the executable is the same, byte for byte, with or without `app`; if the project chose an icon or a name, `fogu build` and `fogu --compile` say once that it was left out. The `fogu.exe` of the downloads has the icon of the toolchain.
 
 ## Commands
 
