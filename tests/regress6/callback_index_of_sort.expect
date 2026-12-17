@@ -1,7 +1,4 @@
-# out: each element.equals(x) is called once, over the 4 elements that were there (each K has its own h,
-#      so each call changes the list once)
-# out 2: Fogu 0.8.9 calls x.equals(element) (x has no h, so nothing changes), 4 times
+# out: Fogu 0.8.9 (x.equals(element) for the 4 elements that were there)
 out
-out 2
 error
 memcheck

@@ -1,0 +1,23 @@
+// Class 11: cycles through typed function fields of a struct held in an `any`: two structs that hold each other in an `any?` field (no function, no literal).
+// FOGU_MEMCHECK=1 must say `0 strings live`, and N=20000 (the default) must finish in 2 s (maxtime).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+struct O {
+    maybe: any? = nil
+    t: String = ""
+    set(x) { self.maybe = x }
+}
+fn main() {
+    let n = count()
+    for i in 0..n {
+        let a: any = new O()
+        let b: any = new O()
+        a.t = "a" + str(i)
+        a.set(b)
+        b.set(a)
+    }
+    print("done")
+}

@@ -1,0 +1,5 @@
+out
+memcheck
+maxtime 2
+nogmalloc
+timeout 20

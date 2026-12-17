@@ -1,0 +1,17 @@
+// Class 12: a struct whose field is list<In?> is placed in an `any`: it compiles, prints, and its
+// methods and fields work through the `any`. Expected from the rules of DYNAMIC.md (a struct prints as
+// Name{field: value} with the fields in alphabetical order, as in 0.8).
+struct In { x: int = 0 }
+struct S {
+    l: list<In?> = []
+    add(x: int) { let i = new In() i.x = x self.l.push(i) }
+    hole() { self.l.push(nil) }
+    count(): int { let n = 0 for i in self.l { if i != nil { n += 1 } } return n }
+}
+fn main() {
+    let s: any = new S()
+    s.add(1)
+    s.hole()
+    s.add(3)
+    print(s, s.count(), len(s.l))
+}
