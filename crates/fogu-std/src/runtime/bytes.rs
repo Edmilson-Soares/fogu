@@ -48,7 +48,16 @@ unsafe fn add(b: *mut Bytes, data: &[u8]) {
 }
 
 /// The bytes of a value, while no one changes it.
-pub unsafe fn view<'a>(h: i64) -> &'a mut [u8] {
+pub unsafe fn view<'a>(h: i64) -> &'a [u8] {
+    let b = h as *const Bytes;
+    if b.is_null() || (*b).length == 0 {
+        return &[];
+    }
+    std::slice::from_raw_parts((*b).data, (*b).length)
+}
+
+/// To change them: there is no other view of the same value.
+unsafe fn view_mut<'a>(h: i64) -> &'a mut [u8] {
     let b = h as *mut Bytes;
     if b.is_null() || (*b).length == 0 {
         return &mut [];
@@ -102,7 +111,7 @@ pub unsafe extern "C" fn fogu_bytes_len(h: i64) -> i64 {
 }
 
 unsafe fn at<'a>(h: i64, i: i64) -> &'a mut u8 {
-    let all = view(h);
+    let all = view_mut(h);
     let length = all.len() as i64;
     let k = if i < 0 { i + length } else { i };
     if k as u64 >= length as u64 {
@@ -140,7 +149,7 @@ pub unsafe extern "C" fn fogu_bytes_clear(h: i64) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_fill(h: i64, v: i64) {
-    view(h).fill(byte(v));
+    view_mut(h).fill(byte(v));
 }
 
 #[no_mangle]
@@ -160,7 +169,7 @@ pub unsafe extern "C" fn fogu_bytes_slice(h: i64, from: i64, to: i64) -> i64 {
 /// -1 if it is not there. Empty bytes are at the start.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_find(h: i64, part: i64, from: i64) -> i64 {
-    let (all, part) = (&*view(h), &*view(part));
+    let (all, part) = (view(h), view(part));
     let length = all.len() as i64;
     let from = if from < 0 { from.saturating_add(length).max(0) } else { from };
     if from > length {
@@ -227,7 +236,7 @@ pub fn to_base64(data: &[u8], url: bool) -> Vec<u8> {
     out
 }
 
-fn from_hex(s: &[u8]) -> Result<Vec<u8>, String> {
+pub fn from_hex(s: &[u8]) -> Result<Vec<u8>, String> {
     let digit = |i: usize| {
         let c = char::from(s[i]);
         c.to_digit(16).ok_or_else(|| format!("invalid hex: {} at position {i}", shown(s, i)))
@@ -245,7 +254,7 @@ fn shown(s: &[u8], i: usize) -> String {
 }
 
 /// Both alphabets, with or without the `=`. Ends of lines are left out: files often have them.
-fn from_base64(s: &[u8]) -> Result<Vec<u8>, String> {
+pub fn from_base64(s: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let (mut bits, mut n, mut padding) = (0u32, 0, 0);
     for (i, &c) in s.iter().enumerate() {
@@ -342,7 +351,7 @@ pub unsafe extern "C" fn fogu_bytes_text(h: i64, encoding: Str) -> Str {
 // ---- numbers: `size` bytes at `i`, from the smallest unless `big` ----
 
 unsafe fn part<'a>(h: i64, i: i64, size: i64) -> &'a mut [u8] {
-    let all = view(h);
+    let all = view_mut(h);
     let length = all.len();
     let from = usize::try_from(i).ok().filter(|f| f.checked_add(size as usize).is_some_and(|end| end <= length));
     match from {

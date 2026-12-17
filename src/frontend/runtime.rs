@@ -51,10 +51,24 @@ symbols!(
     fogu_io_move, fogu_io_normalize, fogu_io_os, fogu_io_pid, fogu_io_print, fogu_io_problem, fogu_io_read, fogu_io_stdin_take, fogu_io_is_terminal,
     fogu_io_real, fogu_io_remove, fogu_io_remove_all, fogu_io_set_env, fogu_io_size, fogu_io_split_lines, fogu_io_stem,
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,
+    // fogu:crypto, fogu:password
+    fogu_crypto_decrypt, fogu_crypto_encrypt, fogu_crypto_equal, fogu_crypto_from_jwk, fogu_crypto_generate,
+    fogu_crypto_hash, fogu_crypto_hmac, fogu_crypto_is_public, fogu_crypto_job_done, fogu_crypto_job_take, fogu_crypto_jwk,
+    fogu_crypto_key_algorithm, fogu_crypto_open, fogu_crypto_password_generate, fogu_crypto_password_hash,
+    fogu_crypto_password_info, fogu_crypto_password_memory, fogu_crypto_password_number, fogu_crypto_password_old, fogu_crypto_password_phrase,
+    fogu_crypto_password_verify, fogu_crypto_password_version, fogu_crypto_problem, fogu_crypto_public,
+    fogu_crypto_random, fogu_crypto_random_int, fogu_crypto_seal, fogu_crypto_shown, fogu_crypto_sign, fogu_crypto_stop,
+    fogu_crypto_uuid_info, fogu_crypto_uuid_named, fogu_crypto_uuid_ordered, fogu_crypto_uuid_part,
+    fogu_crypto_uuid_random, fogu_crypto_verify,
     // fogu:json
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
     fogu_json_step_index, fogu_json_step_is_index, fogu_json_step_name, fogu_json_stop, fogu_json_token,
+    // fogu:csv
+    fogu_csv_add, fogu_csv_cell, fogu_csv_forget, fogu_csv_line, fogu_csv_out, fogu_csv_parse, fogu_csv_problem, fogu_csv_size, fogu_csv_start,
+    // fogu:log
+    fogu_log_field, fogu_log_format, fogu_log_level, fogu_log_output, fogu_log_problem, fogu_log_set_level, fogu_log_time,
+    fogu_log_write,
     // fogu:net
     fogu_net_accept, fogu_net_address, fogu_net_bind, fogu_net_close, fogu_net_connect, fogu_net_finish, fogu_net_is_open,
     fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,

@@ -1,0 +1,20 @@
+info
+INFO  server started
+trace
+TRACE a
+DEBUG b
+WARN  c
+ERROR d
+WARN  slow query a=1 module=db
+ERROR failed a=2 empty="" eq="x=y" module=db quote="say \"hi\"" sql="select *"
+INFO  one\nINFO  two\r\t\u001b[2J\u009b1m é "q" \ a=1 "k\nk"="v\n\u001b[31m" module=db
+INFO  \u007f\u009b\u2028\u2029\u202e\u2066\u200f\u061cé👩‍👧
+{"level":"info","msg":"\u007f\u009b\u2028\u2029\u202e\u2066\u200f\u061cé👩‍👧","k":"\u007f\u009b\u2028\u2029\u202e\u2066\u200f\u061cé👩‍👧"}
+{"level":"error","msg":"fail\ned","a":"2","empty":"","eq":"x=y","module":"db","quote":"say \"hi\"","sql":"select *"}
+{"level":"info","msg":"names","fields.level":"y","fields.msg":"z","fields.time":"x"}
+INFO  in a file
+INFO  and more
+
+32 Z INFO  x 60 {"time":" ","level":"info","msg":"x"}
+1000
+true

@@ -1,0 +1,76 @@
+import { io, log } from "fogu:std"
+
+fn many(out: chan<bool>, n: int) {
+    const l = log.child(&{ "task": `${n}` })
+    for i in 0..50 { l.info(`line ${i} of ${n}`) }
+    out <- true
+}
+
+fn main() {
+    print(log.level())
+    log.setOutput("stdout")?
+    log.setTime(false)
+    log.info("server started")
+    log.debug("not shown")
+    log.setLevel("trace")
+    print(log.level())
+    log.trace("a")
+    log.debug("b")
+    log.warn("c")
+    log.error("d")
+
+    const db = log.child(&{ "module": "db", "a": "1" })
+    db.warn("slow query")
+    const deep = db.child(&{ "sql": "select *", "a": "2", "empty": "", "eq": "x=y", "quote": "say \"hi\"" })
+    deep.error("failed")
+    // nothing of what comes from outside starts a line or changes the colours of the terminal
+    db.child(&{ "k\nk": "v\n\u{1b}[31m" }).info("one\nINFO  two\r\t\u{1b}[2J\u{9b}1m é \"q\" \\")
+
+    // DEL, the codes after it, other ends of line, and marks that change the order
+    const odd = String("\u{7f}\u{9b}\u{2028}\u{2029}\u{202e}\u{2066}\u{200f}\u{61c}é👩‍👧")
+    log.info(odd)
+    log.setFormat("json")
+    log.child(&{ "k": String(odd) }).info(odd)
+    deep.error("fail\ned")
+    log.child(&{ "time": "x", "level": "y", "msg": "z" }).info("names")
+    log.setFormat("text")
+    log.setLevel("error")
+    db.warn("not shown")
+    log.setLevel("off")
+    log.error("not shown")
+
+    const folder = io.fs.tempDir() + `/fogu-log-${io.process.pid}`
+    log.setLevel("info")
+    log.setOutput(folder + "/a/b.log")?
+    log.info("in a file")
+    log.setOutput(folder + "/a/b.log")?
+    log.info("and more")
+    print(io.fs.readText(folder + "/a/b.log")?)
+
+    log.setTime(true)
+    log.setOutput(folder + "/time.log")?
+    log.info("x")
+    log.setFormat("json")
+    log.info("x")
+    const lines = io.fs.readLines(folder + "/time.log")?
+    print(len(lines[0]), lines[0].slice(23), len(lines[1]), lines[1].slice(0, 9), lines[1].slice(33))
+
+    // a line is written whole, also from several cores
+    log.setFormat("text")
+    log.setTime(false)
+    log.setOutput(folder + "/many.log")?
+    const out = chan<bool>(20)
+    for n in 0..20 { fg many(out, n) }
+    for _ in 0..20 { <-out }
+    let right = 0
+    for line in io.fs.readLines(folder + "/many.log")? {
+        const words = line.split(" ")
+        if len(words) == 7 && line.starts_with("INFO  line ") && words[6] == "task=" + words[5] { right += 1 }
+    }
+    print(right)
+
+    const _, refused = log.setOutput(folder)
+    print(refused != nil)
+    log.setOutput("stderr")?
+    io.fs.removeAll(folder)?
+}

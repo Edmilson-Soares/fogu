@@ -292,9 +292,13 @@ pub unsafe extern "C" fn fogu_json_out_line(depth: i64) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_json_out_text(text: Str) {
-    let out = OUT.get();
+    quote(OUT.get(), bytes(text));
+}
+
+/// Text as JSON writes it.
+pub(crate) fn quote(out: &mut Buffer, text: &[u8]) {
     out.add("\"");
-    for run in bytes(text).split_inclusive(|c| matches!(c, b'"' | b'\\' | 0..0x20)) {
+    for run in text.split_inclusive(|c| matches!(c, b'"' | b'\\' | 0..0x20)) {
         let (last, plain) = run.split_last().unwrap_or((&b' ', &[]));
         let name = match last {
             b'\n' => b'n',

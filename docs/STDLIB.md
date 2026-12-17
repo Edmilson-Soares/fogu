@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` |
+| `fogu:std` | `crypto` `csv` `http` `io` `json` `jwt` `log` `math` `net` `password` `signal` `time` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -95,6 +95,101 @@ Where `x` is, and in every function of `std` that takes bytes, text, a list of i
 
 Differences from Fogu 0.8: the names are like the others here (`to_list`), `push` and `append` do not return the bytes, `reverse` gives new ones, and decoding gives an error that has to be checked.
 
+## `fogu:jwt`
+
+```
+import * as jwt from "fogu:jwt"
+import * as json from "fogu:json"
+
+fn main() {
+    let claims = json.object()
+    claims.setText("sub", "42")
+    let s = new jwt.Signer("the secret")
+    s.expiresIn = 3600
+    const token = s.sign(&claims)?
+
+    let v = new jwt.Verifier("the secret")
+    v.algorithm = "HS256"
+    v.leeway = 5
+    print(v.verify(token)?.text("sub")?)
+}
+```
+
+| | |
+|---|---|
+| `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options. `verify` is for a key in PEM: for a secret, a `Verifier` with its `algorithm` |
+| `decode(token)` | `(Token, error)`: `header` and `payload`, without verifying anything |
+| `new Signer(key)` `s.sign(&claims)` | `algorithm`, `expiresIn` and `notBefore` (seconds), `issuer`, `audience`, `subject`, `id`, `keyId` (`kid`), `typ`, and `timestamp` (`iat`, which is added) |
+| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `ignoreAudience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`, which cannot be in the future), `ignoreExpiration` |
+| `v.verifyWith(token, &keys)` | with a set of public keys, as an identity provider publishes it: the `kid` of the token chooses the key |
+
+- The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program in `sign`, and is an error in `verify`.
+- A secret for HS256 needs 32 random bytes or more, as `crypto.randomHex(32)`: who has a token can try words against it, with no limit. A short one is not refused.
+- A public key that is not PEM (its base64 or hexadecimal, a certificate, a line of OpenSSH, a JWK), also inside quotes or in base64 again, is refused as a secret, because who knows it could make tokens. This does not see every form: the 32 bytes of an Ed25519 key alone are like any secret, and a program that says HS256 with them accepts tokens from whoever has the key.
+- A token with `aud` needs a `Verifier` with `audience`: without it, it is an error (RFC 7519, 4.1.3), because it may be for another program. `ignoreAudience = true` accepts it, whoever it is for.
+- The algorithm is that of the program, or else that of the key: RS256, ES256, ES384 or EdDSA for PEM. To verify with a secret the program has to say it, `algorithm = "HS256"`; only `sign` takes it for granted. If it were guessed, a public key written in a way that is not PEM would be a secret that everyone knows. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
+- `exp`, `nbf` and `aud` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
+- A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
+
+Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. Differences from Fogu 0.8: `jwt.verify(token, secret)` is an error, and needs a `Verifier` with `algorithm = "HS256"` (there a secret accepts HS256, HS384 and HS512 alike); a token with `aud` is an error without `audience` or `ignoreAudience`.
+
+## `fogu:log`
+
+```
+import * as log from "fogu:log"
+
+fn main() {
+    log.info("server started")
+    const db = log.child(&{ module: "db" })
+    db.warn("slow query")           // 2026-11-04T12:00:00.000Z WARN  slow query module=db
+}
+```
+
+| | |
+|---|---|
+| `trace` `debug` `info` `warn` `error` `(message)` | a line, if the level lets it |
+| `child(&fields)` | a `Logger` with the same functions, also `child`, which adds the fields (`map<String, String>`) to each line, in the order of their names |
+| `setLevel(level)` `level()` | `trace` `debug` `info` `warn` `error` `off`. Until a program says it, that of `FOGU_LOG`, or `info` |
+| `setFormat(format)` | `text` or `json`, an object in each line. Until a program says it, `json` if `FOGU_LOG_FORMAT` is `json` |
+| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
+| `setTime(show)` | whether the lines start with the date, in UTC |
+
+- What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`, and so are the marks that change the order of the text.
+- In `text`, a message can still have what looks like a field (`paid user=ana`). If other programs read the lines, use `json`, or put what comes from outside in fields, where it goes in quotes.
+- Nothing is hidden: do not write passwords, tokens or keys.
+- In JSON a field named `time`, `level` or `msg` is `fields.time`, `fields.level` or `fields.msg`.
+- The lines have colours in a terminal, except on Windows or with `NO_COLOR`.
+- Any task may write, in any core: the lines do not mix. If a file can no longer be written, the program goes on.
+
+Differences from Fogu 0.8: the fields are text, also in JSON, and only `child` takes them: `log.child(&{ ms: `${ms}` }).info("done")`. An unknown level or format ends the program.
+
+## `fogu:csv`
+
+```
+import * as csv from "fogu:csv"
+
+fn main() {
+    const people = csv.parse("name;age\nAna;30\nBob;25\n")?
+    print(people[0]["name"])
+    print(csv.stringify(&people))
+}
+```
+
+| | |
+|---|---|
+| `parse(text)` `read(path)` | `(list<map<String, String>>, error)`: the first row has the names. A row with fewer cells has `""` in the others; one with more is an error |
+| `rows(text)` | `(list<list<String>>, error)`: every row, also the first one |
+| `stringify(&rows)` `write(path, &rows)` | the names that any row has, and then the rows |
+| `stringifyRows(&rows)` | of a list of lists |
+| `new Format(delimiter)` | the same functions, with another delimiter (`""` to guess it), `trim` (the spaces around each cell) and `columns` (which ones to write, and their order) |
+
+To read, the delimiter is the one of `,` `;` tab and `|` that the first line has more times, and to write, a comma. A cell in quotes may have delimiters, lines and quotes (twice). Empty lines and the mark that Excel writes at the start do not count; a name that comes again is `name_2`.
+
+- Each row of `parse` has its names, so a small text could fill the memory. The names by the rows are 3 million at most, where a long name counts one more for each 128 characters; more is an error. `maxCells` of a `Format` is another limit: each one takes 150 to 300 bytes. `rows` has no limit, and takes memory as the text does.
+- A cell that starts with `=`, `+`, `-` or `@` is written as it is, and Excel and others run it as a formula. If the cells come from outside and the file is for a spreadsheet, put a `'` before them.
+
+Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cell)` make numbers of them, and end the program if they are not one), a missing one is `""` and not `nil`, and the options are those of a `Format`.
+
 ## `fogu:math`
 
 | | |
@@ -135,6 +230,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 |---|---|
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
+| `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says); so can one that takes the place of a link |
 | `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
@@ -166,7 +262,7 @@ A file with a zero byte is not text, and `readText` refuses it: `readBytes` take
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
 | `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
-| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`; `args`: `fogu run app.fg -- a b`, without the name of the program |
+| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
 | `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
 | `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
@@ -191,6 +287,82 @@ While a program runs, or the input has nothing, the other tasks go on (on Window
 ### Differences from Fogu 0.8
 
 `join` has two arguments, and `basename("..")` is `..` instead of nothing. The options of `run` and `spawn` are fields of `Command`, because there are no optional arguments. There are no streams of files yet.
+
+## `fogu:crypto`
+
+```
+import * as crypto from "fogu:crypto"
+
+fn main() {
+    print(crypto.hash("sha256", "abc"))
+    const box = crypto.encrypt("card 4242", "my secret")
+    print(crypto.decrypt(box, "my secret")?)
+    const pair = crypto.generateKeyPair("ed25519")
+    const signature = crypto.sign("EdDSA", pair.privateKey, "pay 10 to ana")?
+    print(crypto.verify("EdDSA", pair.publicKey, "pay 10 to ana", signature)?)      // true
+}
+```
+
+The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system is needed. Data and keys are bytes or text.
+
+| | |
+|---|---|
+| `hash(algorithm, data)` `hashBytes(algorithm, data)` `hashFile(algorithm, path)` | in hexadecimal, or bytes: `hashBytes(...).base64()`. `sha256`, `sha384`, `sha512`, and for old data `sha1` and `md5`, which are not safe |
+| `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms. An empty key ends the program: it is a variable that nobody set |
+| `equal(a, b)` | in a time that does not say where they differ, for tokens and codes |
+| `randomBytes(n)` `randomHex(n)` `randomInt(min, max)` | from the system, for keys; `randomInt` includes both ends |
+| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. To decrypt, a wrong or empty key and altered data are errors; to encrypt, an empty key ends the program. With Fogu 0.8 it goes only one way: see below |
+| `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, `to` stays as it was, and it can be the same file. What `decryptFile` creates can only be read by its user, as with `fs.writePrivate` |
+| `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 random bytes), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same. Use a key for 2^32 messages at most: with more, two could have the same nonce, which breaks it |
+| `generateKeyPair(algorithm)` | `KeyPair`: `algorithm`, `privateKey` and `publicKey`, in PEM. `ed25519`, `p256`, `p384`, `rsa` (2048 bits), `rsa-3072`, `rsa-4096` |
+| `sign(algorithm, privateKey, data)` | `(bytes, error)`. `RS256` `RS384` `RS512` `PS256` `PS384` `PS512` `ES256` `ES384` `EdDSA`; of ECDSA it is `r` and `s` |
+| `verify(algorithm, key, data, signature)` | `(bool, error)`. `key` is a public key, a certificate (only its key: nothing else of it is checked) or a private key; the signature is bytes, and that of ECDSA can also be in DER, as OpenSSL writes it. The error is a key that does not serve, such as RSA with less than 2048 bits |
+| `jwk(key)` `fromJwk(&jwk)` | a public key as a JSON Web Key, and back to PEM |
+| `uuid()` `uuidv4()` `uuidv7()` `uuidv5(namespace, name)` `uuidInfo(text)` | random; in the order of creation; from a name, with the namespace `dns`, `url`, `oid`, `x500` or a UUID. `uuidInfo` gives `version`, `variant` and `time` |
+| `hex(data)` `base64(data)` `base64url(data)` `fromHex(text)` `fromBase64(text)` | the last two are for text; for any bytes, `bytes(text, "base64")` |
+| `hashPassword(pw)` `verifyPassword(pw, hash)` | those of `fogu:password` |
+
+An unknown algorithm ends the program, and so does an empty key, except to decrypt: there it may be what a user wrote, and it is an error. What takes long (a password, the primes of RSA) goes to other threads, and the other tasks go on. The native side erases its copies of keys and passwords, but not the texts of the program.
+
+### Coming from Fogu 0.8: keep a copy of what is encrypted
+
+- Fogu 0.9 reads what 0.8 encrypted, with `encrypt` or `encryptFile`.
+- **Fogu 0.8 cannot read what 0.9 encrypts.** The format has another version, where the salt is authenticated too.
+- To read does not change a file. When a program reads one of 0.8 and writes it again with `encrypt` or `encryptFile`, it is in the new format, and 0.8 answers that the data was not made by `crypto.encrypt`: there is no way to write the old one.
+- So, **before a program of 0.9 writes files that 0.8 made, keep a copy of them**, until nothing with 0.8 needs them. While both versions use the same files, only 0.8 can write them.
+
+### Differences from Fogu 0.8
+
+The options are other functions: `hashBytes` for `{ base64 }`, `decryptBytes` for `{ bytes }`, `"rsa-4096"` for `{ bits }`. `verify` takes the signature as bytes (`bytes(text, "base64url")?`) and the key as PEM (`fromJwk` for a JWK), and `jwk` gives a `json.Json`, to which `setText("kid", ...)` adds an id. There is no key agreement, as in Fogu 0.8.
+
+## `fogu:password`
+
+```
+import * as password from "fogu:password"
+
+fn main() {
+    const stored = password.hash("hunter2")                 // $argon2id$v=19$m=19456,t=2,p=1$...
+    if password.verify("hunter2", stored)? { print("welcome") }
+}
+```
+
+| | |
+|---|---|
+| `hash(pw)` | Argon2id with the parameters of OWASP and a random salt |
+| `verify(pw, hash)` | `(bool, error)`, with a hash of any of the algorithms, also from other programs. A text that is not a hash, or one above the limits below, is an error |
+| `needsRehash(hash)` | `(bool, error)`: it is weaker than those of `hash`. After a login, store a new one |
+| `info(hash)` | `(Info, error)`: `algorithm`, `version`, its parameters and `length` |
+| `new Hasher(algorithm)` | `hash(pw)` (here with an error), `verify` and `needsRehash` with other options. `algorithms` has the names: `argon2id` `argon2i` `argon2d` (`memory` in KiB, `time`, `parallelism`), `bcrypt` (`cost`, 12), `scrypt` (`n`, `r`, `p`), `pbkdf2-sha256` and `pbkdf2-sha512` (`iterations`) |
+| `h.pepper` | a secret kept outside the database, needed again to verify; `nil` for none. An empty one is an error |
+| `limitMemory(kib)` | what all the hashes that are being made may take together |
+| `generate(length)` `new Generator()` | a new password; `lower`, `upper`, `digits` and `symbols` are the characters to use, `""` for none, and `excludeAmbiguous` leaves out `Il1O0o` |
+| `passphrase(words)` | words of a list, with `-`: about 10 bits each. 5 for an account, where each attempt is slow; 7 or more for the key of something encrypted |
+
+- The hashes are made in as many threads as there are cores, and the next ones wait: a server goes on answering while it verifies many logins.
+- The memory of all of them together is limited to 2 GiB, or 256 MiB in a 32-bit system. `limitMemory` makes it less: a machine with little memory, or a container, needs it, because a hash that comes from outside may ask for all that the limit allows. Also refused: `memory * time` above 8 GiB, scrypt with `n` = 1, `p` above 64 or 8 GiB of work, a bcrypt cost above 20, and more than 20 million iterations.
+- bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
+
+Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
 
 ## `fogu:http`
 

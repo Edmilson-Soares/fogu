@@ -36,7 +36,7 @@ export const args = words()
 
 export struct Info {
     os: String = systemName()       // "linux", "macos" or "windows"
-    arch: String = processor()      // "x86_64" or "aarch64"
+    arch: String = processor()      // "x86_64", "aarch64" or "arm"
     cores: int = processors()
     pid: int = own()
 
