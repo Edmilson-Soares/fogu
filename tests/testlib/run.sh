@@ -1,0 +1,58 @@
+#!/bin/sh
+# Tests of `fogu:test` and `fogu test`. Each file runs with `fogu test`, which prints `*.expected` (without
+# the times) and exits with 0, or 1 for `failures` and `crash/`; the files that pass also run alone, in
+# JIT and native, with no leaks, and print `*.out`. With FOGU08 (a `fogu` 0.8.9), the files that 0.8 can
+# run (all but `crash/`) give the same results and messages in both.
+dir=$(cd "$(dirname "$0")" && pwd)
+fogu=${FOGU:-$dir/../../target/release/fogu}
+case $fogu in /*) ;; *) fogu=$(pwd)/$fogu ;; esac
+fail=0
+tmp=$(mktemp -d)
+untimed() { sed -e 's/ ([0-9]* ms)$//' -e 's/ \[[0-9]* ms\]$//'; }
+# `fogu test args...` in the folder of the suite: exit code and output
+check() {
+  want=$1; expected=$2; shift 2
+  (cd "$dir" && $fogu test "$@") >"$tmp/out" 2>&1; got=$?
+  untimed <"$tmp/out" >"$tmp/clean"
+  if [ $got != "$want" ] || ! cmp -s "$tmp/clean" "$dir/$expected"; then
+    echo "FAIL fogu test $* (exit $got)"; diff "$dir/$expected" "$tmp/clean" | head -20; head -5 "$tmp/err"; fail=1
+  fi
+}
+for name in matchers hooks modes only; do
+  check 0 "$name.expected" "$name.test.fg"
+  for mode in "jit -O0" "jit -O2" "build run -O2" "build run --no-opt -O0"; do
+    FOGU_MEMCHECK=1 $fogu $mode "$dir/$name.test.fg" </dev/null >"$tmp/out" 2>"$tmp/err"; got=$?
+    if [ $got != 0 ] || ! cmp -s "$tmp/out" "$dir/$name.out" || ! grep -qx "fogu: 0 strings live" "$tmp/err"; then
+      echo "FAIL $name ($mode): exit $got"; diff "$dir/$name.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1
+    fi
+  done
+  echo "done $name"
+done
+check 1 failures.expected failures.test.fg
+# alone, the first failure that ends the program ends it
+$fogu jit "$dir/failures.test.fg" >"$tmp/out" 2>"$tmp/err"; got=$?
+[ $got = 1 ] && grep -qx "error: .*failures.test.fg:5: expected 1 to be 2" "$tmp/err" || { echo "FAIL failures alone: exit $got"; head -3 "$tmp/err"; fail=1; }
+echo "done failures"
+check 1 crash.expected crash --timeout 1s
+echo "done crash"
+# -t: the full name, with the groups
+check 0 filter.expected hooks.test.fg modes.test.fg -t "group 2 >"
+check 0 filter_nested.expected matchers.test.fg hooks.test.fg modes.test.fg only.test.fg -t "outer > inner"
+check 2 nothing.expected matchers.test.fg hooks.test.fg -t "no such test"
+echo "done filters"
+# the same files in Fogu 0.8.9: the results and the messages, without the places
+if [ -n "${FOGU08:-}" ]; then
+  # 0.8: "  ✓ name (0ms)", "  ✗ name", "  ○ name (skipped)", "    error: message"
+  old() { sed -n -e 's/^  ✓ \(.*\) ([0-9]*ms)$/ok \1/p' -e 's/^  ✗ \(.*\)$/FAIL \1/p' -e 's/^  ○ \(.*\) (skipped)$/skip \1/p' -e 's/^    error: /  /p'; }
+  # 0.9: "  ok    name", "  FAIL  name", "  skip  name", "  todo  name" (0.8: "name (todo)"), "        error: file:line: message"
+  new() { untimed | sed -n -e 's/^  ok    \(.*\)$/ok \1/p' -e 's/^  FAIL  \(.*\)$/FAIL \1/p' -e 's/^  skip  \(.*\)$/skip \1/p' -e 's/^  todo  \(.*\)$/skip \1 (todo)/p' \
+    -e 's/^        error: [^ ]*\.fg:[0-9]*: /  /p' -e 's/^        error: /  /p'; }
+  for name in matchers failures hooks modes only; do
+    (cd "$dir" && "$FOGU08" test "$name.test.fg") 2>&1 | old >"$tmp/old"
+    (cd "$dir" && $fogu test "$name.test.fg") 2>&1 | new >"$tmp/new"
+    cmp -s "$tmp/old" "$tmp/new" || { echo "FAIL $name differs from 0.8"; diff "$tmp/old" "$tmp/new" | head -20; fail=1; }
+  done
+  echo "done 0.8"
+fi
+rm -rf "$tmp"
+exit $fail

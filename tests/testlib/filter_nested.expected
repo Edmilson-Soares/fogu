@@ -1,0 +1,4 @@
+hooks.test.fg
+  ok    outer > inner > two
+
+1 passed, 0 failed

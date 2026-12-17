@@ -1,0 +1,34 @@
+crash/crash.test.fg
+  ok    test_function
+  ok    before the crashes
+  FAIL  runtime error
+        error: index 3 out of bounds (length 1)
+  FAIL  expectation
+        written before
+        error: crash/crash.test.fg:15: expected 1 to be 2
+  ok    after them
+  FAIL  slow
+        the test did not end in 1s
+  ok    after the slow one
+  FAIL  setup dies > a
+        error: crash/crash.test.fg:26: beforeAll failed: expected 1 to be 2
+  FAIL  setup dies > b
+        error: crash/crash.test.fg:26: beforeAll failed: expected 1 to be 2
+  FAIL  setup returns an error > c
+        error: beforeAll failed: no database
+  FAIL  beforeEach dies > d
+        error: crash/crash.test.fg:35: beforeEach failed: expected "a" to be "b"
+  FAIL  afterEach returns an error > e
+        error: afterEach failed: could not undo
+  ok    afterAll returns an error > f
+  FAIL  afterAll returns an error > afterAll
+        error: could not clean
+  ok    afterAll dies > g
+  FAIL  afterAll dies > afterAll
+        error: crash/crash.test.fg:47: expected nil not to be nil
+  ok    last
+crash/top.test.fg
+  FAIL  (the top level of the file)
+        error: index 3 out of bounds (length 1)
+
+7 passed, 11 failed

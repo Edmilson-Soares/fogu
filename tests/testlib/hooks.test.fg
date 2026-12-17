@@ -1,0 +1,53 @@
+// The order of the hooks, each in its group; the same file runs in Fogu 0.8.9.
+import { test, it, describe, expect, beforeAll, afterAll, beforeEach, afterEach } from "fogu:test"
+
+let log = []
+beforeAll(() => log.push("file beforeAll"))
+beforeEach(() => log.push("file beforeEach"))
+afterEach(() => log.push("file afterEach"))
+
+describe("outer", () => {
+    beforeAll(() => log.push("outer beforeAll"))
+    afterAll(() => log.push("outer afterAll"))
+    beforeEach(() => log.push("outer beforeEach"))
+    afterEach(() => log.push("outer afterEach"))
+    it("one", () => log.push("one"))
+    describe("inner", () => {
+        beforeAll(() => log.push("inner beforeAll"))
+        afterAll(() => log.push("inner afterAll"))
+        beforeEach(() => log.push("inner beforeEach"))
+        afterEach(() => log.push("inner afterEach"))
+        test("two", () => log.push("two"))
+    })
+    it("three", () => log.push("three"))
+})
+
+describe("sibling", () => {
+    beforeEach(() => log.push("sibling beforeEach"))
+    test("four", () => log.push("four"))
+})
+
+describe("state of a group", () => {
+    let db = { rows: [] }
+    beforeEach(() => db.rows.push("row"))
+    afterEach(() => db.rows.pop())
+    test("sees what beforeEach did", () => expect(db.rows).toEqual(["row"]))
+    test("and afterEach undid", () => expect(db.rows).toHaveLength(1))
+})
+
+test("the order", () => {
+    expect(log).toEqual([
+        "file beforeAll",
+        "outer beforeAll",
+        "file beforeEach", "outer beforeEach", "one", "outer afterEach", "file afterEach",
+        "inner beforeAll",
+        "file beforeEach", "outer beforeEach", "inner beforeEach", "two", "inner afterEach", "outer afterEach", "file afterEach",
+        "inner afterAll",
+        "file beforeEach", "outer beforeEach", "three", "outer afterEach", "file afterEach",
+        "outer afterAll",
+        "file beforeEach", "sibling beforeEach", "four", "file afterEach",
+        "file beforeEach", "file afterEach",
+        "file beforeEach", "file afterEach",
+        "file beforeEach",
+    ])
+})

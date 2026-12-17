@@ -1,0 +1,5 @@
+modes.test.fg
+  ok    group 2 > positive
+  ok    group 2 > nested > knows n
+
+2 passed, 0 failed

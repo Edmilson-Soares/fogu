@@ -1,0 +1,22 @@
+  skip  skipped
+  skip  skipped by skip
+  skip  skipped by it.skip
+  todo  to write
+  skip  skipped if
+  ok    not skipped if
+  skip  run if not
+  ok    run if
+  ok    add(1, 2) = 3
+  ok    add(2, 3) = 5
+  ok    int(123)
+  ok    int(0)
+  ok    0 is a
+  ok    1 is b
+  ok    1 x [1,"y"] %
+  ok    group 1 > positive
+  ok    group 1 > nested > knows n
+  ok    group 2 > positive
+  ok    group 2 > nested > knows n
+  skip  skipped group > inside
+
+13 passed, 0 failed, 6 skipped, 1 to do

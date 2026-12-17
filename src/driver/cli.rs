@@ -43,7 +43,7 @@ USAGE:
     fogu --watch <file.fg> [args]            run it again when a .fg, fogu.json or .env changes. Also an option
                                             of `fogu run`, `fogu check` and `fogu test`
     fogu test [path]... [-t text] [--timeout 30s]
-                                            run the functions test_* of the files *.test.fg
+                                            run the tests of the files *.test.fg: test(name, fn) and fn test_*()
     fogu --version                            print the version
 
 Inside a project (a folder with fogu.json) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
@@ -529,6 +529,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     let start = match &opts.test {
         Some(name) => Start::Test(name),
         None if opts.cmd == "check" && file.ends_with(TEST_FILE) => Start::Tests,
+        // `test("name", fn)` at the top level: they run
+        None if file.ends_with(TEST_FILE) && !opts.library => Start::Suite,
         None if opts.library => Start::Library,
         None => Start::Main,
     };
@@ -609,7 +611,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("run" | "jit", "exe") => {
             // `fogu test` already built them
-            let libraries = native::load(&module, &opts.input, opts.test.is_some())?;
+            let ready = opts.test.is_some() || std::env::var_os("FOGU_TEST_EVENTS").is_some();
+            let libraries = native::load(&module, &opts.input, ready)?;
             for (name, value) in env::load(opts.input.parent().unwrap_or(&opts.input))? {
                 std::env::set_var(name, value);
             }

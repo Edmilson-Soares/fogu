@@ -1,0 +1,6 @@
+// An error at the top level of the file, before any test.
+import { test } from "fogu:test"
+
+const xs = [1]
+print(xs[3])
+test("never runs", () => {})

@@ -1,7 +1,11 @@
-//! `fogu test`: runs the functions `test_*` of the files `*.test.fg`.
+//! `fogu test`: runs the tests of the files `*.test.fg`: those that their top level registers,
+//! `test("name", fn)` in `describe(...)` groups, and their functions `test_*`.
 //!
-//! Each test is a program of its own, in another process: its body takes the place of `main`. A failure,
-//! a runtime error or a test that does not end says nothing about the others.
+//! A function `test_*` is a program of its own, in another process: its body takes the place of `main`.
+//! The registered tests of a file run in one process, one after the other, as in Fogu 0.8; `fogu:test`
+//! tells where it is with events, lines with a mark. A test that ends the process (a failed expectation,
+//! a runtime error, a crash, the time limit) has failed, and the file starts again after it. Either way,
+//! a failure says nothing about the other tests.
 
 use super::{packages, project};
 use crate::frontend::{self, modules::{Start, TEST_FILE as SUFFIX, TEST_PREFIX}};
@@ -23,10 +27,14 @@ struct Options {
 
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut options = Options { paths: Vec::new(), filter: String::new(), timeout: Duration::from_secs(30) };
+    // as in Fogu 0.8; `--timeout` wins
+    if let Ok(t) = std::env::var("FOGU_TEST_TIMEOUT") {
+        options.timeout = duration(&t).ok_or(format!("FOGU_TEST_TIMEOUT: '{t}' is not a time such as 30s\n{USAGE}"))?;
+    }
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
-            "-t" => options.filter = args.next().ok_or(USAGE)?.clone(),
+            "-t" | "--filter" => options.filter = args.next().ok_or(USAGE)?.clone(),
             "--timeout" => options.timeout = args.next().and_then(|t| duration(t)).ok_or(USAGE)?,
             a if a.starts_with('-') => return Err(format!("unknown option '{a}'\n{USAGE}")),
             path => options.paths.push(PathBuf::from(path)),
@@ -69,8 +77,10 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// What runs in a process, or in several: a function `test_*`, or the tests that a file registers.
 struct Test {
     file: String,
+    /// The function; "" for the registered tests.
     name: String,
 }
 
@@ -78,13 +88,24 @@ enum Outcome {
     Passed,
     /// With what the test wrote.
     Failed(String),
+    Skipped,
+    Todo,
 }
 
-/// The names of the tests in a file, or the error that stops it from compiling.
-fn tests_of(file: &str) -> Result<Vec<String>, String> {
+/// The result of a test.
+struct Report {
+    name: String,
+    outcome: Outcome,
+    time: Duration,
+}
+
+/// The names of the functions `test_*` of a file, and whether its top level registers tests; or the
+/// error that stops it from compiling.
+fn tests_of(file: &str) -> Result<(Vec<String>, bool), String> {
     let src = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}\n"))?;
     frontend::compile_file(&src, file, Start::Tests)?;
-    Ok(frontend::function_names(&src).into_iter().filter(|n| n.starts_with(TEST_PREFIX)).collect())
+    let functions = frontend::function_names(&src).into_iter().filter(|n| n.starts_with(TEST_PREFIX)).collect();
+    Ok((functions, frontend::registers_tests(&src)))
 }
 
 fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
@@ -163,7 +184,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         // shorter paths in the messages
         let file = file.strip_prefix(&here).unwrap_or(&file).display().to_string();
         match tests_of(&file) {
-            Ok(names) => tests.extend(names.into_iter().filter(|n| n.contains(&options.filter)).map(|name| Test { file: file.clone(), name })),
+            Ok((names, registers)) => {
+                tests.extend(names.into_iter().filter(|n| n.contains(&options.filter)).map(|name| Test { file: file.clone(), name }));
+                if registers {
+                    tests.push(Test { file: file.clone(), name: String::new() });
+                }
+            }
             Err(e) => {
                 println!("{file}\n  FAIL  does not compile");
                 print_indented(&e);
@@ -171,63 +197,371 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
         }
     }
+    let nothing = |found: usize| match (found, options.filter.as_str()) {
+        (0, _) => format!("no test files: their names end in {SUFFIX}"),
+        (_, "") => "no tests: write test(\"name\", fn), or functions called test_...".to_string(),
+        (_, filter) => format!("no test has '{filter}' in its name"),
+    };
     if tests.is_empty() && broken == 0 {
-        return Err(match (found, options.filter.as_str()) {
-            (0, _) => format!("no test files: their names end in {SUFFIX}"),
-            (_, "") => "no tests: they are functions called test_...".to_string(),
-            (_, filter) => format!("no test has '{filter}' in its name"),
-        });
+        return Err(nothing(found));
     }
     // once for all: the tests run at the same time
     for folder in tests.iter().map(|t| Path::new(&t.file)).collect::<std::collections::BTreeSet<_>>() {
         super::native::prepare(folder)?;
     }
     let start = Instant::now();
-    let failed = run_all(&tests, options.timeout)?;
-    let broken = if broken > 0 { format!(", {broken} file(s) that do not compile") } else { String::new() };
-    println!("\n{} passed, {failed} failed{broken} [{} ms]", tests.len() - failed, start.elapsed().as_millis());
-    Ok(failed == 0 && broken.is_empty())
+    let count = run_all(&tests, &options)?;
+    if count.passed + count.failed + count.skipped + count.todo == 0 && broken == 0 {
+        // the registered tests are known only when they run
+        return Err(nothing(found));
+    }
+    let mut summary = format!("{} passed, {} failed", count.passed, count.failed);
+    if count.skipped > 0 {
+        summary += &format!(", {} skipped", count.skipped);
+    }
+    if count.todo > 0 {
+        summary += &format!(", {} to do", count.todo);
+    }
+    if broken > 0 {
+        summary += &format!(", {broken} file(s) that do not compile");
+    }
+    println!("\n{summary} [{} ms]", start.elapsed().as_millis());
+    Ok(count.failed == 0 && broken == 0)
 }
 
-/// Runs the tests at the same time and shows them in order; returns how many failed.
-fn run_all(tests: &[Test], timeout: Duration) -> Result<usize, String> {
+#[derive(Default)]
+struct Count {
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    todo: usize,
+}
+
+/// Runs the tests at the same time and shows them in order.
+fn run_all(tests: &[Test], options: &Options) -> Result<Count, String> {
     let fogu = std::env::current_exe().map_err(|e| e.to_string())?;
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(tests.len());
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
-    let mut failed = 0;
+    let mut count = Count::default();
     std::thread::scope(|s| {
         for _ in 0..workers {
             let (send, next, fogu) = (send.clone(), &next, &fogu);
             s.spawn(move || {
                 while let Some((i, test)) = { let i = next.fetch_add(1, Ordering::Relaxed); tests.get(i).map(|t| (i, t)) } {
-                    let _ = send.send((i, run_one(fogu, test, timeout)));
+                    let reports = if test.name.is_empty() {
+                        run_registered(fogu, &test.file, &options.filter, options.timeout)
+                    } else {
+                        let (outcome, time) = run_one(fogu, test, options.timeout);
+                        vec![Report { name: test.name.clone(), outcome, time }]
+                    };
+                    let _ = send.send((i, reports));
                 }
             });
         }
         drop(send);
-        let mut done: Vec<Option<(Outcome, Duration)>> = tests.iter().map(|_| None).collect();
+        let mut done: Vec<Option<Vec<Report>>> = tests.iter().map(|_| None).collect();
         let mut shown = 0;
+        let mut file = None;
         for (i, result) in receive {
             done[i] = Some(result);
-            while let Some((outcome, time)) = done.get_mut(shown).and_then(Option::take) {
+            while let Some(reports) = done.get_mut(shown).and_then(Option::take) {
                 let test = &tests[shown];
-                if shown == 0 || tests[shown - 1].file != test.file {
-                    println!("{}", test.file);
-                }
-                match outcome {
-                    Outcome::Passed => println!("  ok    {} ({} ms)", test.name, time.as_millis()),
-                    Outcome::Failed(text) => {
-                        println!("  FAIL  {} ({} ms)", test.name, time.as_millis());
-                        print_indented(&text);
-                        failed += 1;
+                for report in reports {
+                    if file != Some(&test.file) {
+                        println!("{}", test.file);
+                        file = Some(&test.file);
+                    }
+                    let (name, ms) = (&report.name, report.time.as_millis());
+                    match report.outcome {
+                        Outcome::Passed => {
+                            println!("  ok    {name} ({ms} ms)");
+                            count.passed += 1;
+                        }
+                        Outcome::Failed(text) => {
+                            println!("  FAIL  {name} ({ms} ms)");
+                            print_indented(&text);
+                            count.failed += 1;
+                        }
+                        Outcome::Skipped => {
+                            println!("  skip  {name}");
+                            count.skipped += 1;
+                        }
+                        Outcome::Todo => {
+                            println!("  todo  {name}");
+                            count.todo += 1;
+                        }
                     }
                 }
                 shown += 1;
             }
         }
     });
-    Ok(failed)
+    Ok(count)
+}
+
+/// Where the process of a file is.
+enum Place {
+    /// Before the first test, or between two.
+    Top,
+    /// In a test: in its `beforeEach`, its body or its `afterEach`.
+    Test(usize, String),
+    /// In the `beforeAll` of a group, with the tests that it prepares.
+    BeforeAll(Vec<usize>),
+    /// In the `afterAll` of a group, with its name.
+    AfterAll(String),
+    /// In the `afterEach` of the test that ended the process before.
+    Cleanup(usize),
+}
+
+/// The mark of the lines of `fogu:test`.
+const EVENT: &str = "\u{1}fogu-test ";
+
+/// The tests that a file registers: they run in one process, and after a test that ends it, in another
+/// one that goes on after it.
+fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> Vec<Report> {
+    let mut reports: Vec<Report> = Vec::new();
+    let mut names: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    let mut done: Vec<usize> = Vec::new();
+    let mut cleanup: Option<usize> = None;
+    loop {
+        let before = done.len();
+        let mut place = Place::Top;
+        let mut output = String::new();
+        let mut started = Instant::now();
+        let mut finished = false;
+        let mut events = 0;
+        let list = done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        let ended = launch(fogu, file, filter, &list, cleanup, timeout, &mut |line, now| {
+            let Some(at) = line.find(EVENT) else {
+                output += line;
+                return true;
+            };
+            output += &line[..at];
+            events += 1;
+            let event = line[at + EVENT.len()..].trim_end_matches(['\n', '\r']);
+            let (kind, rest) = event.split_once(' ').unwrap_or((event, ""));
+            let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+            let number = id.parse::<usize>().unwrap_or(usize::MAX);
+            let message = || format!("error: {}\n", rest.replace("\\n", "\n"));
+            let name = |names: &std::collections::HashMap<usize, String>| names.get(&number).cloned().unwrap_or_default();
+            match kind {
+                "test" => {
+                    names.insert(number, rest.to_string());
+                }
+                "start" => {
+                    place = Place::Test(number, "beforeEach".into());
+                    output.clear();
+                    started = now;
+                    return true;
+                }
+                "phase" => {
+                    if let Place::Test(_, phase) = &mut place {
+                        *phase = rest.to_string();
+                    }
+                    return false;
+                }
+                "pass" | "fail" => {
+                    let outcome = if kind == "pass" { Outcome::Passed } else { Outcome::Failed(std::mem::take(&mut output) + &message()) };
+                    // without `start`: its beforeAll failed
+                    let time = if matches!(place, Place::Test(..)) { now - started } else { Duration::ZERO };
+                    reports.push(Report { name: name(&names), outcome, time });
+                    done.push(number);
+                    place = Place::Top;
+                }
+                "skip" | "todo" => {
+                    let outcome = if kind == "skip" { Outcome::Skipped } else { Outcome::Todo };
+                    reports.push(Report { name: name(&names), outcome, time: Duration::ZERO });
+                    done.push(number);
+                }
+                "beforeAll" => {
+                    place = Place::BeforeAll(rest.split(',').filter_map(|n| n.parse().ok()).collect());
+                    output.clear();
+                    return true;
+                }
+                "afterAll" => {
+                    place = Place::AfterAll(rest.to_string());
+                    output.clear();
+                    started = now;
+                    return true;
+                }
+                "hookfail" => {
+                    if let Place::AfterAll(group) = &place {
+                        // the whole line is the message
+                        let text = std::mem::take(&mut output) + &format!("error: {}\n", event["hookfail ".len()..].replace("\\n", "\n"));
+                        reports.push(Report { name: group.clone(), outcome: Outcome::Failed(text), time: now - started });
+                    }
+                }
+                "cleanup" => {
+                    place = Place::Cleanup(number);
+                    output.clear();
+                    return true;
+                }
+                "note" => {
+                    add_note(&mut reports, &names, number, &message());
+                }
+                "end" => {
+                    finished = true;
+                    place = Place::Top;
+                }
+                _ => {}
+            }
+            if matches!(place, Place::Top) {
+                output.clear();
+            }
+            false
+        });
+        let (status, why) = match ended {
+            Ended::Status(status) if finished && status.success() => return reports,
+            Ended::Status(status) => (Some(status), String::new()),
+            Ended::TimedOut => (None, format!("did not end in {timeout:?}")),
+            Ended::NotStarted(e) => (None, format!("could not start the tests: {e}")),
+        };
+        let mut text = output;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if let Some(why) = status.as_ref().and_then(super::crash) {
+            text += &format!("the test was ended by the system: {why}\n");
+        }
+        let said = |what: &str| if why.is_empty() { String::new() } else { format!("the {what} {why}\n") };
+        cleanup = None;
+        match place {
+            Place::Test(id, phase) => {
+                let text = match phase.as_str() {
+                    "test" => text + &said("test"),
+                    _ => prefixed(&(text + &said("hook")), &format!("{phase} failed: ")),
+                };
+                reports.push(Report { name: names.get(&id).cloned().unwrap_or_default(), outcome: Outcome::Failed(text), time: started.elapsed() });
+                done.push(id);
+                // its afterEach have not run
+                cleanup = (phase != "afterEach").then_some(id);
+            }
+            Place::BeforeAll(ids) => {
+                let text = prefixed(&(text + &said("hook")), "beforeAll failed: ");
+                let ids: Vec<usize> = ids.into_iter().filter(|id| !done.contains(id)).collect();
+                for id in ids {
+                    reports.push(Report { name: names.get(&id).cloned().unwrap_or_default(), outcome: Outcome::Failed(text.clone()), time: Duration::ZERO });
+                    done.push(id);
+                }
+            }
+            Place::AfterAll(group) => {
+                reports.push(Report { name: group, outcome: Outcome::Failed(text + &said("hook")), time: started.elapsed() });
+            }
+            Place::Cleanup(id) => {
+                let note = prefixed(&(text + &said("hook")), "afterEach failed: ");
+                add_note(&mut reports, &names, id, &note);
+                // it is not cleaned up again
+                if !done.contains(&id) {
+                    done.push(id);
+                }
+                continue;
+            }
+            Place::Top => {
+                // before the tests or after them: the file itself
+                let text = if finished { text + "the program did not end well after its tests\n" } else { text + &said("file") };
+                reports.push(Report { name: "(the top level of the file)".into(), outcome: Outcome::Failed(text), time: started.elapsed() });
+                return reports;
+            }
+        }
+        if done.len() == before || events == 0 {
+            return reports;
+        }
+    }
+}
+
+/// What a hook that failed after a test adds to its report.
+fn add_note(reports: &mut [Report], names: &std::collections::HashMap<usize, String>, id: usize, note: &str) {
+    let Some(name) = names.get(&id) else { return };
+    if let Some(Report { outcome: Outcome::Failed(text), .. }) = reports.iter_mut().rev().find(|r| &r.name == name) {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        *text += note;
+    }
+}
+
+/// `error: a.test.fg:3: message` -> `error: a.test.fg:3: beforeEach failed: message`, in the last error.
+fn prefixed(text: &str, what: &str) -> String {
+    let Some(start) = text.rfind("error: ").filter(|&i| i == 0 || text.as_bytes()[i - 1] == b'\n') else {
+        // before the last line: `beforeAll failed: the hook did not end in 1s`
+        let body = text.trim_end_matches('\n');
+        let last = body.rfind('\n').map_or(0, |i| i + 1);
+        return format!("{}{what}{}\n", &body[..last], &body[last..]);
+    };
+    let line = &text[start + "error: ".len()..];
+    // after the place, if it has one: `file.fg:3: `
+    let place = line.find(": ").filter(|&i| {
+        let head = &line[..i];
+        head.rsplit_once(':').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    let at = start + "error: ".len() + place.map_or(0, |i| i + 2);
+    format!("{}{what}{}", &text[..at], &text[at..])
+}
+
+enum Ended {
+    Status(std::process::ExitStatus),
+    TimedOut,
+    NotStarted(String),
+}
+
+/// Runs the registered tests of a file once; `event` sees each line that it writes, and says whether the
+/// time limit starts again.
+fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: Option<usize>, timeout: Duration, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+    let (reader, writer) = match std::io::pipe() {
+        Ok(pair) => pair,
+        Err(e) => return Ended::NotStarted(e.to_string()),
+    };
+    let mut command = Command::new(fogu);
+    command.args(["jit"]).arg(file).stdin(Stdio::null());
+    command.env("FOGU_TEST_EVENTS", "1").env("FOGU_TEST_FILTER", filter).env("FOGU_TEST_DONE", done);
+    command.env("FOGU_TEST_CLEANUP", cleanup.map_or(String::new(), |c| c.to_string()));
+    // what the tests write and the events, in one stream, in order
+    match writer.try_clone() {
+        Ok(copy) => command.stdout(copy).stderr(writer),
+        Err(e) => return Ended::NotStarted(e.to_string()),
+    };
+    let child = command.spawn();
+    drop(command);
+    let mut child = match child {
+        Ok(child) => child,
+        Err(e) => return Ended::NotStarted(e.to_string()),
+    };
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(reader);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            if send.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
+                return;
+            }
+            line.clear();
+        }
+    });
+    let mut since = Instant::now();
+    loop {
+        let left = timeout.saturating_sub(since.elapsed());
+        match lines.recv_timeout(left) {
+            Ok(line) => {
+                let now = Instant::now();
+                if event(&line, now) {
+                    since = now;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return match child.wait() {
+                    Ok(status) => Ended::Status(status),
+                    Err(e) => Ended::NotStarted(e.to_string()),
+                };
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ended::TimedOut;
+            }
+        }
+    }
 }
 
 fn print_indented(text: &str) {

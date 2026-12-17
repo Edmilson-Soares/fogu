@@ -196,7 +196,13 @@ pub enum Start<'a> {
     Test(&'a str),
     /// The same for all the tests, one after the other: to check a test file.
     Tests,
+    /// The tests that the top level of a test file registers, `test("name", fn)`: after it, the
+    /// function `RUN` of `fogu:test` runs them.
+    Suite,
 }
+
+/// What runs the tests of `Start::Suite`, in `fogu:test`.
+pub const RUN: &str = "runRegistered";
 
 /// The functions that `fogu test` runs.
 pub const TEST_PREFIX: &str = "test_";
@@ -222,7 +228,8 @@ struct Loader<'a> {
 /// Reads the entry and everything it imports.
 pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut Sources) -> R<Program> {
     let entry = sources.add(file.to_string(), src.to_string());
-    let mut program = parse(sources, entry)?;
+    // a test file may have statements at the top level, which register its tests
+    let mut program = parse(sources, entry, start != Start::Main && start != Start::Library)?;
     if start != Start::Main {
         if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
             return fail("a library has no 'main' function, and neither does a test file", f.span);
@@ -233,6 +240,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         Start::Library => Vec::new(),
         Start::Test(name) => vec![name.into()],
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
+        Start::Suite => Vec::new(),
     };
     let mut tests = HashSet::new();
     for name in first {
@@ -244,9 +252,15 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         // last of all: the top-level variables come first
         program.main.push(body);
     }
-    if let Start::Test(_) = start {
+    if let Start::Test(_) | Start::Suite = start {
         // the others are like other programs: they may use `?`, which only `main` can
         program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
+    }
+    if start == Start::Suite {
+        // a name that no program can write
+        let (alias, span) = (format!("{RUN}$suite"), Span { start: sources.0[entry].base, end: sources.0[entry].base });
+        program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
+        program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
     }
     let methods = uses_methods(src, sources.0[entry].base);
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
@@ -260,7 +274,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
     if loader.methods {
         let module = stdlib::find(stdlib::PRELUDE).expect("it is in the list");
         let source = loader.sources.add(module.name.into(), module.source.into());
-        let parsed = parse(loader.sources, source)?;
+        let parsed = parse(loader.sources, source, false)?;
         prelude = Some(loader.module(parsed, source, Path::new(module.name))?);
     }
     link(loader.modules, loader.targets, loader.sources, main, prelude)
@@ -304,9 +318,9 @@ fn take_main(p: &mut Program, name: &str, base: usize) -> R<Stmt> {
     Ok(Stmt { kind: StmtKind::Block(f.body), span: f.span })
 }
 
-fn parse(sources: &Sources, i: usize) -> R<Program> {
+fn parse(sources: &Sources, i: usize, statements: bool) -> R<Program> {
     let s = &sources.0[i];
-    let program = parser::parse(lexer::lex_at(&s.src, s.base)?)?;
+    let program = parser::parse_file(lexer::lex_at(&s.src, s.base)?, statements)?;
     let standard = stdlib::find(&s.path).is_some();
     match program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
         Some(f) => fail(format!("'{}' is already declared or reserved", f.name), f.span),
@@ -345,7 +359,7 @@ impl Loader<'_> {
                     };
                     let shown = if is_path(&spec) { display_path(&self.sources.0[source].path, &spec) } else { file.display().to_string() };
                     let next = self.sources.add(shown, text);
-                    let parsed = parse(self.sources, next)?;
+                    let parsed = parse(self.sources, next, false)?;
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
                     if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {
@@ -468,6 +482,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         modules: modules.iter().map(|m| m.path.clone()).collect(),
         inner_names: HashSet::new(),
         constants: HashSet::new(),
+        statement: None,
     };
     let mut externs: HashMap<String, String> = HashMap::new();
     let mut mains: Vec<Vec<Stmt>> = Vec::new();
@@ -741,11 +756,34 @@ impl Resolver<'_> {
     fn add_place(&self, target: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
         let Some(name) = self.test.and_then(|m| target.strip_suffix(&format!("$m{m}"))) else { return Ok(()) };
         let Some(f) = self.modules[self.test.unwrap_or(0)].program.functions.iter().find(|f| f.name == name) else { return Ok(()) };
+        // those whose last parameter is `at`: `test(name, fn)` has none
+        if f.params.last().is_none_or(|p| p.name != "at") {
+            return Ok(());
+        }
         if args.len() + 1 != f.params.len() {
             return fail(format!("'{name}' takes {} argument(s), got {}", f.params.len() - 1, args.len()), span);
         }
         args.push(Expr { kind: ExprKind::Str(self.sources.place(span)), span });
         Ok(())
+    }
+
+    /// `test.skip`, `describe.each`...: the function of `fogu:test` that they are, `testSkip`.
+    fn variant(&self, object: &Expr, method: &str) -> Option<String> {
+        const VARIANTS: [(&str, &[&str]); 3] =
+            [("test", &["skip", "only", "todo", "each", "skipIf", "if"]), ("it", &["skip", "only", "todo", "each", "skipIf", "if"]), ("describe", &["skip", "only", "each"])];
+        let ExprKind::Var(name) = &object.kind else { return None };
+        let m = self.test?;
+        let Some(Binding::Symbol(s)) = self.symbol(name) else { return None };
+        let (_, methods) = VARIANTS.iter().find(|(f, _)| s.target == format!("{f}$m{m}"))?;
+        if !methods.contains(&method) {
+            return None;
+        }
+        let group = if s.target.starts_with("describe$") { "describe" } else { "test" };
+        let mut chars = method.chars();
+        let function = format!("{group}{}{}", chars.next()?.to_ascii_uppercase(), chars.as_str());
+        let target = format!("{function}$m{m}");
+        self.uses.borrow_mut().insert(target.clone());
+        Some(target)
     }
 
     /// The module that `object` is, as `io` or `io.fs`, and how it is written.
@@ -1009,6 +1047,14 @@ impl Resolver<'_> {
                 }
             }
             ExprKind::MethodCall(object, method, args) => {
+                if let Some(target) = self.variant(object, method) {
+                    let mut args = std::mem::take(args);
+                    for a in &mut args {
+                        self.expr(a)?;
+                    }
+                    e.kind = ExprKind::Call(target, args);
+                    return Ok(());
+                }
                 if let Some(s) = self.member(object, method, span)? {
                     if !matches!(s.kind, Kind::Fn | Kind::Extern) {
                         return fail(format!("'{method}' is not a function"), span);

@@ -27,8 +27,13 @@ pub struct Parser {
 const MAX_DEPTH: usize = 200;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
+    parse_file(toks, false)
+}
+
+/// With `statements`, the top level may also have statements, as a test file does (`describe(...)`).
+pub fn parse_file(toks: Vec<Token>, statements: bool) -> R<Program> {
     let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), statement: None };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -48,8 +53,11 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
         } else {
             let s = p.statement()?;
             if !matches!(s.kind, StmtKind::Let { .. } | StmtKind::LetPair { .. }) {
-                return Err(Diagnostic::new("statements go inside a function: the top level only has declarations", s.span)
-                    .with_note("move this into 'fn main() { ... }'"));
+                if !statements {
+                    return Err(Diagnostic::new("statements go inside a function: the top level only has declarations", s.span)
+                        .with_note("move this into 'fn main() { ... }'"));
+                }
+                prog.statement.get_or_insert(s.span);
             }
             prog.main.push(s);
         }
@@ -742,7 +750,7 @@ impl Parser {
                 },
                 None => {
                     use ExprKind::*;
-                    if !matches!(e.kind, Call(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
+                    if !matches!(e.kind, Call(..) | CallValue(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
                         return Err(Diagnostic::new("this expression does nothing: its value is not used", e.span)
                             .with_note("an operator at the start of a line does not continue the line above"));
                     }
