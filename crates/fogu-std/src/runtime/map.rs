@@ -95,6 +95,9 @@ impl Map {
             }
         }
         index[free as usize] = 0;
+        if p + 1 == self.length {
+            return; // the last one: no other changes its position
+        }
         for entry in index {
             *entry -= i64::from(*entry > p + 1);
         }
