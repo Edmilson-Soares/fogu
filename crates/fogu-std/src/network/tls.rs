@@ -15,8 +15,8 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{
-    AlertDescription, CertificateError, ClientConfig, ClientConnection, Connection, DigitallySignedStruct, Error, InvalidMessage, ProtocolVersion,
-    RootCertStore, ServerConfig, ServerConnection, SignatureScheme,
+    AlertDescription, CertificateError, ClientConfig, ClientConnection, Connection, DigitallySignedStruct, Error, ExtendedKeyPurpose, InvalidMessage,
+    ProtocolVersion, RootCertStore, ServerConfig, ServerConnection, SignatureScheme,
 };
 use socket2::Socket;
 use std::collections::BTreeMap;
@@ -97,7 +97,12 @@ fn identity(cert: &str, key: &str) -> Done<(Vec<CertificateDer<'static>>, Privat
         let locked = key.contains("ENCRYPTED");
         format!("key: {}", if locked { "a private key with a password is not supported" } else { "it has no private key in PEM" })
     })?;
-    Ok((certificates(cert, "cert")?, private))
+    let certificates = certificates(cert, "cert")?;
+    // what is inside the PEM is read here, so that the error says that it is the key
+    if provider().key_provider.load_private_key(private.clone_key()).is_err() {
+        return Err("key: it is not a private key that can be read: it has to be RSA, ECDSA (P-256 or P-384) or Ed25519".into());
+    }
+    Ok((certificates, private))
 }
 
 fn authorities(pem: &str) -> Done<RootCertStore> {
@@ -263,6 +268,7 @@ fn explain(e: &Error) -> String {
             AlertDescription::UnrecognisedName => "the server does not have that name".into(),
             other => format!("the other side refused the connection ({other:?})"),
         },
+        Error::General(why) => format!("TLS: {why}"),
         other => format!("TLS: {other}"),
     }
 }
@@ -276,20 +282,52 @@ fn explain_certificate(e: &CertificateError) -> String {
         CertificateError::NotValidYetContext { not_before, .. } => format!("the certificate is only valid from {}: is the clock right?", day(not_before)),
         CertificateError::NotValidForName => "the certificate is for another name".into(),
         CertificateError::NotValidForNameContext { expected, presented } => {
-            // as `DnsName("a.b")` and `IpAddress(127.0.0.1)`
-            let name = |p: &String| p.split_once('(').map_or(p.as_str(), |p| p.1.trim_end_matches(')')).trim_matches('"').to_string();
+            // as `DnsName("a.b")` and `IpAddress(127.0.0.1)`; an IPv6 address as people write it (`::1`, not `0::1`)
+            let name = |p: &String| {
+                let inside = p.split_once('(').map_or(p.as_str(), |p| p.1.trim_end_matches(')')).trim_matches('"');
+                inside.parse::<std::net::IpAddr>().map_or_else(|_| inside.to_string(), |ip| ip.to_string())
+            };
             let names: Vec<String> = presented.iter().take(5).map(name).collect();
             let names = if names.is_empty() { "nothing".into() } else { names.join(", ") };
             format!("the certificate is for {names}, not for {}", expected.to_str())
         }
         CertificateError::Revoked => "the certificate was revoked".into(),
-        CertificateError::InvalidPurpose | CertificateError::InvalidPurposeContext { .. } => "the certificate is not for this use".into(),
+        CertificateError::InvalidPurposeContext { required: ExtendedKeyPurpose::ServerAuth, .. } => {
+            "the certificate is not for a server: its extended key usage (EKU) does not have serverAuth".into()
+        }
+        CertificateError::InvalidPurposeContext { required: ExtendedKeyPurpose::ClientAuth, .. } => {
+            "the certificate is not for a client: its extended key usage (EKU) does not have clientAuth".into()
+        }
+        CertificateError::InvalidPurpose | CertificateError::InvalidPurposeContext { .. } => {
+            "the certificate is not for this use: its extended key usage (EKU) does not allow it".into()
+        }
         CertificateError::BadSignature => "the signature of the certificate is wrong".into(),
+        CertificateError::BadEncoding => "the certificate is damaged: its content is not valid DER".into(),
+        CertificateError::UnhandledCriticalExtension => "the certificate has a critical extension that is not understood".into(),
+        #[allow(deprecated)]
+        CertificateError::UnsupportedSignatureAlgorithm
+        | CertificateError::UnsupportedSignatureAlgorithmContext { .. }
+        | CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. } => {
+            "the certificate is signed with an algorithm that is not supported".into()
+        }
         CertificateError::Other(e) if e.to_string().contains("CaUsedAsEndEntity") => {
             "the certificate is the one of an authority, not of a server (made with `CA:TRUE`)".into()
         }
-        other => format!("the certificate is not valid ({other})"),
+        other => format!("the certificate is not valid ({})", words(&format!("{other:?}"))),
     }
+}
+
+/// `SomeThing(..)` as `some thing`, for the errors that have no text of their own.
+fn words(name: &str) -> String {
+    let name = name.split(['(', ' ', '{']).next().unwrap_or(name);
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 // ---- a connection ----

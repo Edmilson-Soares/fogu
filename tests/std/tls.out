@@ -49,4 +49,8 @@ error: the key is not the one of the certificate
 error: key: it has no private key in PEM
 true
 error: to ask for the certificate of a client, `ca` says who signs it
+error: key: it is not a private key that can be read: it has to be RSA, ECDSA (P-256 or P-384) or Ed25519
+error: the certificate is damaged: its content is not valid DER
+server: the certificate is not for a server: its extended key usage (EKU) does not have serverAuth
+server: the certificate is for ::1, not for localhost
 30 0

@@ -371,6 +371,24 @@ fn certificates() {
     print(e7)
     print(e8.message.starts_with("cert: no/such/file.pem: "))     // and then what the system says
     print(e9)
+    // a key and a certificate that are PEM but not what they say, in words
+    const _, e10 = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"))
+    const _, e11 = tls.listen("127.0.0.1:0", &new tls.ServerOptions("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", certs.key))
+    print(e10)
+    print(e11)
+
+    // a certificate that is only for clients (EKU clientAuth), and an IPv6 address as people write it
+    const clientOnly = serving(certs.client, certs.key)?
+    let asClient = trusting(certs.root)
+    asClient.serverName = "client"
+    print(problem(clientOnly.addr(), &asClient))
+    clientOnly.close()
+    const six = tls.selfSigned(&["::1"])?
+    const sixServer = serving(six.cert, six.key)?
+    let byName = trusting(six.cert)
+    byName.serverName = "localhost"
+    print(problem(sixServer.addr(), &byName))
+    sixServer.close()
     return nil, nil
 }
 
