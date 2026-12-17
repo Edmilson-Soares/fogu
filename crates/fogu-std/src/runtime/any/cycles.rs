@@ -186,9 +186,20 @@ unsafe fn collect() {
     let survivors = visited - found.len();
     // the rest is emptied while something holds it; the objects of closures go with the last of their
     // functions
-    let dead: Vec<Any> = found.into_keys().filter_map(|v| if let Vertex::Node(n) = v { Some(retain(n as Any)) } else { None }).collect();
+    let (mut dead, mut closures) = (Vec::new(), Vec::new());
+    for v in found.into_keys() {
+        match v {
+            Vertex::Node(n) => dead.push(retain(n as Any)),
+            Vertex::Closure(object, show) => closures.push((object, show)),
+        }
+    }
     for v in &dead {
         empty(read(*v));
+    }
+    // a closure that is garbage lets go of what it keeps, or a struct whose function field keeps the
+    // struct would keep itself
+    for (object, show) in closures {
+        seen(show, object).into_iter().for_each(|place| fogu_any_release(place.replace(NIL)));
     }
     dead.into_iter().for_each(|v| fogu_any_release(v));
     state.limit = FEW.max(survivors);
