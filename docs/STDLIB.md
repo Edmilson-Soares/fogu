@@ -463,15 +463,15 @@ A certificate or a key is text in PEM or the name of a file. A key with a passwo
 
 ### Authorities
 
-Those of the system are read once, from where it has them:
+Those of the system are read once, the first time a program checks a server, from where the system has them:
 
 | | |
 |---|---|
 | Linux | the first that exists of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem` |
-| macOS | `/etc/ssl/cert.pem`. **Not the keychain**: an authority that the user or a company added there is not trusted, and one that the user refused there still is |
+| macOS | the keychains, through Security.framework, which is part of the system: the roots of the system, and what the administrator and the user set for TLS in Keychain Access (an authority that a company added is trusted, and one that the user refused is not). The framework is only loaded when a program first checks a server |
 | Windows | the store `ROOT` of the user and the machine. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
 
-With `SSL_CERT_FILE` in the environment, the authorities are the ones of that file and not those of the system. To add some to macOS: `cat /etc/ssl/cert.pem company.pem > all.pem` and `SSL_CERT_FILE=all.pem`. An empty container has none, and the error says so: install `ca-certificates`, or use the variable.
+With `SSL_CERT_FILE` in the environment, the authorities are the ones of that file, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variable.
 
 ### Differences from Fogu 0.8
 

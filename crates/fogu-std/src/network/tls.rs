@@ -2,6 +2,7 @@
 //! into others: the waits are those of `net.rs`, which gives the turn to the other tasks.
 
 use super::net::{self, Layer};
+use super::roots;
 use crate::base::time;
 use crate::buffer::Buffer;
 use crate::per_thread;
@@ -114,99 +115,20 @@ fn system_authorities() -> Done<&'static RootCertStore> {
 }
 
 fn read_system_authorities() -> Done<RootCertStore> {
-    // as in OpenSSL and Go
-    if let Some(file) = std::env::var_os("SSL_CERT_FILE").filter(|f| !f.is_empty()) {
-        let name = file.to_string_lossy().into_owned();
-        let text = std::fs::read(&file).map_err(|e| format!("SSL_CERT_FILE: {name}: {}", reason(&e)))?;
-        return authorities(&String::from_utf8_lossy(&text)).map_err(|_| format!("SSL_CERT_FILE: {name}: it has no certificate in PEM"));
-    }
     let mut store = RootCertStore::empty();
+    if let Some(given) = roots::from_environment()? {
+        store.add_parsable_certificates(given);
+        if store.is_empty() {
+            return Err("SSL_CERT_FILE: none of its certificates is of an authority that can be used".into());
+        }
+        return Ok(store);
+    }
     // the ones that are too old to be understood do not take the others with them
-    store.add_parsable_certificates(installed());
+    store.add_parsable_certificates(roots::installed());
     if store.is_empty() {
         return Err("this system has no certificates of authorities: install them (`ca-certificates` on Linux), or say in SSL_CERT_FILE which file has them".into());
     }
     Ok(store)
-}
-
-#[cfg(not(windows))]
-fn installed() -> Vec<CertificateDer<'static>> {
-    const FILES: &[&str] = &[
-        "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch, Alpine
-        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
-        "/etc/pki/tls/certs/ca-bundle.crt",                  // the older ones
-        "/etc/ssl/ca-bundle.pem",                            // openSUSE
-        "/etc/ssl/cert.pem",                                 // macOS, Alpine
-    ];
-    let read = |file: &&str| {
-        let text = std::fs::read(file).ok()?;
-        let all: Vec<_> = CertificateDer::pem_slice_iter(&text).flatten().collect();
-        (!all.is_empty()).then_some(all)
-    };
-    FILES.iter().find_map(read).unwrap_or_default()
-}
-
-/// Those of the store `ROOT` that are for servers.
-#[cfg(windows)]
-fn installed() -> Vec<CertificateDer<'static>> {
-    use std::ffi::{c_char, c_void, CStr};
-    #[repr(C)]
-    struct Context {
-        encoding: u32,
-        data: *const u8,
-        length: u32,
-        info: *const c_void,
-        store: *mut c_void,
-    }
-    #[repr(C)]
-    struct Usage {
-        count: u32,
-        names: *const *const c_char,
-    }
-    #[link(name = "crypt32", kind = "raw-dylib")]
-    extern "system" {
-        fn CertOpenSystemStoreW(provider: usize, name: *const u16) -> *mut c_void;
-        fn CertEnumCertificatesInStore(store: *mut c_void, prior: *const Context) -> *const Context;
-        fn CertGetEnhancedKeyUsage(context: *const Context, flags: u32, usage: *mut Usage, size: *mut u32) -> i32;
-        fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
-    }
-    const NOT_FOUND: i32 = 0x8009_2004_u32 as i32; // it has no list: it is for everything
-    unsafe fn is_for_servers(context: *const Context) -> bool {
-        let mut size = 0;
-        if CertGetEnhancedKeyUsage(context, 0, std::ptr::null_mut(), &mut size) == 0 {
-            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
-        }
-        let mut room = vec![0u64; (size as usize).div_ceil(8).max(2)];
-        let usage: *mut Usage = room.as_mut_ptr().cast();
-        if CertGetEnhancedKeyUsage(context, 0, usage, &mut size) == 0 {
-            return false;
-        }
-        if (*usage).count == 0 {
-            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
-        }
-        (0..(*usage).count as usize).any(|i| CStr::from_ptr(*(*usage).names.add(i)).to_bytes() == b"1.3.6.1.5.5.7.3.1")
-    }
-    let mut all = Vec::new();
-    unsafe {
-        let name: Vec<u16> = "ROOT\0".encode_utf16().collect();
-        let store = CertOpenSystemStoreW(0, name.as_ptr());
-        if store.is_null() {
-            return all;
-        }
-        let mut one = std::ptr::null();
-        loop {
-            // it also frees the one before
-            one = CertEnumCertificatesInStore(store, one);
-            if one.is_null() {
-                break;
-            }
-            if is_for_servers(one) {
-                all.push(CertificateDer::from(std::slice::from_raw_parts((*one).data, (*one).length as usize).to_vec()));
-            }
-        }
-        CertCloseStore(store, 0);
-    }
-    all
 }
 
 // ---- the two sides ----

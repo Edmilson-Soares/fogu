@@ -1,0 +1,303 @@
+//! The authorities that this system trusts for the certificates of servers: where each system has them.
+//! `SSL_CERT_FILE` takes their place, as in OpenSSL and Go.
+
+use crate::system::reason;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
+
+/// The certificates of `SSL_CERT_FILE`, if it is set: `Ok(None)` if it is not.
+pub(super) fn from_environment() -> Result<Option<Vec<CertificateDer<'static>>>, String> {
+    let Some(file) = std::env::var_os("SSL_CERT_FILE").filter(|v| !v.is_empty()) else { return Ok(None) };
+    let name = file.to_string_lossy().into_owned();
+    let text = std::fs::read(&file).map_err(|e| format!("SSL_CERT_FILE: {name}: {}", reason(&e)))?;
+    let found = in_pem(&text);
+    if found.is_empty() {
+        return Err(format!("SSL_CERT_FILE: {name}: it has no certificate in PEM"));
+    }
+    Ok(Some(found))
+}
+
+fn in_pem(text: &[u8]) -> Vec<CertificateDer<'static>> {
+    CertificateDer::pem_slice_iter(text).flatten().collect()
+}
+
+/// Linux and the other systems with a file of the authorities: the first of these that has some.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(super) fn installed() -> Vec<CertificateDer<'static>> {
+    const FILES: &[&str] = &[
+        "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch, Alpine
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
+        "/etc/pki/tls/certs/ca-bundle.crt",                  // the older ones
+        "/etc/ssl/ca-bundle.pem",                            // openSUSE
+        "/etc/ssl/cert.pem",                                 // Alpine
+    ];
+    let read = |file: &&str| {
+        let all = in_pem(&std::fs::read(file).ok()?);
+        (!all.is_empty()).then_some(all)
+    };
+    FILES.iter().find_map(read).unwrap_or_default()
+}
+
+/// The keychains: the roots of the system and what the administrator and the user said of each certificate
+/// for TLS. Security.framework is opened only here, when a program first checks a server: the programs without
+/// TLS, and those that only serve, do not load it.
+#[cfg(target_os = "macos")]
+pub(super) fn installed() -> Vec<CertificateDer<'static>> {
+    keychain::anchors().unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+mod keychain {
+    use rustls::pki_types::CertificateDer;
+    use std::collections::HashMap;
+    use std::ffi::{c_void, CStr};
+
+    type Ref = *const c_void;
+
+    const DOMAIN_USER: u32 = 0;
+    const DOMAIN_ADMIN: u32 = 1;
+    const DOMAIN_SYSTEM: u32 = 2;
+    const NUMBER_SINT32: i64 = 3;
+    // kSecTrustSettingsResult
+    const TRUST_ROOT: i32 = 1;
+    const TRUST_AS_ROOT: i32 = 2;
+    const DENY: i32 = 3;
+
+    /// The functions, taken from the frameworks of the system when they are needed.
+    struct Api {
+        copy_certificates: unsafe extern "C" fn(u32, *mut Ref) -> i32,
+        copy_trust_settings: unsafe extern "C" fn(Ref, u32, *mut Ref) -> i32,
+        copy_data: unsafe extern "C" fn(Ref) -> Ref,
+        policy_properties: unsafe extern "C" fn(Ref) -> Ref,
+        count: unsafe extern "C" fn(Ref) -> isize,
+        at: unsafe extern "C" fn(Ref, isize) -> Ref,
+        bytes: unsafe extern "C" fn(Ref) -> *const u8,
+        length: unsafe extern "C" fn(Ref) -> isize,
+        value: unsafe extern "C" fn(Ref, Ref) -> Ref,
+        number: unsafe extern "C" fn(Ref, i64, *mut c_void) -> u8,
+        equal: unsafe extern "C" fn(Ref, Ref) -> u8,
+        release: unsafe extern "C" fn(Ref),
+        key_policy: Ref,
+        key_application: Ref,
+        key_result: Ref,
+        policy_oid: Ref,
+        ssl: Ref,
+    }
+
+    unsafe fn open(path: &CStr) -> Option<*mut c_void> {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        (!handle.is_null()).then_some(handle)
+    }
+    unsafe fn symbol<T: Copy>(library: *mut c_void, name: &CStr) -> Option<T> {
+        let found = libc::dlsym(library, name.as_ptr());
+        (!found.is_null()).then(|| std::mem::transmute_copy(&found))
+    }
+    /// The value of a constant such as `kSecPolicyOid`, which is a `CFStringRef`.
+    unsafe fn constant(library: *mut c_void, name: &CStr) -> Option<Ref> {
+        let at: *const Ref = symbol(library, name)?;
+        Some(*at)
+    }
+    /// The keys of the trust settings are not in the library: they are `CFSTR` of their own names. Never freed.
+    unsafe fn text(cf: *mut c_void, name: &CStr) -> Option<Ref> {
+        const UTF8: u32 = 0x0800_0100;
+        let create: unsafe extern "C" fn(Ref, *const std::ffi::c_char, u32) -> Ref = symbol(cf, c"CFStringCreateWithCString")?;
+        let made = create(std::ptr::null(), name.as_ptr(), UTF8);
+        (!made.is_null()).then_some(made)
+    }
+
+    impl Api {
+        unsafe fn load() -> Option<Api> {
+            let security = open(c"/System/Library/Frameworks/Security.framework/Security")?;
+            let cf = open(c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")?;
+            Some(Api {
+                copy_certificates: symbol(security, c"SecTrustSettingsCopyCertificates")?,
+                copy_trust_settings: symbol(security, c"SecTrustSettingsCopyTrustSettings")?,
+                copy_data: symbol(security, c"SecCertificateCopyData")?,
+                policy_properties: symbol(security, c"SecPolicyCopyProperties")?,
+                count: symbol(cf, c"CFArrayGetCount")?,
+                at: symbol(cf, c"CFArrayGetValueAtIndex")?,
+                bytes: symbol(cf, c"CFDataGetBytePtr")?,
+                length: symbol(cf, c"CFDataGetLength")?,
+                value: symbol(cf, c"CFDictionaryGetValue")?,
+                number: symbol(cf, c"CFNumberGetValue")?,
+                equal: symbol(cf, c"CFEqual")?,
+                release: symbol(cf, c"CFRelease")?,
+                key_policy: text(cf, c"kSecTrustSettingsPolicy")?,
+                key_application: text(cf, c"kSecTrustSettingsApplication")?,
+                key_result: text(cf, c"kSecTrustSettingsResult")?,
+                policy_oid: constant(security, c"kSecPolicyOid")?,
+                ssl: constant(security, c"kSecPolicyAppleSSL")?,
+            })
+        }
+
+        unsafe fn items(&self, array: Ref) -> Vec<Ref> {
+            (0..(self.count)(array)).map(|i| (self.at)(array, i)).collect()
+        }
+
+        /// Whether the settings of one domain make it an authority for servers: `None` if they say nothing of TLS.
+        unsafe fn decision(&self, certificate: Ref, domain: u32) -> Option<bool> {
+            let mut settings: Ref = std::ptr::null();
+            if (self.copy_trust_settings)(certificate, domain, &mut settings) != 0 || settings.is_null() {
+                return None;
+            }
+            let all = self.items(settings);
+            // no settings at all: it is trusted for everything
+            let mut found = all.is_empty().then_some(true);
+            for one in all {
+                // only for one program, which is not this one
+                if !(self.value)(one, self.key_application).is_null() {
+                    continue;
+                }
+                let policy = (self.value)(one, self.key_policy);
+                if !policy.is_null() {
+                    let properties = (self.policy_properties)(policy);
+                    if properties.is_null() {
+                        continue;
+                    }
+                    let oid = (self.value)(properties, self.policy_oid);
+                    let is_ssl = !oid.is_null() && (self.equal)(oid, self.ssl) != 0;
+                    (self.release)(properties);
+                    if !is_ssl {
+                        continue;
+                    }
+                }
+                let result = (self.value)(one, self.key_result);
+                let mut n: i32 = TRUST_ROOT;
+                if !result.is_null() && (self.number)(result, NUMBER_SINT32, (&mut n as *mut i32).cast()) == 0 {
+                    continue;
+                }
+                match n {
+                    TRUST_ROOT | TRUST_AS_ROOT => found = Some(true),
+                    DENY => found = Some(false),
+                    _ => continue, // unspecified: the next one says
+                }
+                break;
+            }
+            (self.release)(settings);
+            found
+        }
+    }
+
+    /// What the user says comes before what the administrator says, and that before the system.
+    pub(super) fn anchors() -> Option<Vec<CertificateDer<'static>>> {
+        unsafe {
+            let api = Api::load()?;
+            let mut trusted: HashMap<Vec<u8>, bool> = HashMap::new();
+            let mut order = Vec::new();
+            for domain in [DOMAIN_USER, DOMAIN_ADMIN, DOMAIN_SYSTEM] {
+                let mut certificates: Ref = std::ptr::null();
+                if (api.copy_certificates)(domain, &mut certificates) != 0 || certificates.is_null() {
+                    continue; // errSecNoTrustSettings: this domain has none
+                }
+                for certificate in api.items(certificates) {
+                    let data = (api.copy_data)(certificate);
+                    if data.is_null() {
+                        continue;
+                    }
+                    let der = std::slice::from_raw_parts((api.bytes)(data), (api.length)(data) as usize).to_vec();
+                    (api.release)(data);
+                    if trusted.contains_key(&der) {
+                        continue;
+                    }
+                    if let Some(decision) = api.decision(certificate, domain) {
+                        order.push(der.clone());
+                        trusted.insert(der, decision);
+                    }
+                }
+                (api.release)(certificates);
+            }
+            Some(order.into_iter().filter(|der| trusted[der]).map(CertificateDer::from).collect())
+        }
+    }
+}
+
+/// Those of the store `ROOT` that are for servers.
+#[cfg(windows)]
+pub(super) fn installed() -> Vec<CertificateDer<'static>> {
+    use std::ffi::{c_char, c_void, CStr};
+    use std::io;
+    #[repr(C)]
+    struct Context {
+        encoding: u32,
+        data: *const u8,
+        length: u32,
+        info: *const c_void,
+        store: *mut c_void,
+    }
+    #[repr(C)]
+    struct Usage {
+        count: u32,
+        names: *const *const c_char,
+    }
+    #[link(name = "crypt32", kind = "raw-dylib")]
+    extern "system" {
+        fn CertOpenSystemStoreW(provider: usize, name: *const u16) -> *mut c_void;
+        fn CertEnumCertificatesInStore(store: *mut c_void, prior: *const Context) -> *const Context;
+        fn CertGetEnhancedKeyUsage(context: *const Context, flags: u32, usage: *mut Usage, size: *mut u32) -> i32;
+        fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
+    }
+    const NOT_FOUND: i32 = 0x8009_2004_u32 as i32; // it has no list: it is for everything
+    unsafe fn is_for_servers(context: *const Context) -> bool {
+        let mut size = 0;
+        if CertGetEnhancedKeyUsage(context, 0, std::ptr::null_mut(), &mut size) == 0 {
+            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
+        }
+        let mut room = vec![0u64; (size as usize).div_ceil(8).max(2)];
+        let usage: *mut Usage = room.as_mut_ptr().cast();
+        if CertGetEnhancedKeyUsage(context, 0, usage, &mut size) == 0 {
+            return false;
+        }
+        if (*usage).count == 0 {
+            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
+        }
+        (0..(*usage).count as usize).any(|i| CStr::from_ptr(*(*usage).names.add(i)).to_bytes() == b"1.3.6.1.5.5.7.3.1")
+    }
+    let mut all = Vec::new();
+    unsafe {
+        let name: Vec<u16> = "ROOT\0".encode_utf16().collect();
+        let store = CertOpenSystemStoreW(0, name.as_ptr());
+        if store.is_null() {
+            return all;
+        }
+        let mut one = std::ptr::null();
+        loop {
+            // it also frees the one before
+            one = CertEnumCertificatesInStore(store, one);
+            if one.is_null() {
+                break;
+            }
+            if is_for_servers(one) {
+                all.push(CertificateDer::from(std::slice::from_raw_parts((*one).data, (*one).length as usize).to_vec()));
+            }
+        }
+        CertCloseStore(store, 0);
+    }
+    all
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn has(all: &[CertificateDer], name: &str) -> bool {
+        all.iter().any(|c| c.as_ref().windows(name.len()).any(|w| w == name.as_bytes()))
+    }
+
+    /// The keychain, not `/etc/ssl/cert.pem`, which lacks these two that public sites use.
+    #[test]
+    fn keychain_anchors() {
+        let all = installed();
+        assert!(all.len() >= 100, "only {} authorities", all.len());
+        for name in ["SSL.com TLS ECC Root CA 2022", "AAA Certificate Services"] {
+            assert!(has(&all, name), "{name} is missing from the {} authorities", all.len());
+        }
+        // the same roots as `security` gives for the system
+        let out = std::process::Command::new("security")
+            .args(["find-certificate", "-a", "-p", "/System/Library/Keychains/SystemRootCertificates.keychain"])
+            .output()
+            .unwrap();
+        let roots = in_pem(&out.stdout);
+        let found = roots.iter().filter(|r| all.contains(r)).count();
+        assert!(found * 10 >= roots.len() * 9, "{found} of the {} system roots", roots.len());
+    }
+}

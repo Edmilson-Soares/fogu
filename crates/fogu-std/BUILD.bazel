@@ -15,4 +15,6 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":fogu_std",
+    # not taken from the library: without it the tests of TLS are left out
+    crate_features = ["tls"],
 )
