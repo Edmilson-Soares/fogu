@@ -1,0 +1,38 @@
+// a struct with every shape of typed field goes into an any: it is printed, read and, where the field
+// can come out of an any, changed
+struct In { x: int = 0 }
+struct S {
+    list: list<In> = []
+    named: map<str, In> = {}
+    maybe: In? = nil
+    inner: In = new In()
+    nested: list<list<In>> = []
+    make: fn(): In = fn(): In { return new In() }
+    ch: chan<In> = chan(1)
+    data: bytes = bytes([1, 2])
+    numbers: list<int> = [1]
+    text: String = "t"
+    add(x: int) {
+        let a = new In()
+        a.x = x
+        self.list.push(a)
+        let b = new In()
+        b.x = x + 1
+        self.named["k"] = b
+        let c = new In()
+        c.x = x + 2
+        self.nested.push([c])
+    }
+}
+fn main() {
+    let s: any = new S()
+    s.add(5)
+    print(s)
+    print(s.list, s.named, s.maybe, s.inner, s.nested, s.data, s.numbers, s.text, s.make, s.ch)
+    s.numbers = [2, 3]
+    s.text = "u"
+    s.data = bytes([9])
+    print(s.numbers, s.text, s.data)
+    let t: any = new S()
+    print(t == t)
+}

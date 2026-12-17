@@ -24,6 +24,22 @@ pub(super) enum Conversion {
     Receive,
 }
 
+/// Can a value of this type be made from an `any`? A struct only goes by reference, so a list, map or
+/// optional of structs cannot.
+fn comes_out(t: Type) -> bool {
+    match t {
+        Type::Struct(..) | Type::Ref(..) | Type::Ptr(..) | Type::Unit | Type::Unknown => false,
+        Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => comes_out(*t),
+        // a function that comes out of an `any` turns its result into the type
+        Type::Fn(f) => match f.ret {
+            Type::Unit => true,
+            Type::Fallible(t) => *t == Type::Unit || comes_out(*t),
+            t => comes_out(t),
+        },
+        _ => true,
+    }
+}
+
 impl FnLower<'_> {
     /// The function of this type; `body` writes it the first time.
     fn conversion(&mut self, what: Conversion, t: Type, params: Vec<Ty>, body: impl FnOnce(&mut FnLower) -> Value) -> usize {
@@ -412,8 +428,8 @@ impl FnLower<'_> {
                 }
                 l.terminate(Term::Ret(Some(v)));
                 l.cur = writes;
-                if matches!(field.inner(), Type::Struct(..)) {
-                    let message = l.m.string("the field of a struct that is a struct only changes in a method");
+                if !comes_out(field) {
+                    let message = l.m.string("the field of a struct that has a struct only changes in a method");
                     l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
                 } else {
                     let v = l.from_any(field, Value::Param(2));
