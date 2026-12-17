@@ -110,7 +110,7 @@ The `name` at the top stays what it was: the name of the files (`dist/<name>.exe
 
 - A PNG is 256 x 256 pixels, RGBA (or RGB) with 8 bits per channel; it goes in as it is, and Windows makes the smaller sizes from it. An `.ico` brings its own sizes (16, 32, 48 and 256 is the usual set): each image square, the largest one at least 32 x 32. Either file has at most 1 MiB.
 - `fogu build`, `fogu build run` and `fogu --compile` read and check the icon before compiling, for any system: a file that is missing, is not a PNG nor an ICO, is not square or is too small is an error, with the place in `fogu.json`. An icon is never needed to compile.
-- The icon of Fôgu is inside `fogu`: nothing more is installed for it. It adds about 16 kB to a Windows executable.
+- The icon of Fôgu is inside `fogu`: nothing more is installed for it. It adds about 20 kB to a Windows executable: the sizes 16, 24, 32, 48 and 256 of `assets/branding/fogu/application/fogu-app.ico`.
 
 Only a Windows executable has a place for an icon:
 

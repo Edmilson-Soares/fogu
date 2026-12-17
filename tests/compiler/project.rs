@@ -244,7 +244,7 @@ fn png_header(width: u32, height: u32) -> Vec<u8> {
 
 /// The images of the icon of Fogu, from the smallest to the largest.
 fn default_icon() -> Vec<Vec<u8>> {
-    let icon = fogu::driver::resources::Icon::read(fogu::driver::app::DEFAULT_ICON).unwrap();
+    let icon = fogu::driver::app::default_icon().unwrap();
     icon.images.into_iter().map(|i| i.data).collect()
 }
 

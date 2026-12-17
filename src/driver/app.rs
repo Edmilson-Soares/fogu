@@ -11,6 +11,16 @@ use std::path::{Path, PathBuf};
 
 /// The default icon, inside the compiler: no file is needed where it runs.
 pub static DEFAULT_ICON: &[u8] = include_bytes!("../../assets/branding/fogu/application/fogu-app.ico");
+/// The sizes of it that go into the programs. The 64 and 128 of the file would add about 9 kB to each one, and
+/// Windows makes them from the 256; 24 is the small icon at 150 %.
+const DEFAULT_SIZES: [u32; 5] = [16, 24, 32, 48, 256];
+
+/// The default icon as the programs have it.
+pub fn default_icon() -> Result<Icon, String> {
+    let mut icon = Icon::read(DEFAULT_ICON).map_err(|e| format!("internal compiler error: the default icon: {e}"))?;
+    icon.images.retain(|i| DEFAULT_SIZES.contains(&i.side));
+    Ok(icon)
+}
 
 /// The project of the file that is compiled.
 pub(super) fn project_of(input: Option<&Path>) -> Result<Option<Project>, String> {
@@ -24,7 +34,7 @@ pub(super) fn project_of(input: Option<&Path>) -> Result<Option<Project>, String
 pub(super) fn resources(project: Option<&Project>, out: &Path) -> Result<Resources, String> {
     let setting = project.map_or(&IconSetting::Default, |p| &p.app.icon);
     let icon = match setting {
-        IconSetting::Default => Some(Icon::read(DEFAULT_ICON).map_err(|e| format!("internal compiler error: the default icon: {e}"))?),
+        IconSetting::Default => Some(default_icon()?),
         IconSetting::Off => None,
         IconSetting::File(file) => {
             let project = project.expect("a file comes from a project");
@@ -81,7 +91,8 @@ mod tests {
     #[test]
     fn chooses_the_icon() {
         let out = Path::new("dist/hello.exe");
-        let default = Icon::read(DEFAULT_ICON).unwrap();
+        let default = default_icon().unwrap();
+        assert_eq!(default.images.iter().map(|i| i.side).collect::<Vec<_>>(), DEFAULT_SIZES);
         // a file without a project, and a project without `app`
         assert_eq!(resources(None, out).unwrap(), Resources { icon: Some(default.clone()), version: None });
         let dir = std::env::temp_dir().join(format!("fogu-app-{}", std::process::id()));

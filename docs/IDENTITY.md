@@ -42,7 +42,7 @@ The files are in `assets/branding/fogu/`. The logos, the mark, the extension, ap
 
 The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The `fogu.json` icon is the monogram too, because the manifest is what the tools read; `fogu.lock` has the bird, with a padlock, so the two files are told apart at a glance in a file list. The edge of the `fogu.json` tile is a muted blue, not orange, so it is not the toolchain icon.
 
-The application and toolchain icons are assets here. Putting them into executables (the `fogu` binary, and programs built without an icon of their own) is work of the compiler, in another branch.
+The application and toolchain icons are assets here. Putting them into executables (the `fogu` binary, and programs built without an icon of their own) is done by the compiler: `build.rs` for `fogu`, `src/driver/app.rs` for the programs (`docs/PACKAGES.md`, "app").
 
 ## Palette
 
