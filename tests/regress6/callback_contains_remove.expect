@@ -1,8 +1,7 @@
-# out: the walk is over the 4 elements that were there (Fogu 0.8 does that for ==)
-# out 2: contains/index_of of Fogu 0.8, which does not call equals
-# out 3: a walk over the list as it changes, without reading past its end
+# out: each element.equals(x) is called once, over the 4 elements that were there (each K has its own h,
+#      so each call changes the list once)
+# out 2: Fogu 0.8.9 calls x.equals(element) (x has no h, so nothing changes), 4 times
 out
 out 2
-out 3
 error
 memcheck
