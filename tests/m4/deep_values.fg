@@ -1,0 +1,60 @@
+// guard: no (a million values, each with its own pages)
+// What has itself inside is freed and copied without recursion, in `main` and in the small stack of a task.
+struct Node { n: int = 0 next: Node? = nil }
+struct Tree { n: int = 0 left: Tree? = nil right: Tree? = nil }
+struct Box { name: String = "" items: list<Box> = [] named: map<str, Box> = {} }
+
+fn chain(n: int): Node {
+    let first = new Node()
+    for i in 0..n { let node = new Node() node.n = i node.next = first first = node }
+    return first
+}
+fn tree(n: int): Tree {
+    let root = new Tree()
+    for i in 0..n { let t = new Tree() t.n = i if i % 2 == 0 { t.left = root t.right = new Tree() } else { t.right = root } root = t }
+    return root
+}
+fn boxes(n: int): Box {
+    let all = new Box()
+    for i in 0..n {
+        let b = new Box()
+        b.name = "b" + str(i)
+        if i % 2 == 0 { b.items.push(all) b.items.push(new Box()) } else { b.named["in"] = all b.named["other"] = new Box() }
+        all = b
+    }
+    return all
+}
+fn more(f: fn(int): int): fn(int): int { return fn(x: int): int { return x == 0 ? 0 : f(x - 1) + 1 } }
+fn functions(n: int): fn(int): int {
+    let f = fn(x: int): int { return x }
+    for i in 0..n { f = more(f) }
+    return f
+}
+fn all(n: int) {
+    let c = chain(n)
+    print(c.n)
+    c = chain(2)                        // frees the first one
+    print(c.n)
+    const t = tree(n / 10)
+    const b = boxes(n / 10)
+    const f = functions(n / 10)
+    print(t.n, b.name, f(3))
+    const t2 = t.clone()
+    const b2 = b.clone()
+    const l = [chain(n / 10)]
+    const l2 = l.clone()
+    print(t2.n, b2.name, b2.named["in"].name, b2.named["in"].items[0].name, len(b2.named["in"].items), l2[0].n)
+}
+fn task(n: int, done: chan<bool>) { all(n) done <- true }
+
+let kept: list<Node> = []
+fn keep() { kept.push(chain(1000000)) }
+
+fn main() {
+    all(1000000)
+    const done = chan<bool>(0)
+    fg task(1000000, done)
+    print(<-done)
+    select { case <-timeout(5): {} }    // the task ends
+    keep()                              // freed at the end of the program
+}
