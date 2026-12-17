@@ -71,6 +71,8 @@ pub struct Core {
     spare: Vec<Stack>,
     /// Values made here minus those freed here.
     pub live: i64,
+    /// Bytes of values made here since the collector of cycles last ran.
+    pub made: usize,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
     /// Where the text begins that is being made in `line`.
@@ -135,6 +137,7 @@ fn new_core(number: usize) -> *mut Core {
         polled: Vec::new(),
         spare: Vec::new(),
         live: 0,
+        made: 0,
         line: Vec::new(),
         text: 0,
         end: None,

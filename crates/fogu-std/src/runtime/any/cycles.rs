@@ -9,6 +9,9 @@ use std::collections::HashMap;
 
 /// The fewest suspects that are worth the work.
 const FEW: usize = 10_000;
+/// Bytes of values made since the last collection after which fewer suspects are enough: garbage that
+/// holds much memory does not wait for as many suspects as there are values alive.
+const BYTES: usize = 8 << 20;
 
 struct State {
     suspects: Vec<*mut Node>,
@@ -34,7 +37,8 @@ pub unsafe fn suspect(n: *mut Node) {
     // also while it collects: what loses a reference then is looked at the next time
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
-    if state.suspects.len() >= state.limit && !state.working {
+    let many = state.suspects.len() >= state.limit || (state.suspects.len() >= FEW / 10 && (*task::core()).made >= BYTES);
+    if many && !state.working {
         collect();
     }
 }
@@ -155,6 +159,7 @@ unsafe fn children(v: Vertex, see: &mut dyn FnMut(Vertex)) {
 unsafe fn collect() {
     let state = STATE.get();
     state.working = true;
+    (*task::core()).made = 0;
     let mut pending: Vec<Vertex> = std::mem::take(&mut state.suspects).into_iter().map(Vertex::Node).collect();
     // the references that each one has from the others
     let mut found: HashMap<Vertex, i64> = HashMap::new();

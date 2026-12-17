@@ -38,7 +38,9 @@ pub unsafe fn raw_free<T>(p: *mut T) {
 /// A value of the program, which `drop_value` frees.
 pub unsafe fn value(size: usize) -> *mut u8 {
     let p = raw(size);
-    (*task::core()).live += 1;
+    let core = task::core();
+    (*core).live += 1;
+    (*core).made += size;
     p
 }
 
