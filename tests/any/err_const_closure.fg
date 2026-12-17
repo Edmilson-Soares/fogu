@@ -1,9 +1,12 @@
-// a const any function, which keeps a list that it changes
+// a const any function, which keeps a list that it changes, in a top-level const that a function reads:
+// tasks on any core may call it, so what it keeps is frozen too (a const only main reads is not frozen
+// so, as in 0.8.9: const_closure_local.fg)
 fn make(): any {
     let kept: any = [1]
     return fn() { kept.push(2) return len(kept) }
 }
 const f: any = make()
+fn call(): any { return f() }
 fn main() {
-    print(f())
+    print(call())
 }

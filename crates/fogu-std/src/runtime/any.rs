@@ -309,16 +309,21 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
     freeing.0 = false;
 }
 
-/// What a `const` receives never changes again, nor what is inside, also what its closures keep.
+/// What a `const` receives never changes again, nor what is inside; what its closures keep only for a
+/// global `const`, which functions on any core read.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
     let wanted = if global != 0 { Frozen::Global } else { Frozen::Const };
     let mut pending = vec![v];
     let mut closures = Vec::new();
     let mut done = std::collections::HashSet::new();
-    let mut add = |(places, more): (Vec<*mut Any>, Vec<(i64, extern "C" fn(i64))>), pending: &mut Vec<Any>, closures: &mut Vec<_>| {
+    // a `const` of a function leaves what its closures keep as it is, as 0.8.9 does: only a global one, which
+    // tasks on every core read without atomic references, freezes it
+    let add = |(places, more): (Vec<*mut Any>, Vec<(i64, extern "C" fn(i64))>), pending: &mut Vec<Any>, closures: &mut Vec<_>| {
         places.into_iter().for_each(|place| pending.push(*place));
-        closures.extend(more);
+        if wanted == Frozen::Global {
+            closures.extend(more);
+        }
     };
     loop {
         if let Some(v) = pending.pop() {
@@ -334,7 +339,7 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
                         }
                         add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures)
                     }
-                    Value::Function(f) if (*f).object != 0 => closures.push(((*f).object, (*f).see)),
+                    Value::Function(f) if (*f).object != 0 && wanted == Frozen::Global => closures.push(((*f).object, (*f).see)),
                     value => inside(value, &mut |place| pending.push(*place)),
                 }
             }

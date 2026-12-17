@@ -1,0 +1,19 @@
+// a const that only main reads does not freeze what its closures keep, as in 0.8.9 (a top-level const
+// that functions read does: err_const_closure.fg); the value itself is frozen
+fn counter() {
+    let n = { v: 0 }
+    return fn() { n.v = n.v + 1; return n.v }
+}
+fn make() {
+    let kept: any = [1]
+    return fn() { kept.push(2); return len(kept) }
+}
+const top: any = make()
+fn main() {
+    const c = counter()
+    print(c())
+    print(c())
+    const m = { f: make(), next: counter() }
+    print(m.f(), m.f(), m.next())
+    print(top(), top())
+}

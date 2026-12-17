@@ -114,11 +114,31 @@ pub unsafe extern "C" fn fogu_any_end() {
 
 /// What the collector follows: a node, or the object of a function that a typed closure made, which
 /// several nodes of functions may share (`let g = fn...`, `m.a = g`, `m.b = g`) and typed code may also have.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy)]
 enum Vertex {
     Node(*mut Node),
     /// The object and the function that shows what it keeps.
     Closure(i64, extern "C" fn(i64)),
+}
+
+// the object alone tells a closure: its function that shows is the same for every vertex of it
+impl PartialEq for Vertex {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Vertex::Node(a), Vertex::Node(b)) => a == b,
+            (Vertex::Closure(a, _), Vertex::Closure(b, _)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for Vertex {}
+impl std::hash::Hash for Vertex {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Vertex::Node(n) => (0u8, *n as usize).hash(state),
+            Vertex::Closure(object, _) => (1u8, *object).hash(state),
+        }
+    }
 }
 
 impl Vertex {
