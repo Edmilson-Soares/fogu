@@ -43,7 +43,7 @@ The references are not atomic, except in what a top-level `const` holds, which n
 |---|---|
 | a channel, `fg f(x)` or a function that keeps it | it is the same value for both, as in 0.8, so these tasks stay on the first core |
 | a top-level `let` | as for any other: on the first core |
-| a top-level `const` | frozen: any core |
+| a top-level `const` | frozen: any core. Freezing reaches every `any` inside, also in the typed fields of a struct (`list<any>`, `map<str, any>`, `any?`, a struct, a function, and what a function keeps even when it is in other places). What goes through a channel is not frozen: if the program may put a channel whose values lead to an `any` into an `any`, the tasks that use such a `const` stay on the first core |
 
 A task that only uses its own `any` values, such as one that reads JSON and sends a typed result, goes to any core. `src/frontend/cores.rs` decides this when it compiles. To use every core with the values that cross, give them a type.
 

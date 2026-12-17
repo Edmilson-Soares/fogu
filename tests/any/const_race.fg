@@ -1,0 +1,29 @@
+// tasks on every core read a list<any> field of a struct in a const
+struct S {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+}
+fn make(): any {
+    let s = new S()
+    s.add({ a: 1, list: [] })
+    return s
+}
+const c: any = make()
+
+fn work(i: int, out: chan<int>) {
+    let sum = 0
+    for n in 0..200000 {
+        let l = c.items
+        let x = l[0]
+        sum += len(x.list)
+    }
+    out <- sum
+}
+
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..8 { fg work(i, out) }
+    let total = 0
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total)
+}

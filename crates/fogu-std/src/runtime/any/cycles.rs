@@ -16,8 +16,10 @@ struct State {
     limit: usize,
     working: bool,
     seen: Vec<*mut Any>,
+    /// A function also shows what it keeps when it is in other places: to freeze, not to collect.
+    all: bool,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new() }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new(), all: false }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -60,6 +62,20 @@ pub unsafe extern "C" fn fogu_any_seen(place: i64) {
 pub unsafe fn seen(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
     see(object);
     std::mem::take(&mut STATE.get().seen)
+}
+
+/// The same, also of the functions that are in other places.
+pub unsafe fn seen_all(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
+    let state = STATE.get();
+    let before = std::mem::replace(&mut state.all, true);
+    see(object);
+    state.all = before;
+    std::mem::take(&mut state.seen)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_seeing_all() -> i64 {
+    STATE.get().all.into()
 }
 
 /// The end of the program, on each core: what is left is only of interest to who looks for leaks.

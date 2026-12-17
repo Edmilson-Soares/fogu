@@ -23,7 +23,7 @@ for f in "$dir"/*.fg; do
   echo "done $name"
 done
 # what goes wrong with several cores depends on the moment
-for name in tasks globals cores cycles; do
+for name in tasks globals cores cycles const_cores const_race; do
   $fogu build "$dir/$name.fg" -o "$tmp/$name" >/dev/null || fail=1
   for n in 2 4 4 4 16; do
     FOGU_CORES=$n FOGU_MEMCHECK=1 "$tmp/$name" >"$tmp/out" 2>"$tmp/err"; got=$?

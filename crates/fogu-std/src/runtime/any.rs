@@ -303,7 +303,8 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
             cycles::forget(n);
             (*n).frozen = wanted;
             match (*n).value {
-                Value::Struct(o) => cycles::seen((*o).see, (*o).handle).into_iter().for_each(|place| pending.push(*place)),
+                Value::Struct(o) => cycles::seen_all((*o).see, (*o).handle).into_iter().for_each(|place| pending.push(*place)),
+                Value::Function(f) => cycles::seen_all((*f).see, (*f).object).into_iter().for_each(|place| pending.push(*place)),
                 value => inside(value, &mut |place| pending.push(*place)),
             }
         }

@@ -51,6 +51,16 @@ impl Keepers {
         }
     }
 
+    /// Does a value of this type lead to a channel of values that lead to an `any`?
+    fn carries(&self, t: Type, seen: &mut HashSet<Type>) -> bool {
+        match t {
+            Type::Chan(item) => self.kept(*item),
+            Type::Struct(i, _) => seen.insert(t) && self.structs[i as usize].iter().any(|t| self.carries(*t, seen)),
+            Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => self.carries(*t, seen),
+            _ => false,
+        }
+    }
+
     fn launched(&self, call: &TExpr) -> bool {
         let f = matches!(&call.kind, TKind::CallValue(f, _) if self.kept(f.ty));
         f || matches!(&call.kind, TKind::Call(_, args) | TKind::CallValue(_, args) if args.iter().any(|a| self.kept(a.ty)))
@@ -186,8 +196,15 @@ fn constants(p: &TProgram, keepers: &Keepers) -> HashSet<usize> {
         }
     }
     main(&p.main.body, 1, &mut count);
-    // the `any` of a `const` is frozen when the program runs, but not those inside a list of them
-    let fixed = |g: &usize| p.fixed.contains(g) && (p.globals[*g] == Type::Any || !keepers.kept(p.globals[*g]));
+    // the `any` of a `const` is frozen when the program runs, but not those inside a list of them, nor what
+    // goes through a channel that it has: if one that carries an `any` may be in an `any`, it stays
+    let mut carriers = false;
+    for body in p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body) {
+        statements(body, &mut |part| {
+            carriers |= matches!(part, Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) if keepers.carries(e.ty, &mut HashSet::new()));
+        });
+    }
+    let fixed = |g: &usize| p.fixed.contains(g) && ((p.globals[*g] == Type::Any && !carriers) || !keepers.kept(p.globals[*g]));
     (0..p.globals.len()).filter(|g| fixed(g) || (writes[*g] <= 1 && !p.globals[*g].is_owned())).collect()
 }
 

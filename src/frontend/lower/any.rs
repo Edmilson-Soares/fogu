@@ -420,12 +420,7 @@ impl FnLower<'_> {
             }
             Value::ConstInt(NIL, Ty::I64)
         });
-        let see = self.conversion(Conversion::See, t, vec![Ty::I64], |l| {
-            for k in (0..types.len()).filter(|k| types[*k] == Type::Any) {
-                l.show(k);
-            }
-            Value::ConstInt(NIL, Ty::I64)
-        });
+        let see = self.struct_see(id, t);
         let [access, call, see] = [access, call, see].map(|f| self.m.funcs[f].name.clone());
         let methods: Vec<String> = class
             .methods
@@ -491,15 +486,22 @@ impl FnLower<'_> {
                 let at = l.field_addr(Value::Param(0), 1);
                 let count = l.peek(Type::Int, at);
                 let one = l.cmp(CmpKind::Eq, Ty::I64, count, Value::ConstInt(1, Ty::I64));
-                let (only, done) = (l.new_block(), l.new_block());
-                l.terminate(Term::CondBr { cond: one, then_bb: only, else_bb: done });
+                let (only, shared, done) = (l.new_block(), l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: one, then_bb: only, else_bb: shared });
+                // freezing a `const` reaches it all the same
+                l.cur = shared;
+                let all = l.rt("fogu_any_seeing_all", &[], Ty::I64, vec![]);
+                let all = l.flag(all);
+                l.terminate(Term::CondBr { cond: all, then_bb: only, else_bb: done });
                 l.cur = only;
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
-                for c in l.m.closures.clone().into_iter().filter(|c| c.kept.contains(&Type::Any)) {
+                let keepers: Vec<_> = l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| l.holds_any(*t))).collect();
+                for c in keepers {
                     let next = l.when(number.clone(), c.function as i64);
-                    for k in (0..c.kept.len()).filter(|k| c.kept[*k] == Type::Any) {
-                        l.show(2 + k);
+                    for (k, &kept) in c.kept.iter().enumerate() {
+                        let at = l.field_addr(Value::Param(0), 2 + k);
+                        l.show_inside(kept, at);
                     }
                     l.terminate(Term::Br(next));
                     l.cur = next;
@@ -517,6 +519,85 @@ impl FnLower<'_> {
     fn show(&mut self, field: usize) {
         let at = self.field_addr(Value::Param(0), field);
         self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);
+    }
+
+    /// The function that shows each `any` of a struct, also those in its lists, maps, optionals, structs
+    /// and functions: freezing a `const` and the collector of cycles go through them.
+    fn struct_see(&mut self, id: u32, t: Type) -> usize {
+        let types = self.m.fields[id as usize].clone();
+        self.conversion(Conversion::See, t, vec![Ty::I64], |l| {
+            for (k, &field) in types.iter().enumerate() {
+                let at = l.field_addr(Value::Param(0), k);
+                l.show_inside(field, at);
+            }
+            Value::ConstInt(NIL, Ty::I64)
+        })
+    }
+
+    /// May a value of this type have an `any` inside? What a channel has is not reached.
+    pub(super) fn holds_any(&self, t: Type) -> bool {
+        fn lead(l: &FnLower, t: Type, seen: &mut HashSet<Type>) -> bool {
+            match t {
+                Type::Any | Type::Fn(_) => true,
+                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => lead(l, *t, seen),
+                Type::Struct(id, _) => seen.insert(t) && l.m.fields[id as usize].iter().any(|f| lead(l, *f, seen)),
+                _ => false,
+            }
+        }
+        lead(self, t, &mut HashSet::new())
+    }
+
+    /// Shows the runtime each `any` in the value of type `t` that is at `at`.
+    fn show_inside(&mut self, t: Type, at: Value) {
+        if !self.holds_any(t) {
+            return;
+        }
+        let nonzero = |l: &mut Self, v: Value, body: &mut dyn FnMut(&mut Self, Value)| {
+            let some = l.cmp(CmpKind::Ne, Ty::I64, v.clone(), Value::ConstInt(0, Ty::I64));
+            let (yes, end) = (l.new_block(), l.new_block());
+            l.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: end });
+            l.cur = yes;
+            body(l, v);
+            l.terminate(Term::Br(end));
+            l.cur = end;
+        };
+        match t {
+            Type::Any => {
+                self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);
+            }
+            Type::Optional(inner) if t.is_boxed_optional() => {
+                let cell = self.peek(Type::Int, at);
+                nonzero(self, cell, &mut |l, cell| l.show_inside(*inner, cell));
+            }
+            Type::Optional(inner) => self.show_inside(*inner, at),
+            Type::List(item) | Type::Array(item, _) => {
+                let list = self.peek(Type::Int, at);
+                nonzero(self, list, &mut |l, list| l.each(list, |l, _, addr| l.show_inside(*item, addr)));
+            }
+            Type::Map(_, item) => {
+                let map = self.peek(Type::Int, at);
+                nonzero(self, map, &mut |l, map| {
+                    l.count("fogu_map_len", map.clone(), |l, i| {
+                        let addr = l.map_value_at(map, i);
+                        l.show_inside(*item, addr);
+                    })
+                });
+            }
+            Type::Struct(id, _) => {
+                let handle = self.peek(Type::Int, at);
+                nonzero(self, handle, &mut |l, handle| {
+                    let see = l.struct_see(id, t);
+                    l.call_conversion(see, handle);
+                });
+            }
+            Type::Fn(_) => {
+                self.closure_see();
+                let object = self.peek(Type::Int, at);
+                let callee = self.m.funcs.iter().position(|f| f.name == SEE).expect("generated");
+                self.emit(Inst::Call { dst: None, callee, name: SEE.to_string(), args: vec![object] });
+            }
+            _ => {}
+        }
     }
 
     /// The end of `main`, before the report of what is still alive.

@@ -1,0 +1,9 @@
+// a const any function, which keeps a list that it changes
+fn make(): any {
+    let kept: any = [1]
+    return fn() { kept.push(2) return len(kept) }
+}
+const f: any = make()
+fn main() {
+    print(f())
+}
