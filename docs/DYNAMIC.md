@@ -22,7 +22,7 @@ A value of 0.8 may have several names: `let b = a` and a parameter are the same 
 
 `const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others.
 
-Freeing, freezing and the collector do not recurse: a long chain does not overflow the stack of a task.
+Freeing (also through structs and functions that keep an `any`), freezing, the collector, `print`, `str`, `==`, `clone` and `deep_clone` do not recurse: a chain of any length (`tests/any/deep_values.fg` has 200,000 levels of structs, functions, lists, maps and all mixed, also in a task) does not overflow the stack. What a struct or function keeps waits in a list of the core while the one before it is freed.
 
 ### Cycles
 

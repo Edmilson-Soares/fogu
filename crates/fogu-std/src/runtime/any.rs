@@ -258,10 +258,22 @@ pub unsafe fn inside(v: Value, see: &mut dyn FnMut(*mut Any)) {
     }
 }
 
-/// Takes the value. What is left without references is freed without recursion.
+// what is freed while something else is being freed: the end of a struct or of a function releases what it
+// keeps, and that waits here, so that a long chain does not overflow the stack
+per_thread! { static FREEING: (bool, Vec<Any>) = (false, Vec::new()); }
+
+/// Takes the value. What is left without references is freed without recursion, also through structs and
+/// functions.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_release(v: Any) {
-    let mut pending = Vec::new();
+    let freeing = FREEING.get();
+    if freeing.0 {
+        if !node(v).is_null() {
+            freeing.1.push(v);
+        }
+        return;
+    }
+    freeing.0 = true;
     let mut next = Some(v);
     while let Some(v) = next {
         let n = node(v);
@@ -270,7 +282,7 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
         } else if !n.is_null() {
             cycles::forget(n);
             let value = (*n).value;
-            inside(value, &mut |place| pending.push(*place));
+            inside(value, &mut |place| freeing.1.push(*place));
             match value {
                 Value::Text(s) | Value::Error(s) => fogu_str_drop(s),
                 Value::Bytes(b) => fogu_bytes_free(b),
@@ -288,8 +300,9 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
             }
             drop_value(n);
         }
-        next = pending.pop();
+        next = freeing.1.pop();
     }
+    freeing.0 = false;
 }
 
 /// What a `const` receives never changes again, nor what is inside.
@@ -646,67 +659,96 @@ pub unsafe extern "C" fn fogu_any_print(v: Any) {
 
 /// The value as `print` shows it.
 pub unsafe fn write(v: Any, out: &mut Vec<u8>) {
-    write_inside(v, &mut Vec::new(), out);
+    write_inside(v, out);
 }
 
-/// `open`: the lists and maps that this value is in.
-unsafe fn write_inside(v: Any, open: &mut Vec<Any>, out: &mut Vec<u8>) {
-    let separate = |out: &mut Vec<u8>, i: usize| {
-        if i > 0 {
-            out.extend_from_slice(b", ");
-        }
-    };
-    let again = open.contains(&v);
-    match read(v) {
-        Value::List(_) | Value::Pair(_) if again => out.extend_from_slice(b"[...]"),
-        Value::Map(_) if again => out.extend_from_slice(b"{...}"),
-        Value::Nil => out.extend_from_slice(b"nil"),
-        Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
-        Value::Int(i) => out.extend_from_slice(Digits::of(i).as_ref()),
-        Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
-        Value::Text(s) => out.extend_from_slice(text::bytes(s)),
-        Value::Error(s) => out.extend_from_slice(&[b"error: ", text::bytes(s)].concat()),
-        Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
-        Value::Function(_) => out.extend_from_slice(b"<fn>"),
-        Value::Channel(_) => out.extend_from_slice(b"<chan>"),
-        Value::Struct(o) if again => out.extend_from_slice(&[&shown((*o).name)[..], b"{...}"].concat()),
-        Value::Struct(o) => {
-            open.push(v);
-            out.extend(shown((*o).name));
-            out.push(b'{');
-            let mut fields: Vec<_> = (*o).fields().zip(0..).collect();
-            fields.sort();
-            for (i, (name, k)) in fields.into_iter().enumerate() {
-                separate(out, i);
-                out.extend_from_slice(&[name, b": "].concat());
-                let field = ((*o).access)((*o).handle, k, 0);
-                write_inside(field, open, out);
-                fogu_any_release(field);
+/// What is left to write, last first.
+enum Step {
+    Value(Any),
+    Text(Vec<u8>),
+    /// The end of a list, map or struct that was open.
+    Close(Any),
+    /// A field that was read for this.
+    Release(Any),
+}
+
+/// Without recursion. A list, map or struct that is inside itself is written `[...]`, `{...}`, `P{...}`.
+unsafe fn write_inside(v: Any, out: &mut Vec<u8>) {
+    // the lists, maps and structs that this value is in
+    let mut open: std::collections::HashMap<Any, u32> = std::collections::HashMap::new();
+    let mut steps = vec![Step::Value(v)];
+    while let Some(step) = steps.pop() {
+        let v = match step {
+            Step::Value(v) => v,
+            Step::Text(t) => {
+                out.extend_from_slice(&t);
+                continue;
             }
-            out.push(b'}');
-            open.pop();
-        }
-        Value::List(l) | Value::Pair(l) => {
-            open.push(v);
-            out.push(b'[');
-            for (i, v) in items(l).iter().enumerate() {
-                separate(out, i);
-                write_inside(*v, open, out);
+            Step::Close(v) => {
+                if let Some(n) = open.get_mut(&v) {
+                    *n -= 1;
+                }
+                continue;
             }
-            out.push(b']');
-            open.pop();
-        }
-        Value::Map(m) => {
-            open.push(v);
-            out.push(b'{');
-            for (i, (key, v)) in sorted(m).into_iter().enumerate() {
-                separate(out, i);
-                out.extend_from_slice(text::bytes(key));
-                out.extend_from_slice(b": ");
-                write_inside(*v, open, out);
+            Step::Release(v) => {
+                fogu_any_release(v);
+                continue;
             }
-            out.push(b'}');
-            open.pop();
+        };
+        let again = open.get(&v).is_some_and(|n| *n > 0);
+        let separate = |steps: &mut Vec<Step>, i: usize, then: Vec<u8>| {
+            steps.push(Step::Text(if i > 0 { [&b", "[..], &then].concat() } else { then }));
+        };
+        match read(v) {
+            Value::List(_) | Value::Pair(_) if again => out.extend_from_slice(b"[...]"),
+            Value::Map(_) if again => out.extend_from_slice(b"{...}"),
+            Value::Nil => out.extend_from_slice(b"nil"),
+            Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
+            Value::Int(i) => out.extend_from_slice(Digits::of(i).as_ref()),
+            Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
+            Value::Text(s) => out.extend_from_slice(text::bytes(s)),
+            Value::Error(s) => out.extend_from_slice(&[b"error: ", text::bytes(s)].concat()),
+            Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
+            Value::Function(_) => out.extend_from_slice(b"<fn>"),
+            Value::Channel(_) => out.extend_from_slice(b"<chan>"),
+            Value::Struct(o) if again => out.extend_from_slice(&[&shown((*o).name)[..], b"{...}"].concat()),
+            Value::Struct(o) => {
+                *open.entry(v).or_insert(0) += 1;
+                out.extend(shown((*o).name));
+                out.push(b'{');
+                steps.push(Step::Close(v));
+                steps.push(Step::Text(b"}".to_vec()));
+                let mut fields: Vec<_> = (*o).fields().zip(0..).collect();
+                fields.sort();
+                for (i, (name, k)) in fields.into_iter().enumerate().rev() {
+                    let field = ((*o).access)((*o).handle, k, 0);
+                    steps.push(Step::Release(field));
+                    steps.push(Step::Value(field));
+                    separate(&mut steps, i, [name, b": "].concat());
+                }
+            }
+            Value::List(l) | Value::Pair(l) => {
+                *open.entry(v).or_insert(0) += 1;
+                out.push(b'[');
+                steps.push(Step::Close(v));
+                steps.push(Step::Text(b"]".to_vec()));
+                for (i, v) in items(l).iter().enumerate().rev() {
+                    steps.push(Step::Value(*v));
+                    if i > 0 {
+                        steps.push(Step::Text(b", ".to_vec()));
+                    }
+                }
+            }
+            Value::Map(m) => {
+                *open.entry(v).or_insert(0) += 1;
+                out.push(b'{');
+                steps.push(Step::Close(v));
+                steps.push(Step::Text(b"}".to_vec()));
+                for (i, (key, v)) in sorted(m).into_iter().enumerate().rev() {
+                    steps.push(Step::Value(*v));
+                    separate(&mut steps, i, [text::bytes(key), b": "].concat());
+                }
+            }
         }
     }
 }
