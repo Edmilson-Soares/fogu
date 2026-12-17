@@ -257,7 +257,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 | `http.post(url, &value)` `put` `patch` | with a JSON body |
 | `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, or `call.data` with bytes, for the others |
 | `http.client(base)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests |
-| `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects |
+| `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects ([what goes with them](#https)) |
 | `r.ok()` `r.status` `r.body` `r.bytes()` `r.json()` `r.header(name)` `r.cookies` | |
 | `http.encode(text)` | for one part of a path or of a query |
 | `http.plain(base)` | a client that refuses https, for a smaller program |
@@ -277,12 +277,15 @@ An address with `https://` needs nothing else: the certificate has to be valid, 
 | `ca` | authorities to trust besides those of the system |
 | `cert` `key` | a certificate of the client, for the servers that ask for one |
 | `insecure` | only in a call: accepts any certificate. Whoever is in the middle can read and change everything |
+| `allowDowngrade` | follows a redirect from https to http, which is refused without it: the request would go again in clear text, with its headers and, after 307 and 308, its body |
 
-The first three are text in PEM or the name of a file. A connection is only used again by requests that trust the same, and one of an `insecure` call never is. A redirect to another host, or between http and https, does not take `Authorization`, `Cookie` nor the certificate of the client with it.
+The first three are text in PEM or the name of a file. A connection is only used again by requests that trust the same, and one of an `insecure` call never is.
+
+A redirect to another place (another scheme, host or port) takes with it the method, the body (only after 307 and 308) and the headers of the client and of the call, except `Authorization`, `Cookie`, `Proxy-Authorization` and `Host`, and not the certificate of the client. Any other header that has a secret, such as `X-Api-Key`, goes too: for those, `c.redirects = 0`, and follow the `location` of the answer after looking at it.
 
 A program with `http.client`, `http.get` and the others has the code of TLS, also if its addresses begin with `http://`: a redirect can lead to https. With only `http.plain`, and in a program that only serves with `listen`, it is not there.
 
-An answer with 4xx or 5xx is not an error; not having an answer is. A redirect to another host does not take `Authorization` or `Cookie` with it.
+An answer with 4xx or 5xx is not an error; not having an answer is.
 
 ### Limits
 

@@ -528,6 +528,7 @@ export struct Call {
     cert: String = ""
     key: String = ""
     insecure: bool = false                  // any certificate is good: whoever is in the middle can read and change everything
+    allowDowngrade: bool = false            // follows a redirect from https to http, which sends everything in clear text
 }
 
 export fn request(method: str, url: str): Call {
@@ -549,6 +550,7 @@ export struct Client {
     timeout: int = LIMIT                    // ms, for each answer
     maxBody: int = MOST_BODY
     redirects: int = MOST_REDIRECTS         // how many it follows
+    allowDowngrade: bool = false            // follows a redirect from https to http, which sends everything in clear text
     // For https, text in PEM or the name of a file: the authorities to trust besides those of the system, and the
     // certificate of the client, if the server asks for one.
     ca: String = ""
@@ -599,10 +601,16 @@ export struct Client {
                 headers.remove("content-type")
             }
             unsafe { fogu_http_join(url, to) }
+            const from = String(url)
             url = item(0)
             unsafe { valid = fogu_http_url(url) }
-            if valid != 0 && (item(0) != host || (item(3) != "") != withTls) {
-                // they were for the other one
+            if valid == 0 { continue }
+            // from https to http everything would go in clear text, also the headers and the body
+            if withTls && item(3) == "" && !self.allowDowngrade && !call.allowDowngrade {
+                return nil, error(`${from}: refused the redirect to ${url}, which is not https (allowDowngrade allows it)`)
+            }
+            if item(1) != address || (item(3) != "") != withTls {
+                // another place: what proves who the client is stays with the first one
                 headers.remove("authorization")
                 headers.remove("cookie")
                 headers.remove("proxy-authorization")

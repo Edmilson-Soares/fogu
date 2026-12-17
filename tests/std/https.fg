@@ -72,9 +72,19 @@ fn main() {
     for i in 0..50 { if api.get("/")?.body != "hello" { print("wrong") } }
     print(api.idle.len())
 
-    // a redirect to the other scheme is to another place: the header stays here
+    // a redirect to the other scheme is to another place: the header stays here. From https to http only if
+    // the client or the call allows it: everything would go in clear text
     print(api.get("/here")?.body)
-    print(api.get("/there")?.body)
+    const _, down = api.get("/there")
+    print(problem(problem(down.message, address), plain.addr()))
+    let lower = http.request("GET", "/there")
+    lower.allowDowngrade = true
+    print(api.send(lower)?.body)
+    let lowering = http.client(base)
+    lowering.ca = String(certs.root)
+    lowering.allowDowngrade = true
+    print(lowering.get("/there")?.body)
+    lowering.close()
     let from = http.client("http://" + plain.addr())
     from.ca = String(certs.root)
     from.headers["Authorization"] = "Bearer x"

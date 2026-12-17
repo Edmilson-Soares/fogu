@@ -3,6 +3,8 @@ hello
 <3 bytes: 00 01 ff>
 1
 Bearer x 127.0.0.1:
+https://server/there: refused the redirect to http://server/who, which is not https (allowDowngrade allows it)
+nobody 127.0.0.1:
 nobody 127.0.0.1:
 Bearer x 127.0.0.1:
 nobody 127.0.0.1:
