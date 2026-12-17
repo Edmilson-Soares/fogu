@@ -1,0 +1,58 @@
+// Class 2: a top-level `const any` holds a struct whose fields are list<any>, map<str, any>, any?,
+// a nested struct, a function and a channel. Eight tasks read it at FOGU_CORES=8;
+// the sums must be exact and nothing may be freed twice.
+struct Inner {
+    n: int = 0
+    tags: list<any> = []
+    set(v: int) { self.n = v }
+}
+struct S {
+    items: list<any> = []
+    dict: map<str, any> = {}
+    opt: any? = nil
+    inner: Inner = new Inner()
+    f: fn(): int = zero
+    ch: chan<any> = chan(4)
+    add(x) { self.items.push(x) }
+    put(k: str, x) { self.dict[k] = x }
+    set_opt(x) { self.opt = x }
+    set_inner(v: int) { self.inner.set(v) }
+    set_f(g: fn(): int) { self.f = g }
+    set_ch() { self.ch = chan(1) }
+}
+fn zero(): int { return 0 }
+fn one(): int { return 1 }
+fn make(): any {
+    let s = new S()
+    s.add({ a: 1, list: [1, 2] })
+    s.put("k", { b: 2, list: [3] })
+    s.set_opt({ c: 3, list: [4] })
+    s.set_inner(5)
+    return s
+}
+const c: any = make()
+fn work(i: int, out: chan<int>) {
+    let sum = 0
+    for n in 0..100000 {
+        let l = c.items
+        let x = l[0]
+        sum += len(x.list) + x.a
+        let d = c.dict["k"]
+        sum += d.b + len(d.list)
+        let o = c.opt
+        sum += o.c + len(o.list)
+        sum += c.inner.n + len(c.inner.tags)
+        sum += c.f()
+        let all = c.items
+        for y in all { sum += y.list[1] }
+    }
+    out <- sum
+}
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..8 { fg work(i, out) }
+    let total = 0
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total)
+    print(c)
+}

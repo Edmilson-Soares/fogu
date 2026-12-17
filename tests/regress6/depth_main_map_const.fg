@@ -1,0 +1,19 @@
+// Class 4: a chain of maps, `{ next: ... }`, 200000 long, in an `any`: `const` in main.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let a: any = nil
+    for i in 0..n { a = { next: a } }
+    return a
+}
+fn size(n: int): int { return 3 + n * len("{next: }") }
+const top: any = build(200000)
+fn main() {
+    const c = build(200000)
+    print(typeof(c), typeof(top))
+    let w = [c]
+    w = nil
+}

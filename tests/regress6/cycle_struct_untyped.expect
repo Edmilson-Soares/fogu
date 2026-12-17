@@ -1,0 +1,4 @@
+out
+memcheck
+rss 100000 1000000 3 100
+timeout 120

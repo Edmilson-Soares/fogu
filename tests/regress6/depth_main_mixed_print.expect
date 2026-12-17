@@ -1,0 +1,6 @@
+outsha 9869ac5be1817ac41e7ce757459a9efa40265b74644430512d4f736aa6bc39f9
+error
+noerror stack overflow
+memcheck
+nogmalloc
+timeout 120

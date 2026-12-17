@@ -1,0 +1,16 @@
+a value of a on the heap, long enough
+b value of b on the heap, long enough
+c value of c on the heap, long enough
+d value of d on the heap, long enough
+1
+a
+b
+c
+d
+1
+[a, b, c, d]
+value of a on the heap, long enough
+value of b on the heap, long enough
+value of c on the heap, long enough
+value of d on the heap, long enough
+1

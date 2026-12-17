@@ -1,0 +1,21 @@
+// Class 4: a chain of functions, each one keeping the one before, 200000 long, in an `any`: `const` in main.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let f: any = fn() { return 0 }
+    for i in 0..n {
+        let prev = f
+        f = fn() { return prev }
+    }
+    return f
+}
+const top: any = build(200000)
+fn main() {
+    const c = build(200000)
+    print(typeof(c), typeof(top))
+    let w = [c]
+    w = nil
+}

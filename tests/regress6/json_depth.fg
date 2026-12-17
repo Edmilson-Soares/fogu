@@ -1,0 +1,30 @@
+// Class 7: JSON of 200 levels is read (arrays and objects, also in a task); 201 levels or more is the
+// error `too many levels`, never a crash, also with 100000 levels.
+import json from "fogu:json"
+fn arrays(n: int): String { return "[".repeat(n) + "]".repeat(n) }
+fn objects(n: int): String { return "{\"a\": ".repeat(n) + "1" + "}".repeat(n) }
+fn try(name: str, text: str) {
+    let d, err = json.parse(text)
+    if err {
+        print(name, "error", str(err).contains("too many levels"))
+        return
+    }
+    print(name, typeof(d), len(json.stringify(d)), len(str(d)))
+}
+fn work(out: chan<int>) {
+    try("task arrays 200", arrays(200))
+    try("task arrays 201", arrays(201))
+    out <- 1
+}
+fn main() {
+    try("arrays 200", arrays(200))
+    try("objects 200", objects(200))
+    try("arrays 201", arrays(201))
+    try("objects 201", objects(201))
+    try("arrays 100000", arrays(100000))
+    try("objects 100000", objects(100000))
+    try("mixed 201", "[{\"a\": ".repeat(100) + "[1]" + "}]".repeat(100))
+    const out: chan<int> = chan(1)
+    fg work(out)
+    print(<-out ?? -1)
+}

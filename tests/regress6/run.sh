@@ -1,0 +1,157 @@
+#!/bin/sh
+# Regression tests of PR #6 (`any`, objects and maps of 0.8, reference counting, the cycle collector).
+# The prefix of a test is its class of defect:
+#   alias_     &P and &mut P (or a `str` view) of the same struct, reached by two paths through an `any`
+#   const_     what a `const any` holds is frozen; read exactly from 8 tasks at FOGU_CORES=8
+#   callback_  a user `equals` or compare function changes the list or map being walked
+#   depth_     chains of 200000 structs, functions, lists, maps (gen_depth.py writes them)
+#   cycle_     the collector: memory stays bounded (rss) and what is still held survives
+#   compat_    untyped literals as in Fogu 0.8.9; typed map<K, V> as in 0.9.0-beta.1
+#   json_      200 levels are read, 201 are `too many levels`; invalid UTF-8 is an error
+# Bounds of `rss` in cycle_*: max RSS with N=1000000 at most 3 x that with N=100000, and at most 100 MB.
+# A collector that works keeps it flat: 0.8.9 keeps 7 MB at both sizes for a map that contains itself,
+# and b9f1d55 keeps 14 MB -> 18 MB for structs with an untyped field; what is not collected grows 10x.
+# Each `name.fg` has a `name.expect`: what results are accepted, one per line, any of them is enough.
+#
+#   out [suffix]     exit 0 and stdout is exactly `name.out<suffix>` (`out` -> name.out, `out 2` -> name.out2)
+#   outsha <sha256>  exit 0 and the sha256 of stdout is this (for outputs too big to keep)
+#   error [text]     a clear run-time error: exit 1, a line `error: ...` on stderr, containing `text` if given
+#   refuse [text]    refused when it compiles: `fogu check` exits 1, stderr containing `text` if given
+#   noerror text     an `error` that contains `text` is not accepted (e.g. `stack overflow`: a limit that
+#                    the program ran into, not one the runtime chose)
+#
+# and options:
+#
+#   memcheck         with an `out`, stderr must also say `fogu: 0 strings live` (FOGU_MEMCHECK=1 is always set)
+#   args a b ...     arguments of the program (`$dir` is this folder)
+#   timeout S        seconds for each run (default 60); a run that takes longer fails as `timeout`
+#   nogmalloc        not under libgmalloc (programs that allocate millions of blocks)
+#   cores N R        also run the -O2 executable R times with FOGU_CORES=N
+#   rss A B X [M]    run the -O2 executable with the argument A and then B (no memcheck) under
+#                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A), or > M megabytes.
+#                    Both runs must exit 0.
+#
+# Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
+# on macOS each executable is also run with DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib.
+# An exit code of 128 or more (a signal: 134 abort, 139 segfault...) is always a failure.
+#
+# usage: run.sh [name...]       FOGU=path/to/fogu, REGRESS_RESULTS=file (one line per test), NO_GMALLOC=1
+dir=$(cd "$(dirname "$0")" && pwd)
+fogu=${FOGU:-$dir/../../target/release/fogu}
+case $fogu in /*) ;; *) fogu=$PWD/$fogu ;; esac
+tmp=$(mktemp -d)
+gm=""
+if [ "$(uname)" = Darwin ] && [ -f /usr/lib/libgmalloc.dylib ] && [ -z "$NO_GMALLOC" ]; then gm=/usr/lib/libgmalloc.dylib; fi
+results=${REGRESS_RESULTS:-$tmp/results}
+: >"$results"
+fail=0
+
+# limit SECONDS cmd...: runs cmd; exit 124 if it took too long (and is killed). With GM set, the
+# command runs with DYLD_INSERT_LIBRARIES=$GM (set here: macOS removes DYLD_* when it starts perl)
+cat >"$tmp/limit.pl" <<'PERL'
+$t = shift; $pid = fork;
+if (!$pid) { $ENV{DYLD_INSERT_LIBRARIES} = $ENV{GM} if $ENV{GM}; exec @ARGV; exit 127 }
+$SIG{ALRM} = sub { kill 9, $pid; waitpid $pid, 0; exit 124 }; alarm $t; waitpid $pid, 0;
+exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+PERL
+limit() { perl "$tmp/limit.pl" "$@"; }
+
+opt() { sed -n "s/^$1 *//p" "$expect" | head -1; }
+has() { grep -qx "$1" "$expect"; }
+has_noerror() { grep -q "^noerror " "$expect"; }
+
+# judge MODE EXIT: does the run in $tmp/out, $tmp/err match one of the accepted results?
+judge() {
+  mode=$1; got=$2
+  if [ "$got" = 124 ]; then why="timeout"; return 1; fi
+  if [ "$got" -ge 128 ]; then
+    why="crash: exit $got"
+    grep -q "GuardMalloc.*\(error\|fault\)\|Attempting to\|freed" "$tmp/err" && why="$why (gmalloc: $(grep -m1 GuardMalloc "$tmp/err" | grep -v 'Allocations\|boundaries\|overruns\|vector\|version'))"
+    return 1
+  fi
+  while read -r kind arg; do
+    case $kind in
+      out) [ "$got" = 0 ] && cmp -s "$tmp/out" "$dir/$name.out$arg" \
+             && { ! has memcheck || grep -qx "fogu: 0 strings live" "$tmp/err"; } && { how="out$arg"; return 0; } ;;
+      outsha) [ "$got" = 0 ] && [ "$(shasum -a 256 <"$tmp/out" | cut -d' ' -f1)" = "$arg" ] \
+             && { ! has memcheck || grep -qx "fogu: 0 strings live" "$tmp/err"; } && { how="outsha"; return 0; } ;;
+      error) [ "$got" = 1 ] && grep -q "error" "$tmp/err" && ! { has_noerror && grep -qF -- "$(opt noerror)" "$tmp/err"; } && { [ -z "$arg" ] || grep -qF -- "$arg" "$tmp/err"; } \
+             && { how="$(grep -m1 'error' "$tmp/err" | cut -c1-80)"; return 0; } ;;
+    esac
+  done <"$expect"
+  case $got in
+    0) if has memcheck && ! grep -qx "fogu: 0 strings live" "$tmp/err"; then why="memcheck: $(grep -m1 'strings live\|fogu:' "$tmp/err")"
+       else why="wrong output: $(head -c 120 "$tmp/out" | LC_ALL=C tr '\n' '|')"; fi ;;
+    1) why="unexpected error: $(grep -v GuardMalloc "$tmp/err" | head -1 | cut -c1-120)" ;;
+    *) why="exit $got: $(grep -v GuardMalloc "$tmp/err" | head -1 | cut -c1-120)" ;;
+  esac
+  return 1
+}
+
+if [ $# -gt 0 ]; then names="$*"; else names=$(cd "$dir" && ls *.fg | sed 's/\.fg$//'); fi
+for name in $names; do
+  f="$dir/$name.fg"; expect="$dir/$name.expect"
+  [ -f "$expect" ] || { echo "FAIL $name: no $name.expect"; fail=1; continue; }
+  t=$(opt timeout); t=${t:-60}
+  args=$(opt args | sed "s|\\\$dir|$dir|g")
+  problems=""; hows=""
+  note() { problems="$problems; $1: $why"; }
+  ok() { case "|$hows|" in *"|$how|"*) ;; *) hows="${hows:+$hows|}$how" ;; esac; }
+
+  limit 120 "$fogu" check "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
+  if [ "$got" != 0 ]; then
+    ok=0
+    if [ "$got" = 1 ]; then
+      while read -r kind arg; do
+        [ "$kind" = refuse ] && { [ -z "$arg" ] || grep -qF -- "$arg" "$tmp/err"; } && ok=1
+      done <"$expect"
+    fi
+    if [ $ok = 1 ]; then echo "PASS $name (refused)"; echo "PASS $name refused" >>"$results"; continue; fi
+    why="refused or check failed (exit $got): $(grep -m1 -i error "$tmp/err" | cut -c1-140)"
+    echo "FAIL $name: check: $why"; echo "FAIL $name check: $why" >>"$results"; fail=1; continue
+  fi
+  if ! grep -q '^\(out\|outsha\|error\)' "$expect"; then
+    why="not refused"; echo "FAIL $name: $why"; echo "FAIL $name $why" >>"$results"; fail=1; continue
+  fi
+
+  # shellcheck disable=SC2086
+  env FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$fogu" run "$f" -- $args >"$tmp/out" 2>"$tmp/err"; judge jit $? && ok || note "run"
+  for level in O0 O2; do
+    if [ $level = O0 ]; then flags="-O0 --no-opt"; else flags="-O2"; fi
+    # shellcheck disable=SC2086
+    limit 300 "$fogu" build "$f" -o "$tmp/$level" $flags >"$tmp/out" 2>"$tmp/err" || { why="build failed: $(head -1 "$tmp/err")"; note "build -$level"; continue; }
+    env FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$tmp/$level" $args >"$tmp/out" 2>"$tmp/err"; judge $level $? && ok || note "-$level"
+    if [ -n "$gm" ] && ! has nogmalloc; then
+      env GM=$gm FOGU_MEMCHECK=1 perl "$tmp/limit.pl" $((t * 5)) "$tmp/$level" $args >"$tmp/out" 2>"$tmp/err"
+      judge $level $? && ok || note "-$level gmalloc"
+    fi
+  done
+  c=$(opt cores)
+  if [ -n "$c" ] && [ -x "$tmp/O2" ]; then
+    set -- $c; n=$1; reps=$2; i=0
+    while [ $i -lt "$reps" ]; do
+      env FOGU_CORES=$n FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$tmp/O2" $args >"$tmp/out" 2>"$tmp/err"; judge cores $? && ok || { note "-O2 FOGU_CORES=$n (try $((i + 1)))"; break; }
+      i=$((i + 1))
+    done
+  fi
+  r=$(opt rss)
+  if [ -n "$r" ] && [ -x "$tmp/O2" ]; then
+    set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; rss=""
+    for a in $small $big; do
+      /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" "$a" >"$tmp/out" 2>"$tmp/err"; got=$?
+      kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
+      [ -z "$kb" ] && kb=$(sed -n 's/^\([0-9]*\).*maximum resident.*/\1/p' "$tmp/err")
+      [ "$(uname)" = Darwin ] && kb=$((kb / 1024))       # bytes on macOS, KB on Linux
+      rss="$rss $kb"
+      [ $got = 0 ] || { why="exit $got with $a"; note "rss"; }
+    done
+    set -- $rss
+    if [ -n "$2" ] && [ "$2" -gt $(( $1 * ratio )) ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss"; fi
+    if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss"; fi
+    echo "  rss $name: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
+  fi
+  if [ -z "$problems" ]; then echo "PASS $name ($hows)"; echo "PASS $name ($hows)" >>"$results"
+  else echo "FAIL $name${problems}"; echo "FAIL $name${problems}" >>"$results"; fail=1; fi
+done
+rm -rf "$tmp"
+exit $fail

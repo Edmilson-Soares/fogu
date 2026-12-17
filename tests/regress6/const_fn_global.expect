@@ -1,0 +1,5 @@
+out
+error
+memcheck
+cores 8 6
+timeout 120
