@@ -16,10 +16,11 @@ struct State {
     limit: usize,
     working: bool,
     seen: Vec<*mut Any>,
-    /// A function also shows what it keeps when it is in other places: to freeze, not to collect.
-    all: bool,
+    /// The objects of closures that what is being followed keeps, and the function that shows what each
+    /// keeps: they are followed one by one, never by recursion.
+    closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new(), all: false }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -58,26 +59,33 @@ pub unsafe extern "C" fn fogu_any_seen(place: i64) {
     STATE.get().seen.push(place as *mut Any);
 }
 
-/// The places of each `any` that a function or a struct keeps.
-pub unsafe fn seen(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
-    see(object);
-    std::mem::take(&mut STATE.get().seen)
+/// What is being followed keeps the object of a closure, which `see` shows.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_seen_closure(object: i64, see: i64) {
+    if object != 0 {
+        STATE.get().closures.push((object, std::mem::transmute::<usize, extern "C" fn(i64)>(see as usize)));
+    }
 }
 
-/// The same, also of the functions that are in other places.
-pub unsafe fn seen_all(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
-    let state = STATE.get();
-    let before = std::mem::replace(&mut state.all, true);
+/// The places of each `any` that a function or a struct keeps directly, and the objects of the closures
+/// that it keeps.
+pub unsafe fn shown(see: extern "C" fn(i64), object: i64) -> (Vec<*mut Any>, Vec<(i64, extern "C" fn(i64))>) {
     see(object);
-    state.all = before;
-    std::mem::take(&mut state.seen)
+    let state = STATE.get();
+    (std::mem::take(&mut state.seen), std::mem::take(&mut state.closures))
+}
+
+/// Only the places.
+pub unsafe fn seen(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
+    shown(see, object).0
 }
 
 /// The object of a closure lost a reference and has others: what it keeps is a suspect.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_lost(object: i64, see: i64) {
     let see: extern "C" fn(i64) = std::mem::transmute(see as usize);
-    for place in seen_all(see, object) {
+    // the closures that it keeps did not lose a reference
+    for place in seen(see, object) {
         let n = node(*place);
         // one without references is being freed: what it keeps may lead back to it
         if !n.is_null() && (*n).references.load(Relaxed) > 0 {
@@ -86,10 +94,6 @@ pub unsafe extern "C" fn fogu_any_lost(object: i64, see: i64) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn fogu_any_seeing_all() -> i64 {
-    STATE.get().all.into()
-}
 
 /// The end of the program, on each core: what is left is only of interest to who looks for leaks.
 #[no_mangle]
@@ -129,17 +133,18 @@ unsafe fn children(v: Vertex, see: &mut dyn FnMut(Vertex)) {
             see(Vertex::Node(n));
         }
     };
-    let n = match v {
-        Vertex::Node(n) => n,
-        Vertex::Closure(object, show) => return seen_all(show, object).into_iter().for_each(|place| follow(*place)),
+    let (places, closures) = match v {
+        Vertex::Closure(object, show) => shown(show, object),
+        Vertex::Node(n) => match (*n).value {
+            // what it keeps is the object's, which is alive while something else has it
+            Value::Function(f) if (*f).object != 0 => return see(Vertex::Closure((*f).object, (*f).see)),
+            Value::Function(_) => return,
+            Value::Struct(o) => shown((*o).see, (*o).handle),
+            value => return inside(value, &mut |place| follow(*place)),
+        },
     };
-    match (*n).value {
-        // what it keeps is the object's, which is alive while something else has it
-        Value::Function(f) if (*f).object != 0 => see(Vertex::Closure((*f).object, (*f).see)),
-        Value::Function(_) => {}
-        Value::Struct(o) => seen((*o).see, (*o).handle).into_iter().for_each(|place| follow(*place)),
-        value => inside(value, &mut |place| follow(*place)),
-    }
+    places.into_iter().for_each(|place| follow(*place));
+    closures.into_iter().for_each(|(object, show)| see(Vertex::Closure(object, show)));
 }
 
 unsafe fn collect() {

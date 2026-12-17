@@ -495,25 +495,15 @@ impl FnLower<'_> {
         r
     }
 
-    /// For the runtime to find values that are inside themselves. Of a function that is also in another place
-    /// it shows nothing: they are then alive.
+    /// For the runtime to find values that are inside themselves: what the object of a closure keeps. The
+    /// closures that it keeps are only named (`fogu_any_seen_closure`), so a long chain is not followed by
+    /// recursion, and the runtime counts their references apart.
     fn closure_see(&mut self) {
         if self.m.funcs.iter().any(|f| f.name == SEE) {
             return;
         }
         self.generate(SEE, |l| {
             l.if_some(|l| {
-                let at = l.field_addr(Value::Param(0), 1);
-                let count = l.peek(Type::Int, at);
-                let one = l.cmp(CmpKind::Eq, Ty::I64, count, Value::ConstInt(1, Ty::I64));
-                let (only, shared, done) = (l.new_block(), l.new_block(), l.new_block());
-                l.terminate(Term::CondBr { cond: one, then_bb: only, else_bb: shared });
-                // freezing a `const` reaches it all the same
-                l.cur = shared;
-                let all = l.rt("fogu_any_seeing_all", &[], Ty::I64, vec![]);
-                let all = l.flag(all);
-                l.terminate(Term::CondBr { cond: all, then_bb: only, else_bb: done });
-                l.cur = only;
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
                 let keepers: Vec<_> = l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| l.holds_any(*t))).collect();
@@ -530,8 +520,6 @@ impl FnLower<'_> {
                 l.show(2);
                 l.terminate(Term::Br(next));
                 l.cur = next;
-                l.terminate(Term::Br(done));
-                l.cur = done;
             });
         });
     }
@@ -613,8 +601,8 @@ impl FnLower<'_> {
             Type::Fn(_) => {
                 self.closure_see();
                 let object = self.peek(Type::Int, at);
-                let callee = self.m.funcs.iter().position(|f| f.name == SEE).expect("generated");
-                self.emit(Inst::Call { dst: None, callee, name: SEE.to_string(), args: vec![object] });
+                let see = self.address(SEE);
+                self.rt("fogu_any_seen_closure", &[Ty::I64, Ty::I64], Ty::Unit, vec![object, see]);
             }
             _ => {}
         }
