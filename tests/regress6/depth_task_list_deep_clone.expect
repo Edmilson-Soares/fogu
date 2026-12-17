@@ -1,0 +1,6 @@
+out
+error
+noerror stack overflow
+memcheck
+nogmalloc
+timeout 120

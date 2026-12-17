@@ -1,0 +1,32 @@
+// Class 1: `str` views of fields (a `let s: str`, the elements of a `for`, a `str` parameter)
+// while another path replaces the field or the struct.
+struct P {
+    name: String = "x"
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    replace_tags() { self.tags = ["replacement " + "tag on the heap, long enough"] }
+}
+fn show(s: str, m: any) {
+    m.p.name = "the parameter's text was replaced " + "here"
+    m.p = nil
+    print(s)
+}
+fn main() {
+    let m = { p: new P() }
+    let alias = m
+    m.p.name = "first name, long enough " + "to live on the heap"
+    let s: str = m.p.name
+    alias.p.name = "second name, also long " + "enough to be on the heap"
+    print(s)
+    let t: str = m.p.name
+    alias.p = new P()
+    print(t)
+    m.p.name = "third name, a text on " + "the heap for the parameter"
+    show(m.p.name, m)
+    m.p = new P()
+    for i in 0..3 { m.p.add("view " + str(i) + " of a tag on the heap") }
+    for v in m.p.tags {
+        alias.p.replace_tags()
+        print(v)
+    }
+}

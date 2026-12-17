@@ -1,0 +1,59 @@
+// Class 5: cycles that something still holds (a local, a global, a closure, a task stack, a channel,
+// a struct field, a typed list) survive collections of garbage cycles: the checksums must be exact.
+let g: any = nil
+
+struct Box {
+    item = nil
+    typed: list<int> = []
+}
+
+fn churn(n: int) {
+    for i in 0..n {
+        let x = { i: i }
+        x.me = x
+        let l = [x]
+        l.push(l)
+    }
+}
+
+fn ring(tag: str): any {
+    let a = { tag: tag, n: 1 }
+    let b = { tag: tag, n: 2, prev: a }
+    a.next = b
+    b.self = b
+    let l = [a, b]
+    a.list = l
+    return a
+}
+
+fn check(r: any): int {
+    return r.n + r.next.n + r.next.prev.n + r.next.self.n + r.list[1].prev.n + len(r.tag)
+}
+
+fn waiter(r: any, c: chan<any>, out: chan<int>) {
+    let v = <-c
+    churn(30000)
+    out <- check(r) + check(v)
+}
+
+fn main() {
+    let local = ring("local")
+    g = ring("global")
+    let held = ring("closure")
+    let f = fn() { return check(held) }
+    held = nil
+    const c: chan<any> = chan(4)
+    const out: chan<int> = chan(4)
+    fg waiter(ring("stack"), c, out)
+    const c2: chan<any> = chan(4)
+    c2 <- ring("inchan")
+    let b: any = new Box()
+    b.item = ring("struct")
+    let typed: list<any> = [ring("typedlist")]
+    churn(60000)
+    c <- ring("sent")
+    let w = <-out ?? -1
+    churn(60000)
+    let fromchan = <-c2
+    print(check(local), check(g), f(), w, check(fromchan), check(b.item), check(typed[0]))
+}

@@ -1,0 +1,17 @@
+// Class 6: a channel kept in an untyped literal can be walked with `for`, sent to and received from.
+fn main() {
+    const c = chan(4)
+    c <- "x"
+    c <- "y"
+    close(c)
+    const named = { "a": c }
+    for v in named["a"] { print(v) }
+    let holder = { ch: chan(2), list: [chan(1)] }
+    holder.ch <- 1
+    holder.ch <- 2
+    close(holder.ch)
+    for v in holder.ch { print(v) }
+    holder.list[0] <- "in a list"
+    close(holder.list[0])
+    for v in holder.list[0] { print(v) }
+}

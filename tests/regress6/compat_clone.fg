@@ -1,0 +1,20 @@
+// Class 6: `clone` of an untyped literal is shallow, as in Fogu 0.8.9 (what is inside is shared);
+// `deep_clone` copies everything. Expected: what 0.8.9 prints (0.8.9 has no deep_clone: the last two
+// lines are by hand).
+fn main() {
+    let m = { a: [1], b: { c: 1 }, s: "text" }
+    let n = m.clone()
+    n.a.push(2)
+    n.b.c = 2
+    n.s = "changed"
+    n.extra = true
+    print(m, n)
+    let d = m.deep_clone()
+    d.a.push(3)
+    d.b.c = 3
+    print(m, d)
+    const frozen = { a: [1] }
+    let thawed = frozen.clone()
+    thawed.b = 1
+    print(frozen, thawed)
+}

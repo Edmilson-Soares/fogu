@@ -1,0 +1,18 @@
+// Class 4: a chain of lists, each one inside the next, 200000 long, in an `any`: `free` in main.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let a: any = []
+    for i in 0..n { a = [a] }
+    return a
+}
+fn size(n: int): int { return 2 * n + 2 }
+fn main() {
+    let head = build(200000)
+    print("built")
+    head = nil
+    print("freed")
+}

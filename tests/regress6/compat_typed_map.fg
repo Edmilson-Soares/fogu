@@ -1,0 +1,20 @@
+// Class 6: a typed map<K, V> keeps the meaning of 0.9.0-beta.1: the order of insertion, a deep clone,
+// and `get` with a default. Expected: what 0.9.0-beta.1 prints.
+fn main() {
+    let m: map<str, list<int>> = {}
+    m["zeta"] = [1]
+    m["alpha"] = [2]
+    m["mid"] = [3]
+    print(m)
+    print(m.keys())
+    for k, v in m { print(k, len(v), v[0]) }
+    let n = m.clone()
+    n["zeta"].push(9)
+    print(m["zeta"], n["zeta"])
+    let counts: map<str, int> = { "b": 1, "a": 2 }
+    counts["c"] = 3
+    print(counts, counts.get("nope", -1), counts.has("a"))
+    counts.remove("b")
+    counts["b"] = 4
+    print(counts.keys())
+}

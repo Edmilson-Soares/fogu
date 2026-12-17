@@ -1,0 +1,21 @@
+// Class 5: maps that contain themselves, with inner lists and maps, and lists that contain themselves.
+// Run with N from the command line (default 20000). The memory must stay bounded: run.sh compares
+// the max RSS with N=1000000 to that with N=100000 (see the `rss` line of the .expect).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+fn main() {
+    let n = count()
+    let sum = 0
+    for i in 0..n {
+        let x = { i: i, pad: [i, [i, i], { a: [i] }] }
+        x.me = x
+        x.pad.push(x)
+        let l = [x, [i]]
+        l.push(l)
+        sum += len(l) + x.pad[3].i
+    }
+    print(sum)
+}

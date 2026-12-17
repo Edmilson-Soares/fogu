@@ -1,0 +1,18 @@
+{10: 5, 9: 6, Beta: 4, _x: 7, alpha: 2, mid: 3, zeta: 1}
+[10, 9, Beta, _x, alpha, mid, zeta]
+[5, 6, 4, 7, 2, 3, 1]
+10 5
+9 6
+Beta 4
+_x 7
+alpha 2
+mid 3
+zeta 1
+10
+9
+Beta
+_x
+alpha
+mid
+zeta
+[10, 9, Beta, _x, alpha, mid, zeta] [[10, 5], [9, 6], [Beta, 4], [_x, 7], [alpha, 8], [mid, 3], [zeta, 1]]
