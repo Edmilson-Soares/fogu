@@ -241,6 +241,12 @@ per_thread! { static PROBLEM: Buffer = Buffer::new(); }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_json_parse(text: Str) -> Any {
     let mut r = Reader { source: bytes(text), at: 0, token: Buffer::new(), integer: 0, number: 0.0 };
+    // JSON is UTF-8 (RFC 8259)
+    if let Err(e) = std::str::from_utf8(r.source) {
+        r.at = e.valid_up_to();
+        PROBLEM.get().set(r.problem("the text is not valid UTF-8"));
+        return 0;
+    }
     r.whole().unwrap_or_else(|why| {
         PROBLEM.get().set(r.problem(why));
         0
