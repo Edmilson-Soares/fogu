@@ -1,0 +1,8 @@
+import * as sync from "fogu:sync"
+fn main() {
+    const mu = sync.Mutex()
+    mu.lock()
+    mu.unlock()
+    print("now")
+    mu.unlock()
+}

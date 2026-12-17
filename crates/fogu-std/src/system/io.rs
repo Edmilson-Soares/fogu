@@ -6,6 +6,7 @@ use crate::global::Global;
 use crate::runtime::{self, bytes::view};
 use crate::runtime::output::{fogu_flush, Stream};
 use crate::runtime::text::{bytes, Str};
+use crate::runtime::worker;
 use std::ffi::{c_int, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -667,7 +668,10 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_io_exit(code: i64) {
     fogu_flush();
-    unsafe { libc::exit((code & 255) as c_int) }
+    unsafe {
+        worker::exit(code);
+        libc::exit((code & 255) as c_int)
+    }
 }
 
 /// A name with the value after it, for each variable.

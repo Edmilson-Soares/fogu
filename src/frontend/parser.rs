@@ -41,6 +41,8 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
             p.export(&mut prog)?;
         } else if p.is_word("struct") {
             prog.structs.push(p.struct_decl()?);
+        } else if p.at_shared() {
+            prog.structs.push(p.shared_decl()?);
         } else if p.is_word("extern") {
             prog.externs.push(p.extern_fn()?);
         } else if p.is_word("fn") {
@@ -54,6 +56,11 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
             prog.main.push(s);
         }
     }
+}
+
+/// Is it written as the types of the standard modules?
+fn is_type_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_uppercase())
 }
 
 impl Parser {
@@ -211,6 +218,9 @@ impl Parser {
             let name = if self.is_word("struct") {
                 prog.structs.push(self.struct_decl()?);
                 prog.structs.last().unwrap().name.clone()
+            } else if self.at_shared() {
+                prog.structs.push(self.shared_decl()?);
+                prog.structs.last().unwrap().name.clone()
             } else if self.is_word("extern") {
                 prog.externs.push(self.extern_fn()?);
                 prog.externs.last().unwrap().name.clone()
@@ -335,6 +345,13 @@ impl Parser {
         while self.eat(".") {
             let (name, span) = self.ident()?;
             t = (format!("{}.{name}", t.0), t.1.to(span));
+        }
+        if t.0.rsplit('.').next().is_some_and(is_type_name) && self.eat("<") {
+            self.enter()?;
+            let (inner, _) = self.type_name()?;
+            self.depth -= 1;
+            self.close_angle()?;
+            t = (format!("{}<{inner}>", t.0), start.to(self.prev_span()));
         }
         if self.is("<") || self.is("|") {
             return self.error("generic and union types are not supported yet");
@@ -461,6 +478,26 @@ impl Parser {
         }
     }
 
+    fn at_shared(&self) -> bool {
+        self.is_word("shared") && matches!(self.peek_at(1), Tok::Ident(x) if x == "struct")
+    }
+
+    /// `shared struct Name { ... }` and `shared struct Name<T> { ... }`, only of the standard modules.
+    fn shared_decl(&mut self) -> R<Struct> {
+        let start = self.span();
+        self.bump();
+        self.bump();
+        let (name, _) = self.ident()?;
+        let generic = self.eat("<");
+        if generic {
+            self.ident()?;
+            self.expect(">")?;
+        }
+        let mut s = self.struct_body(name, start)?;
+        s.shared = Some(generic);
+        Ok(s)
+    }
+
     fn struct_decl(&mut self) -> R<Struct> {
         let start = self.span();
         self.bump();
@@ -468,8 +505,12 @@ impl Parser {
         if self.is("<") {
             return self.error("generic structs are not supported yet");
         }
+        self.struct_body(name, start)
+    }
+
+    fn struct_body(&mut self, name: String, start: Span) -> R<Struct> {
         self.expect("{")?;
-        let mut s = Struct { name, fields: Vec::new(), ctor: None, methods: Vec::new(), span: start };
+        let mut s = Struct { name, fields: Vec::new(), ctor: None, methods: Vec::new(), shared: None, span: start };
         loop {
             self.semicolons();
             if self.eat("}") {
@@ -955,7 +996,8 @@ impl Parser {
                 ExprKind::Bool(s == "true")
             }
             Tok::Ident(_) => {
-                let (name, _) = self.ident()?;
+                let (mut name, _) = self.ident()?;
+                self.type_argument(&mut name);
                 if self.is("(") && !self.nl() {
                     ExprKind::Call(name, self.arguments()?)
                 } else {
@@ -1054,7 +1096,8 @@ impl Parser {
                 continue;
             }
             self.bump();
-            let (name, _) = self.ident()?;
+            let (mut name, _) = self.ident()?;
+            self.type_argument(&mut name);
             let kind = if self.is("(") && !self.nl() {
                 ExprKind::MethodCall(Box::new(r), name, self.arguments()?)
             } else {
@@ -1063,6 +1106,21 @@ impl Parser {
             r = Expr { kind, span: span.to(self.prev_span()) };
         }
         Ok(r)
+    }
+
+    /// `sync.Atomic<int>(0)`: the type goes with the name. Otherwise the `<` is a comparison.
+    fn type_argument(&mut self, name: &mut String) {
+        if !is_type_name(name) || !self.is("<") {
+            return;
+        }
+        let (pos, depth) = (self.pos, self.depth);
+        self.bump();
+        if let (Ok((inner, _)), true, Tok::Punct("(")) = (self.type_name(), self.is(">"), self.peek_at(1)) {
+            self.bump();
+            *name = format!("{name}<{inner}>");
+            return;
+        }
+        (self.pos, self.depth) = (pos, depth);
     }
 
     fn arguments(&mut self) -> R<Vec<Expr>> {

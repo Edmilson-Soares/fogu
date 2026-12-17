@@ -1,0 +1,7 @@
+import * as sync from "fogu:sync"
+fn main() {
+    const wg = sync.WaitGroup()
+    wg.add()
+    wg.done()
+    wg.done()
+}

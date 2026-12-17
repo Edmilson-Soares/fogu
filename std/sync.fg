@@ -1,0 +1,131 @@
+// fogu:sync - what tasks share and wait for. The objects are like channels: every name of one is the same
+// object, also in the tasks of other cores, and who waits gives its turn to the other tasks.
+
+extern fn fogu_sync_fail(message: str)
+extern fn fogu_sync_start(handle: u64, most: int)
+extern fn fogu_sync_count(handle: u64): int
+extern fn fogu_sync_size(handle: u64): int
+extern fn fogu_sync_take(handle: u64, waits: int): int
+extern fn fogu_sync_give(handle: u64): int
+extern fn fogu_sync_add(handle: u64, by: int): int
+extern fn fogu_sync_wait(handle: u64)
+extern fn fogu_sync_change(handle: u64, by: int): int
+
+fn permits(n: int): chan<int> {
+    const c = chan<int>()
+    unsafe { fogu_sync_start(fogu_handle(c), n) }
+    return c
+}
+
+// `sync.Channel<int>(2)` is `chan<int>(2)`.
+export shared struct Channel<T> { }
+
+// Waits until a group of tasks is done.
+export shared struct WaitGroup {
+    new() { return chan<int>() }
+
+    fn add(n: int) {
+        unsafe { if fogu_sync_add(fogu_handle(self), n) == 0 { fogu_sync_fail("WaitGroup counter would become negative") } }
+    }
+    fn add_to() { unsafe { fogu_sync_add(fogu_handle(self), 1) } }
+    fn done() {
+        unsafe { if fogu_sync_add(fogu_handle(self), -1) == 0 { fogu_sync_fail("WaitGroup.done() called more times than add()") } }
+    }
+    fn wait() { unsafe { fogu_sync_wait(fogu_handle(self)) } }
+    fn get_count(): int { unsafe { return fogu_sync_count(fogu_handle(self)) } }
+}
+
+// One task at a time between `lock` and `unlock`, in the order in which they came.
+export shared struct Mutex {
+    new() { return permits(1) }
+
+    fn lock() { unsafe { fogu_sync_take(fogu_handle(self), 1) } }
+    fn tryLock(): bool { unsafe { return fogu_sync_take(fogu_handle(self), 0) == 1 } }
+    fn unlock() {
+        unsafe { if fogu_sync_give(fogu_handle(self)) == 0 { fogu_sync_fail("unlock of a mutex that is not locked") } }
+    }
+    fn get_locked(): bool { unsafe { return fogu_sync_count(fogu_handle(self)) == 0 } }
+}
+
+// At most `size` tasks at a time.
+export shared struct Semaphore {
+    new(size: int) {
+        if size < 1 { unsafe { fogu_sync_fail(`sync.Semaphore(n) expects an int >= 1, got ${size}`) } }
+        return permits(size)
+    }
+
+    fn acquire() { unsafe { fogu_sync_take(fogu_handle(self), 1) } }
+    fn tryAcquire(): bool { unsafe { return fogu_sync_take(fogu_handle(self), 0) == 1 } }
+    fn release() {
+        unsafe { if fogu_sync_give(fogu_handle(self)) == 0 { fogu_sync_fail("release of a semaphore with no permit taken") } }
+    }
+    fn get_available(): int { unsafe { return fogu_sync_count(fogu_handle(self)) } }
+    fn get_size(): int { unsafe { return fogu_sync_size(fogu_handle(self)) } }
+}
+
+// Calls a function the first time only. The others do not wait for it to end.
+export shared struct Once {
+    new() { return permits(1) }
+
+    fn do(call) {
+        let first = false
+        unsafe { first = fogu_sync_take(fogu_handle(self), 0) == 1 }
+        if first { call() }
+    }
+    fn get_done(): bool { unsafe { return fogu_sync_count(fogu_handle(self)) == 0 } }
+}
+
+// The value is in the channel, except for who is using it.
+fn taken(cell) {
+    while true {
+        const value = <-cell
+        if value != nil { return value }
+    }
+}
+
+fn read(cell) {
+    const value = taken(cell)
+    const copy = fogu_copy(value)
+    cell <- value
+    return copy
+}
+
+fn change(cell: chan<int>, by: int): int { unsafe { return fogu_sync_change(fogu_handle(cell), by) } }
+
+// A value that several tasks read and change, one at a time.
+export shared struct Atomic<T> {
+    new(value) {
+        const cell = fogu_channel(value)
+        cell <- value
+        return cell
+    }
+    new_to() {
+        const cell = chan<int>(1)
+        cell <- 0
+        return cell
+    }
+
+    fn get() { return read(self) }
+    fn set(value) {
+        taken(self)
+        self <- value
+    }
+    // The new value. Only for int.
+    fn add(by: int): int { return change(self, by) }
+    fn add_to(): int { return change(self, 1) }
+    // `next` takes the place of the value if it is `old`.
+    fn compareAndSwap(old, next): bool {
+        const value = taken(self)
+        if value == old {
+            self <- next
+            return true
+        }
+        self <- value
+        return false
+    }
+    fn load() { return read(self) }
+    fn store(value) {
+        taken(self)
+        self <- value
+    }
+}

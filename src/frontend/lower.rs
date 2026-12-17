@@ -35,7 +35,7 @@ fn code(t: Type) -> &'static str {
         Type::Optional(_) => "i64",
         Type::Ref(..) | Type::Ptr(..) => "p",
         Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes => "i64",
-        Type::Unit | Type::Unknown => "v",
+        Type::Unit | Type::Named(..) | Type::Unknown => "v",
     }
 }
 
@@ -69,7 +69,7 @@ fn ir_ty(t: Type) -> Ty {
         // a `T?` of an owned value is the value itself (0 is `nil`); the others, a cell
         Type::Optional(inner) if inner.is_owned() => ir_ty(*inner),
         Type::Optional(_) => Ty::I64,
-        Type::Unit | Type::Unknown => Ty::Unit,
+        Type::Unit | Type::Named(..) | Type::Unknown => Ty::Unit,
     }
 }
 
@@ -624,6 +624,7 @@ impl FnLower<'_> {
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
             Type::Chan(element) => {
+                let element = if let Type::Named(_, _, item) = element { item } else { element };
                 let (callee, name) = self.chan_function(*element);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
