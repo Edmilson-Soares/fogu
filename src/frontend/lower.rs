@@ -2136,6 +2136,25 @@ impl FnLower<'_> {
             (_, Bytes) => return self.rt("fogu_bytes_from_list", &[Ty::I64], Ty::I64, vec![v]),
             _ => {}
         }
+        // only templates convert a `T?`: `nil` is the word, as in `print`
+        if let Optional(inner) = from {
+            let some = self.present(from, v.clone());
+            let slot = self.slot(Ty::Str, "$text");
+            let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
+            self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: no });
+            self.cur = yes;
+            let value = if from.is_boxed_optional() { self.peek(*inner, v) } else { v };
+            let text = self.convert(*inner, to, value);
+            self.emit(Inst::Store { slot, val: text });
+            self.terminate(Term::Br(end));
+            self.cur = no;
+            let nil = self.m.string("nil");
+            let text = self.convert(Str, to, nil);
+            self.emit(Inst::Store { slot, val: text });
+            self.terminate(Term::Br(end));
+            self.cur = end;
+            return self.load(slot);
+        }
         if from == Error {
             return self.rt("fogu_error_text", &[Ty::Str], Ty::Str, vec![v]);
         }

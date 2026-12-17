@@ -1,0 +1,5 @@
+struct P { n: int = 0 }
+fn main() {
+    const p: P? = nil
+    print(`the point is ${p}`)
+}

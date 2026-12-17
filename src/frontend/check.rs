@@ -3712,6 +3712,11 @@ impl<'a> Checker<'a> {
                 let mut acc: Option<TExpr> = None;
                 for p in parts {
                     let v = self.value(fr, p)?;
+                    let inner = if let Type::Optional(t) = v.ty { *t } else { v.ty };
+                    let opaque = matches!(inner, Type::Chan(_) | Type::Ref(..) | Type::Ptr(..) | Type::Fn(_));
+                    if opaque || inner.is_compound() {
+                        return fail(format!("a template does not take {}", v.ty.name()), p.span);
+                    }
                     let v = if v.ty.is_text() {
                         v
                     } else {
