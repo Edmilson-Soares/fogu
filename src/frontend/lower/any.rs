@@ -20,6 +20,8 @@ pub(super) enum Conversion {
     Methods,
     /// Shows each `any` of a struct.
     See,
+    /// Receives from a channel in an `any`: a new `any`, or 0 when it is closed.
+    Receive,
 }
 
 impl FnLower<'_> {
@@ -161,7 +163,25 @@ impl FnLower<'_> {
                 let (_, end) = self.chan_function(*item);
                 let end = self.address(&end);
                 let name = self.m.string(&t.name());
-                return self.rt("fogu_any_channel", &[Ty::I64, Ty::Str, Ty::I64], Ty::I64, vec![v, name, end]);
+                let receive = self.conversion(Conversion::Receive, t, vec![Ty::I64; 3], |l| {
+                    let optional = if *item == Type::Any { Type::Any } else { Type::Optional(Box::leak(Box::new(*item))) };
+                    let v = l.receive(Value::Param(0), optional);
+                    let some = l.present(optional, v.clone());
+                    l.choose(
+                        some,
+                        Ty::I64,
+                        |l| {
+                            let a = l.to_any(optional, v.clone());
+                            l.free(optional, v.clone());
+                            a
+                        },
+                        |_| Value::ConstInt(0, Ty::I64),
+                    )
+                });
+                let receive = self.m.funcs[receive].name.clone();
+                let receive = self.address(&receive);
+                let params = [Ty::I64, Ty::Str, Ty::I64, Ty::I64];
+                return self.rt("fogu_any_channel", &params, Ty::I64, vec![v, name, end, receive]);
             }
             Type::Struct(id, _) => return self.wrap_struct(id, t, v),
             _ => {

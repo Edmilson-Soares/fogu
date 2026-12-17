@@ -430,16 +430,17 @@ pub unsafe extern "C" fn fogu_any_struct(handle: i64, name: Str, fields: Str, me
     o.write(Object { handle, name, fields, methods, access, call, end, see, shared: 0, exclusive: false });
     make(Value::Struct(o))
 }
-/// Takes a channel. `name`: "chan<int>".
+/// Takes a channel. `name`: "chan<int>"; `receive` gives what it receives as a new `any`, or 0 when it
+/// is closed.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_any_channel(handle: i64, name: Str, end: i64) -> Any {
+pub unsafe extern "C" fn fogu_any_channel(handle: i64, name: Str, end: i64, receive: i64) -> Any {
     // it has no fields nor methods
     extern "C" fn access(_: i64, _: i64, _: Any) -> Any {
         NIL
     }
     extern "C" fn see(_: i64) {}
     let (access, see) = (access as *const () as i64, see as *const () as i64);
-    let v = fogu_any_struct(handle, name, c"".as_ptr(), c"".as_ptr(), access, access, end, see);
+    let v = fogu_any_struct(handle, name, c"".as_ptr(), c"".as_ptr(), access, receive, end, see);
     if let Value::Struct(o) = read(v) {
         (*node(v)).value = Value::Channel(o);
     }
@@ -1111,6 +1112,28 @@ pub unsafe extern "C" fn fogu_any_items(v: Any) -> i64 {
         v => die(format!("cannot go through a value of type '{}'", v.name())),
     };
     raw_list(&all)
+}
+/// What `for x in v` goes through: `v` if it is a channel, or a new list as `fogu_any_items` gives it.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_iterable(v: Any) -> Any {
+    if let Value::Channel(_) = read(v) {
+        return retain(v);
+    }
+    make(Value::List(fogu_any_items(v)))
+}
+/// The element `i` of what `fogu_any_iterable` gave, or what the channel receives: a new reference, or 0
+/// at the end.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_next(v: Any, i: i64) -> Any {
+    match read(v) {
+        Value::List(l) => items(l).get(i as usize).map_or(0, |v| retain(*v)),
+        Value::Channel(o) => ((*o).call)((*o).handle, 0, 0),
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_ended(v: Any) -> i64 {
+    (v == 0).into()
 }
 /// The second of `for a, b in v`: the same, but the values of a map.
 #[no_mangle]

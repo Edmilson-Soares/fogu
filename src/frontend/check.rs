@@ -3560,6 +3560,9 @@ impl<'a> Checker<'a> {
             temporaries.push(place);
             TExpr { kind: TKind::Load(place), ty, span }
         };
+        if l.ty == Type::Any && index.is_none() {
+            return self.for_any(fr, var, l, body, span, out);
+        }
         // of an `any`, lists with what it has now: the values, and the positions or keys
         let mut keys = None;
         if l.ty == Type::Any {
@@ -3663,6 +3666,41 @@ impl<'a> Checker<'a> {
 
     /// `for v in ch`: receives until the channel closes.
     #[allow(clippy::too_many_arguments)]
+    /// `for v in x` of an `any`: a list with what a list, map, text or `bytes` has now, or, of a channel, what
+    /// it receives until it is closed.
+    fn for_any(&mut self, fr: &mut Frame, var: &str, whole: TExpr, body: &[Stmt], span: Span, out: &mut Vec<TStmt>) -> R<()> {
+        let local = |fr: &mut Frame, name: &str, ty: Type| {
+            let place = Place::Local(fr.locals.len());
+            fr.locals.push((name.into(), ty));
+            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: false, inferred: false });
+            place
+        };
+        let load = |p, ty| TExpr { kind: TKind::Load(p), ty, span };
+        let held = local(fr, "$any", Type::Any);
+        out.push(TStmt::Store(held, any::any_call("iterable", vec![whole], Type::Any, span)));
+        let counter = local(fr, "$for", Type::Int);
+        out.push(TStmt::Store(counter, TExpr { kind: TKind::Int(0), ty: Type::Int, span }));
+
+        fr.scopes.push(HashMap::new());
+        let name = if var == "_" { "$item" } else { var };
+        let item = local(fr, name, Type::Any);
+        let next = any::any_call("next", vec![load(held, Type::Any), load(counter, Type::Int)], Type::Any, span);
+        let ended = any::any_call("ended", vec![load(item, Type::Any)], Type::Bool, span);
+        let mut inner = vec![TStmt::Store(item, next), TStmt::If(ended, vec![TStmt::Break], Vec::new())];
+        fr.loops.push(fr.scopes.len() - 1);
+        let end = scoped(fr, fr.scopes.len() - 1);
+        let rest = self.block(fr, body);
+        fr.loops.pop();
+        fr.scopes.pop();
+        inner.extend(rest?);
+        inner.push(TStmt::Drop { places: end, end: true });
+        let one = TExpr { kind: TKind::Int(1), ty: Type::Int, span };
+        let step = TExpr { kind: TKind::Binary(BinOp::Add, Box::new(load(counter, Type::Int)), Box::new(one)), ty: Type::Int, span };
+        out.push(TStmt::Loop { cond: None, body: inner, step: vec![TStmt::Assign(counter, step)] });
+        out.push(TStmt::Drop { places: vec![held], end: true });
+        Ok(())
+    }
+
     fn for_channel(
         &mut self,
         fr: &mut Frame,

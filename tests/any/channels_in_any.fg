@@ -1,0 +1,56 @@
+// `for` over an `any` that has a channel receives until it is closed, as over a typed channel
+struct P { n: int = 0 }
+fn produce(c: chan<int>, n: int) {
+    for i in 0..n { c <- i }
+    close(c)
+}
+fn main() {
+    const c = chan<String>(2)
+    c <- "x"
+    close(c)
+    const named = {"a": c}
+    for v in named["a"] { print(v) }
+
+    // a task sends while the loop receives, through an unbuffered channel
+    const ints: chan<int> = chan(0)
+    fg produce(ints, 5)
+    let held: any = { c: ints }
+    let total = 0
+    for v in held.c {
+        if v == 1 { continue }
+        total += v
+        if v == 3 { break }
+    }
+    print(total)
+    for v in held.c { total += v }
+    print(total)
+
+    // other element types
+    const f: chan<float> = chan(3)
+    f <- 1.5
+    f <- 2.5
+    close(f)
+    for v in { f: f }.f { print(v, typeof(v)) }
+    const ps: chan<P> = chan(2)
+    let p = new P()
+    p.n = 7
+    ps <- p
+    close(ps)
+    for v in [ps][0] { print(v.n) }
+    const texts: chan<String> = chan(2)
+    texts <- "a" + "b"
+    close(texts)
+    for v in { m: texts }.m { print(v + "!") }
+    const anys: chan<any> = chan(3)
+    anys <- [1, "a"]
+    anys <- nil
+    anys <- { k: 1 }
+    close(anys)
+    let box = [anys]
+    for v in box[0] { print(v) }
+    // and what a list, map and text give, as before
+    for v in [1, "b"] { print(v) }
+    for k in { b: 1, a: 2 } { print(k) }
+    let word: any = "hé"
+    for ch in word { print(ch) }
+}
