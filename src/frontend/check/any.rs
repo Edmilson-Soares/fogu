@@ -515,6 +515,14 @@ impl Checker<'_> {
     pub(super) fn chain(&mut self, fr: &mut Frame, e: &Expr, before: &Expr) -> R<TExpr> {
         self.examine(before);
         let v = self.expr(fr, before)?;
+        if let Type::Optional(_) = v.ty {
+            let message = format!(
+                "'?.' is for an any; on a {} it is not supported yet: test it with 'if x != nil {{ ... }}', inside which it is a {}",
+                v.ty.name(),
+                v.ty.inner().name()
+            );
+            return fail(message, before.span);
+        }
         if v.ty != Type::Any {
             fr.tried.push((before.span, v));
             let whole = self.expr(fr, e);
