@@ -24,12 +24,16 @@ fn main() {
         let list: any = []
         for i in 0..8 { list.push(make(how, i)) }
         for x in list { x.victim = list }
-        let probe = make("none", 5)
+        // contains and index_of call the argument's equals, as in 0.8.9
+        let probe = make(how, 5)
+        probe.victim = list
         print(how, list.contains(probe), len(list))
         let again: any = []
         for i in 0..8 { again.push(make(how, i)) }
         for x in again { x.victim = again }
-        print(how, again.index_of(make("none", 6)), len(again))
+        let other = make(how, 6)
+        other.victim = again
+        print(how, again.index_of(other), len(again))
         let a: any = []
         let b: any = []
         for i in 0..6 { a.push(make(how, i)) b.push(make("none", i)) }

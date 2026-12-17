@@ -16,6 +16,10 @@ The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, fun
 
 A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
 
+## Which `equals` is called
+
+As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(element)`, for every element, also after one was equal; `a == b` of lists calls each element's, `a[i].equals(b[i])`, and stops at the first that is not. An `equals` that is not symmetric therefore gives answers that depend on the side (`tests/any/equals_side.fg`). What is compared is what the lists had when the comparison began.
+
 ## A map literal without a type
 
 `{ name: "x", n: 1 }` without a type is an `any`, as every map of 0.8.9, also when all the values have one type; `map<str, int>` is written. It does what 0.8.9 does, and so it differs from a typed `map<K, V>`, which keeps the meaning of 0.9.0-beta.1 (`tests/any/untyped_maps.fg` and the `err_` tests named here show each point):
@@ -44,7 +48,7 @@ Freeing (also through structs and functions that keep an `any`), freezing, the c
 `a.me = a` is allowed, as in 0.8, and the number of references alone would never free it. `runtime/any/cycles.rs` does, with trial deletion (Bacon and Rajan):
 
 - A list, map or struct whose references go down, but not to none, is a suspect, and so is what a closure keeps when the closure loses a reference and has others. Nothing else is ever looked at: typed code has no suspects.
-- It follows what is inside a list or map, every `any` of a struct, also inside its typed fields (`list<any>`, `map<str, any>`, `any?`, a struct, a function), and what a function keeps. The object of a typed closure, which several `any` functions and typed variables may share, is followed as one more value with its own number of references: it is garbage only if all of them come from what is garbage.
+- It follows what is inside a list or map, every `any` of a struct, also inside its typed fields (`list<any>`, `map<str, any>`, `any?`, a struct, a function), and what a function keeps. The object of a typed closure, which several `any` functions and typed variables may share, is followed as one more value with its own number of references: it is garbage only if all of them come from what is garbage. A closure that keeps another names it to the runtime instead of showing what it keeps, so a chain of closures is followed one by one, and a closure that loses a reference only makes suspects of what it keeps directly: the cost does not grow with the length of the chain (`tests/any/closure_chain.fg`, 200,000 closures). A program without `any` has none of this.
 - What is waiting in a channel is not followed: a cycle through the buffer of a channel is never freed.
 - When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The next collection waits for as many suspects as there were values found alive, at least 10,000, so a big structure that is alive is not walked again and again; what was freed does not count, or a program that makes much garbage would wait longer each time and grow.
 - It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.

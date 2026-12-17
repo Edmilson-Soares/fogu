@@ -305,21 +305,35 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
     freeing.0 = false;
 }
 
-/// What a `const` receives never changes again, nor what is inside.
+/// What a `const` receives never changes again, nor what is inside, also what its closures keep.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
     let wanted = if global != 0 { Frozen::Global } else { Frozen::Const };
     let mut pending = vec![v];
-    while let Some(v) = pending.pop() {
-        let n = node(v);
-        if !n.is_null() && !matches!((*n).frozen, f if f == wanted || f == Frozen::Global) {
-            cycles::forget(n);
-            (*n).frozen = wanted;
-            match (*n).value {
-                Value::Struct(o) => cycles::seen_all((*o).see, (*o).handle).into_iter().for_each(|place| pending.push(*place)),
-                Value::Function(f) => cycles::seen_all((*f).see, (*f).object).into_iter().for_each(|place| pending.push(*place)),
-                value => inside(value, &mut |place| pending.push(*place)),
+    let mut closures = Vec::new();
+    let mut done = std::collections::HashSet::new();
+    let mut add = |(places, more): (Vec<*mut Any>, Vec<(i64, extern "C" fn(i64))>), pending: &mut Vec<Any>, closures: &mut Vec<_>| {
+        places.into_iter().for_each(|place| pending.push(*place));
+        closures.extend(more);
+    };
+    loop {
+        if let Some(v) = pending.pop() {
+            let n = node(v);
+            if !n.is_null() && !matches!((*n).frozen, f if f == wanted || f == Frozen::Global) {
+                cycles::forget(n);
+                (*n).frozen = wanted;
+                match (*n).value {
+                    Value::Struct(o) => add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures),
+                    Value::Function(f) if (*f).object != 0 => closures.push(((*f).object, (*f).see)),
+                    value => inside(value, &mut |place| pending.push(*place)),
+                }
             }
+        } else if let Some((object, see)) = closures.pop() {
+            if done.insert(object) {
+                add(cycles::shown(see, object), &mut pending, &mut closures);
+            }
+        } else {
+            break;
         }
     }
 }
