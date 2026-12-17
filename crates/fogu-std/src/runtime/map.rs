@@ -3,6 +3,8 @@
 use super::memory::{drop_value, raw_free, raw_resize, raw_zeroed, value};
 use super::output::die;
 use super::text::{fogu_str_copy, fogu_str_drop, bytes, shown, Str};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::OnceLock;
 
 struct Map {
     length: i64,
@@ -19,19 +21,24 @@ struct Map {
 }
 
 impl Map {
+    /// With a key that only this process knows: who chooses the names of a JSON or a CSV could
+    /// otherwise choose names that fall in the same place, and each search would see them all.
     unsafe fn hash(&self, key: i64) -> u64 {
+        static SEED: OnceLock<(RandomState, u64, u64)> = OnceLock::new();
+        let &(ref text, a, b) = SEED.get_or_init(|| {
+            let seed = RandomState::new();
+            let (a, b) = (seed.hash_one(0u64), seed.hash_one(1u64));
+            (seed, a, b | 1)
+        });
         if self.text {
-            let mut h = 1469598103934665603u64;
-            let mut s = key as *const u8;
-            while *s != 0 {
-                h = (h ^ u64::from(*s)).wrapping_mul(1099511628211);
-                s = s.add(1);
-            }
-            return h;
+            return text.hash_one(bytes(key as Str));
         }
-        let h = key as u64;
-        let h = (h ^ (h >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
-        h ^ (h >> 33)
+        // SipHash, which texts use, makes a map of numbers take twice the time
+        let mix = |x: u64, y: u64| {
+            let p = u128::from(x) * u128::from(y);
+            p as u64 ^ (p >> 64) as u64
+        };
+        mix(mix(key as u64 ^ a, b) ^ b, a | 1)
     }
 
     unsafe fn same(&self, a: i64, b: i64) -> bool {
@@ -183,4 +190,33 @@ pub unsafe extern "C" fn fogu_map_free(h: i64) {
     raw_free(m.values);
     raw_free(m.index);
     drop_value(h as *mut Map);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers and texts that the hash without a key (FNV-1a, and a product for numbers) put in the
+    /// same place: with a key, they spread as any others.
+    #[test]
+    fn chosen_keys_spread() {
+        unsafe fn longest(m: &Map, keys: &[i64]) -> usize {
+            let mut places = std::collections::HashMap::new();
+            keys.iter().for_each(|&k| *places.entry(m.hash(k) & 0xfff).or_insert(0) += 1);
+            places.into_values().max().unwrap()
+        }
+        let old = |s: &str| s.bytes().fold(1469598103934665603u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
+        let names: Vec<_> = (0..).map(|i| format!("k{i}\0")).filter(|s| old(&s[..s.len() - 1]) & 0xfff == 0).take(1000).collect();
+        let number = |i: &i64| {
+            let h = *i as u64;
+            let h = (h ^ (h >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+            (h ^ (h >> 33)) & 0xfff == 0
+        };
+        let numbers: Vec<_> = (0..).filter(number).take(1000).collect();
+        let texts: Vec<_> = names.iter().map(|s| s.as_ptr() as i64).collect();
+        unsafe {
+            assert!(longest(map(fogu_map_new(1)), &texts) < 20);
+            assert!(longest(map(fogu_map_new(0)), &numbers) < 20);
+        }
+    }
 }
