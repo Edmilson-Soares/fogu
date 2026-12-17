@@ -1768,8 +1768,19 @@ impl<'a> Checker<'a> {
 
     fn stmts(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
         let mut out = Vec::new();
+        // the first error that a promotion may cure: the pass goes on to find the other promotions that the
+        // next pass would need, so a program does not take a pass for each one
+        let mut cured = None;
         for (i, s) in stmts.iter().enumerate() {
-            self.stmt(fr, s, &mut out)?;
+            let before = self.promoted.len();
+            if let Err(e) = self.stmt(fr, s, &mut out) {
+                let declares = !matches!(s.kind, StmtKind::Expr(_) | StmtKind::Assign { .. } | StmtKind::AssignField { .. } | StmtKind::AssignIndex { .. });
+                if self.promoted.len() == before || declares {
+                    return Err(cured.unwrap_or(e));
+                }
+                cured.get_or_insert(e);
+                continue;
+            }
             // receiving an error and never looking at it is the same as ignoring it
             if let StmtKind::LetPair { error, .. } = &s.kind {
                 if error != "_" && !self.shared.contains(error) {
@@ -1781,7 +1792,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        Ok(out)
+        match cured {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
     }
 
     fn block(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
