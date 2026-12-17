@@ -72,6 +72,8 @@ pub enum ExprKind {
     Template(Vec<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    /// What an arm of `match` gives a name to: a copy of a number, a look at what has an owner.
+    Look(Box<Expr>),
     /// `~a`.
     Flip(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
@@ -179,7 +181,7 @@ impl Expr {
         match &self.kind {
             Int(_) | Float(_) | Str(_) | Bool(_) | Var(_) | Nil | Duration(_) | Lambda(_) | Block(_) => Vec::new(),
             Template(v) | Call(_, v) | New(_, v) | List(v) => v.iter().collect(),
-            Neg(a) | Not(a) | Flip(a) | Ref(_, a) | Deref(a) | Field(a, _) | Try(a) | Recv(a) => vec![a],
+            Neg(a) | Not(a) | Flip(a) | Look(a) | Ref(_, a) | Deref(a) | Field(a, _) | Try(a) | Recv(a) => vec![a],
             Binary(_, a, b) | Index(a, b) | Chain(a, _, b) => vec![a, b],
             Ternary(a, b, c) => vec![a, b, c],
             MethodCall(a, _, v) | CallValue(a, v) => std::iter::once(&**a).chain(v).collect(),

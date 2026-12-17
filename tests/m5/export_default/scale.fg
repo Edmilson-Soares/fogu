@@ -1,0 +1,6 @@
+const FACTOR = 3
+
+fn scale(n: int): int { return n * FACTOR }
+
+export default scale
+export fn twice(n: int): int { return n * 2 }

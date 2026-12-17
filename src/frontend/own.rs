@@ -200,7 +200,19 @@ impl Func<'_> {
                 o
             }
             TKind::FieldAddr(o, _) | TKind::IndexAddr(o, _) => self.roots(o)?,
-            _ => return Err(unnamed(e.span)),
+            // values that nobody has yet, or that are not addresses
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Neg(_) | TKind::Not(_)
+            | TKind::Binary(..) | TKind::Convert(_) | TKind::Len(_) | TKind::Extern(..) | TKind::Offset(..)
+            | TKind::New(..) | TKind::ListNew(_) | TKind::Push(..) | TKind::Pop(_) | TKind::Contains(..)
+            | TKind::MapNew(_) | TKind::MapGet(..) | TKind::Remove(..) | TKind::Copy(_) | TKind::Keys(_)
+            | TKind::Values(_) | TKind::KeyAt(..) | TKind::Nil | TKind::Closure(..) | TKind::MakeChan(_)
+            | TKind::Recv(_) | TKind::Close(_) | TKind::Some(_) | TKind::CloneOpt(_) | TKind::MakeError(_)
+            | TKind::IsSome(_) | TKind::ErrorMessage(_)
+            // what comes out of these has an owner that only they know
+            | TKind::Call(..) | TKind::CallValue(..) | TKind::Ternary(..) | TKind::Block(..) | TKind::Bind(..)
+            | TKind::Coalesce(..) | TKind::Unwrap(_) | TKind::Try(..) | TKind::TempRef(_)
+            | TKind::Load(Place::Global(_)) | TKind::Move(_) | TKind::AddrOf(Place::Global(_)) | TKind::Deref(_)
+            | TKind::Field(..) | TKind::Index(..) => return Err(unnamed(e.span)),
         })
     }
 
@@ -211,7 +223,20 @@ impl Func<'_> {
             TKind::Load(Place::Global(_)) => HashSet::new(),
             TKind::Field(o, _) | TKind::Index(o, _) => self.roots(o)?,
             TKind::Deref(r) => self.targets(r)?,
-            _ => return Err(unnamed(e.span)),
+            // values that nobody has yet, or that are not addresses
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Neg(_) | TKind::Not(_)
+            | TKind::Binary(..) | TKind::Convert(_) | TKind::Len(_) | TKind::Extern(..) | TKind::Offset(..)
+            | TKind::New(..) | TKind::ListNew(_) | TKind::Push(..) | TKind::Pop(_) | TKind::Contains(..)
+            | TKind::MapNew(_) | TKind::MapGet(..) | TKind::Remove(..) | TKind::Copy(_) | TKind::Keys(_)
+            | TKind::Values(_) | TKind::KeyAt(..) | TKind::Nil | TKind::Closure(..) | TKind::MakeChan(_)
+            | TKind::Recv(_) | TKind::Close(_) | TKind::Some(_) | TKind::CloneOpt(_) | TKind::MakeError(_)
+            | TKind::IsSome(_) | TKind::ErrorMessage(_)
+            // what comes out of these has an owner that only they know
+            | TKind::Call(..) | TKind::CallValue(..) | TKind::Ternary(..) | TKind::Block(..) | TKind::Bind(..)
+            | TKind::Coalesce(..) | TKind::Unwrap(_) | TKind::Try(..) | TKind::TempRef(_)
+            | TKind::Move(Place::Global(_)) | TKind::AddrOf(_) | TKind::FieldAddr(..) | TKind::IndexAddr(..) => {
+                return Err(unnamed(e.span));
+            }
         })
     }
 
@@ -596,8 +621,18 @@ impl Func<'_> {
             // a global `str` is static, and so is the `str` that a function returns (`result`)
             TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
             TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
-            // a new kind of expression is refused until it is listed here
-            _ => View::Temporary,
+            // the value of a block is a text with an owner, which nobody has yet; what is bound ends here
+            TKind::Block(..) | TKind::Bind(..) => View::Temporary,
+            // these also make a new text, or take it from a `T?` that was copied
+            TKind::Coalesce(..) | TKind::Some(_) | TKind::Unwrap(_) | TKind::CloneOpt(_) | TKind::Convert(_) => View::Temporary,
+            // a new text, or no text at all
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Move(_) | TKind::Neg(_) | TKind::Not(_)
+            | TKind::Binary(..) | TKind::Len(_) | TKind::AddrOf(_) | TKind::Offset(..) | TKind::FieldAddr(..)
+            | TKind::New(..) | TKind::ListNew(_) | TKind::TempRef(_) | TKind::IndexAddr(..) | TKind::Push(..)
+            | TKind::Pop(_) | TKind::Contains(..) | TKind::MapNew(_) | TKind::MapGet(..) | TKind::Remove(..)
+            | TKind::Copy(_) | TKind::Keys(_) | TKind::Values(_) | TKind::Nil | TKind::Closure(..)
+            | TKind::MakeChan(_) | TKind::Recv(_) | TKind::Close(_) | TKind::MakeError(_) | TKind::IsSome(_)
+            | TKind::ErrorMessage(_) => View::Temporary,
         }
     }
 

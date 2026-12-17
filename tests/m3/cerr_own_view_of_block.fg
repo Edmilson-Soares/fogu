@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { const r: str = if true { let y = big(7)
+ y } else { "n" }
+ print(r) }
+f()

@@ -1,0 +1,148 @@
+// who owns what in the syntax of 0.9: each function was run with guarded memory
+struct Note {
+    title: String?
+    tags: list<String>?
+    fn set(t) { this.title = String(t) }
+    fn clear() { this.title = nil  this.tags = nil }
+}
+interface Titled { title: String?  fn set(t: str) }
+fn made() {
+    let n = new Note()
+    n.title = "ab".repeat(4)
+    n.tags = ["x".repeat(3)]
+    return n
+}
+fn big(n) { return "ab".repeat(n) }
+fn eat(s: String) { print("eat", s) }
+
+// a value that comes out of a checked field stays after the field changes
+fn defaults() {
+    let n = made()
+    let a = n.title ?? "none"
+    const b = n.title != nil ? n.title : "none"
+    const c = if n.title != nil { const q = n.title  q } else { "none" }
+    const d = n.title?.upper() ?? "x"
+    n.clear()
+    print(a, b, c, d, n.title)
+}
+defaults()
+
+// functions that outlive the place where they were made
+fn keeps() { let n = big(3)  return () => n }
+fn counts() { let l = [big(3)]  return () => l.len() }
+fn sees() {
+    let n = big(3)
+    const w: str = n
+    const g = () => w.len()
+    n = "q"
+    return g()
+}
+const kept = keeps()
+const counted = counts()
+print(kept(), kept(), counted(), sees())
+fn inside() {
+    let l = [big(1), big(2)]
+    let last = ""
+    l.each((x) => { last = String(x) })
+    for x in l { const add = () => l.push("z")  print(x) }
+    print(last)
+}
+inside()
+
+// the name in an arm of 'match' is the value that was compared
+fn names(x: int) {
+    match x { 1 => {} n => { x = 6  print(n, x) } }
+    let s = big(2)
+    const r = match s { "x" => "no" n => n }
+    s = "q"
+    print(r, s)
+    let l = [big(2), "b"]
+    match l.pop() { "b" => print("b") n => print(n) }
+    match l.pop() { "b" => print("b") n => { l.push(big(1))  print(n, l) } }
+}
+names(5)
+fn choose(first: bool): String { let a = big(2)  return match first { true => a false => "lit" } }
+fn chosen(first: bool) { let l = [big(2)]  const r = match first { true => l false => [big(1)] }  print(r) }
+print(choose(true), choose(false))
+chosen(true)
+chosen(false)
+fn grows() { let l = [1]  l.push(if true { l.push(5)  2 } else { 3 })  print(l) }
+grows()
+
+// what 'defer f(x)' gets is the value of x at that line
+fn later() {
+    let s = big(2)
+    defer print(s)
+    defer eat(s)
+    s = "other"
+    let n = made()
+    defer print(n.title)
+    n.clear()
+}
+later()
+fn returned() { let s = big(2)  defer eat(s)  return s }
+print(returned())
+fn block() {
+    let l = [big(1)]
+    const v = l[0].len()
+    defer { l.push("z")  print(l, v) }
+    l.push("a")
+    return l.len()
+}
+print(block())
+fn fails() { if true { return nil, error("bad " + big(1)) }  return 1, nil }
+fn stops() { let s = big(2)  defer print("d", s)  const n, err = fails()  if err != nil { return nil, err }  s = "z"  return n, nil }
+const _, stopped = stops()
+print(stopped)
+
+// the rest of the arguments is a list of the function
+fn rest(...xs: list<String>) { xs.push("end")  return xs }
+fn each(...xs) { for x in xs { print(x) }  return xs.len() }
+fn together() {
+    let a = big(2)
+    print(rest(String(a), "b"), rest())
+    print(each(String(a), "b"), each(1, 2))
+    print(a)
+}
+together()
+
+// values by default that use the parameters before them
+fn double(a: String, b: String = a + "!", c = b.len()) { a = "x"  print(a, b, c) }
+double(big(1))
+double(big(1), "k")
+fn adder(a: list<String>, b = a.len(), c = [big(1)]) { c.push("x")  return (n: int) => n + b + c.len() }
+print(adder([big(1), "q"])(1), adder([], 5)(1))
+
+// interfaces
+fn rename(n: &mut Titled) { n.set("zz")  print(n.title) }
+fn titles(l: list<Titled>) { for n in l { print(n.title) } }
+struct Box { item: Titled? }
+fn satisfied() {
+    let n = made()
+    rename(&mut n)
+    let l = [n, made()]
+    titles(l)
+    l.push(made())
+    let b = new Box()
+    b.item = made()
+    const t = b.item?.title ?? ""
+    b.item = nil
+    print(l.len(), t, b.item?.title)
+}
+satisfied()
+
+// '?.' one after the other
+fn chain(n: Note?) { const t = n?.title?.len()  const g = n?.tags?.len()  n = nil  print(t, g, n?.title) }
+chain(made())
+chain(nil)
+
+// what a task keeps is its own
+fn tasks() {
+    let s = big(1)
+    const ch: chan<String> = chan(1)
+    const send = () => { ch <- s + "!" }
+    fg send()
+    s = "q"
+    print(<-ch, s)
+}
+tasks()

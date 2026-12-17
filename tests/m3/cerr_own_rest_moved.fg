@@ -1,0 +1,11 @@
+struct S { title: String? = nil  list: list<String>? = nil
+ fn set(t) { this.title = String(t) }
+ fn clear() { this.title = nil  this.list = nil } }
+fn made() { let s = new S() s.title = "ab".repeat(20) s.list = ["x".repeat(30)] return s }
+fn r(...xs: list<S>) { let n = 0
+ for x in xs { n += x.title?.len() ?? 0 }
+ return n }
+fn f() { let a = made()
+ print(r(a, made()))
+ print(a.title) }
+f()

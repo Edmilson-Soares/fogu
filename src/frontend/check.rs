@@ -898,10 +898,18 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
         notes.types.borrow_mut().clear();
         let mut structs = structs.clone();
         for (open, ty) in &learned {
+            // `a.push(a)`: each round finds a longer type
+            if levels(*ty) > 16 {
+                let span = if let Open::Variable(span, _) = open { *span } else { Span::default() };
+                return fail("type inference did not converge: the type would have itself inside", span);
+            }
             if let &Open::Field(st, k) = open {
                 let declared = &prog.structs[st as usize];
-                check_field(declared, st as usize, &declared.fields[k], *ty)?;
-                structs[st as usize].fields[k].1 = *ty;
+                // `Shape?`, with what satisfies `Shape`
+                let optional = declared.fields[k].needs.as_ref().is_some_and(|n| n.0.ends_with('?')) && !matches!(ty, Type::Optional(_));
+                let ty = if optional { Type::Optional(intern(*ty)) } else { *ty };
+                check_field(declared, st as usize, &declared.fields[k], ty)?;
+                structs[st as usize].fields[k].1 = ty;
             }
         }
         let mut c = Checker {
@@ -1597,6 +1605,15 @@ fn filled(a: Type, b: Type) -> Option<Type> {
     })
 }
 
+/// How many types are one inside the other.
+fn levels(ty: Type) -> usize {
+    match ty {
+        Type::List(t) | Type::Chan(t) | Type::Optional(t) => 1 + levels(*t),
+        Type::Map(k, v) => 1 + levels(*k).max(levels(*v)),
+        _ => 0,
+    }
+}
+
 /// View of a text: a `String` variable is now read as `str`; a temporary
 /// stays `String`, so that whoever consumes it frees it.
 fn borrow(mut e: TExpr) -> TExpr {
@@ -1916,11 +1933,15 @@ impl<'a> Checker<'a> {
     /// A value of the type `ty` is where the interface in `needs` is.
     fn satisfies(&self, ty: Type, (needs, at): &(String, Span), span: Span) -> R<()> {
         let part = |ty: Type, needs: &str| self.satisfies(ty, &(needs.to_string(), *at), span);
-        let ty = ty.inner_ref();
+        let (given, ty) = (ty, ty.inner_ref());
         if !is_known(ty) {
             return Ok(());
         }
+        let mutable = needs.starts_with("&mut ");
         if let Some(needs) = needs.strip_prefix("&mut ").or_else(|| needs.strip_prefix('&')) {
+            if mutable && !matches!(given, Type::Ref(true, _)) {
+                return fail(format!("type mismatch: expected &mut {needs}, got {}", ty.name()), span);
+            }
             return part(ty, needs);
         }
         if let Some(needs) = needs.strip_suffix('?') {
@@ -3388,10 +3409,23 @@ impl<'a> Checker<'a> {
     /// Expression that has to produce a value.
     /// Like `value`, but an already checked variable keeps the type `T?`.
     fn raw(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
-        let narrowed = std::mem::take(&mut fr.narrowed);
+        let narrowed = fr.narrowed.clone();
+        self.forget(fr, e);
         let r = self.value(fr, e);
         fr.narrowed = narrowed;
         r
+    }
+
+    /// `e` may be `nil` again. For `a.b`, that `a` is not `nil` is still known.
+    fn forget(&self, fr: &mut Frame, e: &Expr) {
+        if let ExprKind::Var(n) = &e.kind {
+            if let Some(Place::Local(l)) = self.variable(fr, n).map(|v| v.place) {
+                fr.narrowed.locals.remove(&l);
+            }
+        }
+        if let Some(path) = path(e) {
+            fr.narrowed.paths.remove(&path);
+        }
     }
 
     /// From now on the variables in `names` are known not to be `nil`.
@@ -4218,6 +4252,23 @@ impl<'a> Checker<'a> {
         Ok(f)
     }
 
+    /// What has an owner is only looked at; the rest is a copy.
+    fn look(&mut self, fr: &mut Frame, v: TExpr) -> R<TExpr> {
+        let span = v.span;
+        match viewed(v.ty) {
+            Type::Ref(true, _) => {
+                let v = self.follow(v);
+                self.address_of(fr, v, false)
+            }
+            // a reference that it already is
+            Type::Ref(..) if matches!(v.ty, Type::Ref(..)) => Ok(v),
+            Type::Ref(..) => self.address_of(fr, v, false),
+            Type::Str => Ok(TExpr { ty: Type::Str, ..v }),
+            ty if ty.is_owned() => Ok(TExpr { kind: TKind::CloneOpt(Box::new(v)), ty, span }),
+            _ => Ok(v),
+        }
+    }
+
     /// What only the functions of the prelude can call; they are written for any type of element.
     fn intrinsic(&mut self, fr: &mut Frame, name: &str, args: &[Expr], span: Span) -> Option<R<TExpr>> {
         let ([arg], true) = (args, self.is_standard(span)) else { return None };
@@ -4232,12 +4283,7 @@ impl<'a> Checker<'a> {
                 TExpr { kind: TKind::ListNew(Vec::new()), ty: Type::List(intern(elem)), span }
             }),
             // an element as `for x in l` gives it
-            "fogu_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
-                Type::Ref(..) => self.address_of(fr, v, false),
-                Type::Str => Ok(TExpr { ty: Type::Str, ..v }),
-                ty if ty.is_owned() => Ok(TExpr { kind: TKind::CloneOpt(Box::new(v)), ty, span }),
-                _ => Ok(v),
-            }),
+            "fogu_view" => self.expr(fr, arg).and_then(|v| self.look(fr, v)),
             // what the native functions receive and give: the bytes stay with their owner, and what is
             // given is new
             "fogu_handle" => self.value(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
@@ -4862,6 +4908,14 @@ impl<'a> Checker<'a> {
                 let ty = a.ty;
                 t(TKind::Neg(Box::new(a)), ty)
             }
+            ExprKind::Look(a) => {
+                let v = self.value(fr, a)?;
+                // what functions use may change under whoever looks at it
+                if global_root(&v) && (v.ty.is_text() || v.ty.is_compound()) {
+                    return Ok(if v.ty.is_text() { owned(v) } else { copy_of(v) });
+                }
+                self.look(fr, v)
+            }
             ExprKind::Flip(a) => {
                 let a = self.value(fr, a)?;
                 let ones = match a.ty {
@@ -4903,7 +4957,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let (a, b) = if nil {
-                    let narrowed = std::mem::take(&mut fr.narrowed);
+                    let narrowed = fr.narrowed.clone();
+                    self.forget(fr, a);
+                    self.forget(fr, b);
                     let r = self.operands(fr, a, b);
                     fr.narrowed = narrowed;
                     r?

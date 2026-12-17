@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f(s: String): str { defer print("bye")
+ const v: str = s
+ return v }
+print(f(big(4)))

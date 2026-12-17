@@ -1,0 +1,7 @@
+fn f() { let n = 0
+ const ch: chan<int> = chan(1)
+ fn up() { n += 1
+ ch <- n }
+ fg up()
+ print(<-ch, n) }
+f()

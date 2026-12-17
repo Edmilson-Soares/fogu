@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f(): list<String> { const r = [big(1)]
+ defer { print(r) }
+ return r }
+print(f())

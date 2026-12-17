@@ -1,0 +1,6 @@
+fn big(n) { return "ab".repeat(n) }
+fn f(c: bool) { let a = big(5)
+ const r: str = match c { true => a false => "lit" }
+ a = "z"
+ print(r) }
+f(true)

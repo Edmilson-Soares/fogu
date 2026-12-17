@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn r(...xs: list<str>) { for x in xs { print(x) } }
+fn f() { let a = big(4)
+ r(a, "b", a) }
+f()

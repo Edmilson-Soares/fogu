@@ -896,7 +896,7 @@ impl Parser {
 
     /// `match value { pattern => result ... }`: the result of each arm with its condition, which the last
     /// one does not have. With it, what gives the value a name, if it needs one.
-    fn match_arms<T>(&mut self, arm: impl Fn(&mut Self) -> R<T>) -> R<(Option<Stmt>, Vec<(Option<Expr>, T)>)> {
+    fn match_arms<T>(&mut self, arm: impl Fn(&mut Self) -> R<T>, with: impl Fn(Stmt, T) -> T) -> R<(Option<Stmt>, Vec<(Option<Expr>, T)>)> {
         let start = self.span();
         self.bump();
         let mut value = self.expr()?;
@@ -913,11 +913,25 @@ impl Parser {
         let (mut yes, mut no, mut rest) = (false, false, false);
         while !self.eat("}") {
             let hidden = self.aliases.len();
+            let named = self.pos;
             let condition = self.pattern(&value)?;
+            // what the arm does may change the value: the name is for the one that it had
+            let name = match self.aliases.get(hidden) {
+                Some((name, Some(_))) if bound.is_none() => Some(name.clone()),
+                _ => None,
+            };
+            if let Some(name) = &name {
+                self.hide(name);
+            }
             if !self.eat("=>") {
                 self.expect("->")?;
             }
-            let result = arm(self)?;
+            let mut result = arm(self)?;
+            if let Some(name) = name {
+                let span = self.toks[named].span;
+                let init = Expr { kind: ExprKind::Look(Box::new(value.clone())), span };
+                result = with(Stmt { kind: StmtKind::Let { name, mutable: false, ty: None, init }, span }, result);
+            }
             self.aliases.truncate(hidden);
             if !self.eat(",") {
                 self.eat(";");
@@ -975,7 +989,10 @@ impl Parser {
     /// `match` as a value.
     fn match_value(&mut self) -> R<Expr> {
         let start = self.span();
-        let (bound, arms) = self.match_arms(Self::expr)?;
+        let (bound, arms) = self.match_arms(Self::expr, |named, value| {
+            let span = value.span;
+            Expr { kind: ExprKind::Block(vec![named, Stmt { kind: StmtKind::Give(value), span }]), span }
+        })?;
         let span = start.to(self.prev_span());
         let mut arms = arms.into_iter().rev();
         let last = arms.next().expect("the arm for the other values").1;
@@ -991,7 +1008,7 @@ impl Parser {
 
     fn match_stmt(&mut self) -> R<StmtKind> {
         let start = self.span();
-        let (bound, arms) = self.match_arms(|p| {
+        let arm = |p: &mut Self| {
             if p.is("{") {
                 p.block()
             } else if p.eat_word("nil") {
@@ -999,7 +1016,8 @@ impl Parser {
             } else {
                 Ok(vec![p.statement()?])
             }
-        })?;
+        };
+        let (bound, arms) = self.match_arms(arm, |named, body| std::iter::once(named).chain(body).collect())?;
         let span = start.to(self.prev_span());
         let body = arms.into_iter().rev().fold(Vec::new(), |els, (condition, then)| match condition {
             Some(cond) => vec![Stmt { kind: StmtKind::If { cond, then, els }, span }],

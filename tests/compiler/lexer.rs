@@ -64,6 +64,7 @@ fn numbers() {
             Duration(10_000_000), Duration(2_000_000_000), Duration(180_000_000_000), Duration(3_600_000_000_000), Duration(5000),
             Duration(7), Duration(1_500_000_000),
         ]),
+        ("1d 5µs 0.5ms", vec![Duration(86_400_000_000_000), Duration(5000), Duration(500_000)]),
         ("10msx", vec![Int(10), word("msx")]),
         // the sign is an operator
         ("-1", vec![Punct("-"), Int(1)]),
