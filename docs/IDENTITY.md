@@ -12,8 +12,8 @@ Visual identity v1.2.
 | Components | Fogu Compiler, Fogu Runtime, Fogu CLI, Fogu Docs |
 | Colors | See [Palette](#palette) |
 | Typography | Space Grotesk (headings), Inter (interface), JetBrains Mono (code) |
-| Symbol | The conóbia, the São Tomé malachite kingfisher (Corythornis cristatus thomensis), geometric |
-| Monogram | fg: an f of fire and a cream g, for the tools |
+| Symbol | The conóbia, the bird of São Tomé, as the owner drew it for the brand: orange crest, black cap and back, cream breast, orange wing, long orange-red tail, on a cream branch |
+| Monogram | fg: an f of cream that becomes fire, and a cream g, for the tools |
 | Narrative | "Born in São Tomé. Built for the World." |
 
 Everything in the project is written in English. What is published only says what is implemented.
@@ -24,19 +24,23 @@ The conóbia represents the language; fg identifies the tools. Programs built by
 
 ## Elements
 
+All the drawings follow the owner's proposal of v1.2 (the image of the bird with "Fôgu" and of the fg square). Their paths were traced from that image (contours of its colour areas, simplified and smoothed), not drawn anew: the bird, the word "Fôgu" and the monogram have its shapes and proportions.
+
 | Element | What it is | Where | File |
 |---|---|---|---|
-| Logo | The conóbia and the word "Fôgu" side by side | site, docs, presentations | `logo/fogu-logo.svg` (dark backgrounds), `logo/fogu-logo-light.svg` (light backgrounds), and their PNGs |
-| Extension icon | fg on a dark blue rounded square, no outline, no text | the VS Code extension | `extension/fogu-extension.svg`, `.png` (256 px; `editors/vscode/images/icon.png` is a copy) |
-| Toolchain icon | fg on a dark blue rounded square with an orange rim | the `fogu` executable, installers, official distributions | `toolchain/fogu-toolchain.svg`, `.png`, `.ico`, `.icns` |
-| Application icon | The conóbia, simplified (two crest bars, no feet), on a dark blue rounded square, no text | programs built by Fôgu whose project sets no icon | `application/fogu-app.svg`, `.png`, `.ico`, `.icns` |
-| File icon of `.fg` | The conóbia, no background | `.fg` files in VS Code | `editors/vscode/images/file.svg` |
-| File icon of `fogu.json` | fg on its dark blue tile | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
-| File icon of `fogu.lock` | The conóbia with an orange padlock, never fg | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
+| Logo | The bird above the word "Fôgu", as in the proposal | site, docs, presentations | `logo/fogu-logo.svg` (dark backgrounds), `logo/fogu-logo-light.svg` (light backgrounds) |
+| Horizontal logo | The bird, and the word on its right | headers | `logo/fogu-logo-horizontal.svg`, `logo/fogu-logo-horizontal-light.svg` |
+| Mark | The bird on its branch, no text | next to the name where it is typeset | `logo/fogu-mark.svg` |
+| Extension icon | fg on a night rounded square, no outline, no text | the VS Code extension | `extension/fogu-extension.svg`, `.png` (256 px; `editors/vscode/images/icon.png` is a copy) |
+| Toolchain icon | The same fg with a thin orange rim inside the edge of the square | the `fogu` executable, installers, official distributions | `toolchain/fogu-toolchain.svg`, `.png`, `.ico`, `.icns` |
+| Application icon | The bird alone on a night rounded square; at 16 to 32 px, its head (`fogu-app-small.svg`) | programs built by Fôgu whose project sets no icon | `application/fogu-app.svg`, `fogu-app-small.svg`, `.png`, `.ico`, `.icns` |
+| File icon of `.fg` | The head of the bird, no background | `.fg` files in VS Code | `file-icons/fogu-fg.svg` (`editors/vscode/images/file.svg` is a copy) |
+| File icon of `fogu.json` | fg on its night tile, with a faint lighter edge so the tile shows on dark themes | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
+| File icon of `fogu.lock` | The head of the bird with an orange padlock, never fg | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
 
-The files are in `assets/branding/fogu/`, except the `.fg` icon, which lives only in the extension.
+The files are in `assets/branding/fogu/`. Each SVG has a PNG of the same name, except the file icons.
 
-The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The `fogu.json` icon is the monogram too, because the manifest is what the tools read; `fogu.lock` keeps the conóbia, with a padlock, so the two files are told apart at a glance in a file list.
+The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The `fogu.json` icon is the monogram too, because the manifest is what the tools read; `fogu.lock` has the bird, with a padlock, so the two files are told apart at a glance in a file list. The edge of the `fogu.json` tile is a muted blue, not orange, so it is not the toolchain icon.
 
 The application and toolchain icons are assets here. Putting them into executables (the `fogu` binary, and programs built without an icon of their own) is work of the compiler, in another branch.
 
@@ -45,36 +49,30 @@ The application and toolchain icons are assets here. Putting them into executabl
 | Name | Hex | Use |
 |---|---|---|
 | Night | `#0B0D18` | background of every icon square and tile; the word "Fôgu" on light backgrounds |
-| Cream | `#FFF1DC` | the g of the monogram; the word "Fôgu" on dark backgrounds |
-| Fire | `#FF8A00` | the top of the f, the circumflex of "Fôgu", the toolchain rim, the padlock of `fogu.lock` |
-| Ember | `#FF5A1F` | the base of the f and of the rim: Fire fades into Ember |
-| Conóbia back | `#1B358A`, crown `#1E3A9A` | back, tail and crown of the bird |
-| Conóbia crest | `#3FB4DC` | the bars of the crest |
-| Conóbia breast | `#B8622A` | head and breast |
-| Conóbia throat | `#F5F0E6` | throat |
-| Conóbia bill | `#E8622A` | bill and feet |
-| Conóbia eye | `#0D1222` | eye |
+| Cream | `#FFF1DC` | breast, throat and branch of the bird; the top and crossbar of the f, the g; the word "Fôgu" on dark backgrounds |
+| Orange | `#FF8A00` | crest, the top of the wing and of the tail, the top of the flame of the f, the top of the toolchain rim, the padlock |
+| Orange-red | `#FF5A1F` | where the orange fades to: the end of the wing and of the tail, the base of the flame, the bottom of the rim |
+| Black | `#05060A` | cap and back of the bird |
+| Slate | `#6B7A99` | bill and eye ring |
 
-The site's colors stay: kingfisher blue `#2443A8` on `#F7F8FA` (light) and `#5B86F7` on `#0A0C10` (dark), rufous `#A4521C` / `#E8945A`, turquoise `#3FB4DC`.
+These are the colours of the proposal, measured on it: its background is about `#090F1F`, its cream `#FCEDD7`, its orange from `#FE9908` to `#FC5E06`, its bill `#7E8EB4`. Night, Cream, Orange and Orange-red are the values of the brief, which those measures round to.
 
-Why these:
-
-- The bird keeps the colors of the drawing of the site (`logo.svg`), which are the species': blue back and crown, turquoise crest bars, rufous breast, white throat, orange-red bill. They are not changed to fit the fire.
-- Orange is the fire, so it is the accent of the tools, not of the bird. Fire and Ember come from the proposal of v1.2; Ember is the bill of the conóbia (`#E8622A`) made brighter, so the f of fire and the bird's bill read as the same family.
-- Night is the very dark blue of the proposal. It is one step from the site's dark background, `#0A0C10`, with a little more blue, so an icon square reads as dark blue and not as black next to other icons in a dock or a taskbar. Pages keep `#0A0C10`.
-- Cream is used for letters, not white, so the monogram is warm next to the fire; it is close to the bird's throat, `#F5F0E6`.
+- The bird is the brand's stylised conóbia, in the colours of the brand, not of the species: fire on the bird is the name of the language.
+- The black of the cap and back is next to Night, as in the proposal: on a dark background the bird reads by its crest, breast, wing and tail, and the eye. On light backgrounds the black shows, and the cream shapes get a thin Night edge so they do not disappear.
+- Night is the very dark blue of the proposal. The site's dark background, `#0A0C10`, is one step from it.
+- Cream is used for letters, not white, so the monogram is warm next to the fire.
 
 ## Rules
 
-- No icon depends on text to be recognised: the monogram is two letters drawn as shapes, and the logo is the only element with the name in it.
-- Every icon is checked at 16, 32 and 256 px. At 16 px the monogram is still an orange f and a cream g; the toolchain rim is about one pixel; the conóbia is still a bird with an orange bill.
-- The word "Fôgu" in the logo is drawn with strokes, not set in a font, so it needs no font installed. Where the name is typeset, it uses Space Grotesk.
-- The conóbia is not redrawn: its geometry is that of the site's `logo.svg`. The simplified one drops crest bars and feet, nothing else.
+- No icon depends on text to be recognised: the monogram is two letters drawn as shapes, and the logos are the only elements with the name in them.
+- Every icon is checked at 16, 32 and 256 px, on dark and light. At 16 px the monogram is still a cream and orange f and a cream g; the toolchain rim is a faint orange frame; the application icon and the file icons use the head of the bird, which keeps the orange crest, the eye, the cream throat and the slate bill. In those small drawings the bill is thicker and the eye is a cream dot, so they survive 16 px.
+- The word "Fôgu" is drawn as paths, not set in a font, so it needs no font installed. Where the name is typeset, it uses Space Grotesk.
 - fg is never used for `fogu.lock` or for programs built by Fôgu.
+- On macOS the icons keep the margin of the system's icon grid: the square is 824 of 1024 px in the ICNS. The PNG and ICO keep the fuller square (480 of 512), as Windows and Linux icons do.
 
 ## Files
 
-`scripts/branding.sh` makes every PNG, ICO and ICNS from the SVGs, and copies the icon and the file icons into `editors/vscode/images`. It installs the rasteriser, `@resvg/resvg-js` 2.6.2, in a temporary folder, and writes the ICO (PNG entries of 16, 24, 32, 48, 64, 128 and 256 px) and ICNS (ARGB entries of 16 and 32 px, PNG entries up to 1024 px, as `iconutil` writes them) itself, so the output is the same on any system. Each PNG names the tool in a `Software` text chunk. The SVGs are the sources: change them and run the script.
+`scripts/branding.sh` makes every PNG, ICO and ICNS from the SVGs, and copies the extension icon and the file icons into `editors/vscode/images`. It needs Node 22.2 or later, and installs the rasteriser, `@resvg/resvg-js` 2.6.2, in a temporary folder, never globally. It writes the ICO (PNG entries of 16, 24, 32, 48, 64, 128 and 256 px) and the ICNS (ARGB entries of 16 and 32 px and PNG entries up to 1024 px, as `iconutil` writes them) itself, so the output is the same on any system. An icon with a `-small.svg` drawing uses it for 16 to 32 px. Each PNG names the tool in a `Software` text chunk. The SVGs are the sources: change them and run the script.
 
 ## The names before
 

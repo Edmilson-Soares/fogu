@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the PNG, ICO and ICNS files of assets/branding/fogu from their SVGs
-# (see scripts/branding.mjs). Needs node 22 or later; installs the rasteriser,
+# (see scripts/branding.mjs). Needs Node 22.2 or later; installs the rasteriser,
 # @resvg/resvg-js, in a temporary folder, never globally.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

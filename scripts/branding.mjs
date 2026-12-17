@@ -4,11 +4,14 @@
 //   scripts/branding.sh            (installs the rasteriser in a temporary folder)
 //   node scripts/branding.mjs      (with @resvg/resvg-js importable)
 //
-// The ICO and ICNS files are written here, with PNG entries, so the output is
-// the same on every system.
+// Needs Node 22.2 or later (zlib.crc32). The ICO and ICNS files are written
+// here, so the output is the same on every system. An icon may have a
+// `-small.svg` drawing, used for 16 to 32 px. The ICNS has the margin of the
+// macOS icon grid (the square is 824 of 1024 px); the PNG and ICO keep the
+// fuller square (480 of 512) that Windows and Linux icons use.
 import { Resvg } from '@resvg/resvg-js'
 import { createRequire } from 'node:module'
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
@@ -19,10 +22,21 @@ const vscode = join(root, 'editors/vscode/images')
 const resvgVersion = createRequire(import.meta.url)('@resvg/resvg-js/package.json').version
 const software = `@resvg/resvg-js ${resvgVersion}, scripts/branding.mjs`
 
-/** The SVG at `file` as a PNG `width` pixels wide, with a tEXt chunk that names the tool. */
+/** The icon `base` for `size` px: its small drawing up to 32 px, if it has one; on the macOS grid if `macos`. */
+function source(base, size, macos = false) {
+  const small = `${base}-small.svg`
+  let svg = readFileSync(join(brand, size <= 32 && existsSync(join(brand, small)) ? small : `${base}.svg`), 'utf8')
+  // the 480 px square of the 512 px canvas becomes 824 of 1024
+  if (macos) svg = svg.replace('viewBox="0 0 512 512"', 'viewBox="-42.3 -42.3 596.6 596.6"')
+  return svg
+}
+
+const render = (svg, width) => new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { loadSystemFonts: false } }).render()
+
+/** An SVG (a file of assets/branding/fogu, or the text of one) as a PNG `width` pixels wide, with a tEXt chunk that names the tool. */
 function png(file, width) {
-  const svg = readFileSync(join(brand, file))
-  const out = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { loadSystemFonts: false } }).render().asPng()
+  const svg = file.startsWith('<') ? file : readFileSync(join(brand, file))
+  const out = render(svg, width).asPng()
   // The signature (8 bytes) and IHDR (25 bytes) come first.
   const text = Buffer.from(`Software\0${software}`, 'latin1')
   const chunk = Buffer.alloc(12 + text.length)
@@ -34,8 +48,8 @@ function png(file, width) {
 }
 
 /** An ICO with one PNG entry per size (valid since Windows Vista). */
-function ico(file, sizes) {
-  const images = sizes.map((s) => png(file, s))
+function ico(base, sizes) {
+  const images = sizes.map((s) => png(source(base, s), s))
   const head = Buffer.alloc(6 + 16 * sizes.length)
   head.writeUInt16LE(0, 0)
   head.writeUInt16LE(1, 2)
@@ -55,9 +69,8 @@ function ico(file, sizes) {
 }
 
 /** The SVG at `file` as `size`×`size` straight-alpha RGBA pixels. */
-function rgba(file, size) {
-  const svg = readFileSync(join(brand, file))
-  const px = Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().pixels)
+function rgba(svg, size) {
+  const px = Buffer.from(render(svg, size).pixels)
   for (let i = 0; i < px.length; i += 4) {
     const a = px[i + 3]
     if (a > 0 && a < 255) for (let c = 0; c < 3; c++) px[i + c] = Math.min(255, Math.round((px[i + c] * 255) / a))
@@ -88,15 +101,15 @@ function packbits(bytes) {
 }
 
 /** The ARGB image of the ic04 (16 px) and ic05 (32 px) entries: "ARGB", then each channel compressed. */
-function argb(file, size) {
-  const px = rgba(file, size)
+function argb(svg, size) {
+  const px = rgba(svg, size)
   const n = size * size
   const channel = (c) => Buffer.from(Array.from({ length: n }, (_, i) => px[i * 4 + c]))
   return Buffer.concat([Buffer.from('ARGB', 'latin1'), ...[3, 0, 1, 2].map((c) => packbits(channel(c)))])
 }
 
 /** An ICNS with the entries iconutil writes: ARGB for 16 and 32 px, PNG for the rest. */
-function icns(file) {
+function icns(base) {
   const types = [
     ['ic04', 16], ['ic05', 32], ['ic11', 32], ['ic12', 64], ['ic07', 128], ['ic13', 256],
     ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024],
@@ -104,7 +117,7 @@ function icns(file) {
   const cache = new Map()
   const entries = types.map(([type, size]) => {
     const key = type === 'ic04' || type === 'ic05' ? `argb${size}` : `png${size}`
-    if (!cache.has(key)) cache.set(key, key.startsWith('argb') ? argb(file, size) : png(file, size))
+    if (!cache.has(key)) cache.set(key, key.startsWith('argb') ? argb(source(base, size, true), size) : png(source(base, size, true), size))
     const data = cache.get(key)
     const head = Buffer.alloc(8)
     head.write(type, 0, 'latin1')
@@ -124,16 +137,16 @@ const write = (file, data) => {
 }
 
 const icoSizes = [16, 24, 32, 48, 64, 128, 256]
-write('logo/fogu-logo.png', png('logo/fogu-logo.svg', 1240))
-write('logo/fogu-logo-light.png', png('logo/fogu-logo-light.svg', 1240))
+for (const name of ['fogu-logo', 'fogu-logo-light', 'fogu-logo-horizontal', 'fogu-logo-horizontal-light', 'fogu-mark']) {
+  write(`logo/${name}.png`, png(`logo/${name}.svg`, name.includes('horizontal') ? 1600 : 1024))
+}
 write('extension/fogu-extension.png', png('extension/fogu-extension.svg', 256))
 for (const [name, base] of [['application', 'fogu-app'], ['toolchain', 'fogu-toolchain']]) {
   write(`${name}/${base}.png`, png(`${name}/${base}.svg`, 512))
-  write(`${name}/${base}.ico`, ico(`${name}/${base}.svg`, icoSizes))
-  write(`${name}/${base}.icns`, icns(`${name}/${base}.svg`))
+  write(`${name}/${base}.ico`, ico(`${name}/${base}`, icoSizes))
+  write(`${name}/${base}.icns`, icns(`${name}/${base}`))
 }
 
 copyFileSync(join(brand, 'extension/fogu-extension.png'), join(vscode, 'icon.png'))
-copyFileSync(join(brand, 'file-icons/fogu-json.svg'), join(vscode, 'fogu-json.svg'))
-copyFileSync(join(brand, 'file-icons/fogu-lock.svg'), join(vscode, 'fogu-lock.svg'))
-console.log(`editors/vscode/images: icon.png, fogu-json.svg, fogu-lock.svg\nmade with ${software}`)
+for (const name of ['fogu-fg', 'fogu-json', 'fogu-lock']) copyFileSync(join(brand, `file-icons/${name}.svg`), join(vscode, `${name === 'fogu-fg' ? 'file' : name}.svg`))
+console.log(`editors/vscode/images: icon.png, file.svg, fogu-json.svg, fogu-lock.svg\nmade with ${software}`)
