@@ -1,0 +1,74 @@
+// Which list a loop walks is decided once, before the first pass.
+struct Box { items: list<int> = [] name: String = "" }
+
+fn at(seen: &mut list<int>): int { seen.push(1) return 1 }
+
+fn found(m: &map<str, list<int>>, k: String): int {
+    for x in m[k + ""] { if x == 1 { return x } }
+    return 0
+}
+fn pick(i: int): (int, error) { if i > 1 { return 0, error("none") } return i, nil }
+fn fails(g: &list<list<int>>): (int, error) {
+    let t = 0
+    for x in g[pick(1)?] { t += x }
+    for x in g[pick(2)?] { t += x }
+    return t, nil
+}
+
+fn two(m: &map<str, list<list<int>>>, i: int): (int, error) {
+    let t = 0
+    for x in m["k" + str(0)][pick(i)?] { t += x }
+    return t, nil
+}
+
+fn main() {
+    let g = [[1, 2, 3], [7, 8, 9]]
+    let i = 0
+    for x in g[i] { i = 1 print(x) }
+    let q = [0, 1]
+    for x in g[q.pop()] { print(x) }
+    print(q)
+    let seen: list<int> = []
+    for k, x in g[at(&mut seen)] { print(k, x) }
+    print(len(seen))
+
+    let m = {"a": [1, 2], "b": [3, 4]}
+    let k = "a" + ""
+    for x in m[k] { k = "b" + "" print(x) }
+    for x in m["b"] { print(x) }
+    const keys = ["b", "a"]
+    let n = 0
+    for x in m[keys[n]] { n = 1 print(x) }
+    for x in m["" + keys[n]] { if x == 1 { continue } print(x) break }
+
+    let b: list<Box> = [new Box(), new Box()]
+    b[0].items = [5, 6]
+    b[0].name = "first" + str(1)
+    let j = 0
+    for x in b[j].items { j = 1 print(x, b[0].name) }
+    for x in g[-1] { print(x) }
+    for r, row in g { for x in g[r] { if x > 2 { break } print(x, len(row)) } }
+    print(found(&m, "a" + ""), found(&m, "b" + ""))
+    const r, err = fails(&g)
+    print(r, err)
+
+    const a = chan<String>(2)
+    const b2 = chan<String>(2)
+    a <- "x" + str(1)
+    a <- "x" + str(2)
+    close(a)
+    close(b2)
+    const cs = [a, b2]
+    let c = 0
+    for v in cs[c] { c = 1 print(v) }
+    const named: map<str, chan<String>> = {"a": b2}
+    for v in named["a" + ""] { print(v) }
+
+    const deep = {"k0": [[1, 1], [2, 2]]}
+    for n in 0..4 { const t, e = two(&deep, n) print(t, e) }
+    let h = [[1, 2, 3], [7, 8, 9]]
+    for x in h[-1] { h.push([40, 50, 60]) print(x) }
+    let back = -5
+    for x in h[back] { back = -1 print(x) }
+    print(len(h))
+}

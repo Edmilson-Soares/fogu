@@ -1,0 +1,13 @@
+// Checking the error in a loop that may not run does not make the value valid.
+struct P { n: int = 0 }
+fn make(ok: bool): (P, error) {
+    if !ok { return nil, error("no") }
+    return new P(), nil
+}
+fn main() {
+    const p, err = make(false)
+    for i in 0..0 {
+        if err != nil { return }
+    }
+    print(p.n)
+}

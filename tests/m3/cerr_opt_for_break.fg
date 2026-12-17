@@ -1,0 +1,13 @@
+// The end of the body leaves a value, but `break` does not.
+fn main() {
+    let s: String? = "a" + "b"
+    if s == nil { return }
+    for i in 0..3 {
+        if i == 1 {
+            s = nil
+            break
+        }
+        s = "c" + "d"
+    }
+    print(len(s))
+}

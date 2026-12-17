@@ -1,0 +1,5 @@
+// As in Fogu 0.8, a list in a template is written as print writes it.
+fn main() {
+    const l = [1, 2]
+    print(`the list is ${l}`)
+}

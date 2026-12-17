@@ -1,0 +1,6 @@
+// The body of `for i in a..b` may not run: what it assigns is not known after it.
+fn main() {
+    let s: String? = nil
+    for i in 0..0 { s = "x" + str(i) }
+    print(len(s))
+}
