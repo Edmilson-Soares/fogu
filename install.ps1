@@ -1,7 +1,7 @@
 # Installs Fogu on Windows: downloads the compiler of the latest release, checks it, and adds it to your PATH.
 #
 #   powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
-#   $env:FOGU_VERSION = "0.9.0"; iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)
+#   $env:FOGU_VERSION = "0.9.0-beta.1"; iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)
 #   .\install.ps1 -Dir D:\tools\fogu      another folder (the default is %USERPROFILE%\.fogu\bin)
 #   .\install.ps1 -NoPath               does not change the PATH
 #   .\install.ps1 -Uninstall

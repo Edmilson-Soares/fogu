@@ -4,13 +4,13 @@
 |---|---|
 | Name | Fogu, from "Fôgu": fire, in Forro, the creole of São Tomé and Príncipe |
 | Category | Programming Language & Compiler |
-| Tagline | Native by Design. |
+| Tagline | One language. Compiled to native code. |
 | Extension | `.fg` |
 | CLI | `fogu` |
 | Components | Fogu Compiler, Fogu Runtime, Fogu CLI, Fogu Docs |
-| Colors | `#111318`, `#8B7CFF`, `#F5F5F5`, `#737780` |
+| Colors | Fire `#C2410C` on `#FBF8F3` (light) and `#F97316` on `#0C0B0A` (dark) |
 | Typography | Space Grotesk (headings), Inter (interface), JetBrains Mono (code) |
-| Symbol | São Tomé dwarf ibis (*Bostrychia bocagei*), geometric |
+| Symbol | A flame, geometric |
 | Narrative | "Born in São Tomé. Built for the World." |
 
 Everything in the project is written in English. What is published only says what is implemented.
