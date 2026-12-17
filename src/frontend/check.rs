@@ -1467,6 +1467,15 @@ fn int_literal(v: i128, ty: Type, span: Span) -> R<TExpr> {
 }
 
 /// Requires `e` to have type `want`. There are no implicit conversions.
+/// Can a place of this type, written in the program, receive `nil`?
+fn takes_nil(t: Type) -> bool {
+    match t {
+        Type::Any | Type::Optional(_) | Type::Ptr(..) | Type::Error | Type::Unknown => true,
+        Type::Ref(_, t) | Type::Fallible(t) => takes_nil(*t),
+        _ => false,
+    }
+}
+
 fn coerce(e: TExpr, want: Type, span: Span) -> R<TExpr> {
     if e.ty == want || e.ty == Type::Unknown || want == Type::Unknown {
         return Ok(e);
@@ -2603,6 +2612,10 @@ impl<'a> Checker<'a> {
             ExprKind::Nil if matches!(want, Type::Ptr(..)) => Ok(TExpr { kind: TKind::Int(0), ty: want, span: e.span }),
             ExprKind::Str(_) if want == Type::String => Ok(owned(self.value(fr, e)?)),
             ExprKind::Nil if want == Type::Error => Ok(TExpr { kind: TKind::Nil, ty: want, span: e.span }),
+            ExprKind::Nil if !takes_nil(want) => fail(
+                format!("'nil' does not fit in {}: only an optional (T?), an any, an error or a pointer can be nil", want.name()),
+                e.span,
+            ),
             ExprKind::Binary(op @ (Add | Sub | Mul | Div | Rem | Pow), a, b) if want.is_number() => {
                 let a = self.value_as(fr, a, want)?;
                 let b = self.value_as(fr, b, want)?;

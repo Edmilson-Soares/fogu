@@ -1,0 +1,16 @@
+// nil goes where a type takes it: T?, any, error
+struct P { n: int = 0 }
+fn f(x: int?): int { return x ?? -1 }
+fn g(e: error): bool { return e == nil }
+fn main() {
+    let a: int? = nil
+    let b: any = nil
+    let l: list<int?> = [1]
+    l.push(nil)
+    let m: map<str, any> = { a: 1 }
+    m["a"] = nil
+    const c: chan<any> = chan(1)
+    c <- nil
+    let p: P? = nil
+    print(a, b, l, m, f(nil), g(nil), p == nil, <-c ?? 5)
+}

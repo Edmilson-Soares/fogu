@@ -8,7 +8,8 @@ for f in "$dir"/*.fg; do
   name=$(basename "$f" .fg)
   case $name in
     cerr_*)
-      $fogu jit "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
+      # refused when it compiles: `check` runs nothing
+      $fogu check "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
       if [ $got != 1 ] || ! grep -qF -- "$(cat "${f%.fg}.msg")" "$tmp/err"; then
         echo "FAIL $name: exit $got"; head -5 "$tmp/err"; fail=1
       fi ;;
