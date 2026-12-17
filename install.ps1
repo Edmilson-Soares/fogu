@@ -121,7 +121,7 @@ if ($first -and -not (Same (Split-Path $first) $Dir)) {
     Write-Host ""
     Write-Host "note: a new terminal will run another fogu first: $first ($other)"
     Write-Host "      It is in the PATH of the system, which comes before the PATH of your user. It was not changed."
-    Write-Host "      To run $version: & `"$exe`" --version"
+    Write-Host "      To run ${version}: & `"$exe`" --version"
     Write-Host "      To make it the default, put $Dir before $(Split-Path $first) in the PATH of the system (as administrator)."
 } elseif ($NoPath) {
     Write-Host "try: & `"$exe`" --version"
