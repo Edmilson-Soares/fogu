@@ -12,9 +12,14 @@ fn main() {
     assert!(std::path::Path::new("prebuilt/std.pack").exists(), "run scripts/std.sh first");
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         // the same main stack as on the other systems: `fogu jit` runs the program in this process
-        println!("cargo:rustc-link-arg=/STACK:8388608");
+        println!("cargo:rustc-link-arg={}", stack(std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")));
         windows_resources();
     }
+}
+
+/// 8 MiB, in the words of Microsoft's linker or of those of MinGW and zig (through `gcc`/`clang`).
+fn stack(msvc: bool) -> &'static str {
+    if msvc { "/STACK:8388608" } else { "-Wl,--stack,8388608" }
 }
 
 /// The icon of the toolchain and the version, in `fogu.exe`: a `.res` file for Microsoft's linker, an object
