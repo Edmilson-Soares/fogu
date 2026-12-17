@@ -1,0 +1,16 @@
+// `x: T = v` declaring a new x is `let x: T = v`; to an existing x, T is its type and v is assigned as in `x = v`
+fn main() {
+    name: String = "lit"
+    name = name + "!"
+    print(name, typeof(name))
+    s = "view"
+    s: String = "a" + "b"
+    print(s, typeof(s))
+    t: String = "plain"
+    t: String = "other"
+    t = "third"
+    print(t)
+    n: i64 = 5
+    n: int = 6
+    print(n)
+}

@@ -1918,10 +1918,13 @@ impl<'a> Checker<'a> {
             }
             StmtKind::Assign { name, op, ty, value } => {
                 let var = self.lookup(fr, name, s.span)?;
-                // `x: T = v` to a variable that exists: `T` is its type
+                // `x: T = v` to a variable that exists: `T` is its type, and `v` is assigned as in `x = v`
+                let mut as_string = false;
                 if let Some(t) = ty {
                     let want = annotation(t, &self.names)?;
-                    if want != var.ty {
+                    // a `let` of text without annotation becomes `String` when it receives one
+                    as_string = var.ty == Type::Str && var.decl.is_some() && want == Type::String;
+                    if want != var.ty && !as_string {
                         return fail(format!("type mismatch: '{name}' is {}, not {}", var.ty.name(), want.name()), t.1);
                     }
                 }
@@ -1952,6 +1955,7 @@ impl<'a> Checker<'a> {
                         let rhs = self.adopt(fr, value, lhs.ty)?;
                         self.binary(*op, lhs, rhs, s.span)?
                     }
+                    None if as_string => self.value_as(fr, value, Type::String)?,
                     None if may_promote => self.value(fr, value)?,
                     None => self.value_as(fr, value, var.ty)?,
                 };
