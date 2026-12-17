@@ -638,7 +638,7 @@ struct Checker<'a> {
     shared: HashSet<String>,
     depth: usize,
     /// Declarations that receive owned text and are therefore `String`, or values of several types, `any`.
-    promoted: Vec<(Span, Type)>,
+    promoted: any::Promoted,
     /// Variables that the function looks at with `typeof`, or compares with `nil`.
     examined: HashSet<String>,
     /// Parameters without a type, (function, position), that are `any`: their function looks at what they are,
@@ -667,6 +667,10 @@ const HANDLE: Type = Type::Sized(IntKind::U64);
 pub fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name) || (name != "bool" && name != "buffer" && !is_any(name) && type_from_name(name).is_some())
 }
+
+/// The most passes of the checker for a program: each one after the first finds a type that a
+/// variable must have, or settles the return types.
+const PASSES: usize = 1024;
 
 pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     let mut type_names = HashSet::new();
@@ -728,9 +732,20 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     }
     shared.extend(prog.inner_names.iter().cloned());
     let mut hints = HashMap::new();
-    let mut promoted: Vec<(Span, Type)> = Vec::new();
+    let mut promoted = any::Promoted::default();
+    // passes that settle the return types; each pass that only finds promotions also counts toward
+    // `PASSES`, which bounds the time of checking
     let mut passes = 0;
-    while passes < 16 {
+    let mut reruns = 0;
+    loop {
+        if passes >= 16 {
+            return fail("type inference did not converge: annotate the return types", Span::default());
+        }
+        if reruns >= PASSES {
+            let message = format!("the types of the variables did not settle after {PASSES} passes");
+            return Err(Diagnostic::new(message, Span::default()).with_note("annotate the variables that hold values of several types, e.g. `let x: any = ...`"));
+        }
+        reruns += 1;
         notes.types.borrow_mut().clear();
         let mut c = Checker {
             prog,
@@ -776,7 +791,6 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
         promoted = c.promoted;
         passes += 1;
     }
-    fail("type inference did not converge: annotate the return types", Span::default())
 }
 
 /// Turns methods and constructors into functions `Name.method(self: &Name, ...)` and
