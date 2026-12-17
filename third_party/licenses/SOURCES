@@ -1,0 +1,4 @@
+# The licence texts of what is linked and is not a crate, for scripts/licenses.py: copied word for word.
+# folder | what | where it comes from | sha256 of each file
+llvm-19.1.7 | LLVM 19.1.7, linked into the compiler (scripts/setup_llvm.sh) | https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.7/llvm/LICENSE.TXT | LICENSE.TXT 8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee
+rust-1.100.0 | The standard library of Rust 1.100.0, in the compiler and in the programs | https://github.com/rust-lang/rust/tree/0ef1bc386059596dada8fb65b50425aab2ea637a (COPYRIGHT, LICENSE-APACHE, LICENSE-MIT) | COPYRIGHT 172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af LICENSE-APACHE 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a LICENSE-MIT b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1

@@ -479,7 +479,7 @@ With `SSL_CERT_FILE` (a file in PEM) or `SSL_CERT_DIR` (folders with files in PE
 
 ### Licences of the code that goes in the programs
 
-An executable that uses TLS (`fogu:tls`, or https in `fogu:http`) carries the code of rustls (Apache-2.0 OR ISC OR MIT), rustls-webpki (ISC), ring (Apache-2.0 AND ISC, with code of BoringSSL and fiat-crypto), untrusted (ISC), subtle (BSD-3-Clause), flagset (Apache-2.0) and other crates under MIT or Apache-2.0. Their notices are in `THIRD_PARTY_LICENSES`, which comes with the compiler (`fogu-THIRD_PARTY_LICENSES` in the folder where the installer put it), and they have to go with the executables that you distribute. `scripts/licenses.py` makes that file from `Cargo.lock`.
+An executable that uses TLS (`fogu:tls`, or https in `fogu:http`) carries the code of rustls (Apache-2.0 OR ISC OR MIT), rustls-webpki (ISC), ring (Apache-2.0 AND ISC, with code of BoringSSL and fiat-crypto), untrusted (ISC), subtle (BSD-3-Clause), flagset (Apache-2.0) and other crates under MIT or Apache-2.0. Their notices are in `THIRD_PARTY_LICENSES`, which comes with the compiler (`fogu-THIRD_PARTY_LICENSES` in the folder where the installer put it), and they have to go with the executables that you distribute. `scripts/licenses.py` makes that file from `Cargo.lock` and the texts of LLVM and of the standard library of Rust in `third_party/licenses`.
 
 ### Differences from Fogu 0.8
 

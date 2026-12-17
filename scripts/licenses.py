@@ -5,7 +5,7 @@ the crates have to be there already (`cargo fetch --locked` puts them there).
 usage: python3 scripts/licenses.py           rewrites the file
        python3 scripts/licenses.py --check   fails if the file is not what it would write
 """
-import json, os, pathlib, re, subprocess, sys
+import hashlib, json, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD_PARTY_LICENSES"
@@ -22,12 +22,11 @@ all of them; an executable made by `fogu build` has those of fogu-std that it us
 (fogu:tls, or https in fogu:http) carries rustls, rustls-webpki, ring, untrusted, subtle and the others of the
 cryptography. Whoever distributes the compiler or such an executable has to give these notices with it.
 
-Not listed below, as they are not crates:
-- LLVM, linked into the compiler: Apache-2.0 WITH LLVM-exception, https://llvm.org/LICENSE.txt
-- The standard library of Rust, in the compiler and in the executables: MIT OR Apache-2.0,
-  https://github.com/rust-lang/rust/blob/master/COPYRIGHT
+First come LLVM, linked into the compiler, and the standard library of Rust, in the compiler and in the
+executables, which are not crates; then the crates. The notices of the crates that the standard library of Rust
+itself uses are in share/doc/rust/COPYRIGHT-library.html of the Rust toolchain.
 
-This file is made by scripts/licenses.py from Cargo.lock: do not change it by hand.
+This file is made by scripts/licenses.py from Cargo.lock and third_party/licenses: do not change it by hand.
 """
 
 
@@ -79,12 +78,48 @@ def notices(folder):
     return found
 
 
+OTHERS = ROOT / "third_party" / "licenses"
+
+
+def others():
+    """(folder, what, source, files) of third_party/licenses/SOURCES, with the files checked against their sha256."""
+    found = []
+    for line in (OTHERS / "SOURCES").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        folder, what, source, sums = (part.strip() for part in line.split("|"))
+        sums = sums.split()
+        files = []
+        for name, expected in zip(sums[::2], sums[1::2]):
+            data = (OTHERS / folder / name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != expected:
+                sys.exit(f"licenses: third_party/licenses/{folder}/{name} is not the file of {source}")
+            files.append((name, data.decode("utf-8")))
+        found.append((folder, what, source, files))
+    # the LLVM of scripts/setup_llvm.sh has to be the one whose licence is there
+    llvm = re.search(r"^VERSION=(\S+)", (ROOT / "scripts" / "setup_llvm.sh").read_text(), re.M).group(1)
+    if not any(f == f"llvm-{llvm}" for f, *_ in found):
+        sys.exit(f"licenses: third_party/licenses has no licence of LLVM {llvm} (scripts/setup_llvm.sh)")
+    return found
+
+
 def render(packages):
     out = [HEAD]
+    given = {}
+    for folder, what, source, files in others():
+        out.append("\n" + "=" * 100 + "\n")
+        out.append(what)
+        out.append(f"Source: {source}")
+        for name, text in files:
+            text = text.replace("\r\n", "\n").rstrip()
+            out.append(f"\n---- {name} ----\n")
+            out.append(text)
+            given.setdefault(text, f"{folder}: {name}")
+    out.append("\n" + "=" * 100 + "\n")
     out.append("Crates\n------\n")
     for p in packages:
         out.append(f"{p['name']} {p['version']}: {p.get('license') or p.get('license_file') or 'no licence declared'}")
-    missing, given = [], {}
+    missing = []
     for p in packages:
         folder = pathlib.Path(p["manifest_path"]).parent
         files = notices(folder)
