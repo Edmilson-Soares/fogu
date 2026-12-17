@@ -3174,8 +3174,36 @@ impl<'a> Checker<'a> {
     ) -> R<()> {
         fr.scopes.push(HashMap::new());
         let r = self.for_in_scoped(fr, index, var, list, body, span, out);
-        fr.scopes.pop();
+        let scope = fr.scopes.pop().unwrap();
+        let mut keys: Vec<_> = scope.iter().filter(|(n, v)| n.starts_with("$at") && v.ty == Type::String).collect();
+        keys.sort_by_key(|(n, _)| *n);
+        if !keys.is_empty() {
+            out.push(TStmt::Drop { places: keys.into_iter().map(|(_, v)| v.place).collect(), end: true });
+        }
         r
+    }
+
+    /// `for x in g[i]`: each pass reads the list again, but which list it is, is decided once. The indices
+    /// go to hidden locals.
+    fn settle_indices(&self, fr: &mut Frame, e: &mut TExpr, out: &mut Vec<TStmt>) {
+        match &mut e.kind {
+            TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Deref(o) => self.settle_indices(fr, o, out),
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) => {
+                self.settle_indices(fr, o, out);
+                if matches!(i.kind, TKind::Int(_) | TKind::Str(_)) {
+                    return;
+                }
+                let value = if i.ty == Type::Str { owned((**i).clone()) } else { copy_of((**i).clone()) };
+                let (ty, span) = (value.ty, i.span);
+                let place = Place::Local(fr.locals.len());
+                let name = format!("$at{}", fr.locals.len());
+                fr.locals.push((name.clone(), ty));
+                fr.scopes.last_mut().unwrap().insert(name, Var { place, ty, mutable: false, decl: None });
+                out.push(TStmt::Store(place, value));
+                **i = TExpr { kind: TKind::Load(place), ty, span };
+            }
+            _ => {}
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3190,6 +3218,7 @@ impl<'a> Checker<'a> {
         out: &mut Vec<TStmt>,
     ) -> R<()> {
         let mut l = self.value(fr, list)?;
+        self.settle_indices(fr, &mut l, out);
         if let Type::Chan(element) = l.ty {
             if index.is_some() {
                 return fail("'for' over a channel has a single variable", span);
