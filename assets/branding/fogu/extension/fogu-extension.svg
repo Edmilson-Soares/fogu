@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Fôgu for Visual Studio Code</title>
+  <defs>
+    <linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="110" y1="350" x2="300" y2="70">
+      <stop offset="0" stop-color="#FF5A1F"/>
+      <stop offset="1" stop-color="#FF8A00"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#0B0D18"/>
+  <!-- f: a flame -->
+  <path fill="url(#fire)" d="M122 346 V196 C122 130 166 92 230 92 C258 92 282 84 304 62 C296 112 266 148 230 148 C198 148 178 166 178 196 V346 Z"/>
+  <rect x="86" y="158" width="160" height="52" fill="url(#fire)"/>
+  <!-- g -->
+  <g fill="none" stroke="#FFF1DC" stroke-width="54">
+    <circle cx="330" cy="254" r="66"/>
+    <path d="M396 161 V350 C396 408 362 434 318 434 C288 434 264 424 248 404"/>
+  </g>
+</svg>

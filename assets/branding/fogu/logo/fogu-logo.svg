@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 512">
+  <title>Fôgu</title>
+  <!-- the conóbia, as in the site's logo.svg -->
+  <g transform="translate(-31 -70) scale(1.14)">
+  <!-- tail -->
+  <path fill="#1b358a" d="M372 420 L430 492 L398 500 L352 440 Z"/>
+  <!-- body -->
+  <path fill="#b8622a" d="M300 214 C380 214 420 290 412 370 C404 440 360 474 314 470 C258 466 218 420 214 350 C210 280 236 222 300 214 Z"/>
+  <!-- wing / back -->
+  <path fill="#1b358a" d="M330 206 C402 214 438 300 428 380 C422 424 404 452 384 466 C392 400 380 320 330 206 Z"/>
+  <!-- head -->
+  <circle cx="300" cy="166" r="94" fill="#b8622a"/>
+  <!-- crown cap and nape -->
+  <path fill="#1e3a9a" d="M208 150 C214 96 254 72 300 72 C352 72 394 110 394 166 C394 206 378 232 352 248 C356 214 346 184 318 168 C284 150 244 148 208 150 Z"/>
+  <!-- crest barring -->
+  <g fill="#3fb4dc">
+    <rect x="252" y="100" width="30" height="13" rx="6.5" transform="rotate(-14 267 106)"/>
+    <rect x="300" y="94" width="30" height="13" rx="6.5" transform="rotate(4 315 100)"/>
+    <rect x="346" y="116" width="28" height="13" rx="6.5" transform="rotate(30 360 122)"/>
+    <rect x="276" y="128" width="26" height="12" rx="6" transform="rotate(-6 289 134)"/>
+    <rect x="322" y="138" width="26" height="12" rx="6" transform="rotate(20 335 144)"/>
+    <rect x="364" y="168" width="24" height="12" rx="6" transform="rotate(60 376 174)"/>
+  </g>
+  <!-- white throat -->
+  <path fill="#f5f0e6" d="M214 198 C224 244 262 268 308 262 C282 246 268 226 262 200 Z"/>
+  <!-- bill -->
+  <path fill="#e8622a" d="M226 146 L34 198 L230 216 Z"/>
+  <!-- eye -->
+  <circle cx="278" cy="170" r="17" fill="#0d1222"/>
+  <circle cx="272" cy="164" r="5" fill="#ffffff"/>
+  <!-- feet -->
+  <path fill="#e8622a" d="M286 462 h18 v30 h-18 Z M326 462 h18 v30 h-18 Z"/>
+  </g>
+  <!-- "Fôgu", drawn with strokes: needs no font -->
+  <g fill="none" stroke="#FFF1DC" stroke-width="40">
+    <path d="M560 360 V180 H700 M560 266 H678" stroke-linejoin="miter"/>
+    <circle cx="785" cy="290" r="50"/>
+    <circle cx="955" cy="290" r="50"/>
+    <path d="M1005 220 V368 C1005 422 974 444 940 444 C914 444 894 434 880 418"/>
+    <path d="M1080 220 V300 A50 50 0 0 0 1180 300 M1180 220 V360"/>
+  </g>
+  <!-- the circumflex is the fire -->
+  <path d="M754 198 L785 166 L816 198" fill="none" stroke="#FF8A00" stroke-width="28" stroke-linejoin="miter"/>
+</svg>

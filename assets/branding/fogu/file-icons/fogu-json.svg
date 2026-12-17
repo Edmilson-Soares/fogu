@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>fogu.json</title>
+  <defs>
+    <linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="110" y1="350" x2="300" y2="70">
+      <stop offset="0" stop-color="#FF5A1F"/>
+      <stop offset="1" stop-color="#FF8A00"/>
+    </linearGradient>
+  </defs>
+  <!-- the fg symbol on its own tile, so it reads on light and dark themes -->
+  <rect x="8" y="8" width="496" height="496" rx="96" fill="#0B0D18"/>
+  <g transform="translate(256 262) scale(1.12) translate(-256 -262)">
+    <path fill="url(#fire)" d="M122 346 V196 C122 130 166 92 230 92 C258 92 282 84 304 62 C296 112 266 148 230 148 C198 148 178 166 178 196 V346 Z"/>
+    <rect x="86" y="158" width="160" height="52" fill="url(#fire)"/>
+    <g fill="none" stroke="#FFF1DC" stroke-width="54">
+      <circle cx="330" cy="254" r="66"/>
+      <path d="M396 161 V350 C396 408 362 434 318 434 C288 434 264 424 248 404"/>
+    </g>
+  </g>
+</svg>

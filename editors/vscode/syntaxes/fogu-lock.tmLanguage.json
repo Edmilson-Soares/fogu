@@ -1,0 +1,6 @@
+{
+  "$comment": "fogu.lock is JSON: the grammar of VS Code's JSON extension does the work.",
+  "name": "Fôgu Lock",
+  "scopeName": "source.json.fogu-lock",
+  "patterns": [{ "include": "source.json" }]
+}

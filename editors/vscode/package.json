@@ -2,7 +2,7 @@
   "name": "fogu-lang",
   "displayName": "Fôgu",
   "description": "Fôgu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
-  "version": "0.9.0-beta.1.1",
+  "version": "0.9.0-beta.1.2",
   "publisher": "microaitec",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -25,10 +25,27 @@
         "extensions": [".fg"],
         "configuration": "./language-configuration.json",
         "icon": { "light": "./images/file.svg", "dark": "./images/file.svg" }
+      },
+      {
+        "id": "fogu-json",
+        "aliases": ["Fôgu Project", "fogu-json"],
+        "filenames": ["fogu.json"],
+        "configuration": "./language-configuration-json.json",
+        "icon": { "light": "./images/fogu-json.svg", "dark": "./images/fogu-json.svg" }
+      },
+      {
+        "id": "fogu-lock",
+        "aliases": ["Fôgu Lock", "fogu-lock"],
+        "filenames": ["fogu.lock"],
+        "configuration": "./language-configuration-json.json",
+        "icon": { "light": "./images/fogu-lock.svg", "dark": "./images/fogu-lock.svg" }
       }
     ],
+    "jsonLanguageParticipants": [{ "languageId": "fogu-json" }, { "languageId": "fogu-lock" }],
     "grammars": [
       { "language": "fogu", "scopeName": "source.fogu", "path": "./syntaxes/fogu.tmLanguage.json" },
+      { "language": "fogu-json", "scopeName": "source.json.fogu", "path": "./syntaxes/fogu-json.tmLanguage.json" },
+      { "language": "fogu-lock", "scopeName": "source.json.fogu-lock", "path": "./syntaxes/fogu-lock.tmLanguage.json" },
       {
         "scopeName": "markdown.fogu.codeblock",
         "path": "./syntaxes/markdown.tmLanguage.json",
