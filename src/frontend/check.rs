@@ -1273,6 +1273,10 @@ fn annotation(t: &(String, Span), structs: &[TypeName]) -> R<Type> {
         None if structs.iter().any(|s| s.name == t.0 && s.shared == Some(true)) => {
             fail(format!("'{0}' needs the type of its value: {0}<int>", t.0), t.1)
         }
+        // the parser reads `Name<T>`, for the shared types of the standard modules
+        None if t.0.split_once('<').is_some_and(|(n, _)| n.contains(char::is_uppercase) && !structs.iter().any(|s| s.name == n && s.shared.is_some())) => {
+            fail("generic and union types are not supported yet", t.1)
+        }
         None => fail(
             format!("unknown or unsupported type '{}' (int, i8..i64, u8..u64, float, float32, char, bool, str, String, &T, &mut T, *T, *mut T)", t.0),
             t.1,
