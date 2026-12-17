@@ -463,6 +463,7 @@ A certificate or a key is text in PEM or the name of a file. A key with a passwo
 - The end of the connection without the end of TLS is an error of `read` and `readAll`: someone may have cut what was missing.
 - A certificate that says that it is of an authority (`CA:TRUE`, as `openssl req -x509` makes it) is refused as the one of a server: `selfSigned` makes one that is good for both.
 - Revoked certificates are not detected.
+- Of the certificate of a server, its extended key usage (EKU) has to allow serverAuth, if it has one; its key usage (`keyUsage`, such as `digitalSignature`) is not looked at, as in rustls and most browsers.
 
 ### Authorities
 
