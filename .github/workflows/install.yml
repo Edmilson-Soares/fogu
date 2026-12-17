@@ -1,4 +1,4 @@
-# The install scripts, with the latest release.
+# The install scripts, with the latest release; nothing to try while there is none.
 name: install
 
 on:
@@ -7,13 +7,27 @@ on:
     paths: [install.sh, install.ps1, .github/workflows/install.yml]
   pull_request:
     paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  released:
+    runs-on: ubuntu-24.04
+    outputs:
+      any: ${{ steps.releases.outputs.any }}
+    steps:
+      - id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "any=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'length > 0')" >> "$GITHUB_OUTPUT"
+
   unix:
+    needs: released
+    if: needs.released.outputs.any == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -26,9 +40,8 @@ jobs:
           sh install.sh
           sh install.sh # again: an update
           [ "$(grep -c 'Fogu installer' ~/.bashrc)" = 1 ]
-          # the releases before 0.9 only take .bex
-          for f in a.fg a.bex; do printf 'fn main() { print("installed") }\n' > $f; done
-          [ "$(~/.fogu/bin/fogu run a.fg || ~/.fogu/bin/fogu run a.bex)" = installed ]
+          printf 'fn main() { print("installed") }\n' > a.fg
+          [ "$(~/.fogu/bin/fogu run a.fg)" = installed ]
           # without the API, which has a limit for each network: the feed of the releases
           sed 's|api.github.com|api.github.invalid|' install.sh > other.sh
           FOGU_INSTALL=$PWD/other sh other.sh --no-path && other/fogu --version
@@ -36,6 +49,8 @@ jobs:
           [ ! -e ~/.fogu/bin/fogu ] && ! grep -q 'Fogu installer' ~/.bashrc
 
   windows:
+    needs: released
+    if: needs.released.outputs.any == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -53,10 +68,8 @@ jobs:
           $dir = "$env:USERPROFILE\.fogu\bin"
           $path = [Environment]::GetEnvironmentVariable("Path", "User").Split(";")
           if (@($path | Where-Object { $_ -eq $dir }).Count -ne 1) { throw "the PATH is wrong: $path" }
-          # the releases before 0.9 only take .bex
-          $file = if ("$(& "$dir\fogu.exe" --version)" -like "be *") { "a.bex" } else { "a.fg" }
-          Set-Content $file 'fn main() { print("installed") }'
-          $out = & "$dir\fogu.exe" run $file
+          Set-Content a.fg 'fn main() { print("installed") }'
+          $out = & "$dir\fogu.exe" run a.fg
           if ($out -ne "installed") { throw "fogu run: $out" }
           # without the API, which has a limit for each network: the feed of the releases
           (Get-Content install.ps1 -Raw).Replace("api.github.com", "api.github.invalid") | Set-Content other.ps1

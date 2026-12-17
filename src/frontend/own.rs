@@ -606,8 +606,12 @@ impl Func<'_> {
         match self.state.moved.get(&l) {
             None => Ok(()),
             Some(&at) => {
-                // moved further down, or right here: only a loop gets back to this point
-                let when = if at.start >= span.start { ", in an earlier iteration" } else { "" };
+                // moved further down, or right here: only a loop and a `defer` get back to this point
+                let when = match at.start >= span.start {
+                    true if self.loops.is_empty() => ", before this 'defer' runs",
+                    true => ", in an earlier iteration",
+                    false => "",
+                };
                 let copy = if self.locals[l].1 == Type::String { "; copy it there with String(...)" } else { "" };
                 Err(Diagnostic::new(format!("use of moved value '{}'", self.name(l)), span)
                     .with_note_at(format!("moved at line {{line}}{when}{copy}"), at))

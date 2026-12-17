@@ -1,0 +1,3 @@
+interface Shape { area(): float }
+export interface Named { name: str }
+export fn area(s: Shape) { return s.area() }

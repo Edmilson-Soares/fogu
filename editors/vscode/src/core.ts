@@ -29,18 +29,25 @@ export function findFogu(setting: string, env: Record<string, string | undefined
   return [...folders, join(env.FOGU_HOME || join(home, '.fogu'), 'bin')].map((f) => join(f, process.platform === 'win32' ? 'fogu.exe' : 'fogu')).find(isExecutable)
 }
 
-/** The folder with the fogu.toml of the project that has `file`. */
+/** The folder with the fogu.json of the project that has `file`. */
 export function projectOf(file: string): string | undefined {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, 'fogu.toml'))) return dir
+    if (existsSync(join(dir, 'fogu.json'))) return dir
     if (dir === dirname(dir)) return undefined
   }
 }
 
 /** The entry file of the project in `root`. */
 export function entryOf(root: string): string {
-  const entry = /^\s*entry\s*=\s*"([^"]*)"/m.exec(readFileSync(join(root, 'fogu.toml'), 'utf8'))
-  return join(root, entry?.[1] ?? 'src/main.fg')
+  let manifest: { entry?: unknown; main?: unknown } = {}
+  try {
+    manifest = JSON.parse(readFileSync(join(root, 'fogu.json'), 'utf8')) ?? {}
+  } catch {
+    // it may be half written: `fogu` says what is wrong when it runs
+  }
+  const entry = [manifest.entry, manifest.main].find((e) => typeof e === 'string')
+  if (entry) return join(root, entry as string)
+  return ['main.fg', 'index.fg', 'src/main.fg'].map((f) => join(root, f)).find((f) => existsSync(f)) ?? join(root, 'main.fg')
 }
 
 /** The same text without comments and the contents of strings, with every character at the same place. */

@@ -1,4 +1,4 @@
-//! A program may have another Rust library (`[link]` in fogu.toml), with its own copy of the standard
+//! A program may have another Rust library (`link` in fogu.json), with its own copy of the standard
 //! library of Rust: the linker would find the same names twice. So, of the runtime, only the functions
 //! `fogu_*` are for others. In ELF the other names become weak, which give way to those of the program. In
 //! COFF they become local, or get another name if a second object of the archive uses them. In Mach-O

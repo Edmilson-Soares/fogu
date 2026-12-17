@@ -15,8 +15,8 @@ extern fn fogu_http_persistent(): int
 extern fn fogu_http_is_quiet(id: int): int
 extern fn fogu_http_start(line: str): int
 extern fn fogu_http_header(name: str, value: str): int
-extern fn fogu_http_body(): usize
-extern fn fogu_http_send(id: int, body: str, data: usize, what: int, close: int): int
+extern fn fogu_http_body(): u64
+extern fn fogu_http_send(id: int, body: str, data: u64, what: int, close: int): int
 extern fn fogu_http_url(url: str): int
 extern fn fogu_http_join(url: str, to: str)
 extern fn fogu_http_target(target: str): int

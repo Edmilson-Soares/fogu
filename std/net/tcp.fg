@@ -10,8 +10,8 @@ extern fn fogu_net_is_open(id: int): int
 extern fn fogu_net_set_timeout(id: int, ms: int)
 extern fn fogu_net_close(id: int)
 extern fn fogu_net_finish(id: int)
-extern fn fogu_net_data(): usize
-extern fn fogu_net_write(id: int, data: usize): int
+extern fn fogu_net_data(): u64
+extern fn fogu_net_write(id: int, data: u64): int
 extern fn fogu_net_read(id: int): int
 extern fn fogu_net_read_line(id: int): int
 extern fn fogu_net_read_bytes(id: int, n: int): int

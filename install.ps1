@@ -54,9 +54,7 @@ if (-not $version) {
 }
 if ($version -notmatch '^[0-9A-Za-z.-]+$') { throw "invalid version: $version" }
 
-# the releases before 0.9 were called BE
-$was = if ($version -like "0.5.*") { "be" } else { "fogu" }
-$name = "$was-$version-windows-x86_64"
+$name = "fogu-$version-windows-x86_64"
 $url = "https://github.com/$repo/releases/download/v$version"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("fogu-install-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -83,7 +81,7 @@ try {
         Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
         Move-Item $exe "$exe.old" -Force
     }
-    Copy-Item (Join-Path $tmp "$name\$was.exe") $exe
+    Copy-Item (Join-Path $tmp "$name\fogu.exe") $exe
     Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -93,7 +91,7 @@ if ($LASTEXITCODE -ne 0) { throw "Fogu $version does not run on this system" }
 Write-Host "installed $exe ($installed)"
 
 if (-not (Get-Command gcc, clang -ErrorAction SilentlyContinue)) {
-    Write-Host "note: 'fogu run' and 'fogu build' also need a C compiler: winget install BrechtSanders.WinLibs.POSIX.UCRT"
+    Write-Host "note: 'fogu build' also needs a C compiler: winget install BrechtSanders.WinLibs.POSIX.UCRT"
 }
 if (-not $NoPath) {
     $path = @(Get-UserPath)

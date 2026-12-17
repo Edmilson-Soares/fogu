@@ -33,6 +33,8 @@ The native side gives text to a module in a buffer of its own (`String(p)` copie
 
 ## Text and lists
 
+The names of two words can also be written as `startsWith`, `padStart` or `readU16`.
+
 Methods, with the names of Fogu 0.8; no import. Positions are of characters, and in `slice` a negative one counts from the end.
 
 | | |
@@ -182,7 +184,7 @@ const out = build.run()?
 if !out.ok { process.stderr.writeLine(out.stderr) }
 ```
 
-While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them). An empty list of arguments needs a type where there is none: `const none: list<String> = []`.
+While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them).
 
 ### `io.system`
 
@@ -457,7 +459,7 @@ fn test_divide_by_zero() {
 }
 ```
 
-`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build` or `node_modules`, and other projects inside this one, are skipped.
+`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
 
 - Each test is a program of its own, in another process: the top-level variables start again, and a test that fails, crashes or does not end (30 s) does not stop the others. They run at the same time, so two tests must not write the same file.
 - What a test prints is only shown if it fails.

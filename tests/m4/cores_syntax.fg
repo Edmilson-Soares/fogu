@@ -1,0 +1,20 @@
+// tasks with `defer`, `match`, default values and channels whose type comes from what is sent
+fn part(n, results, by = 2) {
+    let found = []
+    defer { results <- found.len() }
+    for i in 0..n {
+        match i % 3 {
+            0 => found.push(i * by)
+            1 => {
+                const text = `${i}`
+                if text.endsWith("1") { found.push(i) }
+            }
+            _ => {}
+        }
+    }
+}
+const results = chan(4)
+for i in 0..8 { fg part(1000 + i, results) }
+let total = 0
+for i in 0..8 { total += <-results ?? 0 }
+print(total)

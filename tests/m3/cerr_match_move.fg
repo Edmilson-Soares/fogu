@@ -1,0 +1,10 @@
+fn eat(l: list<int>) { return l.len() }
+fn f(n) {
+    let l = [1, 2]
+    match n {
+        1 => eat(l)
+        _ => {}
+    }
+    return l.len()
+}
+print(f(2))

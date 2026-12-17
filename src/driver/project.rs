@@ -1,20 +1,26 @@
-//! Projects: `fogu new`, `fogu init` and the `fogu.toml` file.
+//! Projects: `fogu new`, `fogu init` and the `fogu.json` file, which has the format of Fogu 0.8.
 //!
-//! `fogu.toml` says where a program starts, so that `fogu run` needs no file. It is a small subset of
-//! TOML: one `key = "value"` per line, the sections `[dependencies]` (see `packages`), `[link]`
-//! (see `native`) and `[scripts]`, and comments.
+//! `fogu.json` says where a program starts, so that `fogu run` needs no file; where its packages come from (see
+//! `packages`), the libraries of other languages (`link`, see `native`) and the scripts. What else it has is kept.
 
+use super::json::{object, Json};
 use std::collections::BTreeMap;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-pub const MANIFEST: &str = "fogu.toml";
-const ENTRY: &str = "src/main.fg";
-const LIBRARY: &str = "src/lib.fg";
+pub const MANIFEST: &str = "fogu.json";
+/// What this language used before.
+const OLD: [&str; 2] = ["fogu.toml", "be.toml"];
+const ENTRY: &str = "main.fg";
+const LIBRARY: &str = "lib.fg";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Project {
     pub root: PathBuf,
+    /// It can be part of a file name.
     pub name: String,
+    pub version: String,
+    pub license: Option<String>,
     pub entry: PathBuf,
     /// Name in the imports -> where it comes from.
     pub dependencies: BTreeMap<String, String>,
@@ -22,19 +28,25 @@ pub struct Project {
     pub link: BTreeMap<String, String>,
     /// `fogu <name>` -> a command for the shell.
     pub scripts: BTreeMap<String, String>,
+    /// For `fogu --compile` (see `service`).
+    pub service: Json,
+    /// Files that Fogu 0.8 puts inside the executable.
+    pub embed: bool,
 }
 
 impl Project {
     /// The entry of a library is `lib.fg`: it has exports instead of a `main`.
     pub fn is_library(&self) -> bool {
-        self.entry.file_name().is_some_and(|f| f == "lib.fg")
+        self.entry.file_name().is_some_and(|f| f == LIBRARY)
     }
 
     /// The executable that `fogu build` writes: in `build/`, or in a folder of its own for a target.
     pub(super) fn executable(&self, target: Option<&super::target::Target>) -> PathBuf {
         let folder = self.root.join("build");
         let folder = target.map_or(folder.clone(), |t| folder.join(t.name));
-        super::executable_name_for(folder.join(&self.name), target)
+        // the name may have a dot
+        let windows = target.map_or(super::target::host(), |t| t.system) == super::target::System::Windows;
+        folder.join(if windows { format!("{}.exe", self.name) } else { self.name.clone() })
     }
 }
 
@@ -47,24 +59,46 @@ pub fn create(path: &str, library: bool) -> Result<(), String> {
         return Err(format!("'{path}' already exists: use 'fogu init' inside it"));
     }
     std::fs::create_dir_all(root).map_err(|e| format!("{path}: {e}"))?;
-    write_files(root, name, library)?;
+    write_files(root, name, if library { LIBRARY } else { ENTRY }, library)?;
     println!("created project '{name}'\n\n    cd {path}\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
 
-/// `fogu init`: the same in the current folder, without replacing any file.
-pub fn init(library: bool) -> Result<(), String> {
+/// `fogu init`: the same in the current folder, without replacing any file. In a terminal it asks for the name
+/// and the entry, except with `-y`.
+pub fn init(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| !["-y", "--yes", "--lib"].contains(&a.as_str())) {
+        return Err("usage: fogu init [-y] [--lib] (in the folder of the project)".into());
+    }
+    let library = args.iter().any(|a| a == "--lib");
+    let asks = std::io::stdin().is_terminal() && args.iter().all(|a| a == "--lib");
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     if root.join(MANIFEST).exists() {
         return Err(format!("this folder already has a {MANIFEST}"));
     }
-    let name = root.file_name().and_then(|n| n.to_str()).unwrap_or_default().replace([' ', '.'], "-");
-    check_name(&name)?;
-    write_files(&root, &name, library)?;
+    let mut name = file_name(&root.file_name().unwrap_or_default().to_string_lossy());
+    // a program that is already there
+    let found = entry_in(&root, &name).and_then(|e| Some(e.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/")));
+    let mut entry = if library { LIBRARY.to_string() } else { found.unwrap_or(ENTRY.to_string()) };
+    if asks {
+        name = ask("package name", &name)?;
+        if !library {
+            entry = ask("entry file", &entry)?;
+        }
+    }
+    write_files(&root, &name, &entry, library)?;
     println!("created project '{name}' in this folder\n\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
 
+fn ask(what: &str, default: &str) -> Result<String, String> {
+    print!("{what} ({default}): ");
+    let mut line = String::new();
+    std::io::stdout().flush().and_then(|_| std::io::stdin().read_line(&mut line)).map_err(|e| e.to_string())?;
+    Ok(if line.trim().is_empty() { default } else { line.trim() }.to_string())
+}
+
+/// For a new project, whose name is also that of a folder.
 pub fn check_name(name: &str) -> Result<(), String> {
     let valid = name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
@@ -74,21 +108,61 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Err(format!("invalid project name '{name}': start with a letter; letters, digits, '-' and '_' only"))
 }
 
-fn write_files(root: &Path, name: &str, library: bool) -> Result<(), String> {
-    let (entry, code) = if library {
-        (LIBRARY, "export fn greet(name: str): String {\n    return `Hello, ${name}!`\n}\n".to_string())
-    } else {
-        (ENTRY, format!("fn main() {{\n    print(\"Hello from {name}!\")\n}}\n"))
+/// The name of a package in the imports: `name` or `@scope/name`. It becomes part of a path.
+pub fn is_package_name(name: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && !p.starts_with(['.', '-']) && !p.contains("..") && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let parts = match name.strip_prefix('@') {
+        Some(scoped) => scoped.split_once('/'),
+        None => Some(("scope", name)),
     };
-    let scripts = if library { "" } else { "\n[scripts]\ndev = \"fogu run --watch\"\n" };
-    let mut files = vec![
-        (MANIFEST, format!("name = \"{name}\"\nversion = \"0.1.0\"\nentry = \"{entry}\"\n{scripts}")),
-        (entry, code),
-        (".gitignore", "/build/\n.env\n".to_string()),
-    ];
+    name.len() <= 100 && parts.is_some_and(|(scope, name)| part(scope) && part(name))
+}
+
+/// `name/file` or `@scope/name/file`, as in an import -> the package and the file.
+pub fn split_package(spec: &str) -> (&str, Option<&str>) {
+    let scope = if spec.starts_with('@') { spec.find('/').map_or(0, |i| i + 1) } else { 0 };
+    match spec[scope..].find('/') {
+        Some(i) => (&spec[..scope + i], Some(&spec[scope + i + 1..])),
+        None => (spec, None),
+    }
+}
+
+/// `text` without what a name of a file cannot have.
+fn file_name(text: &str) -> String {
+    let text: String = text.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+    let text = text.trim_start_matches(['.', '-']);
+    if text.is_empty() { "app" } else { text }.to_string()
+}
+
+const IGNORED: &str = "\
+# packages live in ~/.fogu, and fogu.lock has their versions; remove this line to keep copies of them here
+fogu_modules/
+
+# what is generated, and the variables of this machine
+build/
+dist/
+.env
+
+# local data
+*.redb
+*.db
+*.db-journal
+";
+
+fn write_files(root: &Path, name: &str, entry: &str, library: bool) -> Result<(), String> {
+    let code = if library {
+        "export fn greet(name: str): String {\n    return `Hello, ${name}!`\n}\n".to_string()
+    } else {
+        format!("print(\"Hello from {name}!\")\n")
+    };
+    let mut manifest = new_manifest(name, entry);
+    if !library {
+        *manifest.entry("scripts") = object([("start", format!("fogu run {entry}").as_str().into()), ("dev", format!("fogu --watch {entry}").as_str().into())]);
+    }
+    let mut files = vec![(MANIFEST, manifest.pretty()), (entry, code), (".gitignore", IGNORED.to_string())];
     if library {
-        let test = "import { equal } from \"fogu:test\"\nimport { greet } from \"../src/lib\"\n\nfn test_greet() {\n    equal(greet(\"Ana\"), \"Hello, Ana!\")\n}\n";
-        files.push(("tests/lib.test.fg", test.to_string()));
+        let test = "import { equal } from \"fogu:test\"\nimport { greet } from \"./lib\"\n\nfn test_greet() {\n    equal(greet(\"Ana\"), \"Hello, Ana!\")\n}\n";
+        files.push(("lib.test.fg", test.to_string()));
     }
     for (file, text) in files {
         let path = root.join(file);
@@ -104,7 +178,7 @@ fn write_files(root: &Path, name: &str, library: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The project that contains `dir`: the closest `fogu.toml`, going up.
+/// The project that contains `dir`: the closest `fogu.json`, going up.
 pub fn find(dir: &Path) -> Result<Option<Project>, String> {
     for root in dir.ancestors() {
         if let Some(project) = read(root)? {
@@ -114,7 +188,7 @@ pub fn find(dir: &Path) -> Result<Option<Project>, String> {
     Ok(None)
 }
 
-/// The folder of the project with `dir`, or `dir` if it is in none. `fogu.toml` may have mistakes: a file runs without it.
+/// The folder of the project with `dir`, or `dir` if it is in none. `fogu.json` may have mistakes: a file runs without it.
 pub fn root_of(dir: &Path) -> Result<PathBuf, String> {
     let here = Path::new(".");
     let dir = std::path::absolute(if dir.as_os_str().is_empty() { here } else { dir }).map_err(|e| e.to_string())?;
@@ -123,205 +197,176 @@ pub fn root_of(dir: &Path) -> Result<PathBuf, String> {
 
 /// The project in `root` itself, if it is one.
 pub fn read(root: &Path) -> Result<Option<Project>, String> {
+    match read_manifest(root)? {
+        Some(json) => parse(&json, root).map(Some).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
+        None => Ok(None),
+    }
+}
+
+/// A folder that may have no `fogu.json`, as some packages do: `name` is that of the import.
+pub fn read_package(root: &Path, name: &str) -> Result<Project, String> {
+    if let Some(project) = read(root)? {
+        return Ok(project);
+    }
+    let entry = entry_in(root, name).ok_or_else(|| format!("'{name}' is not a Fogu package: it has neither {MANIFEST} nor {ENTRY}"))?;
+    Ok(Project { root: root.to_path_buf(), name: file_name(name), entry, ..Project::default() })
+}
+
+pub fn read_manifest(root: &Path) -> Result<Option<Json>, String> {
     let file = root.join(MANIFEST);
     if !file.is_file() {
-        return Ok(None);
+        return match OLD.iter().find(|old| root.join(old).is_file()) {
+            Some(old) => Err(format!(
+                "{}: the project file is now {MANIFEST}, in JSON\n  'fogu init' in that folder makes one: copy to it the entry, the dependencies, the scripts and the link of {old}, and delete {old}",
+                root.join(old).display()
+            )),
+            None => Ok(None),
+        };
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    parse(&text, root).map(Some).map_err(|e| format!("{}:{e}", file.display()))
-}
-
-/// One `key = "value"`, with the `[section]` it is in (empty before the first one).
-pub struct Entry<'a> {
-    pub line: usize,
-    pub section: &'a str,
-    pub key: &'a str,
-    pub value: &'a str,
-}
-
-/// Reads the subset of TOML that `fogu.toml` and `fogu.lock` use. Errors start with the line.
-pub fn entries(text: &str) -> Result<Vec<Entry<'_>>, String> {
-    let mut out: Vec<Entry> = Vec::new();
-    let mut section = "";
-    for (i, line) in text.lines().enumerate() {
-        let number = i + 1;
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let fail = |message: &str| Err(format!("{number}: {message}"));
-        if let Some(name) = section_of(line) {
-            section = name;
-            continue;
-        }
-        let Some((key, rest)) = line.split_once('=') else {
-            return fail("expected key = \"value\"");
-        };
-        // between single quotes a command can have the others
-        let rest = rest.trim();
-        let quote = rest.chars().next().filter(|c| "\"'".contains(*c));
-        let Some((value, after)) = quote.and_then(|q| rest[1..].split_once(q)) else {
-            return fail("expected a value between quotes");
-        };
-        if !(after.trim().is_empty() || after.trim().starts_with('#')) {
-            return fail("unexpected text after the value");
-        }
-        let key = key.trim();
-        if out.iter().any(|e| e.section == section && e.key == key) {
-            return fail(&format!("'{key}' is repeated"));
-        }
-        out.push(Entry { line: number, section, key, value });
+    let json = Json::parse(&text).map_err(|e| format!("{}:{e}", file.display()))?;
+    if !matches!(json, Json::Object(_)) {
+        return Err(format!("{}: expected an object: {{ \"name\": \"...\" }}", file.display()));
     }
-    Ok(out)
+    Ok(Some(json))
 }
 
-/// `[name]`, also with a comment after it.
-fn section_of(line: &str) -> Option<&str> {
-    let (name, after) = line.trim().strip_prefix('[')?.split_once(']')?;
-    (after.trim().is_empty() || after.trim().starts_with('#')).then(|| name.trim())
+/// The keys that every `fogu.json` has, also that of the packages of `-g`.
+pub fn new_manifest(name: &str, entry: &str) -> Json {
+    let empty = || Json::Object(Vec::new());
+    object([("name", name.into()), ("version", "0.1.0".into()), ("entry", entry.into()), ("scripts", empty()), ("dependencies", empty())])
 }
 
-fn parse(text: &str, root: &Path) -> Result<Project, String> {
-    let (mut name, mut entry) = (None, ENTRY.to_string());
-    let mut dependencies = BTreeMap::new();
-    let mut link = BTreeMap::new();
-    let mut scripts = BTreeMap::new();
-    for e in entries(text)? {
-        let fail = |message: String| Err(format!("{}: {message}", e.line));
-        match (e.section, e.key) {
-            ("", "name") => {
-                if let Err(e) = check_name(e.value) {
-                    return fail(e);
-                }
-                name = Some(e.value.to_string());
-            }
-            ("", "entry") => entry = e.value.to_string(),
-            ("", "version") => {}
-            ("", other) => return fail(format!("unknown key '{other}' (name, version, entry)")),
-            ("dependencies", package) => {
-                if let Err(e) = check_name(package) {
-                    return fail(e);
-                }
-                dependencies.insert(package.to_string(), e.value.to_string());
-            }
-            ("link", library) => {
-                // it becomes part of a path and of the arguments of the linker, such as `stdc++`
-                let valid = library.starts_with(|c: char| c.is_ascii_alphanumeric())
-                    && library.chars().all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c));
-                if !valid {
-                    return fail(format!("invalid library name '{library}'"));
-                }
-                link.insert(library.to_string(), e.value.to_string());
-            }
-            ("scripts", script) => {
-                if let Err(e) = check_name(script) {
-                    return fail(e.replace("project", "script"));
-                }
-                if super::cli::COMMANDS.contains(&script) {
-                    return fail(format!("'{script}' is a command of fogu: choose another name for the script"));
-                }
-                scripts.insert(script.to_string(), e.value.to_string());
-            }
-            (other, _) => return fail(format!("unknown section '[{other}]' (dependencies, link, scripts)")),
-        }
+/// One dependency more, changed, or less. They stay in alphabetical order.
+pub fn set_dependency(manifest: &mut Json, name: &str, source: Option<&str>) {
+    let all = manifest.entry("dependencies");
+    if let Some(source) = source {
+        *all.entry(name) = source.into();
     }
-    let name = name.ok_or("1: missing 'name'")?;
-    Ok(Project { root: root.to_path_buf(), name, entry: root.join(entry), dependencies, link, scripts })
+    if let Json::Object(all) = all {
+        all.retain(|(n, _)| source.is_some() || n != name);
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+    }
 }
 
-/// The text of `fogu.toml` with one dependency more, changed, or less; the rest stays as the person wrote it.
-pub fn set_dependency(text: &str, name: &str, source: Option<&str>) -> String {
-    let mut lines: Vec<String> = text.lines().map(String::from).collect();
-    let new = source.map(|s| format!("{name} = \"{s}\""));
-    let mut inside = false;
-    // where a new line goes: after the last dependency
-    let mut last = None;
-    for i in 0..lines.len() {
-        if let Some(section) = section_of(&lines[i]) {
-            inside = section == "dependencies";
-        } else if inside && lines[i].split_once('=').is_some_and(|(key, _)| key.trim() == name) {
-            match new {
-                Some(line) => lines[i] = line,
-                None => drop(lines.remove(i)),
-            }
-            return lines.join("\n") + "\n";
-        }
-        if inside && !lines[i].trim().is_empty() {
-            last = Some(i);
-        }
+/// Where a project starts if `fogu.json` does not say it.
+fn entry_in(root: &Path, name: &str) -> Option<PathBuf> {
+    let own = format!("{}.fg", name.rsplit('/').next().unwrap_or(name));
+    [ENTRY, "index.fg", "src/main.fg", &own].iter().map(|file| root.join(file)).find(|file| file.is_file())
+}
+
+fn parse(json: &Json, root: &Path) -> Result<Project, String> {
+    let text = |key: &str| match json.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Text(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("\"{key}\" must be a text")),
+    };
+    let texts = |key: &str| match json.get(key) {
+        None | Some(Json::Null) => Ok(BTreeMap::new()),
+        Some(Json::Object(all)) => all
+            .iter()
+            .map(|(name, value)| match value {
+                Json::Text(text) => Ok((name.clone(), text.clone())),
+                _ => Err(format!("\"{name}\", in \"{key}\", must be a text")),
+            })
+            .collect(),
+        Some(_) => Err(format!("\"{key}\" must be an object: {{ \"name\": \"text\" }}")),
+    };
+    let own = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = text("name")?.unwrap_or(own);
+    // 0.8 also accepts the key of package.json
+    let entry = match text("entry")?.or(text("main")?) {
+        Some(entry) => root.join(entry),
+        None => entry_in(root, &name).unwrap_or(root.join(ENTRY)),
+    };
+    let dependencies = texts("dependencies")?;
+    if let Some(name) = dependencies.keys().find(|name| !is_package_name(name)) {
+        return Err(format!("invalid package name '{name}'"));
     }
-    if let Some(line) = new {
-        match last {
-            Some(i) => lines.insert(i + 1, line),
-            None => lines.extend([String::new(), "[dependencies]".to_string(), line]),
-        }
+    let link = texts("link")?;
+    // it becomes part of a path and of the arguments of the linker, such as `stdc++`
+    let library = |l: &String| l.starts_with(|c: char| c.is_ascii_alphanumeric()) && l.chars().all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c));
+    // `"@scope/name": "package"` allows the code of a package
+    if let Some((name, _)) = link.iter().find(|(name, source)| !library(name) && !(*source == "package" && is_package_name(name))) {
+        return Err(format!("invalid library name '{name}', in \"link\""));
     }
-    lines.join("\n") + "\n"
+    Ok(Project {
+        root: root.to_path_buf(),
+        name: file_name(&name),
+        version: text("version")?.unwrap_or_default(),
+        license: text("license")?,
+        entry,
+        dependencies,
+        link,
+        scripts: texts("scripts")?,
+        service: json.get("service").cloned().unwrap_or_default(),
+        embed: json.get("embed").is_some_and(|e| !matches!(e, Json::Null) && *e != Json::List(Vec::new())),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn project(text: &str) -> Result<Project, String> {
+        parse(&Json::parse(text).unwrap(), Path::new("/p"))
+    }
+
     #[test]
     fn reads_the_manifest() {
-        let p = parse("# app\nname = \"hello\" # here\nversion = \"0.1.0\"\nentry = \"app.fg\"\n", Path::new("/p")).unwrap();
-        assert_eq!(p.entry, Path::new("/p/app.fg"));
+        let p = project(r#"{"name": "hello", "version": "0.2.0", "entry": "app.fg", "license": "MIT", "more": [1]}"#).unwrap();
+        assert_eq!((p.entry.as_path(), p.version.as_str(), p.license.as_deref()), (Path::new("/p/app.fg"), "0.2.0", Some("MIT")));
         assert_eq!(p.executable(None), Path::new("/p/build/hello").with_extension(std::env::consts::EXE_EXTENSION));
-        assert_eq!(parse("name = \"a\"", Path::new("/p")).unwrap().entry, Path::new("/p/src/main.fg"));
+        let p = project("{}").unwrap();
+        assert_eq!((p.entry.as_path(), p.name.as_str()), (Path::new("/p/main.fg"), "p"));
+        assert_eq!(project(r#"{"main": "a.fg"}"#).unwrap().entry, Path::new("/p/a.fg"));
+        assert_eq!(project(r#"{"name": "../My App"}"#).unwrap().name, "My-App");
     }
 
     #[test]
-    fn rejects_bad_manifests_with_the_line() {
-        let err = |text: &str| parse(text, Path::new("/p")).unwrap_err();
-        assert!(err("").contains("missing 'name'"));
-        assert!(err("name = \"a\"\nnam = \"b\"").starts_with("2: unknown key"));
-        assert!(err("name = hello").contains("between quotes"));
-        assert!(err("name = \"../x\"").contains("invalid project name"));
-        assert!(err("name").contains("expected key"));
-    }
-
-    #[test]
-    fn edits_the_dependencies() {
-        let text = "name = \"a\" # mine\n";
-        let one = set_dependency(text, "x", Some("./x"));
-        assert_eq!(one, "name = \"a\" # mine\n\n[dependencies]\nx = \"./x\"\n");
-        let two = set_dependency(&one, "y", Some("./y"));
-        assert_eq!(two, "name = \"a\" # mine\n\n[dependencies]\nx = \"./x\"\ny = \"./y\"\n");
-        assert_eq!(set_dependency(&two, "x", Some("./z")), two.replace("./x", "./z"));
-        assert_eq!(set_dependency(&two, "y", None), one);
-        // the same key outside the section is another thing
-        assert_eq!(set_dependency(&one, "name", None), one);
-        let p = parse(&two, Path::new("/p")).unwrap();
-        assert_eq!(p.dependencies["y"], "./y");
-        assert!(parse("name = \"a\"\n[dependencies]\nx = \"1\"\nx = \"2\"", Path::new("/p")).unwrap_err().starts_with("4: 'x' is repeated"));
-        assert!(parse("name = \"a\"\n[deps]\nx = \"1\"", Path::new("/p")).unwrap_err().contains("unknown section"));
-    }
-
-    #[test]
-    fn scripts() {
-        let p = parse("name = \"a\"\n[scripts]\ndev = \"fogu run --watch\"\nsay = 'echo \"a b\"' # x\n", Path::new("/p")).unwrap();
-        assert_eq!((p.scripts["dev"].as_str(), p.scripts["say"].as_str()), ("fogu run --watch", "echo \"a b\""));
-        assert!(parse("name = \"a\"\n[scripts]\ntest = \"x\"", Path::new("/p")).unwrap_err().starts_with("3: 'test' is a command"));
-        assert!(parse("name = \"a\"\n[scripts]\na b = \"x\"", Path::new("/p")).unwrap_err().starts_with("3: invalid script name"));
-    }
-
-    #[test]
-    fn libraries() {
-        let p = parse("name = \"a\"\n[link]\nstdc++ = \"system\"\nx = \"./x.c\"\n", Path::new("/p")).unwrap();
-        assert_eq!((p.link["stdc++"].as_str(), p.link["x"].as_str()), ("system", "./x.c"));
-        for bad in ["-x", "a b", "../x", ""] {
-            assert!(parse(&format!("name = \"a\"\n[link]\n{bad} = \"system\""), Path::new("/p")).unwrap_err().starts_with("3: invalid library name"), "{bad}");
+    fn rejects_bad_manifests() {
+        for (text, message) in [
+            (r#"{"name": 1}"#, "\"name\" must be a text"),
+            (r#"{"scripts": []}"#, "\"scripts\" must be an object"),
+            (r#"{"scripts": {"a": 1}}"#, "\"a\", in \"scripts\", must be a text"),
+            (r#"{"dependencies": {"../x": "a/b"}}"#, "invalid package name '../x'"),
+            (r#"{"link": {"-x": "system"}}"#, "invalid library name '-x'"),
+            (r#"{"link": {"": "system"}}"#, "invalid library name ''"),
+            (r#"{"link": {"../x": "system"}}"#, "invalid library name '../x'"),
+            (r#"{"link": {"a b": "system"}}"#, "invalid library name 'a b'"),
+        ] {
+            assert!(project(text).unwrap_err().contains(message), "{text}");
         }
+        assert_eq!(project(r#"{"link": {"stdc++": "system", "@a/b": "package"}}"#).unwrap().link.len(), 2);
+        // any name: `fogu run test` also runs the script that has the name of a command
+        assert_eq!(project(r#"{"scripts": {"test": "x", "db:up": "y"}}"#).unwrap().scripts.len(), 2);
     }
 
     #[test]
-    fn project_names() {
+    fn edits_the_dependencies_and_keeps_the_rest() {
+        let mut j = Json::parse(r#"{"name": "a", "mine": {"b": 1.0}, "version": "1"}"#).unwrap();
+        set_dependency(&mut j, "y", Some("file:./y"));
+        set_dependency(&mut j, "x", Some("file:./x"));
+        let expected = "{\n  \"name\": \"a\",\n  \"mine\": {\n    \"b\": 1.0\n  },\n  \"version\": \"1\",\n  \"dependencies\": {\n    \"x\": \"file:./x\",\n    \"y\": \"file:./y\"\n  }\n}\n";
+        assert_eq!(j.pretty(), expected);
+        set_dependency(&mut j, "x", Some("file:./z"));
+        set_dependency(&mut j, "y", None);
+        assert_eq!(j.get("dependencies"), Some(&object([("x", "file:./z".into())])));
+    }
+
+    #[test]
+    fn names() {
         for ok in ["a", "my-app", "my_app2"] {
-            assert!(check_name(ok).is_ok(), "{ok}");
+            assert!(check_name(ok).is_ok() && is_package_name(ok), "{ok}");
         }
-        for bad in ["", "2x", "-a", "a b", "a/b", "ação", "a\"b"] {
-            assert!(check_name(bad).is_err(), "{bad}");
+        for bad in ["", "-a", "a b", "a/b", "ação", "a\"b"] {
+            assert!(check_name(bad).is_err() && !is_package_name(bad), "{bad}");
         }
+        assert!(["2x", "a.b", "@ana/greet"].iter().all(|n| is_package_name(n)));
+        assert!(["@ana", "@/a", "@a/", "@a/b/c", "..", "a..b", ".a", "@../a"].iter().all(|n| !is_package_name(n)));
+        assert_eq!(split_package("a"), ("a", None));
+        assert_eq!(split_package("a/b/c"), ("a", Some("b/c")));
+        assert_eq!(split_package("@a/b"), ("@a/b", None));
+        assert_eq!(split_package("@a/b/c"), ("@a/b", Some("c")));
     }
 }

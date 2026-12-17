@@ -179,7 +179,7 @@ function currentProject(): string | undefined {
   const active = vscode.window.activeTextEditor?.document.uri
   const from = active?.scheme === 'file' ? active.fsPath : join(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '', 'x')
   const root = isAbsolute(from) ? core.projectOf(from) : undefined
-  if (!root) void vscode.window.showErrorMessage('Fogu: this is not a project (no fogu.toml).')
+  if (!root) void vscode.window.showErrorMessage('Fogu: this is not a project (no fogu.json).')
   return root
 }
 

@@ -392,7 +392,7 @@ impl Parser {
         }
         if self.eat_word("chan") {
             if !self.eat("<") {
-                return self.error("a channel needs its element type: chan<int>");
+                return Ok(("chan".to_string(), start.to(self.prev_span())));
             }
             self.enter()?;
             let (inner, _) = self.type_name()?;
@@ -573,7 +573,7 @@ impl Parser {
                 s.methods.push(self.function_after_keyword(m, span)?);
             } else {
                 let (field, span) = self.ident()?;
-                let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
+                let ty = if self.eat(":") { Some(self.type_name()?).filter(|t| !self.is_generic(&t.0)) } else { None };
                 let default = if self.eat("=") { Some(self.expr()?) } else { None };
                 s.fields.push(FieldDecl { name: field, ty, needs: None, default, span });
             }
@@ -695,7 +695,11 @@ impl Parser {
         }
     }
 
+    /// The value shows the type: it has a `T`, or a `chan` that does not say of what.
     fn is_generic(&self, ty: &str) -> bool {
+        if ty.match_indices("chan").any(|(i, _)| ty[i + 4..].chars().next().map_or(true, |c| ",>)?".contains(c))) {
+            return true;
+        }
         ty.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|word| self.generics.iter().any(|g| g == word))
     }
 
@@ -1415,7 +1419,7 @@ impl Parser {
                 }
                 ExprKind::Template(out)
             }
-            Tok::Ident(s) if s == "self" || s == "this" => {
+            Tok::Ident(s) if s == "this" || (s == "self" && !matches!(self.peek_at(1), Tok::Punct("("))) => {
                 self.bump();
                 ExprKind::Var("self".into())
             }

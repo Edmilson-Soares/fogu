@@ -59,3 +59,9 @@ const nothing = []
 const nobody = nil
 const empty = {}
 print(nothing, nobody == nil, empty.len())
+// a parameter takes the type of each call, and the comparison is already known where it cannot be `nil`
+fn given(x = nil) {
+    if x == nil { return "nothing" }
+    return `some ${x}`
+}
+print(given(), given(3), given("a"))

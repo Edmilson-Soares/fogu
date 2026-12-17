@@ -35,13 +35,15 @@ for f in "$dir"/*.fg; do
   echo "done $name"
 done
 # the same with several cores, many times: what could go wrong depends on the moment
-$fogu build "$dir/cores.fg" -o "$tmp/cores" >/dev/null || fail=1
-for n in 2 3 4 8 32; do
-  for i in 1 2 3 4 5 6; do
-    FOGU_CORES=$n FOGU_MEMCHECK=1 "$tmp/cores" >"$tmp/out" 2>"$tmp/err"; got=$?
-    if [ $got != 0 ] || ! cmp -s "$tmp/out" "$dir/cores.out" || ! grep -qx "fogu: 0 strings live" "$tmp/err"; then
-      echo "FAIL cores (FOGU_CORES=$n): exit $got"; diff "$dir/cores.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1
-    fi
+for name in cores cores_syntax; do
+  $fogu build "$dir/$name.fg" -o "$tmp/$name" >/dev/null || fail=1
+  for n in 2 3 4 8 32; do
+    for i in 1 2 3 4 5 6; do
+      FOGU_CORES=$n FOGU_MEMCHECK=1 "$tmp/$name" >"$tmp/out" 2>"$tmp/err"; got=$?
+      if [ $got != 0 ] || ! cmp -s "$tmp/out" "$dir/$name.out" || ! grep -qx "fogu: 0 strings live" "$tmp/err"; then
+        echo "FAIL $name (FOGU_CORES=$n): exit $got"; diff "$dir/$name.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1
+      fi
+    done
   done
 done
 for i in 1 2 3 4 5; do

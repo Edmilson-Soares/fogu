@@ -71,7 +71,7 @@ Requested: `ssh`, `tls`, `password`, `oidc`, `jwt` and others. The API follows t
 | `fogu:ssh` | commands, files (SFTP) and tunnels, with keys and `known_hosts` | `fogu:net` with bytes, a library |
 
 - Protocols and public-key algorithms are not written here: they come from audited libraries.
-- These libraries link native code in the way that `[link]` already does for projects (`docs/PACKAGES.md`).
+- These libraries link native code in the way that `link` already does for projects (`docs/PACKAGES.md`).
 - A value of bytes is needed before `fogu:tls` and `fogu:ssh`: today the data of `fogu:net` is text.
 
 ### `fogu:sqlx`
@@ -129,7 +129,7 @@ Ownership: a channel **moves** the value; an `emit` **lends it** to the listener
 | keep the object code of `fogu run` between runs, by the hash of the sources, the options and the version | next: measure first, with a program of several modules |
 | compile each function when it is called for the first time (ORC, lazy) | after that, if the start of large programs needs it; here `llvm-sys` may be necessary |
 | the short forms of the CLI of Fogu 0.8: `fogu app.fg args`, `fogu .`, `fogu -e`, `fogu -p`, `#!/usr/bin/env fogu` | **done** in 0.5.0-beta.3 |
-| `--watch`, `[scripts]` in `fogu.toml` (`fogu dev`) and `.env` | **done** |
+| `--watch`, the scripts of `fogu.json` (`fogu dev`) and `.env` | **done** |
 | the others: `fogu doc`, a REPL | not started |
 
 ## Architecture of what is missing
@@ -147,9 +147,9 @@ Request: as in Go, the executable of `fogu` and the programs that it makes need 
 | macOS programs | only `libSystem`, which is part of the system (Go does the same) |
 | Windows programs | only DLLs of the system |
 | `fogu build` without a C compiler | `fogu` brings the runtime and the modules already compiled for each target, the C library (musl, MinGW-w64) and a linker (`lld`, part of LLVM). Any system then builds for all |
-| `fogu` on Linux | today it needs glibc 2.35; static, as its programs. `fogu run` with `[link]` loads a library, which a static program cannot do: there it builds and runs an executable |
+| `fogu` on Linux | today it needs glibc 2.35; static, as its programs. `fogu run` with `link` loads a library, which a static program cannot do: there it builds and runs an executable |
 
-A C compiler will only be needed for the C files of `[link]`.
+A C compiler will only be needed for the C files of `link`.
 
 ## Several cores
 
@@ -157,7 +157,7 @@ Request: tasks on several cores (M:N), in the style of Fogu 0.8 and efficient fo
 
 Sockets and `fogu:http` on every core are **done** too.
 
-Missing, in this order: files and names without stopping a core; an option in the program or in `fogu.toml`; deciding whether several cores become the default, which changes the order of what tasks print.
+Missing, in this order: files and names without stopping a core; an option in the program or in `fogu.json`; deciding whether several cores become the default, which changes the order of what tasks print.
 
 Fogu 0.8 has one interpreter, scheduler and reactor for each thread (`sync.Worker`), a task never leaves the thread where it started, and values cross as copies. Fogu keeps the first two and does not need the copies: a task already receives only copies or values that it owns, so it can start on any core with the same `fg f(x)`.
 

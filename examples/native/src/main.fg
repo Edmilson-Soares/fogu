@@ -1,5 +1,5 @@
 import { add, circle, topWord } from "./native"
 
 fn main() {
-    print(add(2, 3), circle(1.5), topWord("to be or not to be fogu"))
+    print(add(2, 3), circle(1.5), topWord("fogu is native and fogu is simple: fogu"))
 }

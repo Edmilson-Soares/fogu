@@ -55,7 +55,7 @@ Outside the first cycle: GC, reflection, macros, adaptive JIT, GPU, Windows.
 ## Status of M1 against this specification
 
 Implemented: `int`/`i64`, `i8`…`u64`, `float`/`float64`, `float32`, `char`, `bool`, `str`, `print`, templates, `for`, ranges, no implicit conversions.
-**Missing:** `duration`. M1 and M2 validated on Linux and macOS.
+M1 and M2 validated on Linux and macOS.
 
 M2 partial: ownership and `str`/`String` (`M2.md`); `&T`, `&mut T`, pointers, `unsafe` and FFI applied; `Box<T>` missing.
 

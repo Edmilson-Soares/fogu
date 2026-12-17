@@ -766,8 +766,8 @@ struct StructInfo {
 
 const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
 
-/// Bytes for a native function; only the standard modules have them.
-const HANDLE: Type = Type::Sized(IntKind::Usize);
+/// Bytes for a native function, which takes an `i64` on every system; only the standard modules have them.
+const HANDLE: Type = Type::Sized(IntKind::U64);
 
 /// Builtin functions: `print`, `len`, `typeof` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {
@@ -4891,6 +4891,17 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Binary(op, a, b) => {
                 let nil = matches!(a.kind, ExprKind::Nil) || matches!(b.kind, ExprKind::Nil);
+                if let (true, BinOp::Eq | BinOp::Ne) = (nil, op) {
+                    let other = if matches!(a.kind, ExprKind::Nil) { b } else { a };
+                    if !matches!(other.kind, ExprKind::Nil) {
+                        let v = self.raw(fr, other)?;
+                        // a parameter that got a value of another type: it is never `nil`
+                        let place = is_place(&v) || matches!(&v.kind, TKind::CloneOpt(p) if is_place(p));
+                        if place && !matches!(v.ty.inner_ref(), Type::Optional(_) | Type::Error | Type::Ptr(..) | Type::Unknown) {
+                            return t(TKind::Bool(*op == BinOp::Ne), Type::Bool);
+                        }
+                    }
+                }
                 let (a, b) = if nil {
                     let narrowed = std::mem::take(&mut fr.narrowed);
                     let r = self.operands(fr, a, b);

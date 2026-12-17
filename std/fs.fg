@@ -10,10 +10,10 @@ extern fn fogu_io_modified(): int
 extern fn fogu_io_read(path: str): int
 extern fn fogu_io_split_lines()
 extern fn fogu_io_read_bytes(path: str): int
-extern fn fogu_io_data(): usize
-extern fn fogu_io_write(path: str, data: usize, append: int): int
+extern fn fogu_io_data(): u64
+extern fn fogu_io_write(path: str, data: u64, append: int): int
 extern fn fogu_io_fsync(path: str): int
-extern fn fogu_io_write_atomic(path: str, data: usize): int
+extern fn fogu_io_write_atomic(path: str, data: u64): int
 extern fn fogu_io_list(path: str): int
 extern fn fogu_io_mkdir(path: str): int
 extern fn fogu_io_remove(path: str): int

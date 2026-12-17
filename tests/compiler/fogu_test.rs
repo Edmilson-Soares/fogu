@@ -95,7 +95,7 @@ fn what_passes_and_what_is_found() {
     assert_eq!(code(&at(&root, &["new", "--lib", "thing"])), 0);
     let root = root.join("thing");
     let o = at(&root, &["test"]);
-    assert_eq!((code(&o), clean(&o).as_str()), (0, "tests/lib.test.fg\n  ok    test_greet\n\n1 passed, 0 failed"), "{}", stderr(&o));
+    assert_eq!((code(&o), clean(&o).as_str()), (0, "lib.test.fg\n  ok    test_greet\n\n1 passed, 0 failed"), "{}", stderr(&o));
 
     let passes = r#"import { equal, near, equalLists, isNil, notNil, isTrue, isFalse, notEqual } from "fogu:test"
 let count = 0
@@ -110,13 +110,14 @@ fn test_values() {
 fn test_first() { count += 1 equal(count, 1) }
 fn test_second() { count += 1 equal(count, 1) }
 "#;
+    std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(root.join("src/values.test.fg"), passes).unwrap();
     // these have no tests of this project
     for other in ["build", ".hidden", "node_modules", "example"] {
         std::fs::create_dir(root.join(other)).unwrap();
         std::fs::write(root.join(other).join("x.test.fg"), "fn test_x() { print(1 / 0) }\n").unwrap();
     }
-    std::fs::write(root.join("example/fogu.toml"), "name = \"example\"\n").unwrap();
+    std::fs::write(root.join("example/fogu.json"), "{\"name\": \"example\"}").unwrap();
     let o = at(&root.join("src"), &["test"]);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(clean(&o).ends_with("4 passed, 0 failed"), "{}", stdout(&o));
