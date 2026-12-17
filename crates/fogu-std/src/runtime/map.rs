@@ -72,6 +72,37 @@ impl Map {
         *self.index.add(i as usize) = p + 1;
     }
 
+    /// Takes the entry at `p` out of the index; those after it move one place back in the columns.
+    unsafe fn unlink(&mut self, p: i64) {
+        let last = self.slots as u64 - 1;
+        let index = std::slice::from_raw_parts_mut(self.index, self.slots as usize);
+        let mut free = self.hash(*self.keys.add(p as usize)) & last;
+        while index[free as usize] != p + 1 {
+            free = (free + 1) & last;
+        }
+        // a search stops at a free place: what had gone past this one comes back to it
+        let mut i = free;
+        loop {
+            i = (i + 1) & last;
+            let entry = index[i as usize];
+            if entry == 0 {
+                break;
+            }
+            let wanted = self.hash(*self.keys.add(entry as usize - 1)) & last;
+            if i.wrapping_sub(wanted) & last >= i.wrapping_sub(free) & last {
+                index[free as usize] = entry;
+                free = i;
+            }
+        }
+        index[free as usize] = 0;
+        if p + 1 == self.length {
+            return; // the last one: no other changes its position
+        }
+        for entry in index {
+            *entry -= i64::from(*entry > p + 1);
+        }
+    }
+
     unsafe fn rebuild(&mut self, slots: i64) {
         raw_free(self.index);
         self.index = raw_zeroed(slots as usize * 8).cast();
@@ -143,6 +174,7 @@ pub unsafe extern "C" fn fogu_map_remove(h: i64, key: i64) -> i64 {
     let m = map(h);
     let Some(p) = m.position(key) else { return 0 };
     m.removed = *m.values.add(p);
+    m.unlink(p as i64);
     if m.text {
         fogu_str_drop(*m.keys.add(p) as Str);
     }
@@ -151,7 +183,6 @@ pub unsafe extern "C" fn fogu_map_remove(h: i64, key: i64) -> i64 {
         column.add(p).copy_from(column.add(p + 1), after);
     }
     m.length -= 1;
-    m.rebuild(m.slots);
     &raw mut m.removed as i64
 }
 
@@ -217,6 +248,43 @@ mod tests {
         unsafe {
             assert!(longest(map(fogu_map_new(1)), &texts) < 20);
             assert!(longest(map(fogu_map_new(0)), &numbers) < 20);
+        }
+    }
+
+    /// Against a list: what is there, what is not, and the order, after many removals.
+    #[test]
+    fn removed_keys_leave_the_others() {
+        unsafe {
+            let h = fogu_map_new(0);
+            let mut kept: Vec<i64> = Vec::new();
+            let mut x = 1u64;
+            for step in 0..20_000 {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let key = (x >> 33) as i64 % 300;
+                if step / 1000 % 2 == 0 {
+                    *(fogu_map_put(h, key) as *mut i64) = key * 2;
+                    if !kept.contains(&key) {
+                        kept.push(key);
+                    }
+                } else {
+                    let removed = fogu_map_remove(h, key);
+                    let at = kept.iter().position(|&k| k == key);
+                    assert_eq!(removed != 0, at.is_some());
+                    if let Some(at) = at {
+                        assert_eq!(*(removed as *const i64), key * 2);
+                        kept.remove(at);
+                    }
+                }
+                if step % 37 == 0 {
+                    let m = map(h);
+                    assert_eq!(std::slice::from_raw_parts(m.keys, m.length as usize), kept);
+                    for key in 0..300 {
+                        let found = fogu_map_find(h, key);
+                        assert_eq!(found != 0, kept.contains(&key));
+                        assert!(found == 0 || *(found as *const i64) == key * 2);
+                    }
+                }
+            }
         }
     }
 }
