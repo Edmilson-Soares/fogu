@@ -109,6 +109,7 @@ fn main() {
     const token = s.sign(&claims)?
 
     let v = new jwt.Verifier("the secret")
+    v.algorithm = "HS256"
     v.leeway = 5
     print(v.verify(token)?.text("sub")?)
 }
@@ -116,21 +117,21 @@ fn main() {
 
 | | |
 |---|---|
-| `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options |
+| `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options. `verify` is for a key in PEM: for a secret, a `Verifier` with its `algorithm` |
 | `decode(token)` | `(Token, error)`: `header` and `payload`, without verifying anything |
 | `new Signer(key)` `s.sign(&claims)` | `algorithm`, `expiresIn` and `notBefore` (seconds), `issuer`, `audience`, `subject`, `id`, `keyId` (`kid`), `typ`, and `timestamp` (`iat`, which is added) |
-| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`, which cannot be in the future), `ignoreExpiration` |
+| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `ignoreAudience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`, which cannot be in the future), `ignoreExpiration` |
 | `v.verifyWith(token, &keys)` | with a set of public keys, as an identity provider publishes it: the `kid` of the token chooses the key |
 
 - The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program in `sign`, and is an error in `verify`.
 - A secret for HS256 needs 32 random bytes or more, as `crypto.randomHex(32)`: who has a token can try words against it, with no limit. A short one is not refused.
-- A public key that is not PEM (its base64 or hexadecimal, a certificate, a line of OpenSSH, a JWK) is refused as a secret, because who knows it could make tokens. The 32 bytes of an Ed25519 key alone cannot be told from a secret.
-- **Set `audience`** if the one that makes the tokens also makes them for other programs. Without it, as in Fogu 0.8, the `aud` of a token is not looked at, and one that was made for another program is accepted (RFC 7519, 4.1.3, says to refuse it).
-- The algorithm is that of the program, or else that of the key: HS256 for a secret, RS256, ES256, ES384 or EdDSA for PEM. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
-- `exp` and `nbf` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
+- A public key that is not PEM (its base64 or hexadecimal, a certificate, a line of OpenSSH, a JWK), also inside quotes or in base64 again, is refused as a secret, because who knows it could make tokens. This does not see every form: the 32 bytes of an Ed25519 key alone are like any secret, and a program that says HS256 with them accepts tokens from whoever has the key.
+- A token with `aud` needs a `Verifier` with `audience`: without it, it is an error (RFC 7519, 4.1.3), because it may be for another program. `ignoreAudience = true` accepts it, whoever it is for.
+- The algorithm is that of the program, or else that of the key: RS256, ES256, ES384 or EdDSA for PEM. To verify with a secret the program has to say it, `algorithm = "HS256"`; only `sign` takes it for granted. If it were guessed, a public key written in a way that is not PEM would be a secret that everyone knows. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
+- `exp`, `nbf` and `aud` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
 - A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
 
-Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. In Fogu 0.8 a secret accepts HS256, HS384 and HS512 alike; here, only the one that was chosen.
+Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. Differences from Fogu 0.8: `jwt.verify(token, secret)` is an error, and needs a `Verifier` with `algorithm = "HS256"` (there a secret accepts HS256, HS384 and HS512 alike); a token with `aud` is an error without `audience` or `ignoreAudience`.
 
 ## `fogu:log`
 
@@ -184,7 +185,7 @@ fn main() {
 
 To read, the delimiter is the one of `,` `;` tab and `|` that the first line has more times, and to write, a comma. A cell in quotes may have delimiters, lines and quotes (twice). Empty lines and the mark that Excel writes at the start do not count; a name that comes again is `name_2`.
 
-- Each row of `parse` has a copy of the names. If they would take more than 16 MiB and 100 times the size of the text, it is an error; `rows` has no such limit.
+- Each row of `parse` has its names, so a small text could fill the memory. The names by the rows are 3 million at most, where a long name counts one more for each 128 characters; more is an error. `maxCells` of a `Format` is another limit: each one takes 150 to 300 bytes. `rows` has no limit, and takes memory as the text does.
 - A cell that starts with `=`, `+`, `-` or `@` is written as it is, and Excel and others run it as a formula. If the cells come from outside and the file is for a spreadsheet, put a `'` before them.
 
 Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cell)` make numbers of them, and end the program if they are not one), a missing one is `""` and not `nil`, and the options are those of a `Format`.
@@ -229,7 +230,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 |---|---|
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
-| `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says) |
+| `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says); so can one that takes the place of a link |
 | `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |

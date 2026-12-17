@@ -1,6 +1,6 @@
 //! Key pairs and signatures: RSA, ECDSA (P-256 and P-384) and Ed25519. Keys are text in PEM.
 
-use super::{give, job, random, words};
+use super::{give, job, random, shown, words};
 use crate::runtime::bytes::{from_base64, from_hex, to_base64, view};
 use crate::runtime::output::die;
 use crate::runtime::text::Str;
@@ -188,7 +188,7 @@ impl Public {
                 let key: &[u8; 32] = a.try_into().map_err(|_| wrong("it does not have 32 bytes"))?;
                 ed25519_dalek::VerifyingKey::from_bytes(key).map(Public::Ed25519).map_err(wrong)
             }
-            other => Err(format!("a JWK of type '{other}' is not supported")),
+            other => Err(format!("a JWK of type '{}' is not supported", shown(other))),
         }
     }
 }
@@ -307,14 +307,18 @@ pub unsafe extern "C" fn fogu_crypto_key_algorithm(pem: Str) -> i64 {
     give(Public::read(&words(pem)).map(|key| key.algorithm()))
 }
 
-/// Is it a public key, or a set of them, in a form that is not PEM? It is no secret. 32 bytes alone, as
-/// some programs write those of Ed25519, are not recognised: a secret can be like that.
+/// Is it a public key, or a set of them, in a form that is not PEM? It is no secret. This is a second
+/// check, for whom asks for HS256: not every form is known, and 32 bytes alone, as some programs write
+/// those of Ed25519, can be a secret too.
 fn is_public(text: &str) -> bool {
-    let text = text.trim();
+    // also inside quotes, or with them and the ends of line written as `\"` and `\n`
+    let text = text.replace("\\n", "").replace("\\r", "").replace(['\\', '"', '\'', '`'], "");
     if text.contains("BEGIN ") && (text.contains("PUBLIC KEY") || text.contains("CERTIFICATE")) {
         return true;
     }
-    if text.starts_with(['{', '[']) && text.contains("\"kty\"") {
+    let letters: String = text.split_whitespace().collect();
+    // a JWK; `oct` is one of a secret
+    if letters.contains(['{', '[']) && letters.split("kty:").skip(1).any(|kind| ["RSA", "EC", "OKP"].iter().any(|k| kind.starts_with(k))) {
         return true;
     }
     // OpenSSH: the data starts with the length and the name of the type
@@ -326,12 +330,12 @@ fn is_public(text: &str) -> bool {
     if text.split_whitespace().any(ssh) {
         return true;
     }
-    // the same data as in PEM, in base64 or hexadecimal, also with the lines written as `\n`
-    let letters: String = text.replace("\\n", "").split_whitespace().collect();
-    [from_base64(letters.as_bytes()), from_hex(letters.as_bytes())].into_iter().flatten().any(|der| {
-        SubjectPublicKeyInfoRef::from_der(&der).is_ok()
-            || rsa::PublicKey::from_pkcs1_der(&der).is_ok()
-            || x509_cert::Certificate::from_der(&der).is_ok()
+    // the same data as in PEM, or any of these forms, in base64 or hexadecimal
+    [from_base64(letters.as_bytes()), from_hex(letters.as_bytes())].into_iter().flatten().any(|data| {
+        SubjectPublicKeyInfoRef::from_der(&data).is_ok()
+            || rsa::PublicKey::from_pkcs1_der(&data).is_ok()
+            || x509_cert::Certificate::from_der(&data).is_ok()
+            || std::str::from_utf8(&data).is_ok_and(|text| !text.is_empty() && is_public(text))
     })
 }
 #[no_mangle]
@@ -394,10 +398,15 @@ mod tests {
             ssh("ecdsa-sha2-nistp256"),
             r#"{ "kty": "EC", "crv": "P-256" }"#.into(),
             r#"{"keys":[{"kty":"RSA"}]}"#.into(),
+            r#""{\"kty\":\"OKP\"}""#.into(),
+            text(to_base64(br#"{"kty":"RSA"}"#, true)),
+            text(to_base64(pem.as_bytes(), false)),
+            text(to_base64(lines.concat().as_bytes(), false)),
+            format!("'{}'", lines.concat()),
         ] {
             assert!(is_public(&key), "{key}");
         }
-        for secret in ["secret", "ssh-tunnel of the BEGIN", "AAAA", "AAAAA3NzaA==", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", "{\"a\":1}", "30", "", "\u{e9}"] {
+        for secret in ["secret", "ssh-tunnel of the BEGIN", "AAAA", "AAAAA3NzaA==", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", "{\"a\":1}", r#"{"kty":"oct","k":"c2VjcmV0"}"#, "30", "", "\u{e9}"] {
             assert!(!is_public(secret), "{secret}");
         }
         assert!(!is_public(&text(to_base64(&[0x30; 64], false))));

@@ -12,13 +12,14 @@ extern fn fogu_csv_start()
 extern fn fogu_csv_add(cell: str, i: int, count: int, delimiter: str)
 extern fn fogu_csv_out(): *u8
 
-// Bytes that the names of the rows may take, besides 100 for each one of the text.
-const MOST = 16777216
-
 export struct Format {
     delimiter: String = ""          // "": a comma to write; to read, what the first line has
     trim: bool = false              // without the spaces around each cell
     columns: list<String> = []      // to write, in this order; if empty, all
+
+    // The most that `parse` makes: names by rows, and a long name counts one more for each 128 characters.
+    // Each row has its names, so a small text could fill the memory.
+    maxCells: int = 3000000
 
     new(delimiter: str) { self.delimiter = String(delimiter) }
 
@@ -31,12 +32,11 @@ export struct Format {
             const cells = row(r, self.trim)
             if r == 0 {
                 names = unique(&cells)
-                // each row has a copy of the names: a small text could fill the memory
-                let cost = 0
-                for name in names { cost += len(name) + 16 }
-                if count * cost > MOST + 100 * len(text) {
+                let each = 0
+                for name in names { each += 1 + len(name) / 128 }
+                if (count - 1) * each > self.maxCells {
                     unsafe { fogu_csv_forget() }
-                    return nil, error(`csv: ${len(names)} names for ${count} rows need too much memory (rows() reads them)`)
+                    return nil, error(`csv: ${len(names)} names by ${count - 1} rows are more than maxCells (${self.maxCells})`)
                 }
                 continue
             }

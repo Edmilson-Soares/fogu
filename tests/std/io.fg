@@ -48,6 +48,12 @@ fn main() {
     const _, noFolder = io.fs.writeAtomic(io.path.join(dir, "no/safe.txt"), "x")
     const _, aFolder = io.fs.writeAtomic(dir, "x")
     print(noFile != nil, noFolder != nil, aFolder != nil)
+    // a name as long as writeText takes
+    const longest = io.path.join(dir, "n".repeat(240))
+    io.fs.writeAtomic(longest, "x")?
+    io.fs.writePrivate(longest, "y")?
+    print(io.fs.readText(longest)?)
+    io.fs.remove(longest)?
     const found = io.fs.glob(dir + "/**/*.txt")
     print(len(found), io.path.basename(found[0]))
     const one = io.fs.glob(dir + "/?.txt")

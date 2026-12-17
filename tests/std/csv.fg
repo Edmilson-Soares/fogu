@@ -42,6 +42,18 @@ fn main() {
     print(many)
     const _, long = csv.parse("n".repeat(200000) + ",b" + thin)
     print(long)
+    // a survey with long questions passes, and the program decides what is too much
+    let survey = String("")
+    for i in 0..150 { survey += (i == 0 ? "" : ",") + `Q${i}. ` + "How much do you agree? ".repeat(6) }
+    survey += ("\n" + "5" + ",".repeat(149)).repeat(5000)
+    const answers = csv.parse(survey)?
+    print(len(answers))
+    let few = new csv.Format("")
+    few.maxCells = 4
+    const two = few.parse("a,b\n1\n2\n")?
+    print(len(two))
+    const _, more = few.parse("a,b\n1\n2\n3\n")
+    print(more)
     const every = csv.rows(wide + thin)?
     print(len(every))
     const same = csv.parse("a" + ",a".repeat(50000) + "\n1")?

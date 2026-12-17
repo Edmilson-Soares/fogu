@@ -9,12 +9,16 @@ import * as time from "fogu:time"
 extern fn fogu_crypto_stop(message: str)
 extern fn fogu_crypto_key_algorithm(pem: str): u64
 extern fn fogu_crypto_is_public(text: str): int
+extern fn fogu_crypto_shown(text: str): u64
 
 // With a secret, HS256; with a private key in PEM, the algorithm of its type. `iat` is added.
 export fn sign(claims: &json.Json, key: str): (String, error) { return new Signer(String(key)).sign(claims)?, nil }
 
-// The claims, if the signature is right and it is the time for them. `key` is the secret, a public key
-// or a certificate.
+// The claims, if the signature is right and it is the time for them. `key` is a public key or a
+// certificate, in PEM. With a secret the algorithm has to be said:
+//     let v = new jwt.Verifier(secret)
+//     v.algorithm = "HS256"
+//     const claims = v.verify(token)?
 export fn verify(token: str, key: str): (json.Json, error) { return new Verifier(String(key)).verify(token)?, nil }
 
 export struct Token {
@@ -79,13 +83,14 @@ fn put(to: &mut json.Json, name: str, value: &String?) {
     if value != nil { to.setText(name, value) }
 }
 
-// For more than `verify` does. What is not set is not looked at, except `exp` and `nbf`: without
-// `audience`, a token made for another program is accepted.
+// For more than `verify` does. What is not set is not looked at, except `exp`, `nbf` and
+// `aud`: a token that is for someone needs `audience`.
 export struct Verifier {
     key: String = ""
-    algorithm: String = ""          // empty, that of the key: HS256 for a secret
+    algorithm: String = ""          // empty, that of the key, which then has to be in PEM
     issuer: String? = nil
     audience: String? = nil         // one of those of the token
+    ignoreAudience: bool = false    // accepts tokens with `aud`, for whoever they are, if there is no `audience`
     subject: String? = nil
     leeway: int = 0                 // seconds that the clocks may differ
     maxAge: int? = nil              // seconds since `iat`
@@ -94,6 +99,10 @@ export struct Verifier {
     new(key: String) { self.key = key }
 
     verify(token: str): (json.Json, error) {
+        // not guessed: a public key written in another way would be a secret that others know
+        if self.algorithm == "" && self.key != "" && !isPem(self.key) {
+            return nil, error("jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = \"HS256\"")
+        }
         const algorithm = chosen(asked(self.algorithm), self.key)?
         const parts = split(token)?
         const header = part(parts[0])?
@@ -130,6 +139,9 @@ export struct Verifier {
         }
         if !same(&claims, "iss", &self.issuer) { return nil, error("jwt: invalid issuer") }
         if !same(&claims, "sub", &self.subject) { return nil, error("jwt: invalid subject") }
+        if self.audience == nil && !self.ignoreAudience && claims.has("aud") {
+            return nil, error("jwt: the token has an audience ('aud'): the Verifier needs `audience`, or ignoreAudience")
+        }
         if !forUs(&claims, &self.audience) { return nil, error("jwt: invalid audience") }
         return claims, nil
     }
@@ -178,16 +190,23 @@ fn asked(algorithm: str): String {
     return String(algorithm)
 }
 
+fn isPem(key: str): bool { return key.contains("-----BEGIN") }
+
+// A short part of what comes from outside, without anything that a terminal would obey.
+fn shown(text: str): String {
+    unsafe { return fogu_own(fogu_crypto_shown(text)).text() }
+}
+
 // The algorithm to use with a key. `wanted` may come from a set of keys, and so from outside.
 fn chosen(wanted: str, key: str): (String, error) {
     if key == "" { return nil, error("jwt: the key is empty") }
-    const pem = key.contains("-----BEGIN")
+    const pem = isPem(key)
     if wanted == "" && pem { unsafe { return job.text(fogu_crypto_key_algorithm(key))?, nil } }
     const algorithm = String(wanted == "" ? "HS256" : wanted)
-    if !isKnown(algorithm) { return nil, error(`jwt: the algorithm '${algorithm}' of the key is not supported`) }
+    if !isKnown(algorithm) { return nil, error(`jwt: the algorithm '${shown(algorithm)}' of the key is not supported`) }
     if isSecret(algorithm) == pem { return nil, error(pem ? `jwt: ${algorithm} needs a secret, not a key in PEM` : `jwt: ${algorithm} needs a key in PEM, not a secret`) }
     // who has a public key could sign with it
-    unsafe { if !pem && fogu_crypto_is_public(key) != 0 { return nil, error("jwt: the key is a public key, not a secret: it has to be in PEM") } }
+    unsafe { if !pem && fogu_crypto_is_public(key) != 0 { return nil, error("jwt: the key is one of those for signatures, not a secret: it has to be in PEM") } }
     return algorithm, nil
 }
 
@@ -195,7 +214,7 @@ fn chosen(wanted: str, key: str): (String, error) {
 fn signed(parts: &list<String>, header: &json.Json, algorithm: str, key: str) {
     const said, err = header.text("alg")
     if err { return nil, error("jwt: malformed token") }
-    if said != algorithm { return nil, error(`jwt: algorithm ${said} not allowed: the key is for ${algorithm}`) }
+    if said != algorithm { return nil, error(`jwt: algorithm ${shown(said)} not allowed: the key is for ${algorithm}`) }
     // a token that says that something else has to be understood (RFC 7515, 4.1.11)
     if header.has("crit") { return nil, error("jwt: the 'crit' header is not supported") }
     const text = parts[0] + "." + parts[1]

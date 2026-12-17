@@ -193,9 +193,11 @@ fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
     }
     let mut random = [0; 8];
     getrandom::fill(&mut random).map_err(|e| problem(p, e.to_string()))?;
-    // in the same folder, or the rename would be a copy; no one can know the name and put a link there
-    let temporary = [folder, b".", file, format!(".{:016x}.tmp", u64::from_ne_bytes(random)).as_bytes()].concat();
-    let old = fs::metadata(path(p)).ok();
+    // in the same folder, or the rename would be a copy; no one can know the name and put a link there.
+    // Without the name of the file, which may be as long as the system lets it
+    let temporary = [folder, format!(".fogu-{:016x}", u64::from_ne_bytes(random)).as_bytes()].concat();
+    // a link is replaced, and what it points to does not say who can read what is private
+    let old = fs::metadata(path(p)).ok().filter(|_| !private || !fs::symlink_metadata(path(p)).is_ok_and(|m| m.is_symlink()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -735,6 +737,13 @@ mod tests {
             }
         }
         assert_eq!(fs::read(&file).unwrap(), b"two");
+        // a link to a file that everyone reads
+        let link = folder.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(write_atomic(&path_text(link.clone()), b"secret", true).is_ok());
+        assert_eq!(fs::symlink_metadata(&link).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!((fs::read(&link).unwrap(), fs::read(&file).unwrap()), (b"secret".to_vec(), b"two".to_vec()));
+        fs::remove_file(&link).unwrap();
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "the temporary file stays");
         fs::remove_dir_all(&folder).unwrap();
     }

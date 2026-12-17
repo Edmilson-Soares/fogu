@@ -124,7 +124,7 @@ fn hidden(c: char) -> bool {
 }
 
 /// What comes from outside cannot start a line of its own, nor give orders to the terminal.
-fn plain(out: &mut Buffer, text: &str) {
+pub(crate) fn plain(out: &mut Buffer, text: &str) {
     for c in text.chars() {
         match c {
             '\n' => out.add("\\n"),

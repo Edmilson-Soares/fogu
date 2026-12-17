@@ -57,7 +57,7 @@ symbols!(
     fogu_crypto_key_algorithm, fogu_crypto_open, fogu_crypto_password_generate, fogu_crypto_password_hash,
     fogu_crypto_password_info, fogu_crypto_password_memory, fogu_crypto_password_number, fogu_crypto_password_old, fogu_crypto_password_phrase,
     fogu_crypto_password_verify, fogu_crypto_password_version, fogu_crypto_problem, fogu_crypto_public,
-    fogu_crypto_random, fogu_crypto_random_int, fogu_crypto_seal, fogu_crypto_sign, fogu_crypto_stop,
+    fogu_crypto_random, fogu_crypto_random_int, fogu_crypto_seal, fogu_crypto_shown, fogu_crypto_sign, fogu_crypto_stop,
     fogu_crypto_uuid_info, fogu_crypto_uuid_named, fogu_crypto_uuid_ordered, fogu_crypto_uuid_part,
     fogu_crypto_uuid_random, fogu_crypto_verify,
     // fogu:json

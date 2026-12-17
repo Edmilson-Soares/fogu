@@ -4,6 +4,7 @@ altered error: jwt: invalid signature
 fogu 0.8 {"iat":1700000000,"role":"admin","sub":"42"}
 wrong key error: jwt: invalid signature
 {"alg":"HS256","typ":"JWT"} admin
+for someone error: jwt: the token has an audience ('aud'): the Verifier needs `audience`, or ignoreAudience
 [role, iat, exp, iss, aud, sub, jti] 5 true {"alg":"HS256","typ":"JWT","kid":"k1"}
 admin
 maxAge error: jwt: token too old (maxAge)
@@ -42,6 +43,7 @@ none error: jwt: algorithm none not allowed: the key is for RS256
 [] error: jwt: malformed token
 {"alg":"HS256","crit":["x"]} error: jwt: the 'crit' header is not supported
 {"alg":"HS256","crit":null} error: jwt: the 'crit' header is not supported
+escaped error: jwt: algorithm x\n\u001b[31myyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy... not allowed: the key is for HS256
 good {"a":1}
 text error: jwt: malformed token
 text error: jwt: malformed token
@@ -52,18 +54,18 @@ text error: jwt: malformed token
 text error: jwt: malformed token
 text error: jwt: malformed token
 text error: jwt: malformed token
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-not a secret error: jwt: the key is a public key, not a secret: it has to be in PEM
-error: jwt: the key is a public key, not a secret: it has to be in PEM
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+{}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+{}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+{}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+error: jwt: the key is not in PEM: if it is a secret, the Verifier needs algorithm = "HS256" {}
+{}
 empty secret error: jwt: the key is empty
 not text {"a":"�"}
 {"alg":"RS256","typ":"JWT"} ana
@@ -77,6 +79,7 @@ error: jwt: there is no key for this token error: jwt: algorithm PS256 not allow
 "Ed25519" error: jwt: the algorithm 'Ed25519' of the key is not supported
 "RSA-OAEP-256" error: jwt: the algorithm 'RSA-OAEP-256' of the key is not supported
 "none" error: jwt: the algorithm 'none' of the key is not supported
+"x\n\u001b[31m" error: jwt: the algorithm 'x\n\u001b[31m' of the key is not supported
 "HS256" error: jwt: HS256 needs a secret, not a key in PEM
 "" error: jwt: algorithm PS256 not allowed: the key is for RS256
 7 error: JSON: 'alg' is int, not text

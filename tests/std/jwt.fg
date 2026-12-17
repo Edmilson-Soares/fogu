@@ -24,6 +24,12 @@ fn forged(header: str, payload: str, key: str): String {
     return text + "." + crypto.base64url(crypto.hmacBytes("sha256", key, text))
 }
 
+fn hs256(key: str): jwt.Verifier {
+    let v = new jwt.Verifier(String(key))
+    v.algorithm = "HS256"
+    return v
+}
+
 fn known() {
     // RFC 7515, A.3: ES256; it expired in 2011
     const key = crypto.fromJwk(&object("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"}"))?
@@ -34,8 +40,8 @@ fn known() {
     show("rfc 7515", token, &v)
     show("altered", token.replace("eyJpc3MiOiJqb2Ui", "eyJpc3MiOiJqb2Uj"), &v)
     const old = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3MDAwMDAwMDAsInJvbGUiOiJhZG1pbiIsInN1YiI6IjQyIn0.wnaugbbd_GxkReqVA5gn3Yg7najyQbmpQl0jvRkSzXE"
-    show("fogu 0.8", old, &new jwt.Verifier("s3cret"))
-    show("wrong key", old, &new jwt.Verifier("other"))
+    show("fogu 0.8", old, &hs256("s3cret"))
+    show("wrong key", old, &hs256("other"))
     print(jwt.decode(old)?.header.stringify(), jwt.decode(old)?.payload.text("role")?)
     return nil, nil
 }
@@ -49,9 +55,12 @@ fn claims() {
     s.id = String("j1")
     s.keyId = String("k1")
     const token = s.sign(&object("{\"role\":\"admin\",\"iat\":5}"))?
-    const got = jwt.verify(token, "secret")?
+    show("for someone", token, &hs256("secret"))
+    let anyone = hs256("secret")
+    anyone.ignoreAudience = true
+    const got = anyone.verify(token)?
     print(got.keys("")?, got.int("iat")?, got.int("exp")? - time.now() / 1000 > 3590, jwt.decode(token)?.header.stringify())
-    let v = new jwt.Verifier("secret")
+    let v = hs256("secret")
     v.issuer = String("fogu")
     v.audience = String("chat")
     v.subject = String("42")
@@ -72,7 +81,7 @@ fn claims() {
 
 fn times() {
     const now = time.now() / 1000
-    let v = new jwt.Verifier("secret")
+    let v = hs256("secret")
     const h = "{\"alg\":\"HS256\"}"
     show("exp", forged(h, `{"exp":${now - 5}}`, "secret"), &v)
     show("exp now", forged(h, `{"exp":${now}}`, "secret"), &v)
@@ -89,6 +98,34 @@ fn times() {
     return nil, nil
 }
 
+// Tokens made by who only knows the public key, whatever the way in which the program has it.
+fn notSecrets(pem: str) {
+    let body = String("")
+    for line in pem.split("\n") { if !line.starts_with("-") { body += line } }
+    const jwk = crypto.jwk(pem)?
+    const text = jwk.stringify()
+    const der = bytes(body, "base64")?
+    const forms = [String(body), der.text("base64url"), der.hex(), der.hex().upper(), "\"" + body + "\"", crypto.base64(pem), crypto.base64(body),
+        pem.replace("-----", ""), String(text), jwk.pretty(), crypto.base64(text), text.replace("\"", "\\\""), "key=" + text,
+        String("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ ana")]
+    for n in 0..len(forms) {
+        const token = forged("{\"alg\":\"HS256\"}", "{}", forms[n])
+        const _, unsaid = jwt.verify(token, forms[n])
+        const _, said = hs256(forms[n]).verify(token)
+        const _, made = jwt.sign(&json.object(), forms[n])
+        if unsaid == nil || said == nil || made == nil { print("accepted", n, unsaid, said, made) }
+    }
+    // what cannot be told from a secret is refused when the program does not say that it is one
+    for bare in [String("0123456789abcdef0123456789abcdef"), jwk.text(jwk.has("n") ? "n" : "x")?] {
+        const token = forged("{\"alg\":\"HS256\"}", "{}", bare)
+        const _, unsaid = jwt.verify(token, bare)
+        print(unsaid, hs256(bare).verify(token)?.stringify())
+    }
+    const oct = "{\"kty\":\"oct\",\"k\":\"c2VjcmV0\"}"
+    print(hs256(oct).verify(forged("{\"alg\":\"HS256\"}", "{}", oct))?.stringify())
+    return nil, nil
+}
+
 fn attacks() {
     const pair = crypto.generateKeyPair("rsa")
     const h = "{\"alg\":\"HS256\"}"
@@ -100,25 +137,15 @@ fn attacks() {
     show("asked for", forged(h, "{}", pair.publicKey), &asked)
     const none = crypto.base64url("{\"alg\":\"none\"}") + "." + crypto.base64url("{}") + "."
     show("none", none, &v)
-    const secret = new jwt.Verifier("secret")
+    const secret = hs256("secret")
     for header in ["{\"alg\":\"none\"}", "{\"alg\":\"hs256\"}", "{\"alg\":\"HS512\"}", "{}", "{\"alg\":1}", "[]", "{\"alg\":\"HS256\",\"crit\":[\"x\"]}", "{\"alg\":\"HS256\",\"crit\":null}"] {
         show(header, forged(header, "{}", "secret"), &secret)
     }
+    show("escaped", forged("{\"alg\":\"x\\n\\u001b[31m" + "y".repeat(50) + "\"}", "{}", "secret"), &secret)
     const good = forged(h, "{\"a\":1}", "secret")
     show("good", good, &secret)
     for bad in [good + "=", " " + good, good + ".", good + "\n", good.slice(0, -1), "", "..", "a.b", good.replace(".", "..")] { show("text", bad, &secret) }
-    // a public key that is not PEM is not a secret either
-    let bare = String("")
-    for line in pair.publicKey.split("\n") { if !line.starts_with("-") { bare += line } }
-    const ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ ana"
-    for key in [String(bare), bytes(bare, "base64")?.hex(), crypto.jwk(pair.publicKey)?.stringify(), String(ssh)] {
-        let v2 = new jwt.Verifier(String(key))
-        show("not a secret", forged(h, "{}", key), &v2)
-        v2.algorithm = "HS256"
-        show("not a secret", forged(h, "{}", key), &v2)
-        const _, err = jwt.sign(&json.object(), key)
-        print(err)
-    }
+    for kind in ["rsa", "p256", "p384", "ed25519"] { notSecrets(crypto.generateKeyPair(kind).publicKey)? }
     show("empty secret", good, &new jwt.Verifier(""))
     show("not text", forged(h, "{\"a\":\"" + "\u{FFFD}" + "\"}", "secret"), &secret)
     return nil, nil
@@ -162,7 +189,7 @@ fn keys() {
     print(e1, e2, e3, e4)
     // what the set says of a key is not of the program: it cannot stop it
     s.keyId = String("k2")
-    for alg in ["\"Ed25519\"", "\"RSA-OAEP-256\"", "\"none\"", "\"HS256\"", "\"\"", "7"] {
+    for alg in ["\"Ed25519\"", "\"RSA-OAEP-256\"", "\"none\"", "\"x\\n\\u001b[31m\"", "\"HS256\"", "\"\"", "7"] {
         let odd = crypto.jwk(pair.publicKey)?
         odd.setText("kid", "k2")
         odd.set("alg", object(`[${alg}]`).get("[0]")?)
@@ -186,7 +213,7 @@ fn keys() {
 
 fn work(out: chan<String>, n: int) {
     const token, err = jwt.sign(&object(`{"n":${n}}`), "secret")
-    const claims, err2 = jwt.verify(token, "secret")
+    const claims, err2 = hs256("secret").verify(token)
     if err != nil || err2 != nil { out <- "failed" } else { out <- str(claims.has("n")) }
 }
 
