@@ -5,7 +5,7 @@ default-members = ["."]
 
 [package]
 name = "fogu"
-version = "0.9.0"
+version = "0.9.0-beta.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Fogu: experimental compiler in Rust with Inkwell + LLVM"
