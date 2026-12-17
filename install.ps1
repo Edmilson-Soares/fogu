@@ -6,7 +6,8 @@
 #   .\install.ps1 -NoPath               does not change the PATH
 #   .\install.ps1 -Uninstall
 #
-# It writes only to that folder and to the PATH of your user. To update, run it again.
+# It writes only to that folder (fogu.exe, and its notices fogu-LICENSE.txt and fogu-THIRD_PARTY_LICENSES.txt) and
+# to the PATH of your user. To update, run it again.
 param([string]$Dir = "", [switch]$NoPath, [switch]$Uninstall)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -21,6 +22,7 @@ function Get-UserPath {
 
 if ($Uninstall) {
     if (Test-Path $exe) { Remove-Item $exe -Force; Write-Host "removed $exe" }
+    foreach ($notice in "LICENSE", "THIRD_PARTY_LICENSES") { Remove-Item (Join-Path $Dir "fogu-$notice.txt") -Force -ErrorAction SilentlyContinue }
     $rest = @(Get-UserPath | Where-Object { $_.TrimEnd("\") -ne $Dir.TrimEnd("\") })
     [Environment]::SetEnvironmentVariable("Path", ($rest -join ";"), "User")
     Write-Host "removed $Dir from the PATH"
@@ -82,6 +84,11 @@ try {
         Move-Item $exe "$exe.old" -Force
     }
     Copy-Item (Join-Path $tmp "$name\fogu.exe") $exe
+    # the notices that have to go with the compiler and with the programs that it makes
+    foreach ($notice in "LICENSE", "THIRD_PARTY_LICENSES") {
+        $from = Join-Path $tmp "$name\$notice"
+        if (Test-Path $from) { Copy-Item $from (Join-Path $Dir "fogu-$notice.txt") -Force }
+    }
     Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue

@@ -26,6 +26,8 @@ jobs:
           export PATH="$PWD/bin:$PATH"
           rustup toolchain install stable --profile minimal && rustup default stable
           scripts/std.sh --all
+      # the notices of the crates in the compiler and in the programs: the file has to be the one of Cargo.lock
+      - run: cargo fetch --locked && python3 scripts/licenses.py --check
       - uses: actions/upload-artifact@v7
         with:
           name: std-pack

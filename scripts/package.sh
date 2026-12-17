@@ -1,5 +1,6 @@
 #!/bin/sh
-# Leaves dist/fogu-<version>-<platform>.tar.gz (.zip on Windows: the compiler, README and examples) and its sha256.
+# Leaves dist/fogu-<version>-<platform>.tar.gz (.zip on Windows: the compiler, README, LICENSE, THIRD_PARTY_LICENSES
+# and examples) and its sha256.
 # The packaged compiler runs the examples before it is accepted. usage: scripts/package.sh linux-x86_64
 set -eu
 platform=${1:?usage: scripts/package.sh <platform>}
@@ -14,6 +15,8 @@ case $platform in windows-*) exe=.exe ;; *) exe= ;; esac
 cp "bin/fogu$exe" README.md "dist/$name/"
 cp -R examples "dist/$name/"
 [ ! -f LICENSE ] || cp LICENSE "dist/$name/"
+# the notices of the code of others in the compiler and in the programs that it makes (CI checks that it is current)
+cp THIRD_PARTY_LICENSES "dist/$name/"
 scripts/smoke.sh "dist/$name/fogu$exe"
 archive=$name.tar.gz
 if [ -n "$exe" ]; then

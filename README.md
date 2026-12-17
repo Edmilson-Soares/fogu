@@ -152,7 +152,7 @@ The details are in `docs/PACKAGES.md`.
 
 ## License
 
-MIT, in `LICENSE`.
+MIT, in `LICENSE`. The compiler, and the programs that it makes, also have code of others (LLVM in the compiler; the crates of the runtime, and in a program with TLS rustls and ring): their notices are in `THIRD_PARTY_LICENSES`, and they go with the executables that you distribute.
 
 ## VS Code
 

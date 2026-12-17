@@ -476,6 +476,10 @@ Those of the system are read once, the first time a program checks a server, fro
 
 With `SSL_CERT_FILE` in the environment, the authorities are the ones of that file, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variable.
 
+### Licences of the code that goes in the programs
+
+An executable that uses TLS (`fogu:tls`, or https in `fogu:http`) carries the code of rustls (Apache-2.0 OR ISC OR MIT), rustls-webpki (ISC), ring (Apache-2.0 AND ISC, with code of BoringSSL and fiat-crypto), untrusted (ISC), subtle (BSD-3-Clause), flagset (Apache-2.0) and other crates under MIT or Apache-2.0. Their notices are in `THIRD_PARTY_LICENSES`, which comes with the compiler (`fogu-THIRD_PARTY_LICENSES` in the folder where the installer put it), and they have to go with the executables that you distribute. `scripts/licenses.py` makes that file from `Cargo.lock`.
+
 ### Differences from Fogu 0.8
 
 The options are a struct and not a map, and `verify: false` is `insecure = true`. `peerCert`, `failedHandshakes` and `lastError` are methods, and there is no `for conn in server`. `ca` replaces the authorities of the system here and adds to them in `fogu:http`, as in 0.8.

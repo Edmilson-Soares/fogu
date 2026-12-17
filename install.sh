@@ -7,7 +7,7 @@
 #   sh install.sh --no-path             does not change the files of the shell
 #   sh install.sh --uninstall
 #
-# It writes only to that folder and, for the PATH, one line in the files of your shell. To update, run it again.
+# It writes only to that folder (fogu, and its notices fogu-LICENSE and fogu-THIRD_PARTY_LICENSES) and, for the PATH, one line in the files of your shell. To update, run it again.
 set -eu
 
 REPO=Edmilson-Soares/fogu
@@ -44,7 +44,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 if [ "$uninstall" = 1 ]; then
-  rm -f "$DIR/fogu"
+  rm -f "$DIR/fogu" "$DIR/fogu-LICENSE" "$DIR/fogu-THIRD_PARTY_LICENSES"
   echo "removed $DIR/fogu"
   profiles | while read -r f; do
     if grep -qsF "$MARK" "$f"; then
@@ -123,6 +123,10 @@ fi
 # a new file and not the old one changed: it may be running
 cp "$fogu" "$DIR/.fogu.new"
 mv -f "$DIR/.fogu.new" "$DIR/fogu"
+# the notices that have to go with the compiler and with the programs that it makes
+for notice in LICENSE THIRD_PARTY_LICENSES; do
+  if [ -f "$tmp/$name/$notice" ]; then cp "$tmp/$name/$notice" "$DIR/fogu-$notice"; fi
+done
 echo "installed $DIR/fogu ($("$DIR/fogu" --version))"
 
 command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 || {
