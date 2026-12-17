@@ -53,13 +53,14 @@ fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), 
     Ok((module, functions))
 }
 
-/// The first error of the program, and the types of its names, in JSON: for editors.
-pub fn diagnose(src: &str, file: &str, start: Start) -> (Option<modules::Report>, String) {
+/// The first error of the program, its warnings, and the types of its names, in JSON: for editors.
+pub fn diagnose(src: &str, file: &str, start: Start) -> (Option<modules::Report>, Vec<modules::Report>, String) {
     on_large_stack(|| {
         let mut sources = modules::Sources::default();
         let mut seen = Seen::default();
         let result = analyse(src, file, start, &mut sources, &mut seen);
-        (result.err().map(|d| sources.report(&d)), sources.types(&seen.types.take(), &seen.modules))
+        let warnings = sources.warning_reports(&seen.warnings.take());
+        (result.err().map(|d| sources.report(&d)), warnings, sources.types(&seen.types.take(), &seen.modules))
     })
 }
 

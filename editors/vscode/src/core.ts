@@ -2,12 +2,36 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
-/** One error, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
-export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null }
+/**
+ * One error or warning, as `fogu check --json` prints it, one per line: lines and UTF-16 columns that start at 1.
+ * The error comes first; `severity` is missing in compilers before warnings existed, and then it is an error.
+ */
+export type Report = {
+  file: string
+  line: number
+  column: number
+  endLine: number
+  endColumn: number
+  message: string
+  note: string | null
+  severity?: 'error' | 'warning'
+}
 
+function reports(stdout: string): Report[] {
+  return stdout
+    .split('\n')
+    .filter((l) => l.startsWith('{"file"'))
+    .map((l) => JSON.parse(l) as Report)
+}
+
+/** The error, if there is one. */
 export function parseReport(stdout: string): Report | undefined {
-  const line = stdout.split('\n').find((l) => l.startsWith('{'))
-  return line ? (JSON.parse(line) as Report) : undefined
+  return reports(stdout).find((r) => r.severity !== 'warning')
+}
+
+/** The warnings, in the order of the text. */
+export function parseWarnings(stdout: string): Report[] {
+  return reports(stdout).filter((r) => r.severity === 'warning')
 }
 
 function isExecutable(path: string): boolean {

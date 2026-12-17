@@ -67,12 +67,12 @@ function executable(): string | undefined {
   return fogu
 }
 
-/** Shows the first error of each file, also before it is saved. */
+/** Shows the first error and the warnings of each file, also before it is saved. */
 class Checker implements vscode.Disposable {
   private errors = vscode.languages.createDiagnosticCollection(LANGUAGE)
   private timers = new Map<string, NodeJS.Timeout>()
-  /** Checked file -> file that has its error: it may be an imported one. */
-  private shown = new Map<string, vscode.Uri>()
+  /** Checked file -> the files that have its error and warnings: they may be imported ones. */
+  private shown = new Map<string, vscode.Uri[]>()
 
   schedule(doc: vscode.TextDocument, delay: number): void {
     if (doc.languageId !== LANGUAGE || doc.uri.scheme !== 'file' || !vscode.workspace.isTrusted) return
@@ -90,10 +90,12 @@ class Checker implements vscode.Disposable {
     const file = doc.uri.fsPath
     const args = ['check', '--json', ...(typed ? ['--types'] : []), '--stdin', ...(core.hasMain(text) ? [] : ['--lib']), file]
     let report: core.Report | undefined
+    let warnings: core.Report[] = []
     let info: types.Info | undefined
     try {
       const r = await run(fogu, args, dirname(file), text)
       report = core.parseReport(r.stdout)
+      warnings = core.parseWarnings(r.stdout)
       info = types.parseInfo(r.stdout)
       if (!report && r.status !== 0) output.appendLine(`fogu ${args.join(' ')}: exit ${r.status}\n${r.stderr}`)
     } catch (e) {
@@ -105,20 +107,26 @@ class Checker implements vscode.Disposable {
     this.clear(doc)
     // with an error in the syntax there are no types: the old ones are better than none
     if (info && (info.types.length || !report)) known.set(doc.uri.toString(), info)
-    if (!report) return
-    const where = vscode.Uri.file(isAbsolute(report.file) ? report.file : resolve(dirname(file), report.file))
-    const range = new vscode.Range(report.line - 1, report.column - 1, report.endLine - 1, report.endColumn - 1)
-    const error = new vscode.Diagnostic(range, report.note ? `${report.message}\n${report.note}` : report.message)
-    error.source = 'fogu'
-    this.errors.set(where, [error])
-    this.shown.set(doc.uri.toString(), where)
+    // each file with its own diagnostics: the error may be in an imported one
+    const byFile = new Map<string, [vscode.Uri, vscode.Diagnostic[]]>()
+    for (const r of [...(report ? [report] : []), ...warnings]) {
+      const where = vscode.Uri.file(isAbsolute(r.file) ? r.file : resolve(dirname(file), r.file))
+      const range = new vscode.Range(r.line - 1, r.column - 1, r.endLine - 1, r.endColumn - 1)
+      const severity = r.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error
+      const d = new vscode.Diagnostic(range, r.note ? `${r.message}\n${r.note}` : r.message, severity)
+      d.source = 'fogu'
+      const entry = byFile.get(where.toString()) ?? [where, []]
+      entry[1].push(d)
+      byFile.set(where.toString(), entry)
+    }
+    for (const [where, diagnostics] of byFile.values()) this.errors.set(where, diagnostics)
+    this.shown.set(doc.uri.toString(), [...byFile.values()].map(([where]) => where))
   }
 
   clear(doc: vscode.TextDocument): void {
     const key = doc.uri.toString()
     this.errors.delete(doc.uri)
-    const other = this.shown.get(key)
-    if (other) this.errors.delete(other)
+    for (const other of this.shown.get(key) ?? []) this.errors.delete(other)
     this.shown.delete(key)
   }
 

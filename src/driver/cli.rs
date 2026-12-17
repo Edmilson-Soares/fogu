@@ -533,9 +533,13 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         None => Start::Main,
     };
     if opts.json {
-        let (report, types) = crate::frontend::diagnose(&src, &file, start);
+        // the error first, as before: whoever reads the first line still finds it; then the warnings
+        let (report, warnings, types) = crate::frontend::diagnose(&src, &file, start);
         if let Some(report) = &report {
             println!("{}", report.json());
+        }
+        for warning in &warnings {
+            println!("{}", warning.json());
         }
         if opts.types {
             println!("{types}");

@@ -285,3 +285,42 @@ fn implicit_variables_follow_fogu_json() {
         assert!(stderr(&o).contains(message) && stderr(&o).contains("fogu.json"), "{manifest}: {}", stderr(&o));
     }
 }
+
+/// `fogu check --json`: the error first, as before, then the warnings, with `severity`.
+#[test]
+fn warnings_as_json() {
+    let dir = Scratch::new("implicit_json");
+    let root = dir.path("");
+    dir.write("fogu.json", r#"{"compiler": {"implicit_variables": true}}"#);
+    let text = "fn main() {\n    counter = 0\n    couter = 1\n    print(counter, couter)\n}\n";
+    dir.write("main.fg", text);
+    let lines = |o: &Output| stdout(o).lines().map(String::from).collect::<Vec<_>>();
+    let note = "\"note\":\"assigning to a name that does not exist declares it; write `let counter = ...` to declare it on purpose\"";
+    let first = format!("{{\"file\":\"main.fg\",\"line\":2,\"column\":5,\"endLine\":2,\"endColumn\":12,\"message\":\"'counter' is a new variable\",{note},\"severity\":\"warning\"}}");
+    let o = at(&root, &["check", "--json", "main.fg"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let found = lines(&o);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], first);
+    assert!(found[1].contains("\"line\":3,\"column\":5,") && found[1].contains("did you mean 'counter'?") && found[1].ends_with("\"severity\":\"warning\"}"), "{}", found[1]);
+    // what an editor sends: the text on stdin, for the file of the project
+    let mut child = Command::new(fogu::driver::canonicalize(Path::new(FOGU)).unwrap())
+        .args(["check", "--json", "--types", "--stdin", "main.fg"])
+        .current_dir(&root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let broken = format!("{text}fn other() {{\n    if true {{ y = 1 }}\n    print(y)\n}}\n");
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), broken.as_bytes()).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(code(&o), 1);
+    let found = lines(&o);
+    // the error, the three warnings and the types
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(found[0].starts_with("{\"file\":\"main.fg\",\"line\":8,\"column\":11,") && found[0].contains("\"message\":\"undefined variable 'y'\""), "{}", found[0]);
+    assert!(found[0].contains("declared inside a block at line 7") && found[0].ends_with("\"severity\":\"error\"}"), "{}", found[0]);
+    assert_eq!(found[1], first);
+    assert!(found[3].contains("'y' is a new variable") && found[3].contains("\"line\":7,"), "{}", found[3]);
+    assert!(found[4].starts_with("{\"types\""));
+}

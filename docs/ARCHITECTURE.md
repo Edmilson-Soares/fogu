@@ -43,7 +43,13 @@ A program also leaves behind what it does not use of the standard modules writte
 
 ## Editors
 
-`fogu check --json` prints the first error, and with `--types` also the names of the file where they are used, with the types that the checker found: those before an error are there too. `fogu modules` prints the source of the standard modules. With both, the VS Code extension (`editors/vscode/src/types.ts`) knows what can come after a dot, so it always describes the installed version.
+`fogu check --json` prints the first error, then the warnings, one JSON object per line, and with `--types` also the names of the file where they are used, with the types that the checker found: those before an error are there too. Each error or warning is
+
+```json
+{"file":"main.fg","line":2,"column":5,"endLine":2,"endColumn":6,"message":"'x' is a new variable","note":"...","severity":"warning"}
+```
+
+with lines and UTF-16 columns that start at 1, `note` a text or `null`, and `severity` `"error"` or `"warning"`. The error, if there is one, is always the first line; the exit code is 1 only with an error. A reader of the first line that starts with `{` still finds the error; with warnings and no error it would find a warning, so a reader looks at `severity` (missing in compilers before 0.9: an error). The line of the types starts with `{"types"`. `fogu modules` prints the source of the standard modules. With both, the VS Code extension (`editors/vscode/src/types.ts`) knows what can come after a dot, so it always describes the installed version.
 
 ## Tests
 

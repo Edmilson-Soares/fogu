@@ -52,11 +52,27 @@ test('where fogu is', () => {
   assert.equal(core.findFogu('', { HOME: home, PATH: '/nothing' }), join(home, '.fogu/bin/fogu'))
 })
 
+test('errors and warnings in the JSON of fogu check', () => {
+  const at = '"line":1,"column":1,"endLine":1,"endColumn":2,"note":null'
+  const stdout = [
+    `{"file":"a.fg",${at},"message":"bad","severity":"error"}`,
+    `{"file":"a.fg",${at},"message":"w1","severity":"warning"}`,
+    `{"file":"b.fg",${at},"message":"w2","severity":"warning"}`,
+    '{"types":[],"modules":[]}',
+  ].join('\n')
+  assert.equal(core.parseReport(stdout)?.message, 'bad')
+  assert.deepEqual(core.parseWarnings(stdout).map((w) => [w.file, w.message]), [['a.fg', 'w1'], ['b.fg', 'w2']])
+  // only warnings: no error; a compiler before warnings: no severity, an error
+  assert.equal(core.parseReport(stdout.split('\n').slice(1).join('\n')), undefined)
+  assert.equal(core.parseReport(`{"file":"a.fg",${at},"message":"old"}`)?.message, 'old')
+  assert.equal(core.parseReport('{"types":[],"modules":[]}'), undefined)
+})
+
 test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const check = (text: string) => core.parseReport(spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout)
   assert.equal(check('fn main() { }'), undefined)
   const r = check('fn main() {\n    print(missing)\n}\n')!
-  assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.fg', 2, 11, 18])
+  assert.deepEqual([r.file, r.line, r.column, r.endColumn, r.severity], ['new.fg', 2, 11, 18, 'error'])
   const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
   execFileSync(fogu, ['new', 'app'], { cwd: root })
   assert.equal(core.entryOf(core.projectOf(join(root, 'app/src/other.fg'))!), join(root, 'app/main.fg'))

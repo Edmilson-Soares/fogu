@@ -25,7 +25,7 @@ pub struct Source {
     pub base: usize,
 }
 
-/// An error as an editor wants it: lines and columns start at 1, and a column counts UTF-16 units.
+/// An error or a warning as an editor wants it: lines and columns start at 1, and a column counts UTF-16 units.
 #[derive(Debug, PartialEq)]
 pub struct Report {
     pub file: String,
@@ -33,6 +33,7 @@ pub struct Report {
     pub end: (usize, usize),
     pub message: String,
     pub note: Option<String>,
+    pub warning: bool,
 }
 
 /// A text in JSON.
@@ -52,14 +53,15 @@ impl Report {
     pub fn json(&self) -> String {
         let text = quoted;
         format!(
-            "{{\"file\":{},\"line\":{},\"column\":{},\"endLine\":{},\"endColumn\":{},\"message\":{},\"note\":{}}}",
+            "{{\"file\":{},\"line\":{},\"column\":{},\"endLine\":{},\"endColumn\":{},\"message\":{},\"note\":{},\"severity\":\"{}\"}}",
             text(&self.file),
             self.start.0,
             self.start.1,
             self.end.0,
             self.end.1,
             text(&self.message),
-            self.note.as_deref().map_or("null".to_string(), text)
+            self.note.as_deref().map_or("null".to_string(), text),
+            if self.warning { "warning" } else { "error" }
         )
     }
 }
@@ -140,7 +142,14 @@ impl Sources {
         };
         let related = local.related.map(|r| position(r.start).0);
         let note = local.note.map(|n| related.map_or(n.clone(), |line| n.replace("{line}", &line.to_string())));
-        Report { file: s.path.clone(), start: position(local.span.start), end: position(local.span.end), message: local.message, note }
+        Report { file: s.path.clone(), start: position(local.span.start), end: position(local.span.end), message: local.message, note, warning: false }
+    }
+
+    /// The warnings, in the order of `render_warnings`.
+    pub fn warning_reports(&self, warnings: &[Diagnostic]) -> Vec<Report> {
+        let mut sorted: Vec<&Diagnostic> = warnings.iter().collect();
+        sorted.sort_by_key(|d| (d.span.start, d.span.end));
+        sorted.into_iter().map(|d| Report { warning: true, ..self.report(d) }).collect()
     }
 }
 
