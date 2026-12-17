@@ -296,6 +296,9 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  // fogu.json and fogu.lock are the languages fogu-json and fogu-lock, for their icons; the JSON
+  // extension serves them (jsonLanguageParticipants) but only starts on a json or jsonc file.
+  vscode.extensions.getExtension('vscode.json-language-features')?.activate().then(undefined, () => undefined)
   output = vscode.window.createOutputChannel('Fôgu')
   const checker = new Checker()
   const mode = () => settings().get('check', 'type')
