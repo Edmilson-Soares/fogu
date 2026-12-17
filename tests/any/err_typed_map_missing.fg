@@ -1,0 +1,5 @@
+// a typed map has no nil for a missing key
+fn main() {
+    let t: map<str, int> = { b: 1 }
+    print(t["zz"])
+}

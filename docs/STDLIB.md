@@ -92,7 +92,7 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.sort()` `l.sort((a, b) => a.age - b.age)` | a new list; equal elements keep their order. Without a function, for numbers, `char` and text |
 | `l.find(f)` `l.find_index(f)` `l.any(f)` `l.all(f)` | `nil` or -1 if there is none |
 | `l.reduce((acc, x) => acc + x, 0)` | |
-| `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
+| `x.clone()` | of a typed list, map or struct, a copy with everything inside it; only channels and functions are shared. Of an `any` (a map literal without a type, `[1, "a"]`), shallow, as in 0.8.9: the lists and maps inside are shared, and `x.deep_clone()` copies them |
 
 ```fg
 const adults = people.filter((p) => p.age >= limit).sort((a, b) => a.age - b.age)

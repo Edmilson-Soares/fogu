@@ -16,6 +16,21 @@ The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, fun
 
 A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
 
+## A map literal without a type
+
+`{ name: "x", n: 1 }` without a type is an `any`, as every map of 0.8.9, also when all the values have one type; `map<str, int>` is written. It does what 0.8.9 does, and so it differs from a typed `map<K, V>`, which keeps the meaning of 0.9.0-beta.1 (`tests/any/untyped_maps.fg` and the `err_` tests named here show each point):
+
+| | map literal without a type (`any`) | typed `map<K, V>` |
+|---|---|---|
+| order of `for k in m`, `keys()`, `values()`, `print` | alphabetical order of the keys | order of insertion |
+| `m["missing"]`, `m.missing`, `m.get("missing")` | `nil` | an error, `key 'missing' not found` (`err_typed_map_missing.fg`); `get` needs a default |
+| `m.clone()` | shallow: the lists and maps inside are shared; `deep_clone()` copies them | a copy of everything |
+| `const k = m.clone()` | freezes the clone and what it shares with `m`, so `m.l.push(x)` stops (`err_clone_const.fg`) | freezes only the copy |
+| `a == b` | compares what they have, inside too | compares what they have |
+| a method maps do not have, `m.size()` | an error when the program runs (`err_untyped_map_method.fg`) | refused when it compiles |
+| `let b = m`, an argument | the same map with a second name: a change through one is seen through the other | moved, or borrowed |
+| `for v in m["k"]` with a channel inside | receives until the channel is closed (`channels_in_any.fg`) | the same |
+
 ## Ownership
 
 A value of 0.8 may have several names: `let b = a` and a parameter are the same list. So an `any` is shared with a number of references, as channels and functions already are: no moves and no borrows, and the last reference frees it.
@@ -56,7 +71,7 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 - `for x in v` with an `any`: the elements of a list, the keys of a map, the characters of text, the bytes of `bytes`, as they are when the loop begins; of a channel, what it receives until it is closed, one at a time, as over a typed channel (`for k, v` is not for channels).
 - A map given to a struct: a literal is checked when it compiles, and costs what `new P()` does. An `any` is checked when it runs, with the name of what is wrong. See "Options" in `STDLIB.md`.
 - Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others.
-- What is read from a typed field of a struct in an `any` (`p.tags`, with `tags: list<int>`) is a frozen copy: to change the field, use a method. A field without a type is shared.
+- What is read from a typed field of a struct in an `any` (`p.tags`, with `tags: list<int>`) is a frozen copy: to change the field, use a method. Changing the copy (`p.tags.push(1)`) is refused only when the program runs, since the compiler does not know what the `any` has. A field without a type is shared.
 
 ## The compiler
 
@@ -65,6 +80,11 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 - `TKind::ToAny`, `FromAny` and `AnyCall`, an operation of the runtime that borrows its arguments and gives a new value. Operators, fields, indices, methods and calls of an `any` are all `AnyCall`.
 - `crates/fogu-std/src/runtime/any.rs` has the operations and `base/any.rs` the methods of 0.8 (`push`, `keys`, `upper`, `map`...), chosen by the kind of the value when the program runs.
 - A program without `any` has none of this.
+
+## Differences from 0.8.9 that remain
+
+- `sort()` without a function and a `NaN`: a `NaN` is neither before nor after a number, so it stays where the merge leaves it (`[3.0, NaN, 1.0, 2.0].sort()` gives `[1.0, 2.0, 3.0, NaN]`, `[NaN, 3.0, 1.0].sort()` gives `[NaN, 1.0, 3.0]`), which may differ from 0.8.9.
+- `json.parse` refuses text that is not valid UTF-8, which 0.8.9 accepts.
 
 ## Left for later
 

@@ -1,0 +1,27 @@
+// how a map literal without a type (an any) differs from a typed map<K, V>; see DYNAMIC.md
+fn main() {
+    let m = { b: 1, a: 2, c: 3 }
+    let t: map<str, int> = { b: 1, a: 2, c: 3 }
+    // 1. the keys in alphabetical order; a typed map keeps the order of insertion
+    for k in m { print(k) }
+    print(m.keys(), m.values(), t.keys(), t.values())
+    // 2. a missing key gives nil; in a typed map it is an error
+    print(m["zz"], m.zz, m.get("zz"), m.get("zz", 0))
+    // 3. clone is shallow: what is inside is shared
+    let n = { l: [1] }
+    let c = n.clone()
+    c.l.push(2)
+    print(n, c)
+    let d = n.deep_clone()
+    d.l.push(3)
+    print(n, d)
+    // 4. == compares what they have
+    print({ a: [1] } == { a: [1] }, { a: 1 } == { a: 2 })
+    // 5. a second name is the same map: nothing is moved
+    let b = m
+    b.d = 4
+    print(m, b)
+    fn_changes(m)
+    print(m)
+}
+fn fn_changes(x) { x.e = 5 }
