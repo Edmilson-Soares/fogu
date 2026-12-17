@@ -1995,6 +1995,13 @@ impl<'a> Checker<'a> {
                         v.ty = Type::Str;
                     }
                 }
+                if let (TKind::TempRef(made), ExprKind::Ref(..)) = (&v.kind, &init.kind) {
+                    // `&make()`: no variable holds what it points to
+                    if !matches!(made.kind, TKind::FromAny(..)) {
+                        return Err(Diagnostic::new("a reference cannot outlive the temporary value it points to", s.span)
+                            .with_note("bind that value to a variable first"));
+                    }
+                }
                 if matches!((&v.kind, v.ty), (TKind::FromAny(..) | TKind::TempRef(_), Type::Ref(..))) {
                     return Err(Diagnostic::new("a reference to what an any has only lasts for a call", s.span)
                         .with_note("leave the variable without a type: it is the same value"));
