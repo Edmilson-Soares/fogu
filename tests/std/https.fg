@@ -113,6 +113,42 @@ fn main() {
     const _, e5 = only.get("/")
     print(problem(e5.message, address))
 
+    // what a call trusts is only for its own place, not for where a redirect sends it: another host or port
+    const pair = tls.selfSigned(&["127.0.0.1"])?
+    let other = http.server()
+    let twin = http.server()                                     // the same certificate, on another port
+    other.listenTls("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    twin.listenTls("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    const otherBase = "https://" + other.addr()
+    const twinBase = "https://" + twin.addr()
+    app.get("/away", fn(req) { return http.redirect(otherBase + "/"), nil })
+    other.get("/", fn(req) { return http.text("other"), nil })
+    other.get("/twin", fn(req) { return http.redirect(twinBase + "/"), nil })
+    other.get("/self", fn(req) { return http.redirect("/"), nil })
+    twin.get("/", fn(req) { return http.text("twin"), nil })
+    let blind = http.request("GET", base + "/away")
+    blind.insecure = true
+    const _, e9 = wary.send(blind)
+    print(problem(e9.message, other.addr()))
+    let trusting = http.request("GET", otherBase + "/self")
+    trusting.ca = String(pair.cert)
+    print(wary.send(trusting)?.body)
+    let trustingTwin = http.request("GET", otherBase + "/twin")
+    trustingTwin.ca = String(pair.cert)
+    const _, e10 = wary.send(trustingTwin)
+    print(problem(e10.message, twin.addr()))
+    let blindTwin = http.request("GET", otherBase + "/twin")
+    blindTwin.insecure = true
+    const _, e11 = wary.send(blindTwin)
+    print(problem(e11.message, twin.addr()))
+    // what the client trusts goes on
+    let trusts = http.client(otherBase)
+    trusts.ca = String(pair.cert)
+    print(trusts.get("/twin")?.body)
+    trusts.close()
+    other.close()
+    twin.close()
+
     api.timeout = 50
     const _, e6 = api.get("/slow")
     print(e6)

@@ -610,13 +610,12 @@ export struct Client {
                 return nil, error(`${from}: refused the redirect to ${url}, which is not https (allowDowngrade allows it)`)
             }
             if item(1) != address || (item(3) != "") != withTls {
-                // another place: what proves who the client is stays with the first one
+                // another place: what proves who the client is, and what was said only for the first one, stay there
                 headers.remove("authorization")
                 headers.remove("cookie")
                 headers.remove("proxy-authorization")
                 headers.remove("host")
-                options.cert = ""
-                options.key = ""
+                options = placeOptions(self)
             }
         }
     }
@@ -635,13 +634,21 @@ fn withJson(method: str, url: str, value: &data.Json): Call {
 }
 
 fn optionsOf(c: &Client, call: &Call): tls.Options {
-    let o = new tls.Options()
-    o.ca = String(call.ca != "" ? call.ca : c.ca)
+    let o = placeOptions(c)
+    if call.ca != "" { o.ca = String(call.ca) }
     o.cert = String(call.cert != "" ? call.cert : c.cert)
     o.key = String(call.key != "" ? call.key : c.key)
+    o.insecure = call.insecure
+    return o
+}
+
+// After a redirect to another place: the authorities of the client, and not those of the call, nor `insecure`,
+// nor a certificate of the client.
+fn placeOptions(c: &Client): tls.Options {
+    let o = new tls.Options()
+    o.ca = String(c.ca)
     o.alpn.push("http/1.1")
     o.timeout = c.timeout
-    o.insecure = call.insecure
     return o
 }
 

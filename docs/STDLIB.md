@@ -281,7 +281,7 @@ An address with `https://` needs nothing else: the certificate has to be valid, 
 
 The first three are text in PEM or the name of a file. A connection is only used again by requests that trust the same, and one of an `insecure` call never is.
 
-A redirect to another place (another scheme, host or port) takes with it the method, the body (only after 307 and 308) and the headers of the client and of the call, except `Authorization`, `Cookie`, `Proxy-Authorization` and `Host`, and not the certificate of the client. Any other header that has a secret, such as `X-Api-Key`, goes too: for those, `c.redirects = 0`, and follow the `location` of the answer after looking at it.
+A redirect to another place (another scheme, host or port) takes with it the method, the body (only after 307 and 308) and the headers of the client and of the call, except `Authorization`, `Cookie`, `Proxy-Authorization` and `Host`. For https there, the `ca` of the client stays, and the `ca`, `insecure`, `cert` and `key` of the call, and the certificate of the client, do not: they were for the first place. Any other header that has a secret, such as `X-Api-Key`, goes too: for those, `c.redirects = 0`, and follow the `location` of the answer after looking at it.
 
 A program with `http.client`, `http.get` and the others has the code of TLS, also if its addresses begin with `http://`: a redirect can lead to https. With only `http.plain`, and in a program that only serves with `listen`, it is not there.
 
