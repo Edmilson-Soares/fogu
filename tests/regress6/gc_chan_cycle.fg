@@ -1,0 +1,35 @@
+// Class 13: FOGU_MEMCHECK=1 must tell the truth at exit: cycles whose last outside reference is in a
+// channel that is held by another garbage cycle (a map, a list, a struct field chan<any>) are reclaimed,
+// so the check says `0 strings live`.
+struct Box {
+    ch: chan<any> = chan(1)
+    me = nil
+    put(x) { self.ch <- x }
+}
+fn main() {
+    for i in 0..3000 {
+        const ch: chan<any> = chan(1)
+        let b = { t: "b" + str(i) }
+        b.me = b
+        ch <- b
+        b = nil
+        let a = { ch: ch }
+        a.me = a
+    }
+    for i in 0..3000 {
+        const ch: chan<any> = chan(2)
+        let l = ["l" + str(i)]
+        l.push(l)
+        ch <- l
+        let holder = [ch]
+        holder.push(holder)
+    }
+    for i in 0..3000 {
+        let box: any = new Box()
+        let c = { t: "c" + str(i) }
+        c.me = c
+        box.put(c)
+        box.me = box
+    }
+    print("done")
+}

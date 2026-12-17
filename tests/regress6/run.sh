@@ -10,6 +10,9 @@
 #   json_      200 levels are read, 201 are `too many levels`; invalid UTF-8 is an error
 #   borrow_    a struct in an `any` borrowed by a task that waits while another task uses it (gen_borrow.py)
 #   nil_       nil into a written non-optional type is refused when it compiles; nil_allowed: where it is not
+#   fncycle_   cycles through typed fn fields of a struct in an `any`: reclaimed (memcheck), and fast
+#   shape_     every typed field shape of a struct placed in an `any` compiles, prints and runs
+#   gc_        garbage cycles do not cost memory in proportion to the live data; memcheck tells the truth
 #   equals_    contains/index_of call the argument's equals, in order, and stop at the first equal element
 # Bounds of `rss` in cycle_*: max RSS with N=1000000 at most 3 x that with N=100000, and at most 100 MB.
 # A collector that works keeps it flat: 0.8.9 keeps 7 MB at both sizes for a map that contains itself,
@@ -33,6 +36,10 @@
 #   rss A B X [M]    run the -O2 executable with the argument A and then B (no memcheck) under
 #                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A), or > M megabytes.
 #                    Both runs must exit 0.
+#   rsscmp X M A B [C] max RSS of the -O2 executable run with the arguments A must be at most
+#                    X * (RSS with B + RSS with C) + M megabytes; A, B, C are argument lists with
+#                    commas for spaces (e.g. 100000,100000). All runs must exit 0.
+#   maxtime S        the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
 # on macOS each executable is also run with DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib.
@@ -59,7 +66,7 @@ exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
 PERL
 limit() { perl "$tmp/limit.pl" "$@"; }
 
-opt() { sed -n "s/^$1 *//p" "$expect" | head -1; }
+opt() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ +/, ""); print; exit }' "$expect"; }
 has() { grep -qx "$1" "$expect"; }
 has_noerror() { grep -q "^noerror " "$expect"; }
 
@@ -152,6 +159,30 @@ for name in $names; do
     if [ -n "$2" ] && [ "$2" -gt $(( $1 * ratio )) ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss"; fi
     if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss"; fi
     echo "  rss $name: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
+  fi
+  mt=$(opt maxtime)
+  if [ -n "$mt" ] && [ -x "$tmp/O2" ]; then
+    perl -MTime::HiRes=time -e '$f = shift; $t = time; system(@ARGV); open(F, ">", $f); printf F "%.2f %d", time - $t, $? >> 8' \
+      "$tmp/secs" env FOGU_MEMCHECK=1 perl "$tmp/limit.pl" $((t * 2)) "$tmp/O2" $args >"$tmp/out" 2>/dev/null
+    secs=$(cat "$tmp/secs")
+    set -- $secs
+    if [ "$2" != 0 ]; then why="exit $2"; note "maxtime"
+    elif [ "$(echo "$1 > $mt" | bc)" = 1 ]; then why="took $1 s > $mt s"; note "maxtime"; fi
+    echo "  time $name: $1 s" | tee -a "$results"
+  fi
+  rc=$(opt rsscmp)
+  if [ -n "$rc" ] && [ -x "$tmp/O2" ]; then
+    set -- $rc; x=$1; extra=$2; shift 2; vals=""
+    for a in "$@"; do
+      /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" $(echo "$a" | tr , ' ') >"$tmp/out" 2>"$tmp/err"; got=$?
+      kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
+      [ "$(uname)" = Darwin ] && kb=$((kb / 1024))
+      vals="$vals ${kb:-0}"
+      [ $got = 0 ] || { why="exit $got with $a"; note "rsscmp"; }
+    done
+    set -- $vals; base=$(( ${2:-0} + ${3:-0} )); limitkb=$(echo "$base * $x + $extra * 1024" | bc | cut -d. -f1)
+    [ "$1" -gt "$limitkb" ] && { why="max RSS $1 KB > $x x $base KB + $extra MB"; note "rsscmp"; }
+    echo "  rsscmp $name: $rc -> KB$vals" | tee -a "$results"
   fi
   if [ -z "$problems" ]; then echo "PASS $name ($hows)"; echo "PASS $name ($hows)" >>"$results"
   else echo "FAIL $name${problems}"; echo "FAIL $name${problems}" >>"$results"; fail=1; fi
