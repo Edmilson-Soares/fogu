@@ -1,0 +1,28 @@
+// A task that never waits gives a turn to the others. Here `main` always finds a value in the channel, and then it asks
+// with `select` and `default` until another task answers.
+let ended = 0
+fn work(i: int, out: chan<int>) {
+    out <- i
+    ended += 1
+}
+fn late(out: chan<int>) { select { case <-timeout(5): out <- 7 } }
+
+fn main() {
+    const out = chan<int>(0)
+    let total = 0
+    for i in 0..1000 {
+        fg work(i, out)
+        total += <-out ?? 0
+    }
+    print(total, ended > 800)
+    const answer = chan<int>(1)
+    fg late(answer)
+    loop {
+        select {
+            case v = <-answer:
+                print(v)
+                return
+            default: total += 1
+        }
+    }
+}
