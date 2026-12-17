@@ -280,12 +280,24 @@ impl Checker<'_> {
     }
 
     /// `f(&mut m)`, where `f` wants a `map<str, int>`: so is the variable, if it has no type of its own.
-    pub(super) fn promote_to(&mut self, fr: &Frame, e: &Expr, want: Type) {
-        let (ExprKind::Ref(_, variable), Type::Ref(_, to @ (Type::List(_) | Type::Map(..)))) = (&e.kind, want) else { return };
-        let ExprKind::Var(name) = &variable.kind else { return };
+    /// But not one that is an `any` because it has a second name or values of several types: the reference
+    /// would change a copy, which the other names would not see.
+    pub(super) fn promote_to(&mut self, fr: &Frame, e: &Expr, want: Type) -> R<()> {
+        let (ExprKind::Ref(_, variable), Type::Ref(_, to @ (Type::List(_) | Type::Map(..)))) = (&e.kind, want) else { return Ok(()) };
+        let ExprKind::Var(name) = &variable.kind else { return Ok(()) };
         if let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) {
+            if self.promoted.made_any(decl) {
+                return fail(
+                    format!(
+                        "'{name}' is an any (it has a second name, or values of several types), and a '{}' would change a copy of it: give the parameter the type any",
+                        want.name()
+                    ),
+                    e.span,
+                );
+            }
             self.promote(decl, *to);
         }
+        Ok(())
     }
 
     /// The program asks what `e` is.
@@ -724,6 +736,11 @@ impl Promoted {
     /// How many (declaration, type) there are: it only grows.
     pub(super) fn len(&self) -> usize {
         self.len
+    }
+
+    /// Was the variable of this declaration made an `any`?
+    pub(super) fn made_any(&self, decl: Span) -> bool {
+        self.types.get(&decl).is_some_and(|types| types.contains(&Type::Any))
     }
 
     pub(super) fn of(&self, decl: Span) -> Option<Type> {

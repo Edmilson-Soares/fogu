@@ -2553,7 +2553,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.promote_to(fr, e, want);
+        self.promote_to(fr, e, want)?;
         if let Some(made) = self.options(fr, e, want) {
             return made;
         }
