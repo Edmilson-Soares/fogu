@@ -1,0 +1,45 @@
+// After a loop a `T?` is still checked if every way out of it left a value.
+struct P { n: int = 7 }
+
+fn main() {
+    let s: String? = nil
+    for i in 0..3 { s = "x" + str(i) }
+    if s != nil { print(len(s), s) }
+    let t: String? = "a" + "b"
+    if t != nil {
+        for i in 0..3 { t = "t" + str(i) }
+        print(len(t), t)
+        for i in 0..3 {
+            if i == 1 { break }
+            print(len(t))
+        }
+        for i in [1, 2] {
+            t = "in" + str(i)
+            if i == 1 { continue }
+        }
+        print(len(t), t)
+        let n = 0
+        while n < 2 {
+            n += 1
+            t = "while" + str(n)
+        }
+        print(len(t), t)
+        loop {
+            t = "loop" + str(n)
+            if n == 2 { break }
+            t = nil
+        }
+        print(t ?? "none")
+    }
+    let p: P? = new P()
+    if p != nil {
+        for i in 0..2 { p = new P() }
+        print(p.n)
+    }
+    let n: int? = nil
+    for i in 0..3 {
+        if n != nil { print(n + 1) }
+        n = i
+    }
+    print(n ?? -1)
+}

@@ -1,0 +1,8 @@
+// The same with a check inside the body.
+fn main() {
+    let n: int? = nil
+    for i in 0..0 {
+        if n == nil { return }
+    }
+    print(n + 1)
+}
