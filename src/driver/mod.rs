@@ -192,7 +192,6 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let compiler = toolchain::find_for(target)?;
     let native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
     let obj = out.with_extension("o");
-    with_llvm_for(ir, opt, compiler.triple, |m, machine| llvm::write_object(m, machine, &obj))?;
     // the runtime is only linked when the program uses it
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
@@ -200,6 +199,14 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
             files.push((out.with_extension(name), content));
         }
     }
+    with_llvm_for(ir, opt, compiler.triple, |m, machine| {
+        // a library of `[link]` can have the same functions, and use them
+        if !compiler.prebuilt().contains("linux") && native.is_empty() && !llvm::calls(m, machine, "fogu_tls_")? {
+            let unused: Vec<_> = files.iter().flat_map(|(_, content)| prebuilt::cryptography(content)).collect();
+            llvm::define_unused(m, &unused)?;
+        }
+        llvm::write_object(m, machine, &obj)
+    })?;
     let written = files.iter().try_for_each(|(file, content)| std::fs::write(file, content).map_err(|e| format!("{}: {e}", file.display())));
     let files: Vec<_> = files.into_iter().map(|(file, _)| file).collect();
     let result = written.and_then(|_| compiler.link_with(&obj, &files, &native, out));

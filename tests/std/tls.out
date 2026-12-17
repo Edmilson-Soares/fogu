@@ -1,0 +1,52 @@
+echo hello TLSv1.3 true true true true
+C=PT, O=Fogu tests, CN=localhost | C=PT, O=Fogu tests, CN=Fogu middle | [localhost, *.test.example, 127.0.0.1]
+false
+echo localhost localhost
+echo a.test.example a.test.example
+true
+server: the certificate is not signed by an authority that is trusted
+server: the certificate expired on 2021-01-01
+server: the certificate is for other.example, not for 127.0.0.1
+server: the certificate is for localhost, *.test.example, 127.0.0.1, not for b.a.test.example
+nothing nothing
+2 the other side does not trust the certificate of this one
+error: read: the server asks for a certificate of the client
+hi CN=Ana
+1 the client did not show a certificate
+hi nobody
+a/1 a/1
+server: there is no protocol (ALPN) that both sides have
+OK
+echo data
+echo again
+OK
+there is data before TLS that nobody read
+true true
+1 the other side does not speak TLS
+server: the other side does not speak TLS
+server: timed out
+server: the other side closed the connection before TLS started
+echo quick
+error: timed out
+1 timed out
+echo one
+error: read: the connection was cut: TLS did not end, so there may be more that did not arrive
+true echo last
+
+error: the connection is closed
+error: the server is closed
+true true
+CN=localhost localhost [localhost, 127.0.0.1, ::1] true false false 364 ecdsa-with-SHA256 id-ecPublicKey 256
+echo own true
+server: the certificate is not signed by an authority that is trusted
+C=PT, O=Fogu tests, CN=Fogu root | C=PT, O=Fogu tests, CN=Fogu root | [] 10:00 2020-01-01T00:00:00Z 2099-01-01T00:00:00Z false true true ecdsa-with-SHA256 id-ecPublicKey 256
+C=PT, O=Fogu tests, CN=localhost | C=PT, O=Fogu tests, CN=Fogu middle | [localhost, *.test.example, 127.0.0.1] 10:02 2020-01-01T00:00:00Z 2099-01-01T00:00:00Z false false false ecdsa-with-SHA256 id-ecPublicKey 256
+CN=localhost | C=PT, O=Fogu tests, CN=Fogu root | [localhost, *.test.example, 127.0.0.1] 10:03 2020-01-01T00:00:00Z 2099-01-01T00:00:00Z false false false ecdsa-with-SHA256 rsaEncryption 2048
+CN=localhost | C=PT, O=Fogu tests, CN=Fogu root | [localhost, *.test.example, 127.0.0.1] 10:04 2020-01-01T00:00:00Z 2021-01-01T00:00:00Z true false false ecdsa-with-SHA256 id-ecPublicKey 256
+error: it is not a valid certificate error: selfSigned: a name has letters without accents, digits, `-` and `.`, or is an IP address error: selfSigned: the days are from 1 to 36500 error: selfSigned: there is no name
+error: a server needs `cert` and `key`
+error: the key is not the one of the certificate
+error: key: it has no private key in PEM
+error: cert: no/such/file.pem: No such file or directory
+error: to ask for the certificate of a client, `ca` says who signs it
+30 0

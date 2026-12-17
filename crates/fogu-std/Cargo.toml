@@ -14,5 +14,8 @@ path = "src/lib.rs"
 getrandom = "0.4"
 libc = "0.2"
 # fogu:tls, with the cryptography of `ring`
+p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa", "pem", "pkcs8"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem"] }
 socket2 = { version = "0.6", features = ["all"] }

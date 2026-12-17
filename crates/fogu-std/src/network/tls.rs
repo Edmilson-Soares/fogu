@@ -1,14 +1,622 @@
-//! `fogu:tls`: TLS 1.2 and 1.3 with `rustls`, over the connections of `fogu:net`.
+//! `fogu:tls`: TLS 1.2 and 1.3 with `rustls`, over the connections of `fogu:net`. `rustls` only turns bytes
+//! into others: the waits are those of `net.rs`, which gives the turn to the other tasks.
 
-use rustls::crypto::CryptoProvider;
+use super::net::{self, Layer};
+use crate::base::time;
+use crate::buffer::Buffer;
+use crate::per_thread;
+use crate::runtime::bytes::new as new_bytes;
+use crate::runtime::text::{bytes, Str};
+use crate::system::reason;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::server::WebPkiClientVerifier;
+use rustls::{
+    AlertDescription, CertificateError, ClientConfig, ClientConnection, Connection, DigitallySignedStruct, Error, InvalidMessage, ProtocolVersion,
+    RootCertStore, ServerConfig, ServerConnection, SignatureScheme,
+};
+use socket2::Socket;
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind, Read, Write};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-/// The cryptography: only this function chooses it.
-fn provider() -> CryptoProvider {
-    #[allow(deprecated)] // it warns that `ring` has no post-quantum key exchange
-    rustls::crypto::ring::default_provider()
-}
+pub(super) type Done<T> = Result<T, String>;
+
+// what the module copies right after the call, before any other task runs
+per_thread! { static ITEMS: Vec<Buffer> = Vec::new(); }
+per_thread! { static PEER: Vec<u8> = Vec::new(); }
+per_thread! { static PROBLEM: Buffer = Buffer::new(); }
 
 #[no_mangle]
-pub extern "C" fn fogu_tls_ciphers() -> i64 {
-    provider().cipher_suites.len() as i64
+pub unsafe extern "C" fn fogu_tls_item(i: i64) -> Str {
+    ITEMS.get()[i as usize].pointer()
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_tls_item_count() -> i64 {
+    ITEMS.get().len() as i64
+}
+/// The certificate of the other side; no bytes if it did not show one.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_tls_peer() -> i64 {
+    new_bytes(PEER.get())
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_tls_problem() -> Str {
+    PROBLEM.get().pointer()
+}
+
+pub(super) fn give(items: impl IntoIterator<Item = String>) {
+    *unsafe { ITEMS.get() } = items.into_iter().map(|t| Buffer(t.into_bytes())).collect();
+}
+pub(super) fn item(i: i64) -> &'static str {
+    std::str::from_utf8(&unsafe { ITEMS.get() }[i as usize].0).unwrap_or_default()
+}
+/// 1, or 0 and the problem.
+pub(super) fn tell(done: Done<()>) -> i64 {
+    match done {
+        Ok(()) => 1,
+        Err(why) => {
+            unsafe { PROBLEM.get() }.set(why);
+            0
+        }
+    }
+}
+pub(super) unsafe fn text(s: Str) -> String {
+    String::from_utf8_lossy(bytes(s)).into_owned()
+}
+
+/// The cryptography: only this function chooses it.
+fn provider() -> Arc<CryptoProvider> {
+    static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
+    #[allow(deprecated)] // the warning is that `ring` has no post-quantum key exchange
+    PROVIDER.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider())).clone()
+}
+
+// ---- certificates and keys ----
+
+/// The text itself, or what the file has.
+fn pem(given: &str, what: &str) -> Done<String> {
+    if given.contains("-----BEGIN") {
+        return Ok(given.to_string());
+    }
+    std::fs::read_to_string(given).map_err(|e| format!("{what}: {given}: {}", reason(&e)))
+}
+
+fn certificates(pem: &str, what: &str) -> Done<Vec<CertificateDer<'static>>> {
+    let all: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(pem.as_bytes()).collect();
+    let all = all.map_err(|_| format!("{what}: it is not valid PEM"))?;
+    if all.is_empty() { Err(format!("{what}: it has no certificate in PEM")) } else { Ok(all) }
+}
+
+/// The certificate to show, with those between it and the authority, and its key.
+fn identity(cert: &str, key: &str) -> Done<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
+    let private = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|_| {
+        let locked = key.contains("ENCRYPTED");
+        format!("key: {}", if locked { "a private key with a password is not supported" } else { "it has no private key in PEM" })
+    })?;
+    Ok((certificates(cert, "cert")?, private))
+}
+
+fn authorities(pem: &str) -> Done<RootCertStore> {
+    let mut store = RootCertStore::empty();
+    for one in certificates(pem, "ca")? {
+        store.add(one).map_err(|e| format!("ca: {}", explain(&e)))?;
+    }
+    Ok(store)
+}
+
+/// The authorities that this system trusts, which are read once.
+fn system_authorities() -> Done<&'static RootCertStore> {
+    static SYSTEM: OnceLock<Done<RootCertStore>> = OnceLock::new();
+    SYSTEM.get_or_init(read_system_authorities).as_ref().map_err(String::clone)
+}
+
+fn read_system_authorities() -> Done<RootCertStore> {
+    // as in OpenSSL and Go
+    if let Some(file) = std::env::var_os("SSL_CERT_FILE").filter(|f| !f.is_empty()) {
+        let name = file.to_string_lossy().into_owned();
+        let text = std::fs::read(&file).map_err(|e| format!("SSL_CERT_FILE: {name}: {}", reason(&e)))?;
+        return authorities(&String::from_utf8_lossy(&text)).map_err(|_| format!("SSL_CERT_FILE: {name}: it has no certificate in PEM"));
+    }
+    let mut store = RootCertStore::empty();
+    // the ones that are too old to be understood do not take the others with them
+    store.add_parsable_certificates(installed());
+    if store.is_empty() {
+        return Err("this system has no certificates of authorities: install them (`ca-certificates` on Linux), or say in SSL_CERT_FILE which file has them".into());
+    }
+    Ok(store)
+}
+
+#[cfg(not(windows))]
+fn installed() -> Vec<CertificateDer<'static>> {
+    const FILES: &[&str] = &[
+        "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch, Alpine
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
+        "/etc/pki/tls/certs/ca-bundle.crt",                  // the older ones
+        "/etc/ssl/ca-bundle.pem",                            // openSUSE
+        "/etc/ssl/cert.pem",                                 // macOS, Alpine
+    ];
+    let read = |file: &&str| {
+        let text = std::fs::read(file).ok()?;
+        let all: Vec<_> = CertificateDer::pem_slice_iter(&text).flatten().collect();
+        (!all.is_empty()).then_some(all)
+    };
+    FILES.iter().find_map(read).unwrap_or_default()
+}
+
+/// Those of the store `ROOT` that are for servers.
+#[cfg(windows)]
+fn installed() -> Vec<CertificateDer<'static>> {
+    use std::ffi::{c_char, c_void, CStr};
+    #[repr(C)]
+    struct Context {
+        encoding: u32,
+        data: *const u8,
+        length: u32,
+        info: *const c_void,
+        store: *mut c_void,
+    }
+    #[repr(C)]
+    struct Usage {
+        count: u32,
+        names: *const *const c_char,
+    }
+    #[link(name = "crypt32", kind = "raw-dylib")]
+    extern "system" {
+        fn CertOpenSystemStoreW(provider: usize, name: *const u16) -> *mut c_void;
+        fn CertEnumCertificatesInStore(store: *mut c_void, prior: *const Context) -> *const Context;
+        fn CertGetEnhancedKeyUsage(context: *const Context, flags: u32, usage: *mut Usage, size: *mut u32) -> i32;
+        fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
+    }
+    const NOT_FOUND: i32 = 0x8009_2004_u32 as i32; // it has no list: it is for everything
+    unsafe fn is_for_servers(context: *const Context) -> bool {
+        let mut size = 0;
+        if CertGetEnhancedKeyUsage(context, 0, std::ptr::null_mut(), &mut size) == 0 {
+            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
+        }
+        let mut room = vec![0u64; (size as usize).div_ceil(8).max(2)];
+        let usage: *mut Usage = room.as_mut_ptr().cast();
+        if CertGetEnhancedKeyUsage(context, 0, usage, &mut size) == 0 {
+            return false;
+        }
+        if (*usage).count == 0 {
+            return io::Error::last_os_error().raw_os_error() == Some(NOT_FOUND);
+        }
+        (0..(*usage).count as usize).any(|i| CStr::from_ptr(*(*usage).names.add(i)).to_bytes() == b"1.3.6.1.5.5.7.3.1")
+    }
+    let mut all = Vec::new();
+    unsafe {
+        let name: Vec<u16> = "ROOT\0".encode_utf16().collect();
+        let store = CertOpenSystemStoreW(0, name.as_ptr());
+        if store.is_null() {
+            return all;
+        }
+        let mut one = std::ptr::null();
+        loop {
+            // it also frees the one before
+            one = CertEnumCertificatesInStore(store, one);
+            if one.is_null() {
+                break;
+            }
+            if is_for_servers(one) {
+                all.push(CertificateDer::from(std::slice::from_raw_parts((*one).data, (*one).length as usize).to_vec()));
+            }
+        }
+        CertCloseStore(store, 0);
+    }
+    all
+}
+
+// ---- the two sides ----
+
+/// Accepts any certificate. The server still has to have its key.
+#[derive(Debug)]
+struct Anyone;
+
+impl ServerCertVerifier for Anyone {
+    fn verify_server_cert(&self, _: &CertificateDer, _: &[CertificateDer], _: &ServerName, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer, signed: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls12_signature(message, cert, signed, &provider().signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer, signed: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls13_signature(message, cert, signed, &provider().signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        provider().signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// What a client asks for, with the files already read.
+#[derive(Clone, PartialEq)]
+struct Client {
+    ca: String,
+    /// Trusts `ca` and also the authorities of the system.
+    also_system: bool,
+    cert: String,
+    key: String,
+    alpn: String,
+    insecure: bool,
+}
+
+/// One protocol in each line.
+fn protocols(alpn: &str) -> Vec<Vec<u8>> {
+    alpn.lines().map(|p| p.as_bytes().to_vec()).collect()
+}
+
+/// The same one for the same options: it has the sessions that the servers let resume.
+fn client_config(c: Client) -> Done<Arc<ClientConfig>> {
+    const MOST: usize = 8;
+    static LAST: Mutex<Vec<(Client, Arc<ClientConfig>)>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = last.iter().position(|(made, _)| *made == c) {
+        let found = last.remove(n);
+        last.push(found);
+    } else {
+        let config = Arc::new(new_client_config(&c)?);
+        if last.len() == MOST {
+            last.remove(0);
+        }
+        last.push((c, config));
+    }
+    Ok(last[last.len() - 1].1.clone())
+}
+
+fn new_client_config(c: &Client) -> Done<ClientConfig> {
+    let builder = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(|e| explain(&e))?;
+    let builder = if c.insecure {
+        builder.dangerous().with_custom_certificate_verifier(Arc::new(Anyone))
+    } else {
+        let mut roots = if c.ca.is_empty() { RootCertStore::empty() } else { authorities(&c.ca)? };
+        if c.ca.is_empty() || c.also_system {
+            match system_authorities() {
+                Ok(system) => roots.roots.extend_from_slice(&system.roots),
+                Err(why) if roots.is_empty() => return Err(why),
+                Err(_) => {}
+            }
+        }
+        builder.with_root_certificates(roots)
+    };
+    let mut config = if c.cert.is_empty() && c.key.is_empty() {
+        builder.with_no_client_auth()
+    } else {
+        let (cert, key) = identity(&c.cert, &c.key)?;
+        builder.with_client_auth_cert(cert, key).map_err(|e| explain(&e))?
+    };
+    config.alpn_protocols = protocols(&c.alpn);
+    Ok(config)
+}
+
+/// `optional`: who has no certificate also enters.
+fn server_config(cert: &str, key: &str, ca: &str, optional: bool, alpn: &str) -> Done<ServerConfig> {
+    if cert.is_empty() || key.is_empty() {
+        return Err("a server needs `cert` and `key`".into());
+    }
+    if ca.is_empty() && optional {
+        return Err("to ask for the certificate of a client, `ca` says who signs it".into());
+    }
+    let (cert, key) = identity(&pem(cert, "cert")?, &pem(key, "key")?)?;
+    let builder = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(|e| explain(&e))?;
+    let builder = if ca.is_empty() {
+        builder.with_no_client_auth()
+    } else {
+        let roots = Arc::new(authorities(&pem(ca, "ca")?)?);
+        let verifier = WebPkiClientVerifier::builder_with_provider(roots, provider());
+        let verifier = if optional { verifier.allow_unauthenticated() } else { verifier };
+        builder.with_client_cert_verifier(verifier.build().map_err(|e| format!("ca: {e}"))?)
+    };
+    let mut config = builder.with_single_cert(cert, key).map_err(|e| explain(&e))?;
+    config.alpn_protocols = protocols(alpn);
+    Ok(config)
+}
+
+// ---- what is wrong, for who runs the program ----
+
+fn day(t: &UnixTime) -> String {
+    let mut out = Buffer::new();
+    time::format(&mut out, t.as_secs() as i64 * 1000, 0, b"%Y-%m-%d");
+    String::from_utf8_lossy(&out.0).into_owned()
+}
+
+fn explain(e: &Error) -> String {
+    match e {
+        Error::InvalidCertificate(e) => explain_certificate(e),
+        Error::NoCertificatesPresented => "the client did not show a certificate".into(),
+        Error::InvalidMessage(InvalidMessage::InvalidContentType) => "the other side does not speak TLS".into(),
+        Error::PeerIncompatible(_) => "there is no version or cipher of TLS that both sides have: it has to be 1.2 or 1.3".into(),
+        Error::InconsistentKeys(_) => "the key is not the one of the certificate".into(),
+        Error::NoApplicationProtocol => "there is no protocol (ALPN) that both sides have".into(),
+        Error::AlertReceived(alert) => match alert {
+            AlertDescription::UnknownCA | AlertDescription::BadCertificate | AlertDescription::CertificateUnknown => {
+                "the other side does not trust the certificate of this one".into()
+            }
+            AlertDescription::CertificateExpired => "the other side says that the certificate of this one expired".into(),
+            AlertDescription::CertificateRequired => "the server asks for a certificate of the client".into(),
+            AlertDescription::HandshakeFailure => "the other side refused the connection: it may need another cipher, or a certificate of the client".into(),
+            AlertDescription::ProtocolVersion => "there is no version of TLS that both sides have: it has to be 1.2 or 1.3".into(),
+            AlertDescription::NoApplicationProtocol => "there is no protocol (ALPN) that both sides have".into(),
+            AlertDescription::UnrecognisedName => "the server does not have that name".into(),
+            other => format!("the other side refused the connection ({other:?})"),
+        },
+        other => format!("TLS: {other}"),
+    }
+}
+
+fn explain_certificate(e: &CertificateError) -> String {
+    match e {
+        CertificateError::UnknownIssuer => "the certificate is not signed by an authority that is trusted".into(),
+        CertificateError::Expired => "the certificate expired".into(),
+        CertificateError::ExpiredContext { not_after, .. } => format!("the certificate expired on {}", day(not_after)),
+        CertificateError::NotValidYet => "the certificate is not valid yet".into(),
+        CertificateError::NotValidYetContext { not_before, .. } => format!("the certificate is only valid from {}: is the clock right?", day(not_before)),
+        CertificateError::NotValidForName => "the certificate is for another name".into(),
+        CertificateError::NotValidForNameContext { expected, presented } => {
+            // as `DnsName("a.b")` and `IpAddress(127.0.0.1)`
+            let name = |p: &String| p.split_once('(').map_or(p.as_str(), |p| p.1.trim_end_matches(')')).trim_matches('"').to_string();
+            let names: Vec<String> = presented.iter().take(5).map(name).collect();
+            let names = if names.is_empty() { "nothing".into() } else { names.join(", ") };
+            format!("the certificate is for {names}, not for {}", expected.to_str())
+        }
+        CertificateError::Revoked => "the certificate was revoked".into(),
+        CertificateError::InvalidPurpose | CertificateError::InvalidPurposeContext { .. } => "the certificate is not for this use".into(),
+        CertificateError::BadSignature => "the signature of the certificate is wrong".into(),
+        CertificateError::Other(e) if e.to_string().contains("CaUsedAsEndEntity") => {
+            "the certificate is the one of an authority, not of a server (made with `CA:TRUE`)".into()
+        }
+        other => format!("the certificate is not valid ({other})"),
+    }
+}
+
+// ---- a connection ----
+
+struct Session {
+    state: Mutex<State>,
+}
+struct State {
+    tls: Connection,
+    /// Nothing more can be written.
+    finished: bool,
+}
+
+/// The socket as `rustls` wants it.
+struct Wire<'a>(&'a Socket);
+
+impl Read for Wire<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.0.read(into)
+    }
+}
+impl Write for Wire<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        net::send_some(self.0, data)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl State {
+    fn send(&mut self, socket: &Socket) -> io::Result<()> {
+        while self.tls.wants_write() {
+            self.tls.write_tls(&mut Wire(socket))?;
+        }
+        Ok(())
+    }
+    fn understand(&mut self, socket: &Socket) -> io::Result<rustls::IoState> {
+        self.tls.process_new_packets().map_err(|e| {
+            // the other side also wants to know why
+            let _ = self.send(socket);
+            io::Error::other(explain(&e))
+        })
+    }
+    /// False: the connection ended, and TLS did not.
+    fn receive(&mut self, socket: &Socket) -> io::Result<bool> {
+        Ok(self.tls.read_tls(&mut Wire(socket))? > 0)
+    }
+}
+
+impl Session {
+    fn new(tls: Connection) -> Arc<Session> {
+        Arc::new(Session { state: Mutex::new(State { tls, finished: false }) })
+    }
+    /// Never kept during a wait.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Layer for Session {
+    fn start(&self, socket: &Socket) -> io::Result<Option<bool>> {
+        let mut s = self.state();
+        loop {
+            match s.send(socket) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(Some(true)),
+                other => other?,
+            }
+            if !s.tls.is_handshaking() {
+                return Ok(None);
+            }
+            match s.receive(socket) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(Some(false)),
+                Ok(false) => return Err(io::Error::other("the other side closed the connection before TLS started")),
+                other => other?,
+            };
+            s.understand(socket)?;
+        }
+    }
+
+    fn read(&self, socket: &Socket, into: &mut Vec<u8>) -> io::Result<bool> {
+        let mut s = self.state();
+        loop {
+            let found = s.understand(socket)?;
+            let n = found.plaintext_bytes_to_read();
+            if n > 0 {
+                let from = into.len();
+                into.resize(from + n, 0);
+                s.tls.reader().read_exact(&mut into[from..])?;
+                return Ok(true);
+            }
+            if found.peer_has_closed() {
+                return Ok(false);
+            }
+            // TLS has answers of its own, which can go later
+            let _ = s.send(socket);
+            if !s.receive(socket)? {
+                return Err(io::Error::other("the connection was cut: TLS did not end, so there may be more that did not arrive"));
+            }
+        }
+    }
+
+    fn write(&self, socket: &Socket, data: &[u8]) -> io::Result<usize> {
+        let mut s = self.state();
+        if s.finished {
+            return Err(ErrorKind::BrokenPipe.into());
+        }
+        // what another call left; after it there is room
+        s.send(socket)?;
+        s.tls.writer().write(data)
+    }
+
+    fn flush(&self, socket: &Socket) -> io::Result<()> {
+        self.state().send(socket)
+    }
+
+    fn finish(&self, socket: &Socket) -> io::Result<()> {
+        let mut s = self.state();
+        if !s.finished {
+            s.finished = true;
+            s.tls.send_close_notify();
+        }
+        s.send(socket)
+    }
+
+    fn close(&self, socket: &Socket) {
+        let _ = self.finish(socket);
+        // closing with something to read would lose what was just written, and TLS also sends things of its own
+        let mut rest = [0; 4096];
+        for _ in 0..16 {
+            if !matches!(Wire(socket).read(&mut rest), Ok(1..)) {
+                break;
+            }
+        }
+    }
+
+    fn is_quiet(&self, socket: &Socket) -> bool {
+        let mut s = self.state();
+        loop {
+            match s.tls.process_new_packets() {
+                Ok(found) if found.plaintext_bytes_to_read() == 0 && !found.peer_has_closed() => {}
+                _ => return false,
+            }
+            match s.receive(socket) {
+                Ok(true) => {}
+                Ok(false) => return false,
+                Err(e) => return e.kind() == ErrorKind::WouldBlock,
+            }
+        }
+    }
+}
+
+/// The items are the version, the cipher, and the protocol and the name, which can be empty.
+fn begin(id: i64, tls: Connection, name: Option<String>, ms: i64) -> Done<()> {
+    let session = Session::new(tls);
+    net::put_layer(id, session.clone(), ms)?;
+    let s = session.state();
+    let version = match s.tls.protocol_version() {
+        Some(ProtocolVersion::TLSv1_3) => "TLSv1.3",
+        _ => "TLSv1.2",
+    };
+    let cipher = s.tls.negotiated_cipher_suite().map(|c| format!("{:?}", c.suite())).unwrap_or_default();
+    let protocol = s.tls.alpn_protocol().map(|p| String::from_utf8_lossy(p).into_owned()).unwrap_or_default();
+    let name = match &s.tls {
+        Connection::Server(server) => server.server_name().map(str::to_string),
+        Connection::Client(_) => name,
+    };
+    give([version.to_string(), cipher, protocol, name.unwrap_or_default()]);
+    *unsafe { PEER.get() } = s.tls.peer_certificates().and_then(|all| all.first()).map(|c| c.to_vec()).unwrap_or_default();
+    Ok(())
+}
+
+/// TLS over a connection that is already there. `name` is whose certificate it has to be; `trust`: 0 only `ca`,
+/// 1 also the authorities of the system, 2 anyone. `ms` is for everything; 0, no limit.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fogu_tls_connect(id: i64, name: Str, ca: Str, cert: Str, key: Str, alpn: Str, trust: i64, ms: i64) -> i64 {
+    let read = |given: Str, what: &str| {
+        let given = text(given);
+        if given.is_empty() { Ok(given) } else { pem(&given, what) }
+    };
+    let connect = || {
+        let name = text(name);
+        let inside = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(&name);
+        let server = ServerName::try_from(inside.to_string()).map_err(|_| format!("\"{inside}\" is not the name of a server"))?;
+        let known = matches!(server, ServerName::DnsName(_)).then(|| inside.to_string());
+        let insecure = trust == 2;
+        let ca = if insecure { String::new() } else { read(ca, "ca")? };
+        let options = Client { ca, also_system: trust == 1, cert: read(cert, "cert")?, key: read(key, "key")?, alpn: text(alpn), insecure };
+        let tls = ClientConnection::new(client_config(options)?, server).map_err(|e| explain(&e))?;
+        begin(id, tls.into(), known, ms)
+    };
+    tell(connect())
+}
+
+/// The other side of STARTTLS.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_tls_upgrade(id: i64, cert: Str, key: Str, ca: Str, optional: i64, alpn: Str, ms: i64) -> i64 {
+    let config = server_config(&text(cert), &text(key), &text(ca), optional != 0, &text(alpn));
+    tell(config.and_then(|c| serve(id, Arc::new(c), ms)))
+}
+
+fn serve(id: i64, config: Arc<ServerConfig>, ms: i64) -> Done<()> {
+    let tls = ServerConnection::new(config).map_err(|e| explain(&e))?;
+    begin(id, tls.into(), None, ms)
+}
+
+// ---- the servers of the program, by the number of the socket that listens ----
+
+struct Server {
+    config: Arc<ServerConfig>,
+    failed: i64,
+    last: String,
+}
+static SERVERS: Mutex<BTreeMap<i64, Server>> = Mutex::new(BTreeMap::new());
+
+fn servers() -> MutexGuard<'static, BTreeMap<i64, Server>> {
+    SERVERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The connections of this socket will speak TLS.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_tls_server(listener: i64, cert: Str, key: Str, ca: Str, optional: i64, alpn: Str) -> i64 {
+    let config = server_config(&text(cert), &text(key), &text(ca), optional != 0, &text(alpn));
+    tell(config.map(|config| {
+        servers().insert(listener, Server { config: Arc::new(config), failed: 0, last: String::new() });
+    }))
+}
+#[no_mangle]
+pub extern "C" fn fogu_tls_close(listener: i64) {
+    servers().remove(&listener);
+}
+
+/// One that `listener` accepted.
+#[no_mangle]
+pub extern "C" fn fogu_tls_accept(id: i64, listener: i64, ms: i64) -> i64 {
+    let config = servers().get(&listener).map(|s| s.config.clone());
+    let done = config.ok_or_else(|| "the server is closed".to_string()).and_then(|config| serve(id, config, ms));
+    if let (Err(why), Some(server)) = (&done, servers().get_mut(&listener)) {
+        server.failed += 1;
+        server.last.clone_from(why);
+    }
+    tell(done)
+}
+
+/// How many did not get to speak TLS; the item is why the last one did not.
+#[no_mangle]
+pub extern "C" fn fogu_tls_failed(listener: i64) -> i64 {
+    let (failed, last) = servers().get(&listener).map(|s| (s.failed, s.last.clone())).unwrap_or_default();
+    give([last]);
+    failed
 }

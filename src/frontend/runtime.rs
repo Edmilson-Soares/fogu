@@ -63,6 +63,9 @@ symbols!(
     // fogu:http
     fogu_http_busy, fogu_http_close, fogu_http_is_closed, fogu_http_server, fogu_http_encode, fogu_http_form, fogu_http_header, fogu_http_is_quiet, fogu_http_item, fogu_http_item_count, fogu_http_join, fogu_http_persistent,
     fogu_http_problem, fogu_http_read, fogu_http_body, fogu_http_send, fogu_http_start, fogu_http_status, fogu_http_target, fogu_http_url,
+    // fogu:tls
+    fogu_tls_accept, fogu_tls_close, fogu_tls_connect, fogu_tls_describe, fogu_tls_failed, fogu_tls_item, fogu_tls_item_count, fogu_tls_number,
+    fogu_tls_peer, fogu_tls_problem, fogu_tls_self_signed, fogu_tls_server, fogu_tls_upgrade,
     // fogu:signal
     fogu_signal_name, fogu_signal_next, fogu_signal_watch,
     // the methods of text

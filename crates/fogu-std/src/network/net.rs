@@ -13,8 +13,8 @@ use std::io::{self, ErrorKind, Read};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, RwLock};
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 // what the module copies right after the call, before any other task runs
 per_thread! { static TEXT: Buffer = Buffer::new(); }
@@ -118,12 +118,31 @@ pub fn use_poller() {
     task::set_poller(poll);
 }
 
+/// What turns the bytes of a connection into others on the way: TLS. Only `fogu:tls` puts one there, so a
+/// program that does not use it does not have its code. Nothing here waits: `WouldBlock` says that it has to.
+pub(super) trait Layer: Send + Sync {
+    /// What has to happen before the first byte. `Some(writing)`: what it waits for; `None`: it is done.
+    fn start(&self, socket: &Socket) -> io::Result<Option<bool>>;
+    /// Adds what arrived to `into`; false at the end.
+    fn read(&self, socket: &Socket, into: &mut Vec<u8>) -> io::Result<bool>;
+    /// How many bytes it took. `flush` says when they are on their way.
+    fn write(&self, socket: &Socket, data: &[u8]) -> io::Result<usize>;
+    fn flush(&self, socket: &Socket) -> io::Result<()>;
+    /// Tells the other side that nothing more will be written.
+    fn finish(&self, socket: &Socket) -> io::Result<()>;
+    /// The last thing that happens, if nobody has to wait for it.
+    fn close(&self, socket: &Socket);
+    /// As `is_quiet`.
+    fn is_quiet(&self, socket: &Socket) -> bool;
+}
+
 // ---- the sockets of the program: an id never means another socket, even after it is closed ----
 
 /// Two tasks can use the same one, also on different cores: one reads while the other writes.
 pub(super) struct Open {
     id: i64,
     socket: Socket,
+    layer: OnceLock<Arc<dyn Layer>>,
     state: Mutex<State>,
     /// How many tasks wait for it.
     waiting: AtomicUsize,
@@ -173,7 +192,7 @@ fn keep(socket: Socket) -> i64 {
     entry.generation += 1;
     let id = entry.generation << 32 | (i as i64 + 1);
     let state = Mutex::new(State { timeout: -1, ended: false, buffer: Vec::new() });
-    entry.open = Some(Arc::new(Open { id, socket, state, waiting: AtomicUsize::new(0), closed: AtomicBool::new(false) }));
+    entry.open = Some(Arc::new(Open { id, socket, layer: OnceLock::new(), state, waiting: AtomicUsize::new(0), closed: AtomicBool::new(false) }));
     id
 }
 /// Those of closed sockets. The lock of `ENTRIES` comes first.
@@ -193,6 +212,9 @@ pub unsafe extern "C" fn fogu_net_close(id: i64) {
     let Some(o) = taken else { return };
     // who starts to wait adds itself and then looks at `closed`; this is the other way round
     o.closed.store(true, SeqCst);
+    if let Some(layer) = o.layer.get() {
+        layer.close(&o.socket);
+    }
     if o.waiting.load(SeqCst) > 0 {
         task::wake_system(id);
     }
@@ -211,6 +233,9 @@ pub extern "C" fn fogu_net_set_timeout(id: i64, ms: i64) {
 /// Until the socket is ready; it can also be closed meanwhile.
 fn wait_for(o: &Open, writing: bool) -> Done {
     let timeout = o.state().timeout;
+    wait_within(o, writing, timeout)
+}
+fn wait_within(o: &Open, writing: bool, timeout: i64) -> Done {
     o.waiting.fetch_add(1, SeqCst);
     let ready = if o.closed.load(SeqCst) { -1 } else { unsafe { task::wait_system(handle(&o.socket), o.id, writing, timeout) } };
     o.waiting.fetch_sub(1, SeqCst);
@@ -229,6 +254,31 @@ fn until_done<T>(id: i64, writing: bool, what: &str, mut f: impl FnMut(&Open) ->
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) if e.kind() == ErrorKind::WouldBlock => wait_for(&o, writing)?,
             Err(e) => return Err(problem(what, &e)),
+        }
+    }
+}
+
+/// From here on, everything goes through `layer`. `ms` is for all of its start; 0, no limit.
+pub(super) fn put_layer(id: i64, layer: Arc<dyn Layer>, ms: i64) -> Done {
+    let o = open(id)?;
+    // someone in the middle can have written it, to pass for the other side
+    if !o.state().buffer.is_empty() {
+        return Err("there is data before TLS that nobody read".into());
+    }
+    o.layer.set(layer.clone()).map_err(|_| "the connection already has TLS")?;
+    let deadline = (ms > 0).then(|| Instant::now() + Duration::from_millis(ms as u64));
+    loop {
+        match layer.start(&o.socket) {
+            Ok(None) => return Ok(()),
+            Ok(Some(writing)) => {
+                let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+                if left.is_some_and(|left| left.is_zero()) {
+                    return Err("timed out".into());
+                }
+                wait_within(&o, writing, left.map_or(-1, |left| left.as_millis() as i64 + 1))?;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(reason(&e)),
         }
     }
 }
@@ -408,13 +458,21 @@ const NO_SIGNAL: i32 = libc::MSG_NOSIGNAL;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const NO_SIGNAL: i32 = 0; // socket2 says it to each socket
 
+pub(super) fn send_some(socket: &Socket, data: &[u8]) -> io::Result<usize> {
+    socket.send_with_flags(data, NO_SIGNAL)
+}
+
 pub(super) fn write(id: i64, mut data: &[u8]) -> Done<i64> {
     while !data.is_empty() {
         let part = &data[..data.len().min(1 << 20)];
-        let n = until_done(id, true, "write", |o| o.socket.send_with_flags(part, NO_SIGNAL))?;
+        let n = until_done(id, true, "write", |o| match o.layer.get() {
+            Some(layer) => layer.write(&o.socket, part),
+            None => send_some(&o.socket, part),
+        })?;
         data = &data[n..];
     }
-    open(id).map(|_| 1)
+    until_done(id, true, "write", |o| o.layer.get().map_or(Ok(()), |layer| layer.flush(&o.socket)))?;
+    Ok(1)
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_net_write(id: i64, data: i64) -> i64 {
@@ -426,6 +484,7 @@ pub unsafe extern "C" fn fogu_net_write(id: i64, data: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn fogu_net_finish(id: i64) {
     if let Some(o) = find(id) {
+        let _ = until_done(id, true, "finish", |o| o.layer.get().map_or(Ok(()), |layer| layer.finish(&o.socket)));
         let _ = o.socket.shutdown(Shutdown::Write);
     }
 }
@@ -434,6 +493,14 @@ pub extern "C" fn fogu_net_finish(id: i64) {
 fn receive_more(id: i64) -> Done {
     per_thread! { static BYTES: Vec<u8> = Vec::new(); }
     until_done(id, false, "read", |o| {
+        if let Some(layer) = o.layer.get() {
+            let mut new = Vec::new();
+            let more = layer.read(&o.socket, &mut new)?;
+            let mut state = o.state();
+            state.buffer.append(&mut new);
+            state.ended = !more;
+            return Ok(());
+        }
         let room = unsafe { BYTES.get() };
         room.resize(65536, 0);
         let n = (&o.socket).read(room)?;
@@ -453,7 +520,13 @@ pub(super) fn with_held<T>(id: i64, f: impl FnOnce(&mut Vec<u8>) -> T) -> Done<T
 pub(super) fn is_quiet(id: i64) -> bool {
     let Some(o) = find(id) else { return false };
     let state = o.state();
-    !state.ended && state.buffer.is_empty() && matches!(o.socket.peek(&mut [MaybeUninit::uninit()]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    if state.ended || !state.buffer.is_empty() {
+        return false;
+    }
+    if let Some(layer) = o.layer.get() {
+        return layer.is_quiet(&o.socket);
+    }
+    matches!(o.socket.peek(&mut [MaybeUninit::uninit()]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
 }
 
 /// More to `with_held`, with a limit that is only of this time; false at the end.

@@ -34,6 +34,16 @@ pub fn files(target: &str) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     Ok(files)
 }
 
+/// The functions of `ring` in a library, from the index that it begins with. On macOS and Windows the linker
+/// keeps its assembly in every program, unless the program itself has functions with these names.
+pub fn cryptography(library: &[u8]) -> Vec<&str> {
+    let size = library.get(56..66).and_then(|s| std::str::from_utf8(s).ok()?.trim().parse().ok());
+    let index = size.and_then(|n: usize| library.get(68..68 + n)).unwrap_or_default();
+    let names = index.split(|c| *c == 0).filter_map(|name| std::str::from_utf8(name).ok());
+    // LLVM puts the `_` of macOS
+    names.map(|name| name.strip_prefix('_').unwrap_or(name)).filter(|name| name.starts_with("ring_core_")).collect()
+}
+
 fn decompress(entry: &Entry) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; entry.length];
     let n = unsafe { zstd_sys::ZSTD_decompress(out.as_mut_ptr().cast(), out.len(), entry.compressed.as_ptr().cast(), entry.compressed.len()) };
@@ -50,5 +60,7 @@ mod tests {
             assert_eq!(super::decompress(&e).unwrap().len(), e.length, "{}", e.name);
         }
         assert!(super::files("sparc").is_err());
+        let library = super::files(crate::driver::target::host_name()).unwrap().remove(0).1;
+        assert!(super::cryptography(&library).len() > 50);
     }
 }

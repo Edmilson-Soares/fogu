@@ -6,6 +6,7 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
+use inkwell::intrinsics::Intrinsic;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
@@ -414,6 +415,28 @@ pub fn prepare_module(module: &Module<'_>, machine: &TargetMachine, opt: u8) -> 
             .map_err(|e| format!("LLVM optimisation failed: {e}"))?;
     }
     module.verify().map_err(|e| format!("LLVM verification after optimisation failed:\n{e}"))
+}
+
+/// Can `main` get to an external function whose name begins with `prefix`?
+pub fn calls(module: &Module<'_>, machine: &TargetMachine, prefix: &str) -> Result<bool, String> {
+    let rest = module.clone();
+    rest.run_passes("internalize<preserve-gv=main>,globaldce", machine, PassBuilderOptions::create()).map_err(|e| e.to_string())?;
+    let found = rest.get_functions().any(|f| f.count_basic_blocks() == 0 && f.get_name().to_bytes().starts_with(prefix.as_bytes()));
+    Ok(found)
+}
+
+/// Functions that nothing calls, so that the linker does not look for them.
+pub fn define_unused(module: &Module<'_>, names: &[&str]) -> Result<(), String> {
+    let ctx = module.get_context();
+    let builder = ctx.create_builder();
+    let trap = Intrinsic::find("llvm.trap").and_then(|i| i.get_declaration(module, &[])).ok_or("no llvm.trap")?;
+    for name in names {
+        let f = module.add_function(name, ctx.void_type().fn_type(&[], false), None);
+        builder.position_at_end(ctx.append_basic_block(f, "entry"));
+        builder.build_call(trap, &[], "").map_err(failed)?;
+        builder.build_unreachable().map_err(failed)?;
+    }
+    Ok(())
 }
 
 pub fn write_object(module: &Module<'_>, machine: &TargetMachine, path: &Path) -> Result<(), String> {
