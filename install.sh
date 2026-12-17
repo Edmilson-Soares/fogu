@@ -130,7 +130,18 @@ command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v cl
   echo "note: 'fogu build' also needs a C compiler: $how"
 }
 
-case ":$PATH:" in *":$DIR:"*) echo "try: fogu --version"; exit 0 ;; esac
+case ":$PATH:" in *":$DIR:"*)
+  found=$(command -v fogu 2>/dev/null || true)
+  if [ -n "$found" ] && [ "$found" != "$DIR/fogu" ]; then
+    # another fogu comes first, such as Fogu 0.8 in another folder: it is not changed
+    echo "note: in this terminal 'fogu' is $found ($("$found" --version 2>/dev/null || echo "unknown version")), which comes first in the PATH"
+    echo "in this terminal, run:  export PATH=\"$DIR:\$PATH\""
+    echo "then try:  fogu --version"
+  else
+    echo "try: fogu --version"
+  fi
+  exit 0 ;;
+esac
 if [ "$set_path" = 1 ]; then
   profiles | while read -r f; do
     grep -qsF "$MARK" "$f" || { printf '\nexport PATH="%s:$PATH" %s\n' "$DIR" "$MARK" >> "$f"; echo "added to the PATH in $f"; }
