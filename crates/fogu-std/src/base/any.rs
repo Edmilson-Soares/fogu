@@ -230,16 +230,11 @@ unsafe fn of_list(v: Any, l: i64, method: &str, args: &Args) -> Option<Any> {
         }
         "first" => found(all.first()),
         "last" => found(all.last()),
-        // as in 0.8.9: `x.equals(element)` of the argument, for every element, also after one is equal.
-        // The `equals` of a struct may change the list
+        // as in 0.8.9: `x.equals(element)` of the argument, until one is equal. The `equals` of a struct
+        // may change the list
         "contains" | "index_of" => {
             let (x, held) = (args.get(0), Held::of(l));
-            let mut first = None;
-            for (i, v) in held.0.iter().enumerate() {
-                if equal(x, *v) && first.is_none() {
-                    first = Some(i);
-                }
-            }
+            let first = held.0.iter().position(|v| equal(x, *v));
             if method == "contains" { bool(first.is_some()) } else { int(first.map_or(-1, |i| i as i64)) }
         }
         "join" => {

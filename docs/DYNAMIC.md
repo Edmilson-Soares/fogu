@@ -18,7 +18,7 @@ A struct in an `any` is the same struct, with the functions that read and change
 
 ## Which `equals` is called
 
-As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(element)`, for every element, also after one was equal; `a == b` of lists calls each element's, `a[i].equals(b[i])`, and stops at the first that is not. An `equals` that is not symmetric therefore gives answers that depend on the side (`tests/any/equals_side.fg`). What is compared is what the lists had when the comparison began.
+As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(element)`, from the first element, and stop at the first that is equal; `a == b` of lists calls each element's, `a[i].equals(b[i])`, and stops at the first that is not. An `equals` that is not symmetric therefore gives answers that depend on the side (`tests/any/equals_side.fg`). What is compared is what the lists had when the comparison began.
 
 ## A map literal without a type
 

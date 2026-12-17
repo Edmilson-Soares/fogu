@@ -1,14 +1,9 @@
 b.equals(a)
 b.equals(b)
-b.equals(c)
 true
 a.equals(a)
-a.equals(b)
-a.equals(c)
 0
 any.equals(a)
-any.equals(b)
-any.equals(c)
 true
 zz.equals(a)
 zz.equals(b)
