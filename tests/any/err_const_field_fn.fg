@@ -1,4 +1,5 @@
-// what a function of a const keeps is frozen with it, also when the function is in other places
+// what a function of a global const (one that a function reads) keeps is frozen with it, also when the
+// function is in other places; a const that only main reads leaves it, as 0.8.9 does
 struct S {
     f: fn(): any = fn() { return nil }
     set(f: fn(): any) { self.f = f }
@@ -11,8 +12,9 @@ fn make(): any {
     return s
 }
 const c: any = make()
+fn kept(): any { return c.f() }
 fn main() {
-    let got = c.f()
+    let got = kept()
     got.push(2)
     print(c.f())
 }
