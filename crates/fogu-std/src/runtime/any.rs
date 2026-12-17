@@ -894,12 +894,21 @@ pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
 }
 // ---- a map that becomes a struct ----
 
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_is_struct(v: Any) -> i64 {
+    matches!(read(v), Value::Struct(_)).into()
+}
+
 /// A map, or `nil` for an empty one, whose keys are all in `fields`: "a, b".
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_options(v: Any, name: Str, fields: Str) -> Any {
     let m = match read(v) {
         Value::Nil => return NIL,
         Value::Map(m) => m,
+        Value::Struct(o) if text::bytes((*o).name) == text::bytes(name) => {
+            let name = shown(name);
+            die([b"the ", &name[..], b" stays in the any: take a reference to it, '&", &name, b"'"].concat());
+        }
         other => mismatch(name, other),
     };
     let known = || text::bytes(fields).split(|c| *c == b',').map(|f| f.trim_ascii());

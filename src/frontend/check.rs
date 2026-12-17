@@ -1995,6 +1995,10 @@ impl<'a> Checker<'a> {
                         v.ty = Type::Str;
                     }
                 }
+                if matches!((&v.kind, v.ty), (TKind::FromAny(..) | TKind::TempRef(_), Type::Ref(..))) {
+                    return Err(Diagnostic::new("a reference to what an any has only lasts for a call", s.span)
+                        .with_note("leave the variable without a type: it is the same value"));
+                }
                 // the text that comes out of an `any` is a copy, which needs an owner
                 let copy = want == Some(Type::Str) && matches!(v.kind, TKind::FromAny(..));
                 let vty = want.filter(|_| !copy).unwrap_or(v.ty);

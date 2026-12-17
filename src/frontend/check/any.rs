@@ -558,7 +558,10 @@ impl Checker<'_> {
 
     /// A map where a struct is expected: a literal is checked here, and an `any` when the program runs.
     pub(super) fn options(&mut self, fr: &mut Frame, e: &Expr, want: Type) -> Option<R<TExpr>> {
-        let (reference, Type::Struct(id, name)) = (matches!(want, Type::Ref(false, _)), want.inner_ref()) else { return None };
+        let (reference, Type::Struct(id, name)) = (matches!(want, Type::Ref(..)), want.inner_ref()) else { return None };
+        if matches!(want, Type::Ref(true, _)) {
+            return None;
+        }
         let made = match &e.kind {
             ExprKind::Map(entries) => self.struct_literal(fr, id, name, entries, e.span),
             ExprKind::New(..) | ExprKind::Ref(..) | ExprKind::Nil => return None,
@@ -567,10 +570,25 @@ impl Checker<'_> {
                     Ok(v) if v.ty == Type::Any => v,
                     _ => return None,
                 };
+                if reference && (self.structs[id as usize].ctor.is_some() || !convertible(want.inner_ref())) {
+                    return None;
+                }
+                if reference {
+                    return Some(self.struct_or_map(fr, id, name, v, want, e.span));
+                }
                 self.struct_from_any(fr, id, name, v, e.span)
             }
         };
         Some(made.map(|v| if reference { TExpr { span: v.span, kind: TKind::TempRef(Box::new(v)), ty: want } } else { v }))
+    }
+
+    /// The struct that is in the `any`, or a new one with what its map says.
+    fn struct_or_map(&mut self, fr: &mut Frame, id: u32, name: &str, v: TExpr, want: Type, span: Span) -> R<TExpr> {
+        let (local, held) = hidden(fr, span);
+        let is_struct = any_call("is_struct", vec![held.clone()], Type::Bool, span);
+        let made = into_any(self.struct_from_any(fr, id, name, held.clone(), span)?, span)?;
+        let either = TExpr { kind: TKind::Ternary(Box::new(is_struct), Box::new(held), Box::new(made)), ty: Type::Any, span };
+        from_any(hold(local, v, either), want, span)
     }
 
     fn no_constructor(&self, id: u32, name: &str, span: Span) -> R<()> {

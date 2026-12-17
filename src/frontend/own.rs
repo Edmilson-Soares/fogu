@@ -573,6 +573,13 @@ impl Func<'_> {
     }
 
     fn view(&self, e: &TExpr) -> View {
+        match &e.kind {
+            // the names that `typeof` gives
+            TKind::AnyCall("typeof", _) => return View::Static,
+            // what comes out of an `any` is a copy
+            TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => return View::Temporary,
+            _ => {}
+        }
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }

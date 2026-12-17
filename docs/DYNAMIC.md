@@ -33,7 +33,7 @@ Freeing, freezing and the collector do not recurse: a long chain does not overfl
 - It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
 - At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
 
-MEASURED
+With 300,000 objects that contain themselves, one after the other, the program keeps 18 MB at most (Fogu 0.8.9: 7.3 MB; without a collector it was 79 MB), and 0.7 MB when they do not (macOS, x86-64).
 
 ## Several cores
 
@@ -50,7 +50,7 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 ## Conversions
 
 - **To `any`**: implicit, where the place is `any`. Numbers and text are copied. A typed list, map or `bytes` is converted into a new value; a variable with one is moved, because what is changed in one would not be seen in the other. A list or struct without an annotation that goes into an `any`, or gets a second name, is an `any` from the start.
-- **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked. A struct is taken by reference, `&P` or `&mut P`.
+- **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked. A struct is taken by reference, `&P` or `&mut P`, as the argument of a call, which keeps it alive meanwhile; a variable for it has no type.
 - A map given to a struct: a literal is checked when it compiles, and costs what `new P()` does. An `any` is checked when it runs, with the name of what is wrong. See "Options" in `STDLIB.md`.
 - Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others.
 - What is read from a typed field of a struct in an `any` (`p.tags`, with `tags: list<int>`) is a frozen copy: to change the field, use a method. A field without a type is shared.

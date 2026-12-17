@@ -225,7 +225,7 @@ const out = build.run()?
 if !out.ok { process.stderr.writeLine(out.stderr) }
 ```
 
-While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them). An empty list of arguments needs a type where there is none: `const none: list<String> = []`.
+While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them).
 
 ### `io.system`
 
