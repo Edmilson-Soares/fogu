@@ -19,7 +19,9 @@ In a terminal, `fogu init` asks for the name and the entry file; with `-y` it do
   "entry": "main.fg",
   "scripts": {
     "start": "fogu run main.fg",
-    "dev": "fogu --watch main.fg"
+    "dev": "fogu --watch main.fg",
+    "compile": "fogu --compile main.fg",
+    "build:run": "fogu build run main.fg"
   },
   "dependencies": {
     "greet": "github:user/greet#semver:^1.2.0"

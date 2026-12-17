@@ -20,7 +20,7 @@ fn a_new_project_runs_and_builds() {
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stdout(&o).contains("created project 'hello'") && stdout(&o).contains("fogu run"), "{}", stdout(&o));
     let root = dir.path("hello");
-    let manifest = "{\n  \"name\": \"hello\",\n  \"version\": \"0.1.0\",\n  \"entry\": \"main.fg\",\n  \"scripts\": {\n    \"start\": \"fogu run main.fg\",\n    \"dev\": \"fogu --watch main.fg\"\n  },\n  \"dependencies\": {}\n}\n";
+    let manifest = "{\n  \"name\": \"hello\",\n  \"version\": \"0.1.0\",\n  \"entry\": \"main.fg\",\n  \"scripts\": {\n    \"start\": \"fogu run main.fg\",\n    \"dev\": \"fogu --watch main.fg\",\n    \"compile\": \"fogu --compile main.fg\",\n    \"build:run\": \"fogu build run main.fg\"\n  },\n  \"dependencies\": {}\n}\n";
     assert_eq!(read(root.join("fogu.json")), manifest);
     assert!(read(root.join(".gitignore")).contains("\nbuild/\ndist/\n.env\n"));
     std::fs::create_dir(root.join("src")).unwrap();
@@ -35,6 +35,13 @@ fn a_new_project_runs_and_builds() {
     for (here, folder) in [(root.clone(), "."), (dir.path(""), "./hello"), (dir.path(""), "hello")] {
         assert_eq!(stdout(&at(&here, &[folder])), "Hello from hello!\n", "{folder}");
     }
+    // the scripts that `fogu new` writes
+    let o = at(&root, &["build:run"]);
+    assert_eq!((stdout(&o).as_str(), code(&o)), ("Hello from hello!\n", 0), "build:run: {}", stderr(&o));
+    let o = at(&root, &["compile"]);
+    assert_eq!(code(&o), 0, "compile: {}", stderr(&o));
+    let compiled = Command::new(root.join("dist/hello")).output().unwrap();
+    assert_eq!(stdout(&compiled), "Hello from hello!\n");
     assert_eq!(code(&at(&root, &["check"])), 0);
     assert_eq!(code(&at(&root.join("src"), &["build"])), 0);
     let built = Command::new(root.join("build/hello")).output().unwrap();
