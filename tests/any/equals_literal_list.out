@@ -1,0 +1,11 @@
+b.equals(a)
+b.equals(b)
+true
+c.equals(a)
+c.equals(b)
+c.equals(c)
+2
+z.equals(a)
+z.equals(b)
+z.equals(c)
+false

@@ -3279,6 +3279,18 @@ impl<'a> Checker<'a> {
         if WITH_FUNCTION.contains(&name) {
             return self.list_with(fr, obj, elem, name, args, span);
         }
+        if matches!(name, "contains" | "index_of") && elem.is_compound() {
+            // a list literal without a type is an `any`, as in 0.8.9, whose elements' `equals` is called
+            self.loosen(fr, object);
+            return fail(
+                format!(
+                    "'{name}' of a {} needs '==' of its elements, which {} does not have: leave the list without a written type, so that it is an any and calls their 'equals'",
+                    obj.ty.name(),
+                    elem.name()
+                ),
+                span,
+            );
+        }
         let want = match name {
             "push" | "contains" => 1,
             "pop" | "len" => 0,
@@ -3320,9 +3332,6 @@ impl<'a> Checker<'a> {
             "pop" => (TKind::Pop(obj), elem),
             "len" => (TKind::Len(obj), Type::Int),
             _ => {
-                if elem.is_compound() {
-                    return fail("'contains' works on numbers, bool, char and text", span);
-                }
                 let v = if elem == Type::String {
                     let v = self.value(fr, &args[0])?;
                     coerce(v, Type::Str, args[0].span)?
