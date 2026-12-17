@@ -1,14 +1,14 @@
 clear true 0
 clear 6 0
 clear true 0
-push true 6008
-push 6 7008
+push true 8008
+push 6 8008
 push true 6006
-remove true 2
-remove 6 1
 remove true 0
-pop true 2
-pop 6 1
+remove 6 0
+remove true 0
+pop true 0
+pop 6 0
 pop true 0
 true 1
 true 0

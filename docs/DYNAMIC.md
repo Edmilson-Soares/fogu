@@ -16,6 +16,10 @@ The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, fun
 
 A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
 
+## Which `equals` is called
+
+As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(element)`, for every element, also after one was equal; `a == b` of lists calls each element's, `a[i].equals(b[i])`, and stops at the first that is not. An `equals` that is not symmetric therefore gives answers that depend on the side (`tests/any/equals_side.fg`). What is compared is what the lists had when the comparison began.
+
 ## A map literal without a type
 
 `{ name: "x", n: 1 }` without a type is an `any`, as every map of 0.8.9, also when all the values have one type; `map<str, int>` is written. It does what 0.8.9 does, and so it differs from a typed `map<K, V>`, which keeps the meaning of 0.9.0-beta.1 (`tests/any/untyped_maps.fg` and the `err_` tests named here show each point):
