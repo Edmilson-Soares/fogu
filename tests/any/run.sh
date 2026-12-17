@@ -45,16 +45,14 @@ $fogu check "$tmp/many.fg" >"$tmp/out" 2>&1 || { echo "FAIL many: $(head -3 "$tm
 took=$(($(date +%s) - start))
 [ $took -le 10 ] || { echo "FAIL many: checking took ${took} s"; fail=1; }
 echo "done many"
-# each variable that a pass finds wrong is one more pass: their number is bounded, with a clear error
+# each variable that a pass finds wrong is one more pass: their limit grows with the program, so that
+# a correct program is never refused (1100 passes; before `any`, this program was an error)
 {
   echo "fn main() {"
   i=0; while [ $i -lt 1100 ]; do echo "    let a$i = [$i]"; echo "    a$i.push(\"x\")"; i=$((i+1)); done
   echo "}"
 } >"$tmp/passes.fg"
-$fogu check "$tmp/passes.fg" >"$tmp/out" 2>&1
-got=$?
-[ $got = 1 ] && grep -qF "the types of the variables did not settle after 1024 passes" "$tmp/out" \
-  || { echo "FAIL passes: exit $got"; head -3 "$tmp/out"; fail=1; }
+$fogu check "$tmp/passes.fg" >"$tmp/out" 2>&1 || { echo "FAIL passes: $(head -3 "$tmp/out")"; fail=1; }
 echo "done passes"
 rm -rf "$tmp"
 exit $fail

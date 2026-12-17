@@ -705,7 +705,7 @@ pub(super) struct Promoted {
 }
 
 impl Promoted {
-    fn insert(&mut self, decl: Span, to: Type) {
+    pub(super) fn insert(&mut self, decl: Span, to: Type) {
         let types = self.types.entry(decl).or_default();
         if !types.contains(&to) {
             types.push(to);
@@ -718,7 +718,7 @@ impl Promoted {
         self.len
     }
 
-    fn of(&self, decl: Span) -> Option<Type> {
+    pub(super) fn of(&self, decl: Span) -> Option<Type> {
         let types = self.types.get(&decl)?;
         let has = |t| types.contains(&t).then_some(t);
         // a type that the program wrote goes first

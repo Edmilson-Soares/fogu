@@ -668,11 +668,16 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name) || (name != "bool" && name != "buffer" && !is_any(name) && type_from_name(name).is_some())
 }
 
-/// The most passes of the checker for a program: each one after the first finds a type that a
-/// variable must have, or settles the return types.
-const PASSES: usize = 1024;
+/// The types that a pass may find for one declaration: `any`, `String` and one written list or map type
+/// (with one of these, `promotion` gives the variable a type that is not promoted again); one more for safety.
+const PROMOTIONS: usize = 4;
 
 pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
+    checked(source, notes).map(|(p, _)| p)
+}
+
+/// `check`, and how many passes it took.
+fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
     let mut type_names = HashSet::new();
     for st in &source.structs {
         if is_builtin(&st.name) || st.name == "bool" || st.name == "String" || !type_names.insert(st.name.as_str()) {
@@ -733,17 +738,18 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     shared.extend(prog.inner_names.iter().cloned());
     let mut hints = HashMap::new();
     let mut promoted = any::Promoted::default();
-    // passes that settle the return types; each pass that only finds promotions also counts toward
-    // `PASSES`, which bounds the time of checking
+    // passes that settle the return types (at most 16); a pass that fails is repeated only if it found
+    // a new (declaration, type), and there are at most `PROMOTIONS` for each `let` without a type
     let mut passes = 0;
     let mut reruns = 0;
+    let limit = 16 + PROMOTIONS * untyped_lets(prog);
     loop {
         if passes >= 16 {
             return fail("type inference did not converge: annotate the return types", Span::default());
         }
-        if reruns >= PASSES {
-            let message = format!("the types of the variables did not settle after {PASSES} passes");
-            return Err(Diagnostic::new(message, Span::default()).with_note("annotate the variables that hold values of several types, e.g. `let x: any = ...`"));
+        if reruns > limit {
+            let message = format!("internal error: the types of the variables did not settle after {limit} passes");
+            return Err(Diagnostic::new(message, Span::default()).with_note("please report it, with the program"));
         }
         reruns += 1;
         notes.types.borrow_mut().clear();
@@ -785,12 +791,64 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 return fail(format!("cannot infer the return type of '{}': annotate it", f.name), f.span);
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
-            return Ok(TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs });
+            let p = TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs };
+            return Ok((p, reruns));
         }
         hints = next;
         promoted = c.promoted;
         passes += 1;
     }
+}
+
+/// The `let`s without a type in the program: only their variables are promoted.
+fn untyped_lets(prog: &Program) -> usize {
+    fn stmts(v: &[Stmt]) -> usize {
+        v.iter().map(stmt).sum()
+    }
+    fn stmt(s: &Stmt) -> usize {
+        match &s.kind {
+            StmtKind::Let { ty, init, .. } => usize::from(ty.is_none()) + expr(init),
+            StmtKind::Assign { value: e, .. } | StmtKind::Expr(e) | StmtKind::Spawn(e) | StmtKind::LetPair { init: e, .. } => expr(e),
+            StmtKind::Return(e) => e.as_ref().map_or(0, expr),
+            StmtKind::ReturnPair(a, b) | StmtKind::Send { channel: a, value: b } | StmtKind::AssignThrough { target: a, value: b, .. } => expr(a) + expr(b),
+            StmtKind::AssignField { object, value, .. } => expr(object) + expr(value),
+            StmtKind::AssignIndex { object, index, value, .. } => expr(object) + expr(index) + expr(value),
+            StmtKind::If { cond, then, els } => expr(cond) + stmts(then) + stmts(els),
+            StmtKind::While { cond, body } => expr(cond) + stmts(body),
+            StmtKind::For { start, end, body, .. } => expr(start) + expr(end) + stmts(body),
+            StmtKind::ForIn { list, body, .. } => expr(list) + stmts(body),
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => stmts(body),
+            StmtKind::Select { cases, default } => {
+                let op = |c: &SelectCase| match &c.op {
+                    SelectOp::Receive { channel: e, .. } | SelectOp::Timeout(e) => expr(e),
+                    SelectOp::Send { channel, value } => expr(channel) + expr(value),
+                };
+                cases.iter().map(|c| op(c) + stmts(&c.body)).sum::<usize>() + default.as_deref().map_or(0, stmts)
+            }
+            StmtKind::Break | StmtKind::Continue => 0,
+        }
+    }
+    fn exprs(v: &[Expr]) -> usize {
+        v.iter().map(expr).sum()
+    }
+    fn expr(e: &Expr) -> usize {
+        match &e.kind {
+            ExprKind::Lambda(f) => stmts(&f.body),
+            ExprKind::Template(v) | ExprKind::Call(_, v) | ExprKind::New(_, v) | ExprKind::List(v) => exprs(v),
+            ExprKind::Map(v) => v.iter().map(|(k, a)| expr(k) + expr(a)).sum(),
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) => expr(a),
+            ExprKind::Try(a) | ExprKind::Recv(a) => expr(a),
+            ExprKind::MakeChan(_, a) => a.as_deref().map_or(0, expr),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr(a) + expr(b),
+            ExprKind::Ternary(a, b, c) => expr(a) + expr(b) + expr(c),
+            ExprKind::MethodCall(o, _, v) | ExprKind::CallValue(o, v) => expr(o) + exprs(v),
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => 0,
+            ExprKind::Nil | ExprKind::Duration(_) => 0,
+        }
+    }
+    let functions = prog.functions.iter().chain(prog.structs.iter().flat_map(|s| s.methods.iter().chain(&s.ctor)));
+    let defaults = prog.structs.iter().flat_map(|s| &s.fields).filter_map(|f| f.default.as_ref());
+    functions.map(|f| stmts(&f.body)).sum::<usize>() + stmts(&prog.main) + defaults.map(expr).sum::<usize>()
 }
 
 /// Turns methods and constructors into functions `Name.method(self: &Name, ...)` and
@@ -4419,4 +4477,53 @@ fn convert_returns(stmts: &mut [TStmt], ret: Type, span: Span) -> R<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn program(src: &str) -> Program {
+        super::super::lexer::lex(src).and_then(super::super::parser::parse).expect("the test program parses")
+    }
+
+    #[test]
+    fn a_promotion_is_counted_once() {
+        let mut p = any::Promoted::default();
+        let (a, b) = (Span::new(0, 1), Span::new(2, 3));
+        p.insert(a, Type::Any);
+        p.insert(a, Type::Any);
+        p.insert(a, Type::String);
+        p.insert(b, Type::String);
+        p.insert(b, Type::String);
+        assert_eq!(p.len(), 3);
+        // a written type goes before `any`, and `any` before `String`
+        assert_eq!(p.of(a), Some(Type::Any));
+        p.insert(a, Type::List(&Type::Int));
+        assert_eq!(p.of(a), Some(Type::List(&Type::Int)));
+        assert_eq!(p.of(b), Some(Type::String));
+        assert_eq!(p.of(Span::new(4, 5)), None);
+    }
+
+    #[test]
+    fn counts_the_lets_without_a_type() {
+        let src = "fn f(x: int) {\n    let a = 1\n    let b: int = 2\n    if x > 0 {\n        let c = 3\n    }\n    let g = fn() {\n        let d = 4\n    }\n}\nfn main() {\n    let e = [1]\n    for i in 0..2 {\n        let h = i\n    }\n}\n";
+        assert_eq!(untyped_lets(&program(src)), 6);
+    }
+
+    /// Each pass that fails finds one more variable that is an `any`: the passes are many more than 16, and
+    /// fewer than the limit, which grows with the program.
+    #[test]
+    fn a_failed_pass_is_repeated_only_while_it_promotes() {
+        let n = 60;
+        let mut src = String::from("fn main() {\n");
+        for i in 0..n {
+            src += &format!("    let a{i} = [{i}]\n    a{i}.push(\"x\")\n");
+        }
+        src += "}\n";
+        let prog = program(&src);
+        let (_, passes) = checked(&prog, &Default::default()).expect("the program is correct");
+        assert!(passes > n, "{passes} passes");
+        assert!(passes <= 16 + PROMOTIONS * untyped_lets(&prog), "{passes} passes");
+    }
 }
