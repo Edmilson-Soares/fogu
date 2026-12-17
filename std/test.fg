@@ -328,14 +328,18 @@ fn isNamePart(c: any): bool {
 // ---- the runner ----
 //
 // `fogu test` runs a file in a process and follows it by events, lines that it reads apart from what the
-// tests write. A test that ends the process (a failed expectation, a runtime error, a crash) has failed;
-// `fogu test` then starts the file again with the tests that already have a result in FOGU_TEST_DONE,
-// and the one that ended it in FOGU_TEST_CLEANUP, for its `afterEach`. Run without `fogu test`
-// (`fogu run a.test.fg`), the file prints what passed and stops at the first test that ends it.
+// tests write. It sees each call of a test or a hook (`call`), the groups that a process enters (`enter`,
+// before their beforeAll) and leaves (`leave`, after their afterAll), and the results. A test or a hook
+// that ends the process (a failed expectation, a runtime error, a crash, the time limit) has failed, and
+// `fogu test` starts the file again: FOGU_TEST_DONE has the tests that already have a result, and the
+// cleanup that the process that ended owes comes first, in the new one: FOGU_TEST_CLEANUP, the rest of
+// the afterEach of its test ("test:next"), and FOGU_TEST_GROUPS, the afterAll of every group that it had
+// entered and not left ("group:next,...", inner groups first). Each beforeAll that ran in a process has
+// its afterAll, in that process or the next one. Run without `fogu test` (`fogu run a.test.fg`), the file
+// prints what passed and stops at the first test that ends it.
 
 let driven = false
 let done = ""
-let cleanup = -1
 let selected = []
 let runnable = []
 let passed = 0
@@ -359,10 +363,10 @@ fn inGroups(g: int, what: str): bool {
     return false
 }
 
-// Does group `g` have a test that runs now (or the one to clean up after)?
+// Does group `g` have a test that runs now?
 fn hasWork(g: int): bool {
     for item in groups[g].items {
-        if item >= 0 && (runnable[item] && !isDone(item) || item == cleanup) { return true }
+        if item >= 0 && runnable[item] && !isDone(item) { return true }
         if item < 0 && hasWork(-1 - item) { return true }
     }
     return false
@@ -379,7 +383,7 @@ fn hasResults(g: int): bool {
 
 fn isDone(id: int): bool { return done.contains(`,${id},`) }
 
-// The tests of group `g` that would run now: "1,2,5".
+// The tests of group `g` that would run now: "1,2,5,".
 fn workOf(g: int): String {
     let out = ""
     for item in groups[g].items {
@@ -421,46 +425,65 @@ fn chain(g: int): any {
     return out
 }
 
+// The afterEach of test `id`, inner groups first, from the one at `from` on. `p` is what failed before
+// them; with `cleaning`, the test already has its result, and a failure is a note on it.
+fn runAfterEach(id: int, from: int, p: str, cleaning: bool): String {
+    const groupsOf = chain(tests[id].group)
+    let out = String(p)
+    let i = 0
+    for j in 0..len(groupsOf) {
+        for f in groups[groupsOf[len(groupsOf) - 1 - j]].afterEach {
+            if i >= from {
+                event(`call afterEach ${id} ${i}`)
+                const q = problem(call(f, []))
+                if q != "" && cleaning { event(`note ${id} afterEach failed: ${oneLine(q)}`) }
+                if q != "" && out == "" && !cleaning { out = `afterEach failed: ${q}` }
+            }
+            i = i + 1
+        }
+    }
+    return out
+}
+
+// The afterAll of group `g`, from the one at `from` on; then the group is left.
+fn runAfterAll(g: int, from: int) {
+    const name = g == 0 ? "afterAll" : `${groups[g].name} > afterAll`
+    const hooks = groups[g].afterAll
+    let k = from
+    while k < len(hooks) {
+        event(`call afterAll ${g} ${k}`)
+        const p = problem(call(hooks[k], []))
+        if p != "" {
+            failed = failed + 1
+            event(`hookfail ${g} ${oneLine(p)}`)
+            if !driven { print(`  FAIL  ${name}\n        ${p}`) }
+        }
+        k = k + 1
+    }
+    event(`leave ${g}`)
+}
+
 fn runTest(id: int) {
     let t = tests[id]
-    const groupsOf = chain(t.group)
-    if id == cleanup {
-        // it ended the process: its afterEach, inner groups first
-        event(`cleanup ${id}`)
-        for j in 0..len(groupsOf) {
-            for f in groups[groupsOf[len(groupsOf) - 1 - j]].afterEach {
-                const p = problem(call(f, []))
-                if p != "" { event(`note ${id} afterEach failed: ${oneLine(p)}`) }
-            }
-        }
-        return
-    }
     event(`start ${id}`)
     let p = ""
     // beforeEach: outer groups first; one that fails skips the test
-    event(`phase ${id} beforeEach`)
-    for g in groupsOf {
+    for g in chain(t.group) {
         for f in groups[g].beforeEach {
             if p == "" {
+                event(`call beforeEach ${id}`)
                 const q = problem(call(f, []))
                 if q != "" { p = `beforeEach failed: ${q}` }
             }
         }
     }
     if p == "" {
-        event(`phase ${id} test`)
+        event(`call test ${id}`)
         const q = problem(call(t.f, t.args))
         if q != "" { p = `returned an error: ${q}` }
     }
     // afterEach: inner groups first, always
-    event(`phase ${id} afterEach`)
-    for j in 0..len(groupsOf) {
-        for f in groups[groupsOf[len(groupsOf) - 1 - j]].afterEach {
-            const q = problem(call(f, []))
-            if q != "" && p == "" { p = `afterEach failed: ${q}` }
-        }
-    }
-    result(id, p)
+    result(id, runAfterEach(id, 0, p, false))
 }
 
 // A depth-first walk in the order of the file; `setup` is the error of a beforeAll around it.
@@ -468,10 +491,11 @@ fn walk(g: int, setup: str) {
     if !hasResults(g) && !hasWork(g) { return }
     const works = hasWork(g)
     let failure = String(setup)
-    if works && failure == "" && len(groups[g].beforeAll) > 0 {
-        event(`beforeAll ${g} ${workOf(g)}`)
+    if works {
+        event(`enter ${g} ${workOf(g)}`)
         for f in groups[g].beforeAll {
             if failure == "" {
+                event(`call beforeAll ${g}`)
                 const p = problem(call(f, []))
                 if p != "" { failure = `beforeAll failed: ${p}` }
             }
@@ -480,8 +504,6 @@ fn walk(g: int, setup: str) {
     for item in groups[g].items {
         if item < 0 {
             walk(-1 - item, failure)
-        } else if item == cleanup {
-            runTest(item)
         } else if selected[item] && !isDone(item) {
             let t = tests[item]
             if !runnable[item] {
@@ -497,16 +519,22 @@ fn walk(g: int, setup: str) {
         }
     }
     // cleanup runs even when tests (or the setup) failed
-    if works && len(groups[g].afterAll) > 0 {
-        const name = g == 0 ? "afterAll" : `${groups[g].name} > afterAll`
-        event(`afterAll ${g} ${name}`)
-        for f in groups[g].afterAll {
-            const p = problem(call(f, []))
-            if p != "" {
-                failed = failed + 1
-                event(`hookfail ${oneLine(p)}`)
-                if !driven { print(`  FAIL  ${name}\n        ${p}`) }
-            }
+    if works { runAfterAll(g, 0) }
+}
+
+// What the process before this one owes: the rest of the afterEach of its test, then the afterAll of
+// the groups that it entered.
+fn cleanUp() {
+    const owner = setting("CLEANUP")
+    if owner != "" {
+        const parts = owner.split(":")
+        runAfterEach(int(parts[0]), int(parts[1]), "", true)
+    }
+    const owed = setting("GROUPS")
+    if owed != "" {
+        for item in owed.split(",") {
+            const parts = item.split(":")
+            runAfterAll(int(parts[0]), int(parts[1]))
         }
     }
 }
@@ -515,8 +543,6 @@ fn walk(g: int, setup: str) {
 export fn runRegistered() {
     driven = setting("EVENTS") != ""
     done = `,${setting("DONE")},`
-    const c = setting("CLEANUP")
-    if c != "" { cleanup = int(c) }
     const filter = setting("FILTER")
     let anyOnly = false
     for t in tests { if t.only { anyOnly = true } }
@@ -527,8 +553,12 @@ export fn runRegistered() {
         runnable.push(chosen && !t.skip && !t.todo && !inGroups(t.group, "skip"))
     }
     for i in 0..len(tests) {
-        if selected[i] && !isDone(i) || i == cleanup { event(`test ${i} ${oneLine(tests[i].name)}`) }
+        event(`test ${i} ${oneLine(tests[i].name)}`)
     }
+    for g in 1..len(groups) {
+        event(`group ${g} ${oneLine(groups[g].name)}`)
+    }
+    if driven { cleanUp() }
     walk(0, "")
     event("end")
     if !driven {

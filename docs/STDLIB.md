@@ -543,7 +543,7 @@ The body of a `describe` runs when it is declared: a test is declared in the gro
 
 - A group's `beforeAll` runs before its first test, and its `afterAll` after its last one; only if some test of the group runs.
 - Around each test, the `beforeEach` of the outer groups run first, and the `afterEach` of the inner groups first.
-- Cleanup always runs: `afterEach` after a test that failed or a `beforeEach` that failed, `afterAll` after failures.
+- Cleanup always runs: `afterEach` after a test that failed or a `beforeEach` that failed, `afterAll` after failures, also after a test or a hook that ends the process (see `fogu test`).
 - A `beforeAll` that fails fails the tests of its group (`beforeAll failed: ...`); a `beforeEach` or `afterEach` that fails fails its test. An `afterAll` that fails is reported as one more failure, `group > afterAll`.
 - Several hooks of one kind in one group run in the order they were declared.
 
@@ -590,7 +590,7 @@ The compiler adds the place of the call as a last argument: these functions and 
 - It looks for the files `*.test.fg` of the project (or of the paths). Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
 - `-t text` (or `--filter text`) runs only the tests with that text in their full name, with their groups: `-t "divide > by"`. For a function, its name.
 - `--timeout` is the time of each test and of each hook, 30 s if not given (also `FOGU_TEST_TIMEOUT`); `500ms`, `30s` and `2m` are times.
-- The tests that a file registers run in one process, one after the other, in the order of the file, as in 0.8: they share the variables of the top level. A test that ends the process (an expectation that fails, a runtime error, a crash, the time limit) fails, and the file starts again in a new process after it: its top level runs again, then the `beforeAll` of the groups that still have tests, the `afterEach` of the test that failed, and the tests that are left. A test that returns an error fails without ending the process.
+- The tests that a file registers run in one process, one after the other, in the order of the file, as in 0.8: they share the variables of the top level. A test or a hook that ends the process (an expectation that fails, a runtime error, a crash, the time limit) fails, and the file starts again in a new process. Its top level runs again; then comes the cleanup that the process that ended owes: the `afterEach` of its test that had not run (all of them, or those after the one that ended it), and the `afterAll` of every group that it had entered and not left, inner groups first (from the one after an `afterAll` that ended it). Then the tests that are left run, with the `beforeAll` of their groups again. So each `beforeAll` that runs has its `afterAll`, in its process or in the next one, and a failure in any of them is shown. A test or a hook that returns an error fails without ending the process.
 - Each function `test_*` is a program of its own, in another process: the top-level variables start again for each one.
 - The files and the functions run at the same time, so two of them must not write the same file.
 - The output shows each file, and in it `ok`, `FAIL`, `skip` or `todo`, the full name of each test and its time. What a test writes is only shown if it fails, before the message. A summary ends it: `3 passed, 1 failed, 2 skipped, 1 to do [250 ms]`. An error at the top level of a file is one failure, `(the top level of the file)`; a file that does not compile is shown with its error.
@@ -599,7 +599,7 @@ The compiler adds the place of the call as a last argument: these functions and 
 
 ### Differences from Fogu 0.8
 
-- A test that ends the process (an expectation that fails, a runtime error) starts the file again: what the top level and the `beforeAll` hooks did happens again, and its variables start again. In 0.8 everything ran once, in one interpreter.
+- A test or a hook that ends the process (an expectation that fails, a runtime error) starts the file again: what the top level did happens again and its variables start again, and the groups that it was in have their `afterAll` and then their `beforeAll` again. In 0.8 everything ran once, in one interpreter.
 - The body of a `describe` runs when it is declared; in 0.8, after the top level of the file. It only shows in what the bodies do besides declaring.
 - A runtime error shows what is wrong but not where, as all those of 0.9; a failed expectation shows its place.
 - What a test prints is only shown if it fails. The output says `ok`, `FAIL`, `skip` and `todo` (0.8: `✓`, `✗`, `○`).

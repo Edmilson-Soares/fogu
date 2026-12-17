@@ -33,7 +33,11 @@ check 1 failures.expected failures.test.fg
 $fogu jit "$dir/failures.test.fg" >"$tmp/out" 2>"$tmp/err"; got=$?
 [ $got = 1 ] && grep -qx "error: .*failures.test.fg:5: expected 1 to be 2" "$tmp/err" || { echo "FAIL failures alone: exit $got"; head -3 "$tmp/err"; fail=1; }
 echo "done failures"
+# the cleanup of the processes that ended, in order: crash/cleanup.test.fg writes it
+export FOGU_TESTLIB_LOG="$tmp/log"
 check 1 crash.expected crash --timeout 1s
+unset FOGU_TESTLIB_LOG
+cmp -s "$tmp/log" "$dir/cleanup.log" || { echo "FAIL the cleanup of crash/cleanup.test.fg"; diff "$dir/cleanup.log" "$tmp/log" | head -20; fail=1; }
 echo "done crash"
 # -t: the full name, with the groups
 check 0 filter.expected hooks.test.fg modes.test.fg -t "group 2 >"

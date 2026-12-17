@@ -10,6 +10,7 @@
 use super::{packages, project};
 use crate::frontend::{self, modules::{Start, TEST_FILE as SUFFIX, TEST_PREFIX}};
 use std::io::Read;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -300,42 +301,103 @@ fn run_all(tests: &[Test], options: &Options) -> Result<Count, String> {
     Ok(count)
 }
 
-/// Where the process of a file is.
+/// What the process of a file is doing.
+#[derive(Clone, PartialEq)]
 enum Place {
-    /// Before the first test, or between two.
+    /// Its top level, or `fogu:test` between two calls.
     Top,
-    /// In a test: in its `beforeEach`, its body or its `afterEach`.
-    Test(usize, String),
-    /// In the `beforeAll` of a group, with the tests that it prepares.
-    BeforeAll(Vec<usize>),
-    /// In the `afterAll` of a group, with its name.
-    AfterAll(String),
-    /// In the `afterEach` of the test that ended the process before.
+    /// A test: its `beforeEach`, its body (`test`) or its `afterEach`.
+    Test(usize, &'static str),
+    /// The `beforeAll` of a group, with the tests that it prepares.
+    BeforeAll(usize, Vec<usize>),
+    /// An `afterAll` of a group.
+    AfterAll(usize),
+    /// An `afterEach` of a test that already has its result: the cleanup that a process that ended owed.
     Cleanup(usize),
+}
+
+/// The cleanup that a process owes when it ends: what the next one does first.
+#[derive(Clone, Default, PartialEq)]
+struct Owed {
+    /// A test whose `afterEach` have not all run, and the first of them that is left.
+    test: Option<(usize, usize)>,
+    /// The groups that the process entered (their `beforeAll` ran) and did not leave (their `afterAll` did
+    /// not all run), outer groups first, with the first `afterAll` that is left.
+    groups: Vec<(usize, usize)>,
+}
+
+impl Owed {
+    /// For the next process: FOGU_TEST_CLEANUP and FOGU_TEST_GROUPS (inner groups first).
+    fn settings(&self) -> (String, String) {
+        let test = self.test.map_or(String::new(), |(id, next)| format!("{id}:{next}"));
+        let groups = self.groups.iter().rev().map(|(g, next)| format!("{g}:{next}")).collect::<Vec<_>>().join(",");
+        (test, groups)
+    }
 }
 
 /// The mark of the lines of `fogu:test`.
 const EVENT: &str = "\u{1}fogu-test ";
 
-/// The tests that a file registers: they run in one process, and after a test that ends it, in another
-/// one that goes on after it.
+/// What `fogu test` knows of the registered tests of a file, across the processes that run them.
+#[derive(Default)]
+struct Registered {
+    reports: Vec<Report>,
+    names: HashMap<usize, String>,
+    groups: HashMap<usize, String>,
+    done: Vec<usize>,
+    owed: Owed,
+}
+
+impl Registered {
+    fn name(&self, id: usize) -> String {
+        self.names.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// "group > afterAll", or "afterAll" for the file.
+    fn after_all(&self, g: usize) -> String {
+        match self.groups.get(&g) {
+            Some(name) if g != 0 => format!("{name} > afterAll"),
+            _ => "afterAll".to_string(),
+        }
+    }
+
+    fn report(&mut self, id: usize, outcome: Outcome, time: Duration) {
+        self.reports.push(Report { name: self.name(id), outcome, time });
+        if !self.done.contains(&id) {
+            self.done.push(id);
+        }
+    }
+
+    /// What a hook that failed after a test adds to its report.
+    fn note(&mut self, id: usize, note: &str) {
+        let name = self.name(id);
+        if let Some(Report { outcome: Outcome::Failed(text), .. }) = self.reports.iter_mut().rev().find(|r| r.name == name) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            *text += note;
+        }
+    }
+}
+
+/// The tests that a file registers: they run in one process, and after a test or a hook that ends it, in
+/// another one that first does the cleanup that it owed, and then goes on.
 fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> Vec<Report> {
-    let mut reports: Vec<Report> = Vec::new();
-    let mut names: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
-    let mut done: Vec<usize> = Vec::new();
-    let mut cleanup: Option<usize> = None;
+    let mut file_state = Registered::default();
+    let state = &mut file_state;
     loop {
-        let before = done.len();
+        let before = (state.done.len(), state.owed.clone(), state.reports.len());
         let mut place = Place::Top;
         let mut output = String::new();
         let mut started = Instant::now();
         let mut finished = false;
         let mut events = 0;
-        let list = done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        let ended = launch(fogu, file, filter, &list, cleanup, timeout, &mut |line, now| {
+        let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        let (cleanup, groups) = state.owed.settings();
+        let ended = launch(fogu, file, filter, &list, &cleanup, &groups, timeout, &mut |line, now| {
             let Some(at) = line.find(EVENT) else {
                 output += line;
-                return true;
+                return false;
             };
             output += &line[..at];
             events += 1;
@@ -343,62 +405,96 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             let (kind, rest) = event.split_once(' ').unwrap_or((event, ""));
             let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let number = id.parse::<usize>().unwrap_or(usize::MAX);
-            let message = || format!("error: {}\n", rest.replace("\\n", "\n"));
-            let name = |names: &std::collections::HashMap<usize, String>| names.get(&number).cloned().unwrap_or_default();
+            let message = |rest: &str| format!("error: {}\n", rest.replace("\\n", "\n"));
+            let mut restart = false;
             match kind {
                 "test" => {
-                    names.insert(number, rest.to_string());
+                    state.names.insert(number, rest.replace("\\n", "\n"));
+                }
+                "group" => {
+                    state.groups.insert(number, rest.replace("\\n", "\n"));
                 }
                 "start" => {
-                    place = Place::Test(number, "beforeEach".into());
+                    place = Place::Test(number, "beforeEach");
+                    state.owed.test = Some((number, 0));
                     output.clear();
                     started = now;
-                    return true;
+                    restart = true;
                 }
-                "phase" => {
-                    if let Place::Test(_, phase) = &mut place {
-                        *phase = rest.to_string();
+                "call" => {
+                    let (what, more) = (id, rest);
+                    let mut numbers = more.split(' ').filter_map(|n| n.parse::<usize>().ok());
+                    let n = numbers.next().unwrap_or(usize::MAX);
+                    match what {
+                        "beforeEach" => place = Place::Test(n, "beforeEach"),
+                        "test" => place = Place::Test(n, "test"),
+                        "afterEach" => {
+                            let i = numbers.next().unwrap_or(0);
+                            state.owed.test = Some((n, i + 1));
+                            if state.done.contains(&n) {
+                                // the cleanup of a test of the process before
+                                place = Place::Cleanup(n);
+                                output.clear();
+                                restart = true;
+                            } else {
+                                place = Place::Test(n, "afterEach");
+                            }
+                        }
+                        "beforeAll" => {
+                            if !matches!(place, Place::BeforeAll(g, _) if g == n) {
+                                place = Place::BeforeAll(n, Vec::new());
+                            }
+                        }
+                        "afterAll" => {
+                            let k = numbers.next().unwrap_or(0);
+                            if let Some(owed) = state.owed.groups.iter_mut().find(|(g, _)| *g == n) {
+                                owed.1 = k + 1;
+                            }
+                            place = Place::AfterAll(n);
+                            output.clear();
+                            started = now;
+                            restart = true;
+                        }
+                        _ => {}
                     }
-                    return false;
                 }
                 "pass" | "fail" => {
-                    let outcome = if kind == "pass" { Outcome::Passed } else { Outcome::Failed(std::mem::take(&mut output) + &message()) };
+                    let outcome = if kind == "pass" { Outcome::Passed } else { Outcome::Failed(std::mem::take(&mut output) + &message(rest)) };
                     // without `start`: its beforeAll failed
                     let time = if matches!(place, Place::Test(..)) { now - started } else { Duration::ZERO };
-                    reports.push(Report { name: name(&names), outcome, time });
-                    done.push(number);
-                    place = Place::Top;
+                    state.report(number, outcome, time);
+                    if state.owed.test.is_some_and(|(t, _)| t == number) {
+                        state.owed.test = None;
+                    }
+                    if matches!(place, Place::Test(..)) {
+                        place = Place::Top;
+                    }
                 }
                 "skip" | "todo" => {
                     let outcome = if kind == "skip" { Outcome::Skipped } else { Outcome::Todo };
-                    reports.push(Report { name: name(&names), outcome, time: Duration::ZERO });
-                    done.push(number);
+                    state.report(number, outcome, Duration::ZERO);
                 }
-                "beforeAll" => {
-                    place = Place::BeforeAll(rest.split(',').filter_map(|n| n.parse().ok()).collect());
+                "enter" => {
+                    state.owed.groups.push((number, 0));
+                    place = Place::BeforeAll(number, rest.split(',').filter_map(|n| n.parse().ok()).collect());
                     output.clear();
-                    return true;
+                    restart = true;
                 }
-                "afterAll" => {
-                    place = Place::AfterAll(rest.to_string());
-                    output.clear();
-                    started = now;
-                    return true;
+                "leave" => {
+                    state.owed.groups.retain(|(g, _)| *g != number);
+                    place = Place::Top;
                 }
                 "hookfail" => {
-                    if let Place::AfterAll(group) = &place {
-                        // the whole line is the message
-                        let text = std::mem::take(&mut output) + &format!("error: {}\n", event["hookfail ".len()..].replace("\\n", "\n"));
-                        reports.push(Report { name: group.clone(), outcome: Outcome::Failed(text), time: now - started });
-                    }
-                }
-                "cleanup" => {
-                    place = Place::Cleanup(number);
-                    output.clear();
-                    return true;
+                    let text = std::mem::take(&mut output) + &message(rest);
+                    let name = state.after_all(number);
+                    state.reports.push(Report { name, outcome: Outcome::Failed(text), time: now - started });
                 }
                 "note" => {
-                    add_note(&mut reports, &names, number, &message());
+                    let note = message(rest);
+                    if matches!(place, Place::Cleanup(_)) {
+                        output.clear();
+                    }
+                    state.note(number, &note);
                 }
                 "end" => {
                     finished = true;
@@ -406,13 +502,13 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                 }
                 _ => {}
             }
-            if matches!(place, Place::Top) {
+            if place == Place::Top {
                 output.clear();
             }
-            false
+            restart
         });
         let (status, why) = match ended {
-            Ended::Status(status) if finished && status.success() => return reports,
+            Ended::Status(status) if finished && status.success() => return file_state.reports,
             Ended::Status(status) => (Some(status), String::new()),
             Ended::TimedOut => (None, format!("did not end in {timeout:?}")),
             Ended::NotStarted(e) => (None, format!("could not start the tests: {e}")),
@@ -425,59 +521,39 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             text += &format!("the test was ended by the system: {why}\n");
         }
         let said = |what: &str| if why.is_empty() { String::new() } else { format!("the {what} {why}\n") };
-        cleanup = None;
         match place {
             Place::Test(id, phase) => {
-                let text = match phase.as_str() {
+                let text = match phase {
                     "test" => text + &said("test"),
                     _ => prefixed(&(text + &said("hook")), &format!("{phase} failed: ")),
                 };
-                reports.push(Report { name: names.get(&id).cloned().unwrap_or_default(), outcome: Outcome::Failed(text), time: started.elapsed() });
-                done.push(id);
-                // its afterEach have not run
-                cleanup = (phase != "afterEach").then_some(id);
+                let time = started.elapsed();
+                state.report(id, Outcome::Failed(text), time);
             }
-            Place::BeforeAll(ids) => {
+            Place::BeforeAll(_, ids) => {
                 let text = prefixed(&(text + &said("hook")), "beforeAll failed: ");
-                let ids: Vec<usize> = ids.into_iter().filter(|id| !done.contains(id)).collect();
-                for id in ids {
-                    reports.push(Report { name: names.get(&id).cloned().unwrap_or_default(), outcome: Outcome::Failed(text.clone()), time: Duration::ZERO });
-                    done.push(id);
+                for id in ids.into_iter().filter(|id| !state.done.contains(id)).collect::<Vec<_>>() {
+                    state.report(id, Outcome::Failed(text.clone()), Duration::ZERO);
                 }
             }
-            Place::AfterAll(group) => {
-                reports.push(Report { name: group, outcome: Outcome::Failed(text + &said("hook")), time: started.elapsed() });
+            Place::AfterAll(g) => {
+                let name = state.after_all(g);
+                state.reports.push(Report { name, outcome: Outcome::Failed(text + &said("hook")), time: started.elapsed() });
             }
             Place::Cleanup(id) => {
                 let note = prefixed(&(text + &said("hook")), "afterEach failed: ");
-                add_note(&mut reports, &names, id, &note);
-                // it is not cleaned up again
-                if !done.contains(&id) {
-                    done.push(id);
-                }
-                continue;
+                state.note(id, &note);
             }
             Place::Top => {
                 // before the tests or after them: the file itself
                 let text = if finished { text + "the program did not end well after its tests\n" } else { text + &said("file") };
-                reports.push(Report { name: "(the top level of the file)".into(), outcome: Outcome::Failed(text), time: started.elapsed() });
-                return reports;
+                state.reports.push(Report { name: "(the top level of the file)".into(), outcome: Outcome::Failed(text), time: started.elapsed() });
+                return file_state.reports;
             }
         }
-        if done.len() == before || events == 0 {
-            return reports;
+        if events == 0 || (state.done.len(), state.owed.clone(), state.reports.len()) == before {
+            return file_state.reports;
         }
-    }
-}
-
-/// What a hook that failed after a test adds to its report.
-fn add_note(reports: &mut [Report], names: &std::collections::HashMap<usize, String>, id: usize, note: &str) {
-    let Some(name) = names.get(&id) else { return };
-    if let Some(Report { outcome: Outcome::Failed(text), .. }) = reports.iter_mut().rev().find(|r| &r.name == name) {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        *text += note;
     }
 }
 
@@ -507,7 +583,7 @@ enum Ended {
 
 /// Runs the registered tests of a file once; `event` sees each line that it writes, and says whether the
 /// time limit starts again.
-fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: Option<usize>, timeout: Duration, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: &str, groups: &str, timeout: Duration, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
     let (reader, writer) = match std::io::pipe() {
         Ok(pair) => pair,
         Err(e) => return Ended::NotStarted(e.to_string()),
@@ -515,7 +591,7 @@ fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: Option<usi
     let mut command = Command::new(fogu);
     command.args(["jit"]).arg(file).stdin(Stdio::null());
     command.env("FOGU_TEST_EVENTS", "1").env("FOGU_TEST_FILTER", filter).env("FOGU_TEST_DONE", done);
-    command.env("FOGU_TEST_CLEANUP", cleanup.map_or(String::new(), |c| c.to_string()));
+    command.env("FOGU_TEST_CLEANUP", cleanup).env("FOGU_TEST_GROUPS", groups);
     // what the tests write and the events, in one stream, in order
     match writer.try_clone() {
         Ok(copy) => command.stdout(copy).stderr(writer),

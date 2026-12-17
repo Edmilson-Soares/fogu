@@ -1,3 +1,14 @@
+crash/cleanup.test.fg
+  FAIL  g > dies
+        error: crash/cleanup.test.fg:22: expected 1 to be 2
+  ok    g > after
+  FAIL  hooks die > t
+        error: crash/cleanup.test.fg:29: afterEach failed: expected 3 to be 4
+  FAIL  hooks die > afterAll
+        error: crash/cleanup.test.fg:33: expected 5 to be 6
+  FAIL  setup > u
+        error: crash/cleanup.test.fg:41: beforeAll failed: expected 7 to be 8
+  ok    last
 crash/crash.test.fg
   ok    test_function
   ok    before the crashes
@@ -31,4 +42,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-7 passed, 11 failed
+9 passed, 15 failed
