@@ -157,7 +157,12 @@ fn write_files(root: &Path, name: &str, entry: &str, library: bool) -> Result<()
     };
     let mut manifest = new_manifest(name, entry);
     if !library {
-        *manifest.entry("scripts") = object([("start", format!("fogu run {entry}").as_str().into()), ("dev", format!("fogu --watch {entry}").as_str().into())]);
+        *manifest.entry("scripts") = object([
+            ("start", format!("fogu run {entry}").as_str().into()),
+            ("dev", format!("fogu --watch {entry}").as_str().into()),
+            ("compile", format!("fogu --compile {entry}").as_str().into()),
+            ("build:run", format!("fogu build run {entry}").as_str().into()),
+        ]);
     }
     let mut files = vec![(MANIFEST, manifest.pretty()), (entry, code), (".gitignore", IGNORED.to_string())];
     if library {
