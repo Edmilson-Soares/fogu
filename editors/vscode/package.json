@@ -1,8 +1,8 @@
 {
   "name": "fogu-lang",
-  "displayName": "Fogu",
-  "description": "Fogu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
-  "version": "0.9.0-beta.1",
+  "displayName": "Fôgu",
+  "description": "Fôgu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
+  "version": "0.9.0-beta.2",
   "publisher": "microaitec",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -21,7 +21,7 @@
     "languages": [
       {
         "id": "fogu",
-        "aliases": ["Fogu", "fogu"],
+        "aliases": ["Fôgu", "fogu"],
         "extensions": [".fg"],
         "configuration": "./language-configuration.json",
         "icon": { "light": "./images/file.svg", "dark": "./images/file.svg" }
@@ -38,7 +38,7 @@
     ],
     "snippets": [{ "language": "fogu", "path": "./snippets/fogu.json" }],
     "configuration": {
-      "title": "Fogu",
+      "title": "Fôgu",
       "properties": {
         "fogu.path": {
           "type": "string",
@@ -56,13 +56,13 @@
       }
     },
     "commands": [
-      { "command": "fogu.run", "title": "Run", "category": "Fogu", "icon": "$(play)" },
-      { "command": "fogu.build", "title": "Build Executable", "category": "Fogu" },
-      { "command": "fogu.buildRun", "title": "Build Executable and Run", "category": "Fogu" },
-      { "command": "fogu.test", "title": "Run All Tests", "category": "Fogu" },
-      { "command": "fogu.newProject", "title": "New Project...", "category": "Fogu" },
-      { "command": "fogu.addPackage", "title": "Add Package...", "category": "Fogu" },
-      { "command": "fogu.installPackages", "title": "Install Packages", "category": "Fogu" }
+      { "command": "fogu.run", "title": "Run", "category": "Fôgu", "icon": "$(play)" },
+      { "command": "fogu.build", "title": "Build Executable", "category": "Fôgu" },
+      { "command": "fogu.buildRun", "title": "Build Executable and Run", "category": "Fôgu" },
+      { "command": "fogu.test", "title": "Run All Tests", "category": "Fôgu" },
+      { "command": "fogu.newProject", "title": "New Project...", "category": "Fôgu" },
+      { "command": "fogu.addPackage", "title": "Add Package...", "category": "Fôgu" },
+      { "command": "fogu.installPackages", "title": "Install Packages", "category": "Fôgu" }
     ],
     "menus": {
       "editor/title/run": [{ "command": "fogu.run", "when": "resourceLangId == fogu && resourceScheme == file", "group": "navigation" }],

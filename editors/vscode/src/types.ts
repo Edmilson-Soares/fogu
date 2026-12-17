@@ -159,7 +159,7 @@ const MAP: [string, string, string][] = [
 
 const builtin = ([name, detail, doc]: [string, string, string]): Member => ({ name, kind: 'method', detail, doc, module: '', start: 0, type: signature(detail)?.returns })
 
-/** The methods of text and lists that are written in Fogu: `text_upper(s: str): String` is `upper(): String`. */
+/** The methods of text and lists that are written in Fôgu: `text_upper(s: str): String` is `upper(): String`. */
 function prelude(w: World, kind: 'text' | 'list'): Member[] {
   const module = 'fogu:prelude'
   const text = w.standard[module] ?? ''

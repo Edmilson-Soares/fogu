@@ -111,6 +111,10 @@ test('grammar', async () => {
   assert.equal(scope('case timeout(20ms) { }', '20ms'), 'constant.numeric.fogu')
   assert.equal(scope('let p: map<str, int>', 'map'), 'support.type.fogu')
   assert.equal(scope('x.default', 'default'), 'source.fogu')
+  assert.equal(scope('fn add(c: &mut Counter) {', 'mut'), 'storage.modifier.mut.fogu')
+  assert.equal(scope('inc(&mut c)', 'mut'), 'storage.modifier.mut.fogu')
+  assert.equal(scope('let p: *mut int', 'mut'), 'storage.modifier.mut.fogu')
+  assert.equal(scope('import { now } from "fogu:time"', 'from'), 'keyword.control.import.fogu')
 })
 
 test('no example leaves a string or a brace open', async () => {

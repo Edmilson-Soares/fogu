@@ -1,4 +1,4 @@
-# Fogu for Visual Studio Code
+# Fôgu for Visual Studio Code
 
 Support for `.fg` files:
 
@@ -10,7 +10,17 @@ Support for `.fg` files:
 
 It needs `fogu`: from the `PATH`, from `~/.fogu/bin/fogu`, or from the setting `fogu.path`. `fogu.check` chooses when to look for errors: `type`, `save` or `off`. The compiler stops at the first error, so each file shows one at a time.
 
-## Build and install
+## Install
+
+The extension is not in the Marketplace. Download the `.vsix` from the [site](https://fogu.vercel.app/download) or from the [releases](https://github.com/Edmilson-Soares/fogu/releases), then:
+
+```sh
+code --install-extension fogu-0.9.0-beta.2.vsix
+```
+
+Or, in VS Code: **Extensions** → **…** (Views and More Actions) → **Install from VSIX...**, and choose the file. A newer `.vsix` installs over the old one.
+
+## Build
 
 ```sh
 npm ci
