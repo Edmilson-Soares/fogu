@@ -160,10 +160,11 @@ impl Func<'_> {
         &self.locals[local].0
     }
 
-    /// Variable (view or reference) that still borrows from `local`.
+    /// Variable (view or reference) that still borrows from `local`: of several, the one declared first,
+    /// so that the messages do not depend on the order of a `HashMap`.
     fn viewer(&self, local: usize) -> Option<usize> {
-        let view = self.views.iter().find(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
-        view.or_else(|| self.refs.iter().find(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k))
+        let view = self.views.iter().filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k).min();
+        view.or_else(|| self.refs.iter().filter(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k).min())
     }
 
     /// The reference through which `obj` is reached, if any, and what it borrows.
@@ -181,12 +182,14 @@ impl Func<'_> {
         let views = self.views.iter().filter(|_| !only_mut);
         let views = views.filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
         let refs = self.refs.iter().filter(|(_, l)| (!only_mut || l.mutable) && l.owners.contains(&local)).map(|(k, _)| *k);
-        views.chain(refs).find(|v| !own.contains(v))
+        // a view goes before a reference, as it always did; of several, the one declared first
+        let view = views.filter(|v| !own.contains(v)).min();
+        view.or_else(|| refs.filter(|v| !own.contains(v)).min())
     }
 
     /// `&mut` reference that still borrows from `local`.
     fn exclusive(&self, local: usize) -> Option<usize> {
-        self.refs.iter().find(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k)
+        self.refs.iter().filter(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k).min()
     }
 
     /// Targets of an expression of reference type. What is not listed here is refused: without its
@@ -227,7 +230,7 @@ impl Func<'_> {
     /// The object `obj` is about to change: nothing may be viewing it.
     fn change(&mut self, obj: &TExpr, span: Span) -> R<()> {
         let roots = self.roots(obj)?;
-        for &l in &roots {
+        for l in in_order(&roots) {
             self.alive(l, span)?;
             if let Some(v) = self.foreign(l, &self.through_ref(obj), false) {
                 return Err(Diagnostic::new(
@@ -253,7 +256,7 @@ impl Func<'_> {
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if let Some(r) = self.foreign(l, &self.through_ref(obj), true) {
                 return Err(Diagnostic::new(
@@ -275,7 +278,7 @@ impl Func<'_> {
     fn part_address(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
         let mutable = matches!(ty, Type::Ref(true, _));
         let own = self.through_ref(obj);
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if self.borrowed_mut.contains(&l) || (mutable && self.borrowed.contains(&l)) {
                 return Err(self.conflict("borrow", l, span));
@@ -662,7 +665,7 @@ impl Func<'_> {
                     }
                     let mut all = self.refs.get(&l).map(|x| x.owners.clone()).unwrap_or_default();
                     all.insert(l);
-                    for x in all {
+                    for x in in_order(&all) {
                         if self.borrowed_mut.contains(&x) || (mutable && self.borrowed.contains(&x)) {
                             return Err(self.conflict("borrow", x, span));
                         }
@@ -1031,6 +1034,13 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
     }
+}
+
+/// The variables in the order they were declared: the first one found wrong is always the same.
+fn in_order(set: &HashSet<usize>) -> Vec<usize> {
+    let mut v: Vec<usize> = set.iter().copied().collect();
+    v.sort_unstable();
+    v
 }
 
 fn temporary(span: Span) -> Diagnostic {
