@@ -193,8 +193,9 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
     let obj = out.with_extension("o");
     let tls = with_llvm_for(ir, opt, compiler.triple, |m, machine| {
-        // `fogu:http` can do more than the program asks of it. A library of `[link]` can call any function by its name
-        let rest = if llvm::declares(m, "fogu_tls_") && native.is_empty() { Some(llvm::reached(m, machine)?) } else { None };
+        // `fogu:http` can do more than the program asks of it. A library of `[link]` can call by its name any
+        // function that has one that C can write, so with one those stay
+        let rest = if llvm::declares(m, "fogu_tls_") { Some(llvm::reached(m, machine, !native.is_empty())?) } else { None };
         let m = rest.as_ref().unwrap_or(m);
         llvm::write_object(m, machine, &obj)?;
         Ok(llvm::declares(m, "fogu_tls_"))
