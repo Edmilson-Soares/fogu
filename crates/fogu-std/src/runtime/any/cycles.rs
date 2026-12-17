@@ -28,15 +28,13 @@ pub unsafe fn suspect(n: *mut Node) {
         return;
     }
     let state = STATE.get();
-    if state.working {
-        return;
-    }
     if state.suspects.is_empty() && task::several() {
         (*task::core()).end = Some(fogu_any_end);
     }
+    // also while it collects: what loses a reference then is looked at the next time
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
-    if state.suspects.len() >= state.limit {
+    if state.suspects.len() >= state.limit && !state.working {
         collect();
     }
 }
@@ -99,7 +97,14 @@ pub unsafe extern "C" fn fogu_any_lost(object: i64, see: i64) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_end() {
     if !libc::getenv(c"FOGU_MEMCHECK".as_ptr()).is_null() {
-        collect();
+        // what a collection frees may leave other cycles without outside references
+        let state = STATE.get();
+        for _ in 0..1000 {
+            collect();
+            if state.suspects.is_empty() {
+                break;
+            }
+        }
     }
 }
 
