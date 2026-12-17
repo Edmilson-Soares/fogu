@@ -1,4 +1,4 @@
-//! `fogu new`, `fogu init` and `fogu.toml`.
+//! `fogu new`, `fogu init`, `fogu.json` and `fogu --compile`.
 
 use super::integration::code;
 use super::*;
@@ -20,8 +20,10 @@ fn a_new_project_runs_and_builds() {
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stdout(&o).contains("created project 'hello'") && stdout(&o).contains("fogu run"), "{}", stdout(&o));
     let root = dir.path("hello");
-    assert_eq!(read(root.join("fogu.toml")), "name = \"hello\"\nversion = \"0.1.0\"\nentry = \"src/main.fg\"\n\n[scripts]\ndev = \"fogu run --watch\"\n");
-    assert_eq!(read(root.join(".gitignore")), "/build/\n.env\n");
+    let manifest = "{\n  \"name\": \"hello\",\n  \"version\": \"0.1.0\",\n  \"entry\": \"main.fg\",\n  \"scripts\": {\n    \"start\": \"fogu run main.fg\",\n    \"dev\": \"fogu --watch main.fg\"\n  },\n  \"dependencies\": {}\n}\n";
+    assert_eq!(read(root.join("fogu.json")), manifest);
+    assert!(read(root.join(".gitignore")).contains("\nbuild/\ndist/\n.env\n"));
+    std::fs::create_dir(root.join("src")).unwrap();
 
     // the project is found from any of its folders
     for here in [root.clone(), root.join("src")] {
@@ -30,7 +32,7 @@ fn a_new_project_runs_and_builds() {
             assert_eq!((stdout(&o).as_str(), code(&o)), ("Hello from hello!\n", 0), "{args:?}: {}", stderr(&o));
         }
     }
-    for (here, folder) in [(root.clone(), "."), (dir.path(""), "./hello")] {
+    for (here, folder) in [(root.clone(), "."), (dir.path(""), "./hello"), (dir.path(""), "hello")] {
         assert_eq!(stdout(&at(&here, &[folder])), "Hello from hello!\n", "{folder}");
     }
     assert_eq!(code(&at(&root, &["check"])), 0);
@@ -53,13 +55,13 @@ fn init_keeps_the_files_that_exist() {
     std::fs::write(root.join("src/main.fg"), mine).unwrap();
     let o = at(&root, &["init"]);
     assert_eq!(code(&o), 0, "{}", stderr(&o));
-    assert!(stdout(&o).contains("kept src/main.fg") && stdout(&o).contains("'my-app'"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("kept src/main.fg") && read(root.join("fogu.json")).contains("\"entry\": \"src/main.fg\"") && stdout(&o).contains("'my.app'"), "{}", stdout(&o));
     assert_eq!(read(root.join("src/main.fg")), mine);
     assert_eq!(stdout(&at(&root, &["run"])), "mine\n");
 
     let o = at(&root, &["init"]);
     assert_eq!(code(&o), 1);
-    assert!(stderr(&o).contains("already has a fogu.toml"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("already has a fogu.json"), "{}", stderr(&o));
 }
 
 #[test]
@@ -79,10 +81,28 @@ fn project_mistakes_are_reported() {
     }
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "nothing was created");
 
-    dir.write("fogu.toml", "name = \"p\"\nentri = \"x\"\n");
-    let o = at(&root, &["run"]);
-    assert_eq!(code(&o), 2);
-    assert!(stderr(&o).contains("fogu.toml:2: unknown key 'entri'"), "{}", stderr(&o));
+    for (text, message) in [
+        ("{\n  \"name\": \"p\",\n}", "fogu.json:3:1: unexpected ',' before '}'"),
+        ("[]", "fogu.json: expected an object"),
+        ("{\"entry\": 1}", "fogu.json: \"entry\" must be a text"),
+    ] {
+        dir.write("fogu.json", text);
+        let o = at(&root, &["run"]);
+        assert_eq!(code(&o), 2);
+        assert!(stderr(&o).contains(message), "{}", stderr(&o));
+    }
+    // the project files of before
+    std::fs::remove_file(dir.path("fogu.json")).unwrap();
+    for old in ["fogu.toml", "be.toml"] {
+        dir.write(old, "name = \"p\"\n");
+        for args in [&["run"][..], &["--compile"], &["install"], &["."], &["dev"]] {
+            let o = at(&root, args);
+            assert_ne!(code(&o), 0, "{args:?}");
+            assert!(stderr(&o).contains(&format!("{old}: the project file is now fogu.json")), "{args:?}: {}", stderr(&o));
+        }
+        std::fs::remove_file(dir.path(old)).unwrap();
+    }
+    dir.write("fogu.toml", "");
 
     // a file on the command line does not need the project
     dir.write("p.fg", "fn main() { print(1) }\n");
@@ -150,4 +170,58 @@ fn targets() {
         let o = at(&dir.path(""), &arguments);
         assert!(!o.status.success() && stderr(&o).contains(message), "{arguments:?}");
     }
+}
+
+/// The executable to distribute, for this system and, without linking, the mistakes.
+#[test]
+fn compile() {
+    let dir = Scratch::new("compile");
+    let root = dir.path("");
+    dir.write("fogu.json", "{ \"name\": \"my app\", \"more\": true }");
+    dir.write("main.fg", "import * as process from \"fogu:process\"\nfn main() { print(\"hi\", process.args) }\n");
+    let built = |file: &str| {
+        let file = dir.path(file).with_extension(std::env::consts::EXE_EXTENSION);
+        let o = Command::new(&file).args(["a", "--version"]).output().unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        assert_eq!(stdout(&o).trim_end(), "hi [a, --version]");
+        std::fs::remove_file(file).unwrap();
+    };
+    for (args, file) in [
+        (&["--compile"][..], "dist/my-app"),
+        (&["--compile", "main.fg", "-O0"], "dist/my-app"),
+        (&["--compile", ".", "-o", "out"], "out/my-app"),
+        (&["build", "--compile", "--outdir", "out/deep"], "out/deep/my-app"),
+    ] {
+        let o = at(&root, args);
+        assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
+        assert!(stdout(&o).starts_with("built "), "{args:?}: {}", stdout(&o));
+        built(file);
+    }
+    // only the executable is left
+    assert_eq!(std::fs::read_dir(dir.path("dist")).unwrap().count(), 0);
+    // without a project, the name of the file
+    std::fs::remove_file(dir.path("fogu.json")).unwrap();
+    assert_eq!(code(&at(&root, &["--compile", "main.fg"])), 0);
+    built("dist/main");
+
+    let o = at(&root, &["build", "--targets"]);
+    assert!(stdout(&o).contains("linux-arm64") && stdout(&o).contains("this machine"), "{}", stdout(&o));
+    let fails = |args: &[&str], message: &str| {
+        let o = at(&root, args);
+        assert_ne!(code(&o), 0, "{args:?}");
+        assert!(stderr(&o).contains(message), "{args:?}: {}", stderr(&o));
+    };
+    fails(&["--compile"], "this is not a project");
+    fails(&["--compile", "other.fg"], "other.fg:");
+    fails(&["--compile", "out"], "'out' is not a project");
+    fails(&["--compile", "main.fg", "--target", "wasm"], "unknown target `wasm`");
+    fails(&["--compile", "main.fg", "--target"], "`--target` needs a value");
+    fails(&["--compile", "main.fg", "--emit", "asm"], "unknown option `--emit`");
+    fails(&["--compile", "main.fg", "--embed", "x"], "do not exist yet");
+    fails(&["--compile", "main.fg", "--start-type", "never"], "unknown start type");
+    dir.write("fogu.json", "{ \"embed\": [\"public\"] }");
+    fails(&["--compile"], "do not exist yet");
+    dir.write("fogu.json", "{ \"service\": { \"nam\": 1 } }");
+    fails(&["--compile"], "fogu.json: \"nam\", in \"service\"");
+    dir.write("fogu.json", "{ \"entry\": \"lib.fg\" }");
+    fails(&["--compile"], "is a library");
 }

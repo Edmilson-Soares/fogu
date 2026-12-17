@@ -24,7 +24,7 @@ The language is in development. What exists today is described by milestone:
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
 | `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:sync`, `fogu:time`, `fogu:test` |
-| `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, and code in C, Rust, Zig or Go (`[link]`) |
+| `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.
 
@@ -67,11 +67,12 @@ Builds and tests are done with Bazel (`scripts/bazel.sh` points to LLVM 19 and t
 
 | | |
 |---|---|
-| `fogu app.fg`, or `fogu run app.fg` with options | LLVM compiles it in memory and runs it there: it starts in a moment, writes no file and needs no C compiler (only `[link]` does). For development and scripts |
+| `fogu app.fg`, or `fogu run app.fg` with options | LLVM compiles it in memory and runs it there: it starts in a moment, writes no file and needs no C compiler (only `link` does). For development and scripts |
 | `fogu build app.fg` | a native executable, which runs without `fogu`. To distribute |
 | `fogu build run app.fg` | the same, and runs it. In a project, or with `-o`, the executable stays |
+| `fogu --compile app.fg` | the executable to distribute, optimised, in `dist/`; `--target linux-arm64,windows-x64` or `all` makes those of other systems |
 
-The three have the same optimisation options (`-O0` to `-O3`, `-O0` without one). What comes after the file goes to the program (after `fogu run app.fg`, what begins with `-` needs a `--` before it), and the exit code of the program is that of `fogu`. `fogu jit` is the old name of `fogu run`.
+The first three have the same optimisation options (`-O0` to `-O3`, `-O0` without one). What comes after the file goes to the program (after `fogu run app.fg`, what begins with `-` needs a `--` before it), and the exit code of the program is that of `fogu`. `fogu jit` is the old name of `fogu run`.
 
     fogu app.fg a b                  # a file that begins with `#!/usr/bin/env fogu` also runs by itself
     fogu .                            # the project of this folder; also another folder: fogu ./tools
@@ -80,16 +81,17 @@ The three have the same optimisation options (`-O0` to `-O3`, `-O0` without one)
 
 While you write a program:
 
-    fogu --watch app.fg              # runs it again when a .fg, fogu.toml or .env changes; also `fogu run --watch`
-    fogu dev                          # a command of [scripts], in fogu.toml; `fogu new` writes this one
+    fogu --watch app.fg              # runs it again when a .fg, fogu.json or .env changes; also `fogu run --watch`
+    fogu dev                          # a script of fogu.json; `fogu new` writes this one
 
-```toml
-[scripts]
-dev = "fogu run --watch"
-deploy = 'scp build/app "$SERVER:"'
+```json
+"scripts": {
+  "dev": "fogu --watch main.fg",
+  "deploy": "scp dist/app \"$SERVER:\""
+}
 ```
 
-A script runs with the shell in the folder of the project, and receives the arguments that follow its name. The scripts of packages never run. `fogu check --watch` and `fogu test --watch` also exist. When a program is stopped to run again it receives `SIGTERM`, and has 3 seconds to end.
+A script runs with the shell in the folder of the project, and receives the arguments that follow its name. `fogu .` runs the script `start`, if there is one. The scripts of packages never run. `fogu check --watch` and `fogu test --watch` also exist. When a program is stopped to run again it receives `SIGTERM`, and has 3 seconds to end.
 
 `fogu run`, `fogu build run`, `fogu test` and the scripts read the file `.env` of the project (`NAME=value` per line), which `process.env(name)` gives. The variables that the system already has stay, and `FOGU_DOTENV=0` ignores the file. The executables of `fogu build` do not read it. It can have passwords: `fogu new` leaves it out of git.
 
@@ -147,6 +149,7 @@ To build the compiler itself on Windows, in Git Bash, with Rust, the C++ tools o
     fogu run                          # no file: the project says where it starts
     fogu test                         # the functions test_* of the files *.test.fg
     fogu add user/repo@^1.2.0         # a library from GitHub; also any git URL, an archive or ./folder
+    fogu --compile                    # dist/hello: the executable to distribute
 
 The details are in `docs/PACKAGES.md`.
 
