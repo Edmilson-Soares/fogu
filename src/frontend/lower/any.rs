@@ -536,6 +536,13 @@ impl FnLower<'_> {
         });
     }
 
+    /// In `$drop$fn`, of an object that still has references.
+    pub(super) fn closure_lost(&mut self) {
+        self.closure_see();
+        let see = self.address(SEE);
+        self.rt("fogu_any_lost", &[Ty::I64, Ty::I64], Ty::Unit, vec![Value::Param(0), see]);
+    }
+
     fn show(&mut self, field: usize) {
         let at = self.field_addr(Value::Param(0), field);
         self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);

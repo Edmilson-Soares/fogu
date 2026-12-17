@@ -987,8 +987,16 @@ impl FnLower<'_> {
             l.if_some(|l| {
                 let left = l.references(-1);
                 let last = l.cmp(CmpKind::Eq, Ty::I64, left, Value::ConstInt(0, Ty::I64));
-                let (start, done) = (l.new_block(), l.new_block());
-                l.terminate(Term::CondBr { cond: last, then_bb: start, else_bb: done });
+                let (start, kept, done) = (l.new_block(), l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: last, then_bb: start, else_bb: kept });
+                // what it keeps may now be only in a cycle: the collector looks at it, as at what a list
+                // that loses a reference has
+                l.cur = kept;
+                let keeps = l.m.closures.clone().iter().any(|c| c.kept.iter().any(|t| l.holds_any(*t)));
+                if keeps {
+                    l.closure_lost();
+                }
+                l.terminate(Term::Br(done));
                 l.cur = start;
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);

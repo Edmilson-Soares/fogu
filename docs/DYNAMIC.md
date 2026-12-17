@@ -28,12 +28,14 @@ Freeing (also through structs and functions that keep an `any`), freezing, the c
 
 `a.me = a` is allowed, as in 0.8, and the number of references alone would never free it. `runtime/any/cycles.rs` does, with trial deletion (Bacon and Rajan):
 
-- A list, map, function or struct whose references go down, but not to none, is a suspect. Nothing else is ever looked at: typed code has no suspects.
+- A list, map or struct whose references go down, but not to none, is a suspect, and so is what a closure keeps when the closure loses a reference and has others. Nothing else is ever looked at: typed code has no suspects.
+- It follows what is inside a list or map, every `any` of a struct, also inside its typed fields (`list<any>`, `map<str, any>`, `any?`, a struct, a function), and what a function keeps. The object of a typed closure, which several `any` functions and typed variables may share, is followed as one more value with its own number of references: it is garbage only if all of them come from what is garbage.
+- What is waiting in a channel is not followed: a cycle through the buffer of a channel is never freed.
 - When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The next collection waits for as many suspects as there were values found alive, at least 10,000, so a big structure that is alive is not walked again and again; what was freed does not count, or a program that makes much garbage would wait longer each time and grow.
 - It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
 - At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
 
-Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 24 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 25 MB; 300,000 such objects sent between two tasks, 24 MB.
+Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 30 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 31 MB; 300,000 such objects sent between two tasks, 30 MB; 300,000 structs in their own `list<any>` field, 21 MB; 300,000 maps with a function that two of their keys share, 47 MB, and 52 MB with 1,200,000 of them.
 
 ## Several cores
 

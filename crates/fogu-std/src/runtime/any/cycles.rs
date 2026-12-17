@@ -73,6 +73,19 @@ pub unsafe fn seen_all(see: extern "C" fn(i64), object: i64) -> Vec<*mut Any> {
     std::mem::take(&mut state.seen)
 }
 
+/// The object of a closure lost a reference and has others: what it keeps is a suspect.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_lost(object: i64, see: i64) {
+    let see: extern "C" fn(i64) = std::mem::transmute(see as usize);
+    for place in seen_all(see, object) {
+        let n = node(*place);
+        // one without references is being freed: what it keeps may lead back to it
+        if !n.is_null() && (*n).references.load(Relaxed) > 0 {
+            suspect(n);
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_seeing_all() -> i64 {
     STATE.get().all.into()
@@ -86,18 +99,44 @@ pub unsafe extern "C" fn fogu_any_end() {
     }
 }
 
-/// What is directly inside and may lead back to the node.
-unsafe fn children(n: *mut Node, see: &mut dyn FnMut(*mut Node)) {
+/// What the collector follows: a node, or the object of a function that a typed closure made, which
+/// several nodes of functions may share (`let g = fn...`, `m.a = g`, `m.b = g`) and typed code may also have.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Vertex {
+    Node(*mut Node),
+    /// The object and the function that shows what it keeps.
+    Closure(i64, extern "C" fn(i64)),
+}
+
+impl Vertex {
+    /// How many references it has.
+    unsafe fn references(self) -> i64 {
+        match self {
+            Vertex::Node(n) => (*n).references.load(Relaxed),
+            // the second word of the object of a closure is its number of references
+            Vertex::Closure(object, _) => *(object as *const i64).add(1),
+        }
+    }
+}
+
+/// What is directly inside and may lead back to it.
+unsafe fn children(v: Vertex, see: &mut dyn FnMut(Vertex)) {
     let mut follow = |v: Any| {
         let n = node(v);
         let leads = !n.is_null() && matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Function(_) | Value::Struct(_));
         // another core may have those of a global
         if leads && (*n).frozen != Frozen::Global {
-            see(n);
+            see(Vertex::Node(n));
         }
     };
+    let n = match v {
+        Vertex::Node(n) => n,
+        Vertex::Closure(object, show) => return seen_all(show, object).into_iter().for_each(|place| follow(*place)),
+    };
     match (*n).value {
-        Value::Function(f) => seen((*f).see, (*f).object).into_iter().for_each(|place| follow(*place)),
+        // what it keeps is the object's, which is alive while something else has it
+        Value::Function(f) if (*f).object != 0 => see(Vertex::Closure((*f).object, (*f).see)),
+        Value::Function(_) => {}
         Value::Struct(o) => seen((*o).see, (*o).handle).into_iter().for_each(|place| follow(*place)),
         value => inside(value, &mut |place| follow(*place)),
     }
@@ -106,15 +145,17 @@ unsafe fn children(n: *mut Node, see: &mut dyn FnMut(*mut Node)) {
 unsafe fn collect() {
     let state = STATE.get();
     state.working = true;
-    let mut pending = std::mem::take(&mut state.suspects);
+    let mut pending: Vec<Vertex> = std::mem::take(&mut state.suspects).into_iter().map(Vertex::Node).collect();
     // the references that each one has from the others
-    let mut found: HashMap<*mut Node, i64> = HashMap::new();
-    for n in &pending {
-        (**n).suspect = 0;
-        found.insert(*n, 0);
+    let mut found: HashMap<Vertex, i64> = HashMap::new();
+    for v in &pending {
+        if let Vertex::Node(n) = v {
+            (**n).suspect = 0;
+        }
+        found.insert(*v, 0);
     }
-    while let Some(n) = pending.pop() {
-        children(n, &mut |child| {
+    while let Some(v) = pending.pop() {
+        children(v, &mut |child| {
             let known = found.len();
             *found.entry(child).or_insert(0) += 1;
             if found.len() > known {
@@ -123,23 +164,24 @@ unsafe fn collect() {
         });
     }
     // what has references from outside is alive, and what it leads to
-    let mut alive: Vec<*mut Node> = found.iter().filter(|(n, inner)| (***n).references.load(Relaxed) > **inner).map(|(n, _)| *n).collect();
-    alive.iter().for_each(|n| {
-        found.remove(n);
+    let mut alive: Vec<Vertex> = found.iter().filter(|(v, inner)| v.references() > **inner).map(|(v, _)| *v).collect();
+    alive.iter().for_each(|v| {
+        found.remove(v);
     });
     let visited = found.len() + alive.len();
-    while let Some(n) = alive.pop() {
-        children(n, &mut |child| {
+    while let Some(v) = alive.pop() {
+        children(v, &mut |child| {
             if found.remove(&child).is_some() {
                 alive.push(child);
             }
         });
     }
-    // the rest is emptied while something holds it
-    let dead: Vec<Any> = found.into_keys().map(|n| retain(n as Any)).collect();
     // what is alive would be walked again: the next time waits for as many suspects. What was freed
     // does not count, or a program that makes much garbage would wait longer and longer.
-    let survivors = visited - dead.len();
+    let survivors = visited - found.len();
+    // the rest is emptied while something holds it; the objects of closures go with the last of their
+    // functions
+    let dead: Vec<Any> = found.into_keys().filter_map(|v| if let Vertex::Node(n) = v { Some(retain(n as Any)) } else { None }).collect();
     for v in &dead {
         empty(read(*v));
     }
