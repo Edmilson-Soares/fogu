@@ -3174,8 +3174,73 @@ impl<'a> Checker<'a> {
     ) -> R<()> {
         fr.scopes.push(HashMap::new());
         let r = self.for_in_scoped(fr, index, var, list, body, span, out);
-        fr.scopes.pop();
+        let scope = fr.scopes.pop().unwrap();
+        let mut keys: Vec<_> = scope.iter().filter(|(n, v)| n.starts_with("$at") && v.ty == Type::String).collect();
+        keys.sort_by_key(|(n, _)| *n);
+        if !keys.is_empty() {
+            out.push(TStmt::Drop { places: keys.into_iter().map(|(_, v)| v.place).collect(), end: true });
+        }
         r
+    }
+
+    /// `for x in g[i]`: each pass reads the list again, but which list it is, is decided once. Each index goes to
+    /// a hidden local before the list is checked, so that a `?` in a later one frees the earlier ones.
+    fn settle_indices(&mut self, fr: &mut Frame, e: &Expr, out: &mut Vec<TStmt>) -> R<Expr> {
+        let boxed = |e| Box::new(e);
+        let kind = match &e.kind {
+            ExprKind::Field(o, field) => ExprKind::Field(boxed(self.settle_indices(fr, o, out)?), field.clone()),
+            ExprKind::Deref(o) => ExprKind::Deref(boxed(self.settle_indices(fr, o, out)?)),
+            ExprKind::Index(o, i) => {
+                let o = boxed(self.settle_indices(fr, o, out)?);
+                if matches!(i.kind, ExprKind::Int(_) | ExprKind::Str(_)) {
+                    return Ok(Expr { kind: ExprKind::Index(o, i.clone()), span: e.span });
+                }
+                let value = copy_of(self.value(fr, i)?);
+                let name = format!("$at{}", fr.locals.len());
+                self.hidden(fr, &name, value, out);
+                ExprKind::Index(o, boxed(Expr { kind: ExprKind::Var(name), span: i.span }))
+            }
+            _ => return Ok(e.clone()),
+        };
+        Ok(Expr { kind, span: e.span })
+    }
+
+    /// A variable without a name in the program, in the scope that is open.
+    fn hidden(&self, fr: &mut Frame, name: &str, value: TExpr, out: &mut Vec<TStmt>) -> Place {
+        let (place, ty) = (Place::Local(fr.locals.len()), value.ty);
+        fr.locals.push((name.into(), ty));
+        fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None });
+        out.push(TStmt::Store(place, value));
+        place
+    }
+
+    /// A negative index counts from the end that the list has before the loop. One that is out of bounds stays
+    /// as it is, for its error.
+    fn settle_ends(&self, fr: &mut Frame, e: &mut TExpr, out: &mut Vec<TStmt>) {
+        match &mut e.kind {
+            TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Deref(o) => self.settle_ends(fr, o, out),
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) => {
+                self.settle_ends(fr, o, out);
+                let list = if let Type::Ref(_, t) = o.ty { *t } else { o.ty };
+                if matches!(list, Type::Map(..)) || i.ty != Type::Int || matches!(i.kind, TKind::Int(n) if n >= 0) {
+                    return;
+                }
+                let span = i.span;
+                let new = |kind, ty| TExpr { kind, ty, span };
+                let binary = |op, a: &TExpr, b: &TExpr, ty| new(TKind::Binary(op, Box::new(a.clone()), Box::new(b.clone())), ty);
+                let zero = new(TKind::Int(0), Type::Int);
+                let length = new(TKind::Len(o.clone()), Type::Int);
+                let from_end = binary(BinOp::Add, i, &length, Type::Int);
+                let negative = binary(BinOp::Lt, i, &zero, Type::Bool);
+                let inside = binary(BinOp::Ge, &from_end, &zero, Type::Bool);
+                let counts = binary(BinOp::And, &negative, &inside, Type::Bool);
+                let at = new(TKind::Ternary(Box::new(counts), Box::new(from_end), i.clone()), Type::Int);
+                let name = format!("$at{}", fr.locals.len());
+                let place = self.hidden(fr, &name, at, out);
+                **i = new(TKind::Load(place), Type::Int);
+            }
+            _ => {}
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3189,7 +3254,14 @@ impl<'a> Checker<'a> {
         span: Span,
         out: &mut Vec<TStmt>,
     ) -> R<()> {
+        let mut root = list;
+        while let ExprKind::Field(o, _) | ExprKind::Deref(o) | ExprKind::Index(o, _) = &root.kind {
+            root = o;
+        }
+        let settled = if matches!(root.kind, ExprKind::Var(_)) { Some(self.settle_indices(fr, list, out)?) } else { None };
+        let list = settled.as_ref().unwrap_or(list);
         let mut l = self.value(fr, list)?;
+        self.settle_ends(fr, &mut l, out);
         if let Type::Chan(element) = l.ty {
             if index.is_some() {
                 return fail("'for' over a channel has a single variable", span);

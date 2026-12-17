@@ -1151,18 +1151,17 @@ impl FnLower<'_> {
     }
 
     fn select_statement(&mut self, cases: &[TCase], default: Option<&Vec<TStmt>>) {
-        let n = Value::ConstInt(cases.len() as i64, Ty::I64);
-        let s = self.rt("fogu_select_new", &[Ty::I64], Ty::I64, vec![n]);
         let mark = self.held.len();
         let mut channels = Vec::new();
         let mut sent = Vec::new();
+        // all the operations are evaluated first: one of them may leave the function with `?`
+        let mut operations = Vec::new();
         for (i, case) in cases.iter().enumerate() {
-            let at = Value::ConstInt(i as i64, Ty::I64);
-            match &case.op {
+            operations.push(match &case.op {
                 TOp::Receive(c, _) => {
                     let h = self.operand(c);
                     channels.push((c, h.clone()));
-                    self.rt("fogu_select_receive", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, h]);
+                    ("fogu_select_receive", vec![Ty::I64; 3], vec![h])
                 }
                 TOp::Send(c, v) => {
                     let h = self.operand(c);
@@ -1170,13 +1169,17 @@ impl FnLower<'_> {
                     let value = self.operand(v);
                     sent.push((i, v.ty, value.clone()));
                     let name = if ir_ty(v.ty) == Ty::Str { "fogu_select_send_s" } else { "fogu_select_send" };
-                    self.rt(name, &[Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], Ty::Unit, vec![s.clone(), at, h, value]);
+                    (name, vec![Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], vec![h, value])
                 }
-                TOp::Timeout(d) => {
-                    let ns = self.expr(d);
-                    self.rt("fogu_select_timeout", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, ns]);
-                }
-            }
+                TOp::Timeout(d) => ("fogu_select_timeout", vec![Ty::I64; 3], vec![self.expr(d)]),
+            });
+        }
+        let n = Value::ConstInt(cases.len() as i64, Ty::I64);
+        let s = self.rt("fogu_select_new", &[Ty::I64], Ty::I64, vec![n]);
+        for (i, (name, types, values)) in operations.into_iter().enumerate() {
+            let mut args = vec![s.clone(), Value::ConstInt(i as i64, Ty::I64)];
+            args.extend(values);
+            self.rt(name, &types, Ty::Unit, args);
         }
         self.held.truncate(mark);
         let fallback = Value::ConstInt(i64::from(default.is_some()), Ty::I64);
