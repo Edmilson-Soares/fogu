@@ -525,6 +525,15 @@ pub unsafe extern "C" fn fogu_any_to_float(v: Any, wanted: Str) -> f64 {
         v => mismatch(wanted, v),
     }
 }
+/// A `float32`: a number that is finite but beyond its range does not fit.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_float32(v: Any, wanted: Str) -> f64 {
+    let f = fogu_any_to_float(v, wanted);
+    if f.is_finite() && (f as f32).is_infinite() {
+        die([format!("{f:e} does not fit in ").as_bytes(), text::bytes(wanted)].concat());
+    }
+    f
+}
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_to_bool(v: Any, wanted: Str) -> i64 {
     if let Value::Bool(b) = read(v) { b.into() } else { mismatch(wanted, read(v)) }

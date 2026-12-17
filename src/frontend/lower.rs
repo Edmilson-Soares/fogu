@@ -93,6 +93,8 @@ struct Module_ {
     classes: HashMap<u32, Class>,
     /// For the next error of a value that comes out of an `any`: " for 'timeout'".
     asked: String,
+    /// For the same error: the program wrote `str`, which is a `String` once it comes out.
+    written_str: bool,
     /// The types asked about in `recursive`.
     recursive: HashMap<Type, bool>,
     free: super::cores::Free,
@@ -183,6 +185,7 @@ pub fn lower(p: &TProgram) -> Module {
         conversions: HashMap::new(),
         classes: p.classes.clone(),
         asked: String::new(),
+        written_str: false,
         recursive: HashMap::new(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
@@ -1699,9 +1702,10 @@ impl FnLower<'_> {
                 let v = self.expr(a);
                 if is_place(a) { self.to_any(a.ty, v) } else { self.wrap(a.ty, v) }
             }
-            TKind::FromAny(a, field) => {
+            TKind::FromAny(a, field, written_str) => {
                 let v = self.expr(a);
                 self.m.asked = if field.is_empty() { String::new() } else { format!(" for '{field}'") };
+                self.m.written_str = *written_str;
                 let r = self.from_any(e.ty, v.clone());
                 self.release(a, v);
                 r

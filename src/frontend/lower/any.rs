@@ -245,13 +245,18 @@ impl FnLower<'_> {
     /// A value of type `t` with its own owner; the program ends if the `any` has something else.
     pub(super) fn from_any(&mut self, t: Type, v: Value) -> Value {
         let asked = std::mem::take(&mut self.m.asked);
-        let wanted = self.m.string(&format!("{}{asked}", t.name()));
+        let name = if std::mem::take(&mut self.m.written_str) && t == Type::String { "str".to_string() } else { t.name() };
+        let wanted = self.m.string(&format!("{name}{asked}"));
         let one = [Ty::I64, Ty::Str];
         match t {
             Type::Any => self.copy(t, v),
             Type::Float | Type::F32 => {
-                let f = self.rt("fogu_any_to_float", &one, Ty::F64, vec![v, wanted]);
-                if t == Type::F32 { self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![f]) } else { f }
+                if t == Type::F32 {
+                    let f = self.rt("fogu_any_to_float32", &one, Ty::F64, vec![v, wanted]);
+                    self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![f])
+                } else {
+                    self.rt("fogu_any_to_float", &one, Ty::F64, vec![v, wanted])
+                }
             }
             Type::Bool => {
                 let b = self.rt("fogu_any_to_bool", &one, Ty::I64, vec![v, wanted]);
@@ -317,18 +322,30 @@ impl FnLower<'_> {
                         Type::Map(_, item) => {
                             let from = l.rt("fogu_any_to_map", &one, Ty::I64, vec![v, wanted]);
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
-                            l.entries(from, (Type::Any, *item), new.clone(), |l, v| l.from_any(*item, v));
+                            let of = format!(" for a value of {}", t.name());
+                            l.entries(from, (Type::Any, *item), new.clone(), |l, v| {
+                                l.m.asked = of.clone();
+                                l.from_any(*item, v)
+                            });
                             new
                         }
                         Type::Array(item, n) => {
                             let n = Value::ConstInt(n as i64, Ty::I64);
                             let from = l.rt("fogu_any_to_array", &[Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, n, wanted]);
-                            l.elements(from, Type::Any, *item, |l, v| l.from_any(*item, v))
+                            let of = format!(" for an element of {}", t.name());
+                            l.elements(from, Type::Any, *item, |l, v| {
+                                l.m.asked = of.clone();
+                                l.from_any(*item, v)
+                            })
                         }
                         _ => {
                             let item = t.element().expect("a list");
                             let from = l.rt("fogu_any_to_list", &one, Ty::I64, vec![v, wanted]);
-                            l.elements(from, Type::Any, item, |l, v| l.from_any(item, v))
+                            let of = format!(" for an element of {}", t.name());
+                            l.elements(from, Type::Any, item, |l, v| {
+                                l.m.asked = of.clone();
+                                l.from_any(item, v)
+                            })
                         }
                     }
                 });

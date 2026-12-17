@@ -1,0 +1,6 @@
+// the error names the type that the program wrote
+fn main() {
+    let a: any = true
+    let s: str = a
+    print(s)
+}

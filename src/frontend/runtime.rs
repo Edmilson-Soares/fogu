@@ -39,7 +39,7 @@ symbols!(
     fogu_any_items, fogu_any_len, fogu_any_list, fogu_any_map, fogu_any_method,
     fogu_any_negative, fogu_any_pair, fogu_any_print, fogu_any_release, fogu_any_retain, fogu_any_seconds,
     fogu_any_set_field, fogu_any_set_index, fogu_any_split, fogu_any_str, fogu_any_text, fogu_any_to_array,
-    fogu_any_to_bool, fogu_any_to_bytes, fogu_any_to_char, fogu_any_to_error, fogu_any_to_float,
+    fogu_any_to_bool, fogu_any_to_bytes, fogu_any_to_char, fogu_any_to_error, fogu_any_to_float, fogu_any_to_float32,
     fogu_any_to_function, fogu_any_to_int, fogu_any_to_list, fogu_any_to_map, fogu_any_to_text, fogu_any_truthy,
     fogu_any_typeof, fogu_any_uint,
     fogu_any_struct, fogu_any_channel, fogu_any_copy, fogu_any_borrow, fogu_any_returned, fogu_any_to_channel,

@@ -450,7 +450,8 @@ pub enum TKind {
     /// Any value as `any`, and back, which is checked when the program runs.
     ToAny(Box<TExpr>),
     /// With the name of the field that it is for, or "".
-    FromAny(Box<TExpr>, String),
+    /// What comes out of an `any`, the field it is for, and whether the program wrote `str` (shown in errors).
+    FromAny(Box<TExpr>, String, bool),
     /// An operation of the runtime with `any`: `fogu_any_` and this name. It only looks at its arguments.
     AnyCall(&'static str, Vec<TExpr>),
     /// An `any` as the two results `(any, error)`.
