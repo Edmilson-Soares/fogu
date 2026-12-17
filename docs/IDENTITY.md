@@ -8,9 +8,9 @@
 | Extension | `.fg` |
 | CLI | `fogu` |
 | Components | Fogu Compiler, Fogu Runtime, Fogu CLI, Fogu Docs |
-| Colors | Fire `#C2410C` on `#FBF8F3` (light) and `#F97316` on `#0C0B0A` (dark) |
+| Colors | Kingfisher blue `#2443A8` on `#F7F8FA` (light) and `#5B86F7` on `#0A0C10` (dark); rufous `#A4521C` / `#E8945A` and turquoise `#3FB4DC`, from the conóbia |
 | Typography | Space Grotesk (headings), Inter (interface), JetBrains Mono (code) |
-| Symbol | A flame, geometric |
+| Symbol | The conóbia, the São Tomé malachite kingfisher (Corythornis cristatus thomensis), geometric |
 | Narrative | "Born in São Tomé. Built for the World." |
 
 Everything in the project is written in English. What is published only says what is implemented.

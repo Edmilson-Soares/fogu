@@ -93,12 +93,38 @@ Write-Host "installed $exe ($installed)"
 if (-not (Get-Command gcc, clang -ErrorAction SilentlyContinue)) {
     Write-Host "note: 'fogu build' also needs a C compiler: winget install BrechtSanders.WinLibs.POSIX.UCRT"
 }
+function Same($a, $b) { [Environment]::ExpandEnvironmentVariables($a).TrimEnd("\") -eq $b.TrimEnd("\") }
 if (-not $NoPath) {
-    $path = @(Get-UserPath)
-    if (-not ($path | Where-Object { $_.TrimEnd("\") -eq $Dir.TrimEnd("\") })) {
-        [Environment]::SetEnvironmentVariable("Path", (($path + $Dir) -join ";"), "User")
-        Write-Host "added $Dir to the PATH: open a new terminal"
+    # first in the PATH of the user: another fogu there, such as Fogu 0.8 in AppData\Local\Fogu\bin, would win
+    $all = @(Get-UserPath)
+    $rest = @($all | Where-Object { -not (Same $_ $Dir) })
+    if ($all.Count -eq 0 -or -not (Same $all[0] $Dir)) {
+        [Environment]::SetEnvironmentVariable("Path", ((@($Dir) + $rest) -join ";"), "User")
+        if ($rest.Count -eq $all.Count) { Write-Host "added $Dir to the PATH: open a new terminal" }
+        else { Write-Host "moved $Dir to the front of the PATH: open a new terminal" }
     }
-    if (($env:Path -split ";") -notcontains $Dir) { $env:Path = "$Dir;$env:Path" }
+    $env:Path = (@($Dir) + @($env:Path -split ";" | Where-Object { $_ -and -not (Same $_ $Dir) })) -join ";"
 }
-Write-Host "try: fogu --version"
+# the fogu that a new terminal finds: the PATH of the system comes before that of the user
+$first = $null
+$search = ([Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")) -split ";"
+foreach ($d in $search) {
+    if (-not $d) { continue }
+    $d = [Environment]::ExpandEnvironmentVariables($d)
+    foreach ($n in "fogu.exe", "fogu.cmd", "fogu.bat") {
+        if (Test-Path -LiteralPath (Join-Path $d $n)) { $first = Join-Path $d $n; break }
+    }
+    if ($first) { break }
+}
+if ($first -and -not (Same (Split-Path $first) $Dir)) {
+    $other = try { "$(& $first --version 2>$null)" } catch { "unknown version" }
+    Write-Host ""
+    Write-Host "note: a new terminal will run another fogu first: $first ($other)"
+    Write-Host "      It is in the PATH of the system, which comes before the PATH of your user. It was not changed."
+    Write-Host "      To run ${version}: & `"$exe`" --version"
+    Write-Host "      To make it the default, put $Dir before $(Split-Path $first) in the PATH of the system (as administrator)."
+} elseif ($NoPath) {
+    Write-Host "try: & `"$exe`" --version"
+} else {
+    Write-Host "try: fogu --version"
+}

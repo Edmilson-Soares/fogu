@@ -42,6 +42,12 @@ jobs:
           [ "$(grep -c 'Fogu installer' ~/.bashrc)" = 1 ]
           printf 'fn main() { print("installed") }\n' > a.fg
           [ "$(~/.fogu/bin/fogu run a.fg)" = installed ]
+          # another fogu first in the PATH, such as Fogu 0.8 in another folder: a note, and it is not changed
+          mkdir fake && printf '#!/bin/sh\necho 0.8.12\n' > fake/fogu && chmod +x fake/fogu
+          PATH="$PWD/fake:$HOME/.fogu/bin:$PATH" sh install.sh > out.txt
+          cat out.txt
+          grep -q "note: in this terminal 'fogu' is $PWD/fake/fogu (0.8.12)" out.txt
+          [ "$(fake/fogu)" = 0.8.12 ]
           # without the API, which has a limit for each network: the feed of the releases
           sed 's|api.github.com|api.github.invalid|' install.sh > other.sh
           FOGU_INSTALL=$PWD/other sh other.sh --no-path && other/fogu --version
@@ -71,6 +77,27 @@ jobs:
           Set-Content a.fg 'fn main() { print("installed") }'
           $out = & "$dir\fogu.exe" run a.fg
           if ($out -ne "installed") { throw "fogu run: $out" }
+          # Fogu 0.8 in another folder, first in the PATH of the user: ours goes to the front, the other stays
+          $fake = "$env:LOCALAPPDATA\Fogu\bin"
+          New-Item -ItemType Directory -Force -Path $fake | Out-Null
+          Set-Content "$fake\fogu.cmd" "@echo 0.8.12"
+          $user = [Environment]::GetEnvironmentVariable("Path", "User")
+          [Environment]::SetEnvironmentVariable("Path", "$fake;$user", "User")
+          .\install.ps1
+          $path = [Environment]::GetEnvironmentVariable("Path", "User").Split(";")
+          if ($path[0] -ne $dir) { throw "not first in the PATH: $path" }
+          if ($path -notcontains $fake) { throw "the other folder left the PATH: $path" }
+          if (@($path | Where-Object { $_ -eq $dir }).Count -ne 1) { throw "twice in the PATH: $path" }
+          if ("$(& "$fake\fogu.cmd")" -ne "0.8.12") { throw "the other fogu changed" }
+          if ((Get-Command fogu).Source -ne "$dir\fogu.exe") { throw "this terminal runs $((Get-Command fogu).Source)" }
+          # the same folder in the PATH of the system, which comes first: only a note
+          $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          [Environment]::SetEnvironmentVariable("Path", "$fake;$machine", "Machine")
+          $said = .\install.ps1 6>&1 | Out-String
+          Write-Host $said
+          if ($said -notmatch "note: a new terminal will run another fogu first") { throw "no note: $said" }
+          [Environment]::SetEnvironmentVariable("Path", $machine, "Machine")
+          [Environment]::SetEnvironmentVariable("Path", $user, "User")
           # without the API, which has a limit for each network: the feed of the releases
           (Get-Content install.ps1 -Raw).Replace("api.github.com", "api.github.invalid") | Set-Content other.ps1
           .\other.ps1 -NoPath -Dir "$PWD\other"

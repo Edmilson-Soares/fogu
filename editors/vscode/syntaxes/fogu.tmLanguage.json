@@ -1,5 +1,5 @@
 {
-  "name": "Fogu",
+  "name": "Fôgu",
   "scopeName": "source.fogu",
   "patterns": [
     {
@@ -180,6 +180,17 @@
     },
     "keywords": {
       "patterns": [
+        {
+          "match": "(&|\\*{1,2})\\s*(mut)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.fogu"
+            },
+            "2": {
+              "name": "storage.modifier.mut.fogu"
+            }
+          }
+        },
         {
           "name": "keyword.control.fogu",
           "match": "(?<!\\.)\\b(?:if|else|for|in|while|loop|break|continue|return|select|case|default|timeout(?=\\s*\\())\\b"
