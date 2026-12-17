@@ -452,11 +452,14 @@ fn links_the_c_of_a_package_if_the_project_allows_it() {
     }
 }
 
-/// Only where the languages are installed.
+/// Only where the languages are installed, unless `FOGU_REQUIRE_NATIVE` (such as `zig,go`, set in CI) names
+/// them: then a missing one fails.
 #[test]
 fn links_zig_and_go() {
     let w = World::new("native_others");
     let has = |program: &str, argument: &str| Command::new(program).arg(argument).output().is_ok_and(|o| o.status.success());
+    let required = std::env::var("FOGU_REQUIRE_NATIVE").unwrap_or_default();
+    let required: Vec<&str> = required.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
     // their caches: the home folder may not be there, or be read-only
     let fogu = |args: &[&str]| {
         let mut command = Command::new(&w.fogu);
@@ -473,6 +476,7 @@ fn links_zig_and_go() {
     w.write("app/go/add.go", "package main\n\nimport \"C\"\n\n//export native_add\nfunc native_add(a int64, b int64) int64 { return a + b }\n\nfunc main() {}\n");
     for (program, argument, source) in [("zig", "version", "./add.zig"), ("go", "version", "./go")] {
         if !has(program, argument) {
+            assert!(!required.contains(&program), "FOGU_REQUIRE_NATIVE has {program}, and there is no {program} here");
             eprintln!("skipped: no {program} here");
             continue;
         }
