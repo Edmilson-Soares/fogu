@@ -1,10 +1,13 @@
-// Class 3: a user `equals` clears it while l.contains(x) walks that same list.
-// Either the walk goes on over what was there (as in Fogu 0.8), or it stops with a clear error.
+// Class 3: the `equals` of the argument (the one Fogu 0.8.9 calls: x.equals(element), in order) clears it
+// while l.contains(x) walks that same list. It returns false, so every element is compared. Expected: what
+// 0.8.9 prints (the walk goes on over what was there: 4 calls), or a clear run-time error.
 struct K {
     n: int = 0
     h = nil
+    calls = nil
     new(n: int) { self.n = n }
     equals(other) {
+        self.calls.push(other.n)
         let h = self.h
         if h == nil { return false }
         self.h = nil
@@ -15,10 +18,9 @@ struct K {
 }
 fn main() {
     let h = { list: [] }
-    for i in 0..4 {
-        let k = new K(i)
-        k.h = h
-        h.list.push(k)
-    }
-    print(h.list.contains(new K(3)), len(h.list))
+    for i in 0..4 { h.list.push(new K(i)) }
+    let x = new K(9)
+    x.h = h
+    x.calls = []
+    print(h.list.contains(x), len(h.list), x.calls)
 }

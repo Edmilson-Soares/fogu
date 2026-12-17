@@ -1,0 +1,27 @@
+// Class 10: because the search stops at the first equal element, the equals of the argument is not
+// called for the elements after it: a counter in the argument shows how many calls there were.
+struct C {
+    id = 0
+    calls = 0
+    equals(other) {
+        self.calls += 1
+        return self.id == other.id
+    }
+}
+fn c(id) {
+    let x = new C()
+    x.id = id
+    return x
+}
+fn main() {
+    let l = []
+    for i in 0..10 { l.push(c(i)) }
+    let probe = c(2)
+    print(l.contains(probe), probe.calls)
+    let probe2 = c(7)
+    print(l.index_of(probe2), probe2.calls)
+    let probe3 = c(99)
+    print(l.contains(probe3), probe3.calls, l.index_of(probe3), probe3.calls)
+    let first = c(0)
+    print(l.index_of(first), first.calls)
+}

@@ -8,6 +8,9 @@
 #   cycle_     the collector: memory stays bounded (rss) and what is still held survives
 #   compat_    untyped literals as in Fogu 0.8.9; typed map<K, V> as in 0.9.0-beta.1
 #   json_      200 levels are read, 201 are `too many levels`; invalid UTF-8 is an error
+#   borrow_    a struct in an `any` borrowed by a task that waits while another task uses it (gen_borrow.py)
+#   nil_       nil into a written non-optional type is refused when it compiles; nil_allowed: where it is not
+#   equals_    contains/index_of call the argument's equals, in order, and stop at the first equal element
 # Bounds of `rss` in cycle_*: max RSS with N=1000000 at most 3 x that with N=100000, and at most 100 MB.
 # A collector that works keeps it flat: 0.8.9 keeps 7 MB at both sizes for a map that contains itself,
 # and b9f1d55 keeps 14 MB -> 18 MB for structs with an untyped field; what is not collected grows 10x.
