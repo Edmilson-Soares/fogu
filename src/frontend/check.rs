@@ -3213,12 +3213,14 @@ impl<'a> Checker<'a> {
         let counter = Place::Local(fr.locals.len());
         fr.locals.push(("$for".into(), Type::Int));
         out.push(TStmt::Store(counter, int(TKind::Int(0))));
+        // what the body adds is not visited, as in Fogu 0.8; it can also remove, so both lengths count
         let len = int(TKind::Len(Box::new(l.clone())));
-        let cond = TExpr {
-            kind: TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(len)),
-            ty: Type::Bool,
-            span,
-        };
+        let first_len = Place::Local(fr.locals.len());
+        fr.locals.push(("$length".into(), Type::Int));
+        out.push(TStmt::Store(first_len, len.clone()));
+        let test = |kind| TExpr { kind, ty: Type::Bool, span };
+        let below = |n| test(TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(n)));
+        let cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
         let next = int(TKind::Binary(BinOp::Add, Box::new(int(TKind::Load(counter))), Box::new(int(TKind::Int(1)))));
 
         fr.scopes.push(HashMap::new());
