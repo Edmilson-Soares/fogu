@@ -327,7 +327,13 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
                 cycles::forget(n);
                 (*n).frozen = wanted;
                 match (*n).value {
-                    Value::Struct(o) => add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures),
+                    Value::Struct(o) => {
+                        // a reference that changes it would change the const
+                        if (*o).holder != 0 {
+                            die([&b"cannot freeze this "[..], &shown((*o).name), b" in a const: a reference that changes it is in use"].concat());
+                        }
+                        add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures)
+                    }
                     Value::Function(f) if (*f).object != 0 => closures.push(((*f).object, (*f).see)),
                     value => inside(value, &mut |place| pending.push(*place)),
                 }
