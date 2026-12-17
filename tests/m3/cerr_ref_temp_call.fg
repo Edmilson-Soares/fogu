@@ -1,0 +1,7 @@
+// A reference to what a call returns would have nothing that frees it.
+struct P { n: String = "" }
+fn make(): P { return new P() }
+fn main() {
+    const r = &make()
+    print(r.n)
+}

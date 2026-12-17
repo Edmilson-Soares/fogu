@@ -170,7 +170,7 @@ impl Func<'_> {
     /// Its own borrows do not prevent access made through it.
     fn through_ref(&self, obj: &TExpr) -> HashSet<usize> {
         match &obj.kind {
-            TKind::Deref(r) => self.targets(r),
+            TKind::Deref(r) => self.targets(r).unwrap_or_default(),
             TKind::Field(o, _) | TKind::Index(o, _) => self.through_ref(o),
             _ => HashSet::new(),
         }
@@ -189,28 +189,30 @@ impl Func<'_> {
         self.refs.iter().find(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k)
     }
 
-    /// Targets of an expression of reference type.
-    fn targets(&self, e: &TExpr) -> HashSet<usize> {
-        match &e.kind {
+    /// Targets of an expression of reference type. What is not listed here is refused: without its
+    /// targets, nothing would keep them alive.
+    fn targets(&self, e: &TExpr) -> R<HashSet<usize>> {
+        Ok(match &e.kind {
             TKind::AddrOf(Place::Local(l)) => HashSet::from([*l]),
             TKind::Load(Place::Local(r)) => {
                 let mut o = self.refs.get(r).map(|l| l.owners.clone()).unwrap_or_default();
                 o.insert(*r);
                 o
             }
-            TKind::FieldAddr(o, _) | TKind::IndexAddr(o, _) => self.roots(o),
-            _ => HashSet::new(),
-        }
+            TKind::FieldAddr(o, _) | TKind::IndexAddr(o, _) => self.roots(o)?,
+            _ => return Err(unnamed(e.span)),
+        })
     }
 
     /// Variables that the object `e` depends on.
-    fn roots(&self, e: &TExpr) -> HashSet<usize> {
-        match &e.kind {
+    fn roots(&self, e: &TExpr) -> R<HashSet<usize>> {
+        Ok(match &e.kind {
             TKind::Load(Place::Local(l)) | TKind::Move(Place::Local(l)) => HashSet::from([*l]),
-            TKind::Field(o, _) | TKind::Index(o, _) => self.roots(o),
-            TKind::Deref(r) => self.targets(r),
-            _ => HashSet::new(),
-        }
+            TKind::Load(Place::Global(_)) => HashSet::new(),
+            TKind::Field(o, _) | TKind::Index(o, _) => self.roots(o)?,
+            TKind::Deref(r) => self.targets(r)?,
+            _ => return Err(unnamed(e.span)),
+        })
     }
 
     /// Inside a global, structs and lists are neither replaced nor removed: a function
@@ -224,7 +226,7 @@ impl Func<'_> {
 
     /// The object `obj` is about to change: nothing may be viewing it.
     fn change(&mut self, obj: &TExpr, span: Span) -> R<()> {
-        let roots = self.roots(obj);
+        let roots = self.roots(obj)?;
         for &l in &roots {
             self.alive(l, span)?;
             if let Some(v) = self.foreign(l, &self.through_ref(obj), false) {
@@ -251,7 +253,7 @@ impl Func<'_> {
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
-        for l in self.roots(obj) {
+        for l in self.roots(obj)? {
             self.alive(l, span)?;
             if let Some(r) = self.foreign(l, &self.through_ref(obj), true) {
                 return Err(Diagnostic::new(
@@ -273,7 +275,7 @@ impl Func<'_> {
     fn part_address(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
         let mutable = matches!(ty, Type::Ref(true, _));
         let own = self.through_ref(obj);
-        for l in self.roots(obj) {
+        for l in self.roots(obj)? {
             self.alive(l, span)?;
             if self.borrowed_mut.contains(&l) || (mutable && self.borrowed.contains(&l)) {
                 return Err(self.conflict("borrow", l, span));
@@ -331,7 +333,7 @@ impl Func<'_> {
                                 .with_note("only one '&mut' may exist: use it directly"));
                         }
                     }
-                    let owners = self.targets(e);
+                    let owners = self.targets(e)?;
                     self.expr(e, Mode::Borrow)?;
                     self.refs.insert(l, Loan { owners, mutable });
                 } else if e.ty.is_text() || e.ty.is_owned() {
@@ -576,21 +578,26 @@ impl Func<'_> {
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }
+        let of = |owners: R<HashSet<usize>>| owners.map_or(View::Temporary, View::Of);
         match &e.kind {
-            TKind::ErrorMessage(o) if is_place(o) => View::Of(self.roots(o)),
-            TKind::ErrorMessage(_) => View::Temporary,
+            TKind::ErrorMessage(o) if is_place(o) => of(self.roots(o)),
             // view of the text behind a reference: borrows the reference and its targets
-            TKind::Deref(r) => View::Of(self.targets(r)),
+            TKind::Deref(r) => of(self.targets(r)),
             // inside a global, the text may be freed by a function
             TKind::Field(o, _) | TKind::Index(o, _) | TKind::KeyAt(o, _) if global_root(o) => View::Temporary,
-            TKind::Field(o, _) | TKind::Index(o, _) | TKind::KeyAt(o, _) => View::Of(self.roots(o)),
+            TKind::Field(o, _) | TKind::Index(o, _) | TKind::KeyAt(o, _) => of(self.roots(o)),
             TKind::Load(Place::Local(l)) => match self.locals[*l].1 {
-                Type::String => View::Of(HashSet::from([*l])),
-                _ => self.views.get(l).cloned().unwrap_or(View::Static),
+                Type::Str => self.views.get(l).cloned().unwrap_or(View::Static),
+                // a `String`, or a `String?` that was checked
+                _ => View::Of(HashSet::from([*l])),
             },
             TKind::Load(Place::Global(g)) if self.volatile.contains(g) => View::Temporary,
             TKind::Ternary(_, a, b) => self.view(a).join(self.view(b)),
-            _ => View::Static,
+            // a global `str` is static, and so is the `str` that a function returns (`result`)
+            TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
+            TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
+            // a new kind of expression is refused until it is listed here
+            _ => View::Temporary,
         }
     }
 
@@ -962,4 +969,10 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
 fn temporary(span: Span) -> Diagnostic {
     Diagnostic::new("a 'str' cannot outlive the temporary text it views", span)
         .with_note("declare the variable as 'String'")
+}
+
+/// A part of a value that no variable holds.
+fn unnamed(span: Span) -> Diagnostic {
+    Diagnostic::new("a reference cannot outlive the temporary value it points to", span)
+        .with_note("bind that value to a variable first")
 }

@@ -433,7 +433,7 @@ checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
 name = "fogu"
-version = "0.9.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "fogu-std",
  "inkwell",

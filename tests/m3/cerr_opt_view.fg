@@ -1,0 +1,9 @@
+// A view of a checked `String?` borrows the variable.
+fn main() {
+    let o: String? = "abc" + str(1)
+    if o != nil {
+        let v: str = o
+        o = "other" + str(2)
+        print(v)
+    }
+}

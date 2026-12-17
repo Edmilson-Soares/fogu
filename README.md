@@ -38,7 +38,7 @@ Windows:
 
     powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
 
-It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.0` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
+It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.0-beta.1` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
 
 The rest of this page is for building the compiler from its source.
 

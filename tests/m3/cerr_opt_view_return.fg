@@ -1,0 +1,6 @@
+// Nor does it leave the function.
+fn first(o: String?): str {
+    if o != nil { return o }
+    return "none"
+}
+fn main() { print(first("abc" + str(1))) }
