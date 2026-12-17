@@ -29,11 +29,11 @@ Freeing (also through structs and functions that keep an `any`), freezing, the c
 `a.me = a` is allowed, as in 0.8, and the number of references alone would never free it. `runtime/any/cycles.rs` does, with trial deletion (Bacon and Rajan):
 
 - A list, map, function or struct whose references go down, but not to none, is a suspect. Nothing else is ever looked at: typed code has no suspects.
-- When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The limit grows with what was visited, so a big structure that is alive is not walked again and again.
+- When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The next collection waits for as many suspects as there were values found alive, at least 10,000, so a big structure that is alive is not walked again and again; what was freed does not count, or a program that makes much garbage would wait longer each time and grow.
 - It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
 - At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
 
-With 300,000 objects that contain themselves, one after the other, the program keeps 18 MB at most (Fogu 0.8.9: 7.3 MB; without a collector it was 79 MB), and 0.7 MB when they do not (macOS, x86-64).
+Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 24 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 25 MB; 300,000 such objects sent between two tasks, 24 MB.
 
 ## Several cores
 

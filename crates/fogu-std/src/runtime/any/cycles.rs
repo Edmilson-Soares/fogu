@@ -137,11 +137,14 @@ unsafe fn collect() {
     }
     // the rest is emptied while something holds it
     let dead: Vec<Any> = found.into_keys().map(|n| retain(n as Any)).collect();
+    // what is alive would be walked again: the next time waits for as many suspects. What was freed
+    // does not count, or a program that makes much garbage would wait longer and longer.
+    let survivors = visited - dead.len();
     for v in &dead {
         empty(read(*v));
     }
     dead.into_iter().for_each(|v| fogu_any_release(v));
-    state.limit = FEW.max(visited);
+    state.limit = FEW.max(survivors);
     state.working = false;
 }
 
