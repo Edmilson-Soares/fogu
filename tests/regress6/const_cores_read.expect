@@ -1,0 +1,5 @@
+out
+memcheck
+cores 8 6
+timeout 120
+nogmalloc

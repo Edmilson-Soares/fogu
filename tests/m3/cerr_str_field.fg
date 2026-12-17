@@ -1,3 +1,0 @@
-struct P { s: str }
-
-fn main() {}

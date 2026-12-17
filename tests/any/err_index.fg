@@ -1,0 +1,4 @@
+fn main() {
+    const l = [1, "a"]
+    print(l[5])
+}

@@ -1,0 +1,35 @@
+// Class 1: two arguments, `&P` and `&mut P`, that are the same struct held by an `any`.
+// The loop over `a.tags` must not read the list that `b` freed: either it walks the tags that
+// were there (as Fogu 0.8 does), or the program stops with a clear error, or it is refused.
+struct P {
+    tags: list<String> = []
+    name: String = "start"
+    fill() { for i in 0..4 { self.tags.push(`tag-${i}-yyyyyyyyyyyyyyyyyyyyyyyyyy`) } }
+}
+fn both(a: &P, b: &mut P): int {
+    let total = 0
+    for t in a.tags {
+        b.tags = []
+        for i in 0..10 { b.tags.push(`junk-${i}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`) }
+        print(t)
+        total += len(t)
+    }
+    return total
+}
+fn view(a: &P, b: &mut P) {
+    let s: str = a.name
+    b.name = "replaced-" + "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    print(s)
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.fill()
+    print(both(m.p, m.p))
+    print(len(m.p.tags))
+    let q = m.p                 // a second name for the same struct
+    q.fill()
+    print(both(q, m.p))
+    m.p.name = "a name that is long enough " + "to be on the heap"
+    view(m.p, q)
+    print(m.p.name)
+}

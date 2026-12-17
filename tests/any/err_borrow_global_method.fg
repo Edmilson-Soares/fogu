@@ -1,0 +1,16 @@
+// a global calls a method that changes the struct during a loop over its list
+struct P { tags: list<String> = []
+  add(s: String) { self.tags.push(s) }
+  clear() { self.tags = [] } }
+let g = { p: nil }
+fn h(p: &P) {
+    for t in p.tags {
+        g.p.clear()
+        print(t)
+    }
+}
+fn main() {
+    g.p = new P()
+    for i in 0..4 { g.p.add("item number " + str(i)) }
+    h(g.p)
+}

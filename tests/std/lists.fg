@@ -100,7 +100,7 @@ fn main() {
     let other = grid.clone()
     other[0][0] = 100
     print(grid, other, grid.map((row) => row.reduce((x, y) => x + y, 0)))
-    const m = {a: [1], b: [2, 3]}
+    const m: map<str, list<int>> = {a: [1], b: [2, 3]}
     let n = m.clone()
     n["a"].push(5)
     print(m, n)

@@ -1,1 +1,1 @@
-a template does not take P?
+P? cannot be part of a text

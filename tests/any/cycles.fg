@@ -1,0 +1,60 @@
+// Values that are inside themselves: they are printed, compared and reclaimed.
+struct Node {
+    name: str = "n"
+    links = []
+}
+
+fn ring(n) {
+    let first = { n: 0 }
+    let last = first
+    for i in 1..n {
+        last.next = { n: i }
+        last = last.next
+    }
+    return first
+}
+
+fn family(i) {
+    let parent = { i: i, kids: [] }
+    for k in 0..3 { parent.kids.push({ k: k, parent: parent }) }
+    return parent
+}
+
+fn main() {
+    let o = { a: 1 }
+    o.me = o
+    print(o, o.me.me.a, o == o)
+    let l = [1, "x"]
+    l.push(l)
+    print(l, l[2][2][1])
+    let t = { parent: nil, kids: [] }
+    t.kids.push({ parent: t, name: "kid" })
+    print(len(t.kids[0].parent.kids), t)
+
+    // many of them, from the place that they are held from to none
+    let sum = 0
+    for i in 0..20000 {
+        const f = family(i)
+        sum += f.kids[2].parent.i
+    }
+    print(sum)
+
+    // a cycle that something still holds is not touched
+    const kept = family(7)
+    const kid = family(8).kids[1]
+    for i in 0..30000 {
+        let x = { i: i }
+        x.x = x
+    }
+    print(kept.kids[0].parent.i, kid.parent.i, len(kid.parent.kids))
+    print(ring(5000).next.next.n)
+
+    // through a function, a struct and a list
+    let held = { n: 1 }
+    held.get = fn() { return held.n }
+    print(held.get())
+    let node = new Node()
+    let box = { node: node }
+    node.links.push(box)
+    print(box.node.links[0].node.name)
+}

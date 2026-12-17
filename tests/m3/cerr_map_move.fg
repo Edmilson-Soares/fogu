@@ -1,4 +1,4 @@
 fn main() {
-    let m = {a: ["x"]}
+    let m: map<str, list<str>> = {a: ["x"]}
     let v: list<str> = m["a"]
 }

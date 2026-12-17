@@ -1,0 +1,21 @@
+// Class 6: `let b = m` and a parameter are the same untyped value, as in Fogu 0.8.9.
+fn add(m) { m.added = true }
+fn push(l) { l.push("p") }
+fn main() {
+    let m = { list: [1] }
+    let b = m
+    b.x = 1
+    b.list.push(2)
+    print(m)
+    add(m)
+    push(m.list)
+    print(b)
+    let inner = m.list
+    inner.push(3)
+    print(m.list, b.list)
+    let l = [m, m]
+    l[0].y = 2
+    print(l[1].y, m.y)
+    b = nil
+    print(m.x)
+}

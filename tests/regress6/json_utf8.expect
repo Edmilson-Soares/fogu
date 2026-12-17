@@ -1,0 +1,3 @@
+args $dir/bad_utf8.json $dir/bad_utf8_surrogate.json $dir/bad_utf8_overlong.json $dir/good_utf8.json
+out
+memcheck

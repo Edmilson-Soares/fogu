@@ -1,0 +1,13 @@
+// JSON is UTF-8: text with other bytes is not JSON
+import json from "fogu:json"
+import { fs, process } from "fogu:io"
+fn main() {
+    const path = fs.tempDir() + `/fogu-json-utf8-${process.pid}.json`
+    fs.writeBytes(path, [123, 34, 97, 34, 58, 32, 34, 255, 254, 34, 125])?
+    const text = fs.readText(path)?
+    fs.remove(path)?
+    const d, err = json.parse(text)
+    print(err)
+    const ok, none = json.parse("{\"a\": \"é\"}")
+    print(ok, none)
+}

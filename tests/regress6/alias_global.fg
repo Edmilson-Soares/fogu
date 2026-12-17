@@ -1,0 +1,38 @@
+// Class 1: a global `any` holds the struct; a function has `&P` to it and changes it through the global.
+struct P {
+    tags: list<String> = []
+    name: String = "x"
+    add(s: String) { self.tags.push(s) }
+    clear() { self.tags = [] }
+}
+let g = { p: nil }
+fn drop_all(p: &P) {
+    for t in p.tags {
+        g.p = nil
+        print(t)
+    }
+}
+fn clear_all(p: &P) {
+    for t in p.tags {
+        g.p.clear()
+        print(t)
+    }
+}
+fn view(p: &P) {
+    let s: str = p.name
+    g.p.name = "replaced " + "with something else entirely"
+    print(s)
+}
+fn main() {
+    g.p = new P()
+    for i in 0..3 { g.p.add("item number " + str(i)) }
+    drop_all(g.p)
+    print(g.p)
+    g.p = new P()
+    for i in 0..3 { g.p.add("entry number " + str(i)) }
+    clear_all(g.p)
+    print(len(g.p.tags))
+    g.p.name = "original text that is long enough"
+    view(g.p)
+    print(g.p.name)
+}

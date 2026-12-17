@@ -1,0 +1,18 @@
+// what a function of a const keeps is frozen with it, also when the function is in other places
+struct S {
+    f: fn(): any = fn() { return nil }
+    set(f: fn(): any) { self.f = f }
+}
+fn make(): any {
+    let kept: any = [1]
+    let s = new S()
+    let f = fn(): any { return kept }
+    s.set(f)
+    return s
+}
+const c: any = make()
+fn main() {
+    let got = c.f()
+    got.push(2)
+    print(c.f())
+}

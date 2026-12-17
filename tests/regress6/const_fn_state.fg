@@ -1,0 +1,29 @@
+// Class 2: a top-level `const any` holds closures that keep state of their own (a counter, a list).
+// Eight tasks call them at FOGU_CORES=8: the result must be exact, or calling a closure held by a
+// const must stop with an error (what it captured is frozen with it).
+fn counter() {
+    let st = { n: 0 }
+    return fn() { st.n += 1 return st.n }
+}
+fn collector() {
+    let seen = []
+    return fn(x) { seen.push(x) return len(seen) }
+}
+const c: any = { count: counter(), keep: collector() }
+
+fn work(i: int, out: chan<int>) {
+    let last = 0
+    for k in 0..50000 {
+        last = c.count()
+        c.keep(k)
+    }
+    out <- 1
+}
+
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..8 { fg work(i, out) }
+    let total = 0
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total, c.count(), c.keep(0))
+}

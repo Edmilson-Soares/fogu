@@ -1,0 +1,4 @@
+bad_utf8.json rejected
+bad_utf8_surrogate.json rejected
+bad_utf8_overlong.json rejected
+good_utf8.json accepted [fine, é]

@@ -186,9 +186,8 @@ pub unsafe extern "C" fn fogu_bytes_ends(h: i64, part: i64) -> i64 {
     i64::from(view(h).ends_with(view(part)))
 }
 
-/// The first bytes in hexadecimal: `<3 bytes: 01 02 ff>`.
-#[no_mangle]
-pub unsafe extern "C" fn fogu_print_bytes(h: i64) {
+/// The first bytes in hexadecimal, as `print` shows them: `<3 bytes: 01 02 ff>`.
+pub unsafe fn preview(h: i64) -> String {
     const SHOWN: usize = 32;
     let all = view(h);
     let mut out = format!("<{} byte{}", all.len(), if all.len() == 1 { "" } else { "s" });
@@ -196,7 +195,11 @@ pub unsafe extern "C" fn fogu_print_bytes(h: i64) {
         let _ = write!(out, "{} {b:02x}", if i == 0 { ":" } else { "" });
     }
     out.push_str(if all.len() > SHOWN { " ...>" } else { ">" });
-    Stream::Out.write(out);
+    out
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_print_bytes(h: i64) {
+    Stream::Out.write(preview(h));
 }
 
 // ---- text ----

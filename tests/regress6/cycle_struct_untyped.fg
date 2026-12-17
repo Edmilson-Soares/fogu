@@ -1,0 +1,24 @@
+// Class 5: structs that contain themselves through an untyped field (`items = []`).
+// Run with N from the command line (default 20000). The memory must stay bounded: run.sh compares
+// the max RSS with N=1000000 to that with N=100000 (see the `rss` line of the .expect).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+struct S {
+    items = []
+    pad = nil
+    add(x) { self.items.push(x) }
+}
+fn main() {
+    let n = count()
+    let sum = 0
+    for i in 0..n {
+        let s: any = new S()
+        s.pad = [i, i, i, i, i, i, i, i]
+        s.add(s)
+        sum += len(s.items)
+    }
+    print(sum)
+}

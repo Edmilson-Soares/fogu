@@ -1,0 +1,18 @@
+// Class 4: a chain of maps, `{ next: ... }`, 200000 long, in an `any`: `eq` in main.
+// Expected: it works, or a clear run-time error that the runtime chose (never a crash, and not
+// `stack overflow`, which the same program in main does not give).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let a: any = nil
+    for i in 0..n { a = { next: a } }
+    return a
+}
+fn size(n: int): int { return 3 + n * len("{next: }") }
+fn main() {
+    let a = build(200000)
+    let b = build(200000)
+    print(a == b, a == a)
+}

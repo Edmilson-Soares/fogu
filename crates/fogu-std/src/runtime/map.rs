@@ -209,6 +209,12 @@ pub unsafe extern "C" fn fogu_map_value_addr(h: i64, i: i64) -> i64 {
     m.values.add(i) as i64
 }
 
+/// The keys of a map of text and the places of the values, while no one changes it.
+pub unsafe fn entries(h: i64) -> impl ExactSizeIterator<Item = (Str, *mut i64)> {
+    let m = map(h);
+    (0..m.length as usize).map(|i| unsafe { (*m.keys.add(i) as Str, m.values.add(i)) })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fogu_map_free(h: i64) {
     let m = map(h);

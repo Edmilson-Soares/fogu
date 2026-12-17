@@ -1,4 +1,0 @@
-fn main() {
-    const l = [1, 2]
-    print(`the list is ${l}`)
-}

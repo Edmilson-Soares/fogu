@@ -1,0 +1,28 @@
+import json from "fogu:json"
+fn freeze(v) { const held = v return held }
+fn opt(x, options) { print(x, options?.timeout ?? 500, options) }
+fn kind(v) {
+    if v == nil { return "nothing" }
+    if typeof(v) == "map" { return v.kind ?? "map" }
+    return typeof(v)
+}
+fn walk(t) {
+    if t == nil { return 0 }
+    return t.v + walk(t.left) + walk(t.right)
+}
+fn main() {
+    opt(1, nil)
+    opt(1, { timeout: 5 })
+    opt(1, { retries: 5 })
+    opt(1)
+    print(kind(nil), kind({ kind: "k" }), kind({}), kind(3), kind([1]), kind("t"), kind(1.0))
+    let tree = { v: 1, left: { v: 2, left: nil, right: { v: 4 } }, right: { v: 3 } }
+    print(walk(tree))
+    tree.left.right.right = { v: 10 }
+    print(walk(tree), tree)
+    // 0.8: truth, && and ||
+    let m = { zero: 0, empty: "", yes: true, no: false }
+    print(m.zero ? "t" : "f", m.empty ? "t" : "f", m.no ? "t" : "f", m.missing ? "t" : "f")
+    if m.yes && !m.no { print("both") }
+    if m.no || m.missing { print("never") } else { print("neither") }
+}

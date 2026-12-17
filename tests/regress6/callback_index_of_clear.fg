@@ -1,0 +1,24 @@
+// Class 3: a user `equals` clears it while l.index_of(x) walks that same list.
+// Either the walk goes on over what was there (as in Fogu 0.8), or it stops with a clear error.
+struct K {
+    n: int = 0
+    h = nil
+    new(n: int) { self.n = n }
+    equals(other) {
+        let h = self.h
+        if h == nil { return false }
+        self.h = nil
+        h.list.clear()
+        for i in 0..200 { h.list.push({ junk: i }) }
+        return false
+    }
+}
+fn main() {
+    let h = { list: [] }
+    for i in 0..4 {
+        let k = new K(i)
+        k.h = h
+        h.list.push(k)
+    }
+    print(h.list.index_of(new K(3)), len(h.list))
+}

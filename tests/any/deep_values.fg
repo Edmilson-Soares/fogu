@@ -1,0 +1,85 @@
+// chains of 200,000 structs, functions, lists, maps and of all mixed: freed, printed, compared and
+// cloned without recursion, in main and in a task
+struct N {
+    v: int = 0
+    next = nil
+}
+fn structs(n: int) {
+    let head: any = nil
+    for i in 0..n {
+        let s = new N()
+        s.v = i
+        s.next = head
+        head = s
+    }
+    return head
+}
+fn lists(n: int) {
+    let a: any = []
+    for i in 0..n { a = [a] }
+    return a
+}
+fn maps(n: int) {
+    let m: any = {}
+    for i in 0..n { m = { in: m } }
+    return m
+}
+fn mixed(n: int) {
+    let x: any = nil
+    for i in 0..n {
+        const k = i % 4
+        if k == 0 { x = [x] }
+        if k == 1 { x = { in: x } }
+        if k == 2 {
+            let s = new N()
+            s.next = x
+            x = s
+        }
+        if k == 3 {
+            let prev = x
+            x = [fn() { return prev }, prev]
+        }
+    }
+    return x
+}
+fn functions(n: int) {
+    let f: any = fn() { return 0 }
+    for i in 0..n {
+        let prev = f
+        f = fn() { return prev }
+    }
+    return f
+}
+fn all(n: int): int {
+    let total = 0
+    for which in 0..4 {
+        let a: any = nil
+        let b: any = nil
+        if which == 0 { a = structs(n) b = structs(n) }
+        if which == 1 { a = lists(n) b = lists(n) }
+        if which == 2 { a = maps(n) b = maps(n) }
+        if which == 3 { a = mixed(n) b = mixed(n) }
+        total += len(str(a))
+        if which < 3 && a == b { total += 1 }
+        if which == 1 || which == 2 {
+            let c = a.clone()
+            if c == a { total += 1 }
+            let d = a.deep_clone()
+            if d == a { total += 1 }
+        }
+        a = nil
+        b = nil
+    }
+    let f = functions(n)
+    f = nil
+    return total
+}
+fn task(n: int, out: chan<int>) {
+    out <- all(n)
+}
+fn main() {
+    print(all(200000))
+    const out: chan<int> = chan(1)
+    fg task(200000, out)
+    print(<-out ?? -1)
+}

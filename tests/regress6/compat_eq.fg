@@ -1,0 +1,12 @@
+// Class 6: == of untyped maps and lists compares what they hold, as in Fogu 0.8.9.
+fn main() {
+    let a = { x: [1, 2, { y: "z" }], n: nil }
+    let b = { n: nil, x: [1, 2, { y: "z" }] }
+    print(a == b, a != b, [1, "a", nil] == [1, "a", nil], [1, "a"] == [1, "a", 2])
+    b.x[2].y = "w"
+    print(a == b)
+    print({} == {}, [] == [], { a: 1 } == { a: 1.0 }, { a: nil } == {}, [[]] == [[]])
+    let c = a
+    print(c == a)
+    print([1, "x"] == ["x", 1], { a: 1, b: 2 } == { b: 2, a: 1 })
+}

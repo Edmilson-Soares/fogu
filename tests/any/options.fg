@@ -1,0 +1,47 @@
+// Options of a library: a map for a struct with defaults, and for an `any`.
+struct Options {
+    timeout: int = 5000
+    method: str = "GET"
+    tags: list<str> = []
+    onRetry = nil
+}
+
+fn fetch(url: str, options: &Options): String {
+    if options.onRetry != nil { options.onRetry(options.timeout) }
+    return `${options.method} ${url} ${options.timeout} ${options.tags}`
+}
+
+fn render(template: str, data: any): String {
+    const title: str = data?.title ?? "untitled"
+    let out = `${template} ${title}`
+    if data != nil { for name, value in data { out += ` ${name}=${value}` } }
+    return out
+}
+
+fn loose(x, options) { return x + (options?.by ?? 1) }
+
+fn main() {
+    print(fetch("a"))
+    print(fetch("a", { timeout: 100 }))
+    print(fetch("a", { method: "POST", tags: ["x", "y"], onRetry: fn(n) { print("retry", n) } }))
+    const slow = { timeout: 9000, method: "PUT" }
+    print(fetch("a", slow))
+    const own: Options = { tags: ["own"] }
+    print(fetch("a", &own))
+    print(render("t"), render("t", { title: "T", n: 1, l: [1, "a"] }), render("t", {}))
+    print(loose(1), loose(1, { by: 5 }), loose(1, {}))
+
+    // a copy of everything inside, also of what a const holds, and of cycles
+    const fixed = { a: [1, { b: 2 }] }
+    let copy = fixed.deepClone()
+    copy.a[1].b = 3
+    copy.me = copy
+    const twice = copy.deepClone()
+    print(fixed, copy, twice.me.me.a == copy.a)
+
+    // typed values in a text
+    const typed: list<str> = ["a", "b"]
+    const counts: map<str, int> = { z: 1, a: 2 }
+    const none: int? = nil
+    print(`${typed} ${counts} ${none} ` + str([1.5]))
+}

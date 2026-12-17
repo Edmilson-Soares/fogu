@@ -1,0 +1,35 @@
+// Class 1: a closure that captured the `any` changes the struct while a function reads it by `&P`.
+struct P {
+    tags: list<String> = []
+    name: String = "x"
+    add(s: String) { self.tags.push(s) }
+    wipe() { self.tags = [] }
+    set_name(s: String) { self.name = s }
+}
+fn walk(p: &P, f: fn()) {
+    for t in p.tags {
+        f()
+        print(t)
+    }
+}
+fn view(p: &P, f: fn()) {
+    let s: str = p.name
+    f()
+    print(s)
+}
+fn main() {
+    let m = { p: new P() }
+    for i in 0..3 { m.p.add("captured tag " + str(i)) }
+    let wipe = fn() {
+        m.p.wipe()
+        m.p.set_name("after " + "the closure ran, a long name")
+    }
+    walk(m.p, wipe)
+    print(len(m.p.tags))
+    m.p.set_name("before the closure ran, " + "a long name")
+    view(m.p, wipe)
+    let swap = fn() { m.p = new P() }
+    for i in 0..3 { m.p.add("second tag " + str(i)) }
+    walk(m.p, swap)
+    print(m.p)
+}

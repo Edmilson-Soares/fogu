@@ -1,0 +1,34 @@
+// Class 4: a chain of lists, maps and structs, one after the other, 200000 long, in an `any`: `const` in main.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let head: any = nil
+    for i in 0..n {
+        let r = i % 3
+        if r == 0 { head = [head] } else if r == 1 { head = { next: head } } else {
+            let x = new N()
+            x.v = i
+            x.next = head
+            head = x
+        }
+    }
+    return head
+}
+fn size(n: int): int {
+    let l = 3
+    for i in 0..n {
+        let r = i % 3
+        if r == 0 { l += 2 } else if r == 1 { l += len("{next: }") } else { l += len("N{next: , v: }") + len(str(i)) }
+    }
+    return l
+}
+const top: any = build(200000)
+fn main() {
+    const c = build(200000)
+    print(typeof(c), typeof(top))
+    let w = [c]
+    w = nil
+}

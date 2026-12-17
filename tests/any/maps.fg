@@ -1,0 +1,132 @@
+fn change(m) { m.q = 9 }
+fn add(list, x) { list.push(x) }
+fn find(m, key) { return m[key] }
+fn make(n) { return { n: n, next: nil } }
+
+fn main() {
+    // 1-10: literals, reading, missing keys
+    let o = { name: "Ana", "x-y": 1, ok: true, f: 1.5, none: nil }
+    print(o)
+    print(o.name, o["x-y"], o.missing, o["no"], typeof(o), len(o))
+    print({ b: 1, a: 2 })
+    print({ b: 1, a: 2, "10": 3, "9": 4, B: 5, "é": 6 })
+    let e = {}
+    print(e, len(e), e.x)
+    e["k"] = 1
+    e.j = "two"
+    print(e)
+    o.b = 1
+    o.b = "text"
+    print(o.b, typeof(o.b))
+    print(o.name.upper(), o.name[0], len(o.name))
+
+    // 11-20: nested
+    let n = { a: { b: { v: 1 } }, l: [1, { z: 1 }] }
+    n.a.b.v = 2
+    n["a"]["b"]["w"] = [1, 2]
+    n.l[1].z = "changed"
+    n.l.push(3)
+    n.l[0] += 10
+    n.a.b.v += 5
+    print(n)
+    print(n.a.b.w[1], n.l[-1], len(n.l))
+    print(n?.a?.b?.v, n?.x?.y?.z, n.x ?? "other", n.a.b.v ?? 0)
+    const keyed = "dyn"
+    n[keyed] = 1
+    n[keyed + "2"] = 2
+    print(n[keyed], n.dyn2)
+
+    // 21-32: aliases
+    let p = o
+    p.alias = true
+    print(o.alias, o == p)
+    change(o)
+    print(p.q)
+    let before = len(o)
+    change({ z: 1 })
+    print(len(o) == before)
+    let inner = n.a
+    inner.b.v = 100
+    print(n.a.b.v)
+    let tags = ["x"]
+    let holder = { tags: tags, again: tags }
+    tags.push("y")
+    holder.again.push("z")
+    print(tags, holder)
+    add(holder.tags, 1)
+    print(len(tags))
+    let pair = [o, o]
+    pair[0].w = "w"
+    print(pair[1].w)
+    let grown = {}
+    let root = grown
+    for i in 0..3 {
+        grown.next = { i: i }
+        grown = grown.next
+    }
+    print(root)
+    print(find(o, "name"), find(o, "nothing"))
+    let m1 = make(1)
+    m1.next = make(2)
+    m1.next.next = make(3)
+    print(m1.next.next.n, m1)
+
+    // 33-46: methods
+    let m = { b: 2, a: 1, c: [3] }
+    print(m.keys(), m.values(), m.entries())
+    print(m.has("a"), m.has("z"), m.get("a"), m.get("z"), m.get("z", 7))
+    m.set("d", 4)
+    print(m, m.remove("b"), m.remove("nothing"), m)
+    let merged = m.merge({ a: "new", e: 5 })
+    print(merged, m)
+    let copy = m.clone()
+    copy.a = 50
+    copy.c.push(4)
+    print(m, copy)
+    m.has = 1
+    print(m.has("has"), m["has"], m.has)
+
+    // 47-54: functions inside
+    let counter = { n: 0, inc: nil }
+    counter.inc = fn(by) { counter.n += by return counter.n }
+    print(counter.inc(2), counter.inc(3), counter.n)
+    const ops = { add: fn(a, b) { return a + b }, name: "ops", sub: { neg: fn(x) { return -x } } }
+    print(ops.add(1, 2), ops.add("a", "b"), ops.sub.neg(5), ops.name)
+    const g = ops.add
+    print(g(1, 1), typeof(g))
+    let hidden = { keys: 5, values: fn() { return 7 } }
+    print(hidden.keys, hidden.keys(), hidden.values())
+
+    // 55-62: equality
+    print({ a: 1, b: [1, 2] } == { b: [1, 2], a: 1 }, { a: 1 } == { a: 2 }, { a: 1 } != { a: 1, b: 2 })
+    print({ a: 1 } == { a: 1.0 }, { a: nil } == {}, {} == {})
+    print([{ a: 1 }].contains({ a: 1 }), [1, { a: 1 }].index_of({ a: 1 }))
+
+    // 63-70: iteration
+    for k, v in m { print(k, v) }
+    for k in m { print(k) }
+    for i, x in ["a", { b: 1 }] { print(i, x) }
+    let sum = 0
+    for k, v in { x: 1, y: 2.5, z: 3 } { sum += v }
+    print(sum)
+    for e2 in m.entries() { print(e2[0], e2[1]) }
+    let count = 0
+    while count < 3 {
+        o["k" + str(count)] = count
+        count += 1
+    }
+    print(o.k2, `${o.k1} ${m} ${[1, "a"]}`)
+
+    // keys written as text, and reserved words as names
+    let user = { "id": "7", "name": "Ana" }
+    print(user.id, user["id"], user.name, user)
+    user.id = 8
+    user["name"] = nil
+    print(user["id"] + 1, user.name ?? "nobody")
+    let words = { type: 1, "match": 2, fn: 3, self: 4, "for": 5, struct: { new: 6 } }
+    print(words.type, words.match, words.fn, words.self, words.for, words.struct.new)
+    words.type = "t"
+    words.match += 1
+    words.struct.return = [1]
+    print(words?.type, words.struct?.return, words)
+}

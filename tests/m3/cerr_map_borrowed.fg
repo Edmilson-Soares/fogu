@@ -1,5 +1,5 @@
 fn main() {
-    let m = {a: "x" + "y"}
+    let m: map<str, String> = {a: "x" + "y"}
     let v: str = m["a"]
     m["b"] = "z"
     print(v)
