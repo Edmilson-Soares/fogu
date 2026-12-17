@@ -205,7 +205,7 @@ fn main() {
     print(raw(address, "hello\r\n\r\n")?)
 
     // what the client refuses, or cannot reach
-    for url in ["https://a.b/", "nothing", "http://a b/", "http://127.0.0.1:1/"] {
+    for url in ["nothing", "http://a b/", "http://127.0.0.1:1/"] {
         const _, err = http.get(url)
         if url.ends_with(":1/") { print(err != nil) } else { print(err) }
     }

@@ -1,10 +1,11 @@
-// fogu:http - a server and a client of HTTP/1.1. Bodies are text; there is no TLS yet.
+// fogu:http - a server and a client of HTTP/1.1, also with TLS (fogu:tls). Bodies are text.
 // Reading and writing the messages is in Rust (`network/http.rs`), over the connections of fogu:net/tcp.
 
 import * as data from "fogu:json"
 import * as stderr from "fogu:process/stderr"
 import * as tcp from "fogu:net/tcp"
 import * as time from "fogu:time"
+import * as tls from "fogu:tls"
 
 extern fn fogu_http_read(id: int, kind: int, most: int, ms: int): int
 extern fn fogu_http_item(i: int): *u8
@@ -385,20 +386,42 @@ fn answersOf(app: int): fn(&mut Request): (Response, error) {
     return answers
 }
 
-fn accept(app: int, server: tcp.Server) {
+// The next connection; nil when the server is closed.
+fn next(app: int, server: &tcp.Server): tcp.Stream? {
     while true {
         const conn, err = server.accept()
         if isClosed(app) {
             if !err { conn.close() }
-            return
+            return nil
         }
+        if !err { return conn }
         // too many open files, or one that left before: the next ones can still come
-        if err {
-            time.sleep(20)
-            continue
-        }
+        time.sleep(20)
+    }
+    return nil
+}
+
+fn accept(app: int, server: tcp.Server) {
+    while true {
+        const conn = next(app, &server)
+        if conn == nil { return }
         fg serve(app, conn, apps[app].timeout, apps[app].maxBody, answersOf(app))
     }
+}
+
+fn acceptTls(app: int, server: tcp.Server, limit: int) {
+    while true {
+        const conn = next(app, &server)
+        if conn == nil { break }
+        fg serveTls(server.id, limit, app, conn, apps[app].timeout, apps[app].maxBody, answersOf(app))
+    }
+    tls.forget(server.id)
+}
+
+fn serveTls(server: int, start: int, app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
+    const s, err = tls.welcome(conn, server, start)
+    if err { return }
+    serve(app, s.stream(), limit, most, answers)
 }
 
 // Every copy of it (`share`) is the same server.
@@ -435,11 +458,19 @@ export struct Server {
     // Starts to answer, each connection in a task, and goes on: what holds the program is `signal.wait()`.
     // Port 0 is any free one, which `addr()` says.
     listen(address: str) {
-        if apps[self.id].listener != 0 { return nil, error("the server is already listening") }
-        const server = tcp.server(address)?
-        apps[self.id].listener = server.id
-        unsafe { fogu_http_close(self.id, 0) }
+        const server = opened(self.id, address)?
         fg accept(self.id, server)
+        return nil, nil
+    }
+    // The same with https: `app.listenTls("0.0.0.0:443", &new tls.ServerOptions("cert.pem", "key.pem"))`.
+    listenTls(address: str, options: &tls.ServerOptions) {
+        const server = opened(self.id, address)?
+        const _, err = tls.prepare(&server, options)
+        if err {
+            self.close()
+            return nil, err
+        }
+        fg acceptTls(self.id, server, options.timeout)
         return nil, nil
     }
     addr(): String { return listener(self.id).addr() }
@@ -456,6 +487,14 @@ export struct Server {
         }
     }
     share(): Server { return serverOf(self.id) }
+}
+
+fn opened(app: int, address: str): (tcp.Server, error) {
+    if apps[app].listener != 0 { return nil, error("the server is already listening") }
+    const server = tcp.server(address)?
+    apps[app].listener = server.id
+    unsafe { fogu_http_close(app, 0) }
+    return server, nil
 }
 
 fn listener(app: int): tcp.Server {
@@ -484,6 +523,11 @@ export struct Call {
     headers: map<String, String> = {}
     body: String = ""
     data: bytes                             // sent instead of `body`, if it has something
+    // For https, in place of those of the client.
+    ca: String = ""
+    cert: String = ""
+    key: String = ""
+    insecure: bool = false                  // any certificate is good: whoever is in the middle can read and change everything
 }
 
 export fn request(method: str, url: str): Call {
@@ -494,7 +538,7 @@ export fn request(method: str, url: str): Call {
 }
 
 struct Idle {
-    address: String = ""
+    address: String = ""                    // and what it trusts
     stream: tcp.Stream = new tcp.Stream()
 }
 
@@ -505,7 +549,14 @@ export struct Client {
     timeout: int = LIMIT                    // ms, for each answer
     maxBody: int = MOST_BODY
     redirects: int = MOST_REDIRECTS         // how many it follows
+    // For https, text in PEM or the name of a file: the authorities to trust besides those of the system, and the
+    // certificate of the client, if the server asks for one.
+    ca: String = ""
+    cert: String = ""
+    key: String = ""
     idle: list<Idle> = []
+    // What starts TLS. It is a value so that the code of TLS is only in the programs with a client that has it.
+    secure: (fn(tcp.Stream, str, &tls.Options): (tcp.Stream, error))? = nil
 
     get(url: str): (Response, error) { return self.send(request("GET", url))?, nil }
     head(url: str): (Response, error) { return self.send(request("HEAD", url))?, nil }
@@ -525,6 +576,7 @@ export struct Client {
         let method = String(call.method)
         let body = String(call.body)
         let data = call.data.clone()
+        let options = optionsOf(self, &call)
         let followed = 0
         while true {
             let valid = 0
@@ -533,7 +585,8 @@ export struct Client {
             const host = item(0)
             const address = item(1)
             const target = item(2)
-            const r = exchange(self, method, host, address, target, &headers, body, &data)?
+            const withTls = item(3) != ""
+            const r = exchange(self, method, host, address, target, &headers, body, &data, withTls, &options)?
             const to = r.headers.get("location", "")
             const moved = r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308
             if !moved || to == "" || self.redirects == 0 { return r, nil }
@@ -548,12 +601,14 @@ export struct Client {
             unsafe { fogu_http_join(url, to) }
             url = item(0)
             unsafe { valid = fogu_http_url(url) }
-            if valid != 0 && item(0) != host {
+            if valid != 0 && (item(0) != host || (item(3) != "") != withTls) {
                 // they were for the other one
                 headers.remove("authorization")
                 headers.remove("cookie")
                 headers.remove("proxy-authorization")
                 headers.remove("host")
+                options.cert = ""
+                options.key = ""
             }
         }
     }
@@ -569,6 +624,31 @@ fn withJson(method: str, url: str, value: &data.Json): Call {
     c.headers["content-type"] = "application/json"
     c.body = value.stringify()
     return c
+}
+
+fn optionsOf(c: &Client, call: &Call): tls.Options {
+    let o = new tls.Options()
+    o.ca = String(call.ca != "" ? call.ca : c.ca)
+    o.cert = String(call.cert != "" ? call.cert : c.cert)
+    o.key = String(call.key != "" ? call.key : c.key)
+    o.alpn.push("http/1.1")
+    o.timeout = c.timeout
+    o.insecure = call.insecure
+    return o
+}
+
+fn startTls(conn: tcp.Stream, address: str, options: &tls.Options): (tcp.Stream, error) {
+    return tls.start(conn, address, options, true)?.stream(), nil
+}
+
+// Open, and with TLS if it is https.
+fn connect(c: &Client, host: str, address: str, withTls: bool, options: &tls.Options): (tcp.Stream, error) {
+    if !withTls { return tcp.connectWithin(address, c.timeout)?, nil }
+    const start = c.secure
+    if start == nil { return nil, error(`https://${host}: this client only has http: http.client() has both`) }
+    const conn, err = start(tcp.connectWithin(address, c.timeout)?, address, options)
+    if err { return nil, error(`https://${host}: ${err.message}`) }
+    return conn, nil
 }
 
 // One that is kept for this address, or 0.
@@ -589,15 +669,18 @@ fn kept(c: &mut Client, address: str): int {
     return id
 }
 
-fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, headers: &map<String, String>, body: str, data: &bytes): (Response, error) {
+fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, headers: &map<String, String>, body: str, data: &bytes, withTls: bool, options: &tls.Options): (Response, error) {
+    // two requests only share a connection if they trust the same; one that trusts anyone has its own
+    const place = withTls ? `tls ${address} ${options.ca} ${options.cert}` : String(address)
+    const own = withTls && options.insecure
     // the server can close a kept connection at this moment, and then nobody knows if it did what was asked:
     // only what changes nothing is asked again
     const again = method == "GET" || method == "HEAD"
-    let id = kept(c, address)
+    let id = own ? 0 : kept(c, place)
     while true {
         const reused = id != 0
         let conn = new tcp.Stream()
-        if reused { conn.id = id } else { conn = tcp.connectWithin(address, c.timeout)? }
+        if reused { conn.id = id } else { conn = connect(c, host, address, withTls, options)? }
         id = 0
         conn.setTimeout(c.timeout)
         let none: list<String> = []
@@ -627,9 +710,9 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
             r.data = fogu_own(fogu_http_body())
             if len(r.data) == 0 { r.body = item(3) }
             r.headers = readHeaders(&mut r.cookies)
-            if fogu_http_persistent() != 0 && sent != 0 && c.idle.len() < 8 {
+            if fogu_http_persistent() != 0 && sent != 0 && !own && c.idle.len() < 8 {
                 let idle = new Idle()
-                idle.address = String(address)
+                idle.address = String(place)
                 idle.stream = conn
                 c.idle.push(idle)
             } else { conn.close() }
@@ -640,6 +723,12 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
 
 // The requests that begin with `/` go to `base`: `http.client("http://127.0.0.1:8080")`.
 export fn client(base: str): Client {
+    let c = plain(base)
+    c.secure = startTls
+    return c
+}
+// A client that refuses https. A program with no other one does not have the code of TLS, which is most of its size.
+export fn plain(base: str): Client {
     let c = new Client()
     c.base = String(base)
     return c

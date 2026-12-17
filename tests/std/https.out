@@ -1,0 +1,23 @@
+hello
+1000000
+<3 bytes: 00 01 ff>
+1
+Bearer x 127.0.0.1:
+nobody 127.0.0.1:
+Bearer x 127.0.0.1:
+nobody 127.0.0.1:
+https://server: the certificate is not signed by an authority that is trusted
+hello
+0
+true
+hello
+https://server: the other side does not speak TLS
+error: the connection ended in the middle of a message
+https://server: this client only has http: http.client() has both
+error: timed out
+slow
+error: the connection ended in the middle of a message
+part
+0
+error: cert: no/such/file.pem: No such file or directory
+true
