@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests of `any`: JIT, native, no leaks, and with several cores. What the programs print is what
 # Fogu 0.8.9 prints for the same program (with `this` for `self`, and calling `main()`), except
-# `options` and `cores`, which 0.8 does not have. `cerr_*` are refused, and `err_*` exit with 1 and the text in `.msg`.
+# `options`, `cores`, `const_*`, `borrow`, `cycles_typed`, `deep_values` and `channels_in_any`, which test what
+# 0.8 does not have or what 0.9 adds. `cerr_*` are refused, and `err_*` exit with 1 and the text in `.msg`.
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 fail=0
