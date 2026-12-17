@@ -30,7 +30,7 @@ As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(
 | `m["missing"]`, `m.missing`, `m.get("missing")` | `nil` | an error, `key 'missing' not found` (`err_typed_map_missing.fg`); `get` needs a default |
 | `m.clone()` | shallow: the lists and maps inside are shared; `deep_clone()` copies them | a copy of everything |
 | `const k = m.clone()` | freezes the clone and what it shares with `m`, so `m.l.push(x)` stops (`err_clone_const.fg`) | freezes only the copy |
-| `a == b` | compares what they have, inside too | compares what they have |
+| `a == b` | compares what they have, inside too | refused when it compiles, as in 0.9.0-beta.1 (`==` is not defined for a typed `map` or `list`); compare the elements |
 | a method maps do not have, `m.size()` | an error when the program runs (`err_untyped_map_method.fg`) | refused when it compiles |
 | `let b = m`, an argument | the same map with a second name: a change through one is seen through the other | moved, or borrowed |
 | `for v in m["k"]` with a channel inside | receives until the channel is closed (`channels_in_any.fg`) | the same |
