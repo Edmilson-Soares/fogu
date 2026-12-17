@@ -7,6 +7,7 @@ import * as json from "fogu:json"
 import * as math from "fogu:math"
 import * as net from "fogu:net"
 import * as signal from "fogu:signal"
+import * as sync from "fogu:sync"
 import * as time from "fogu:time"
 
-export { http, io, json, math, net, signal, time }
+export { http, io, json, math, net, signal, sync, time }

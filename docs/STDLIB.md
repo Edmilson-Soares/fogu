@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` |
+| `fogu:std` | `http` `io` `json` `math` `net` `signal` `sync` `time` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -407,6 +407,47 @@ select {
 ### Differences from Fogu 0.8
 
 It is a module, not `Fogu.signal`. The data of an event is text, and `wait` has no names or limit of time: that is `notify` with `select`.
+
+## `fogu:sync`
+
+What tasks share and wait for.
+
+```
+import * as sync from "fogu:sync"
+
+fn download(url: String, gate: sync.Semaphore, total: sync.Atomic<int>, wg: sync.WaitGroup) {
+    gate.acquire()
+    total.add(size(url))
+    gate.release()
+    wg.done()
+}
+
+fn main() {
+    const wg = sync.WaitGroup()
+    const gate = sync.Semaphore(4)              // four at a time
+    const total = sync.Atomic(0)
+    for url in urls() {
+        wg.add()
+        fg download(url, gate, total, wg)
+    }
+    wg.wait()
+    print(total.get())
+}
+```
+
+| | |
+|---|---|
+| `WaitGroup()` | `add(n)` and `add()`, `done()`, `wait()` until the count is zero, `count` |
+| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served |
+| `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
+| `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
+| `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
+| `Channel<T>(n)` | the same as `chan<T>(n)` |
+
+- They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
+- Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
+- `get()` gives a copy. An `Atomic` can have anything that a channel can: numbers, text, lists, structs, but not `T?`.
+- `const n = m.get()` followed by `m.set(n + 1)` is two steps, and another task may come between them: `add`, `compareAndSwap` or a `Mutex` make it one.
 
 ## `fogu:time`
 

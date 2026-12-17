@@ -8,6 +8,8 @@ use std::ptr::null_mut;
 
 const GUARD_BYTES: usize = 64 * 1024;
 const ALL_BYTES: usize = STACK_BYTES + GUARD_BYTES;
+/// Where the handler of an overflow runs.
+const SIGNAL_BYTES: usize = 64 * 1024;
 
 pub struct Stack {
     /// While another task runs: what `switch_stack` keeps is there.
@@ -128,10 +130,9 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
 
 /// The signal runs on a stack of its own, one for each thread: the one of the task has no room.
 pub unsafe fn watch_stacks(_main: *mut Task) {
-    const SIZE: usize = 64 * 1024;
     let mut other: libc::stack_t = std::mem::zeroed();
-    other.ss_sp = Box::leak(vec![0u8; SIZE].into_boxed_slice()).as_mut_ptr().cast();
-    other.ss_size = SIZE;
+    other.ss_sp = Box::leak(vec![0u8; SIGNAL_BYTES].into_boxed_slice()).as_mut_ptr().cast();
+    other.ss_size = SIGNAL_BYTES;
     libc::sigaltstack(&other, null_mut());
     let mut action: libc::sigaction = std::mem::zeroed();
     action.sa_sigaction = fault as *const () as usize;
@@ -139,6 +140,32 @@ pub unsafe fn watch_stacks(_main: *mut Task) {
     libc::sigemptyset(&mut action.sa_mask);
     libc::sigaction(libc::SIGSEGV, &action, null_mut());
     libc::sigaction(libc::SIGBUS, &action, null_mut());
+}
+
+/// The thread ends, after `watch_stacks`.
+pub unsafe fn unwatch_stacks() {
+    let off = libc::stack_t { ss_flags: libc::SS_DISABLE, ..std::mem::zeroed() };
+    let mut was: libc::stack_t = std::mem::zeroed();
+    if libc::sigaltstack(&off, &mut was) == 0 && !was.ss_sp.is_null() {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(was.ss_sp.cast::<u8>(), SIGNAL_BYTES)));
+    }
+}
+
+/// This thread runs only on that processor; `false` if the system refuses or cannot do it.
+#[cfg(target_os = "linux")]
+pub fn pin(processor: usize) -> bool {
+    if processor >= libc::CPU_SETSIZE as usize {
+        return false;
+    }
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(processor, &mut set);
+        libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set) == 0
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn pin(_processor: usize) -> bool {
+    false
 }
 
 /// Wakes a thread that is waiting for the system in `poll`.

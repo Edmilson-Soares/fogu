@@ -21,6 +21,9 @@ struct ExceptionPointers {
 extern "system" {
     fn CreateFiberEx(commit: usize, reserve: usize, flags: u32, start: unsafe extern "system" fn(*mut c_void), parameter: *const c_void) -> Fiber;
     fn ConvertThreadToFiberEx(parameter: *const c_void, flags: u32) -> Fiber;
+    fn ConvertFiberToThread() -> i32;
+    fn GetCurrentThread() -> *mut c_void;
+    fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
     fn DeleteFiber(fiber: Fiber);
     fn SwitchToFiber(fiber: Fiber);
     fn SetThreadStackGuarantee(bytes: *mut u32) -> i32;
@@ -90,6 +93,16 @@ pub unsafe fn watch_stacks(main: *mut Task) {
     ONCE.call_once(|| {
         AddVectoredExceptionHandler(1, fault);
     });
+}
+
+/// The thread ends, after `watch_stacks`.
+pub unsafe fn unwatch_stacks() {
+    ConvertFiberToThread();
+}
+
+/// This thread runs only on that processor; `false` if the system refuses.
+pub fn pin(processor: usize) -> bool {
+    processor < usize::BITS as usize && unsafe { SetThreadAffinityMask(GetCurrentThread(), 1 << processor) } != 0
 }
 
 // ---- the output is the same on every system: "\n" alone, and UTF-8 also in the console ----

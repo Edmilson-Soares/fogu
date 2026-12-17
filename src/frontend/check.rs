@@ -8,6 +8,8 @@ use super::ast::*;
 use crate::diag::{Diagnostic, Span};
 use std::collections::{HashMap, HashSet};
 
+mod shared;
+
 /// Integer widths besides `int` (= `i64`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntKind {
@@ -93,6 +95,8 @@ pub enum Type {
     Error,
     /// `chan<T>`: shared between tasks, with reference counting.
     Chan(&'static Type),
+    /// A `shared struct` with values of this type in its channel: only as the element of a `Chan`.
+    Named(u32, &'static str, &'static Type),
     /// `fn(A): B`: a function and what it keeps, shared with reference counting.
     Fn(&'static FnType),
     /// `T?`: a `T` or `nil`.
@@ -133,6 +137,7 @@ impl Type {
             Type::Array(t, n) => return format!("[{}; {n}]", t.name()),
             Type::Fallible(t) => return format!("({}, error)", t.name()),
             Type::Optional(t) => return format!("{}?", t.name()),
+            Type::Chan(Type::Named(_, n, _)) => return n.to_string(),
             Type::Chan(t) => return format!("chan<{}>", t.name()),
             Type::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|t| t.name()).collect();
@@ -144,7 +149,7 @@ impl Type {
         match self {
             Type::Ref(..) | Type::Ptr(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Fallible(_) | Type::Optional(_) | Type::Chan(_) | Type::Fn(_) => unreachable!(),
             Type::Error => "error",
-            Type::Struct(_, n) => n,
+            Type::Struct(_, n) | Type::Named(_, n, _) => n,
             Type::Int => "int",
             Type::Sized(k) => k.name(),
             Type::Float => "float",
@@ -211,7 +216,7 @@ fn type_from_name(n: &str) -> Option<Type> {
     named_type(n, &[])
 }
 
-fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
+fn named_type(n: &str, structs: &[TypeName]) -> Option<Type> {
     use IntKind::*;
     // an element has to be a value: neither a view nor a reference
     // in a container, `str` is owned text
@@ -329,13 +334,26 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
         "String" => Type::String,
         "error" => Type::Error,
         "bytes" => Type::Bytes,
-        _ => match structs.iter().position(|s| *s == n) {
-            Some(i) => Type::Struct(i as u32, structs[i]),
+        _ => match structs.iter().position(|s| s.name == n) {
+            Some(i) if structs[i].shared.is_some() => return shared::named(i as u32, structs[i], None),
+            Some(i) => Type::Struct(i as u32, structs[i].name),
+            None if n.ends_with('>') => {
+                let (name, argument) = n.strip_suffix('>')?.split_once('<')?;
+                let i = structs.iter().position(|s| s.name == name && s.shared.is_some())?;
+                return shared::named(i as u32, structs[i], Some(*element(argument)?));
+            }
             // the name that Fogu 0.8 gives it
             None if n == "buffer" => Type::Bytes,
             None => return None,
         },
     })
+}
+
+/// The name of a struct, and for a `shared struct` whether it is written `Name<T>`.
+#[derive(Clone, Copy)]
+struct TypeName {
+    name: &'static str,
+    shared: Option<bool>,
 }
 
 fn intern(t: Type) -> &'static Type {
@@ -595,7 +613,7 @@ struct Checker<'a> {
     promoted: Vec<Span>,
     externs: Vec<TExtern>,
     structs: Vec<StructInfo>,
-    names: Vec<&'static str>,
+    names: Vec<TypeName>,
 }
 
 #[derive(Clone)]
@@ -624,7 +642,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             return fail(format!("'{}' is already declared", st.name), st.span);
         }
     }
-    let names: Vec<&'static str> = source.structs.iter().map(|s| &*Box::leak(s.name.clone().into_boxed_str())).collect();
+    let names: Vec<TypeName> = source.structs.iter().map(|s| TypeName { name: Box::leak(s.name.clone().into_boxed_str()), shared: s.shared }).collect();
     let (expanded, structs) = methods(source, &names)?;
     let prog = &expanded;
     let mut seen = HashSet::new();
@@ -725,7 +743,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
 
 /// Turns methods and constructors into functions `Name.method(self: &Name, ...)` and
 /// determines the type of each field.
-fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructInfo>)> {
+fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)> {
     // a method changes `self` if it writes to it or calls on it a method that does
     let mut mutating: HashSet<(&str, &str)> = HashSet::new();
     let mut takes_mut: HashMap<&str, HashSet<usize>> = HashMap::new();
@@ -786,6 +804,10 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
             fields.push((f.name.clone(), ty, f.default.clone()));
         }
         let mut add = |f: &Function, mutable: bool| {
+            if st.shared.is_some() {
+                prog.functions.push(shared::method(st, f));
+                return prog.functions.len() - 1;
+            }
             let mut f = f.clone();
             f.name = format!("{}.{}", st.name, f.name);
             let this = format!("&{}{}", if mutable { "mut " } else { "" }, st.name);
@@ -801,7 +823,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 return fail(format!("'{}' is already declared in '{}'", m.name, st.name), m.span);
             }
         }
-        infos.push(StructInfo { name: names[i], fields, ctor, methods: table });
+        infos.push(StructInfo { name: names[i].name, fields, ctor, methods: table });
     }
     Ok((prog, infos))
 }
@@ -1234,7 +1256,7 @@ fn always_returns(stmts: &[Stmt]) -> bool {
 }
 
 /// Return type: also `(T, error)`.
-fn return_type(t: &(String, Span), structs: &[&'static str]) -> R<Type> {
+fn return_type(t: &(String, Span), structs: &[TypeName]) -> R<Type> {
     let Some(inner) = t.0.strip_prefix('(').and_then(|r| r.strip_suffix(",error)")) else {
         return annotation(t, structs);
     };
@@ -1245,9 +1267,12 @@ fn return_type(t: &(String, Span), structs: &[&'static str]) -> R<Type> {
     Ok(Type::Fallible(intern(value)))
 }
 
-fn annotation(t: &(String, Span), structs: &[&'static str]) -> R<Type> {
+fn annotation(t: &(String, Span), structs: &[TypeName]) -> R<Type> {
     match named_type(&t.0, structs) {
         Some(ty) => Ok(ty),
+        None if structs.iter().any(|s| s.name == t.0 && s.shared == Some(true)) => {
+            fail(format!("'{0}' needs the type of its value: {0}<int>", t.0), t.1)
+        }
         None => fail(
             format!("unknown or unsupported type '{}' (int, i8..i64, u8..u64, float, float32, char, bool, str, String, &T, &mut T, *T, *mut T)", t.0),
             t.1,
@@ -2390,9 +2415,13 @@ impl<'a> Checker<'a> {
     /// The channel and the type of its values.
     fn channel(&mut self, fr: &mut Frame, e: &Expr) -> R<(TExpr, Type)> {
         let c = self.value(fr, e)?;
+        self.channel_of(c, e.span)
+    }
+
+    fn channel_of(&self, c: TExpr, span: Span) -> R<(TExpr, Type)> {
         match c.ty {
-            Type::Chan(t) => Ok((c, *t)),
-            t => fail(format!("expected a channel, got {}", t.name()), e.span),
+            Type::Chan(t) if !matches!(t, Type::Named(..)) => Ok((c, *t)),
+            t => fail(format!("expected a channel, got {}", t.name()), span),
         }
     }
 
@@ -2729,6 +2758,9 @@ impl<'a> Checker<'a> {
                 return fail("an error only has '.message'", span);
             }
             return Ok(TExpr { kind: TKind::ErrorMessage(Box::new(obj)), ty: Type::Str, span });
+        }
+        if let Type::Chan(Type::Named(..)) = obj.ty.inner_ref() {
+            return self.shared_field(obj, field, span);
         }
         let (obj, id) = self.as_struct(obj, object.span)?;
         let (index, ty) = self.field(id, field, span)?;
@@ -3127,7 +3159,12 @@ impl<'a> Checker<'a> {
             }),
             // what the native functions receive and give: the bytes stay with their owner, and what is
             // given is new
-            "fogu_handle" => self.value(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
+            "fogu_handle" => self.expr(fr, arg).map(|v| TExpr { kind: TKind::Convert(Box::new(self.follow(v))), ty: HANDLE, span }),
+            // an empty channel for one value like this
+            "fogu_channel" => self.expr(fr, arg).map(|v| {
+                let one = TExpr { kind: TKind::Int(1), ty: Type::Int, span };
+                TExpr { kind: TKind::MakeChan(Box::new(one)), ty: Type::Chan(intern(v.ty)), span }
+            }),
             "fogu_own" => self.value_as(fr, arg, HANDLE).map(|v| TExpr { kind: TKind::Convert(Box::new(v)), ty: Type::Bytes, span }),
             "fogu_copy" => self.expr(fr, arg).map(|v| copy_of(self.follow(v))),
             _ => return None,
@@ -3163,11 +3200,12 @@ impl<'a> Checker<'a> {
         out: &mut Vec<TStmt>,
     ) -> R<()> {
         let mut l = self.value(fr, list)?;
-        if let Type::Chan(element) = l.ty {
+        if matches!(l.ty, Type::Chan(_)) {
+            let (l, element) = self.channel_of(l, span)?;
             if index.is_some() {
                 return fail("'for' over a channel has a single variable", span);
             }
-            return self.for_channel(fr, var, l, *element, body, span, out);
+            return self.for_channel(fr, var, l, element, body, span, out);
         }
         // a temporary list lives in a hidden local until the end of the loop
         let mut temporary = None;
@@ -3352,6 +3390,9 @@ impl<'a> Checker<'a> {
     }
 
     fn new_struct(&mut self, fr: &mut Frame, name: &str, args: &[Expr], span: Span) -> R<TExpr> {
+        if let Some(made) = self.new_shared(fr, name, args, span) {
+            return made;
+        }
         let Some(Type::Struct(id, sname)) = named_type(name, &self.names) else {
             return fail(format!("'{name}' is not a struct"), span);
         };
@@ -3420,6 +3461,9 @@ impl<'a> Checker<'a> {
         }
         if target.element().is_some() {
             return self.list_method(fr, object, obj, name, args, span);
+        }
+        if let Type::Chan(Type::Named(..)) = target {
+            return self.shared_method(fr, obj, name, args, span);
         }
         if matches!(target, Type::Map(..)) {
             return self.map_method(fr, object, obj, name, args, span);
@@ -3840,7 +3884,7 @@ impl<'a> Checker<'a> {
                 return fail(format!("'{name}' does not take {}: check for nil or use '??'", from.name()), span);
             }
             if matches!(from, Type::Chan(_)) && name != "typeof" {
-                if name == "len" {
+                if name == "len" && !matches!(from, Type::Chan(Type::Named(..))) {
                     return Ok(TExpr { kind: TKind::Len(Box::new(a)), ty: Type::Int, span });
                 }
                 return fail(format!("'{name}' does not take {}", from.name()), span);

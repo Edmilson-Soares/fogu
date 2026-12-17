@@ -153,6 +153,8 @@ pub fn demangle(s: &str) -> String {
 enum Kind {
     Fn,
     Struct,
+    /// A `shared struct`.
+    Shared,
     Const,
     Let,
     Extern,
@@ -310,9 +312,20 @@ fn parse(sources: &Sources, i: usize) -> R<Program> {
     let standard = stdlib::find(&s.path).is_some();
     match program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
         Some(f) => fail(format!("'{}' is already declared or reserved", f.name), f.span),
-        None => Ok(program),
+        None => match program.structs.iter().find(|s| s.shared.is_some() && !standard) {
+            Some(s) => fail("'shared struct' is only for the standard library", s.span),
+            None => Ok(program),
+        },
     }
 }
+
+/// The text of the type of a `shared struct`, from its symbol: `Channel<int>` is a `chan<int>`.
+fn shared_type(target: &str) -> &str {
+    if target.starts_with(CHANNEL) { "chan" } else { target }
+}
+
+/// `Channel`, of `fogu:sync`.
+const CHANNEL: &str = "Channel$m";
 
 impl Loader<'_> {
     /// Loads the dependencies first: the order of `modules` is the order in which top-level variables are initialized.
@@ -401,6 +414,14 @@ impl Loader<'_> {
     }
 }
 
+/// `Atomic<int>`: the name and the type.
+fn split_argument(name: &str) -> (&str, Option<&str>) {
+    match name.strip_suffix('>').and_then(|n| n.split_once('<')) {
+        Some((name, argument)) => (name, Some(argument)),
+        None => (name, None),
+    }
+}
+
 fn is_path(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../")
 }
@@ -429,7 +450,7 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
         Ok(())
     };
     for s in &p.structs {
-        add(&s.name, Kind::Struct, s.span)?;
+        add(&s.name, if s.shared.is_some() { Kind::Shared } else { Kind::Struct }, s.span)?;
     }
     for f in &p.functions {
         add(&f.name, Kind::Fn, f.span)?;
@@ -795,13 +816,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared) => out.push_str(shared_type(&s.target)),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared) => out.push_str(shared_type(&s.target)),
                     _ => out.push_str(word),
                 }
             }
@@ -990,6 +1011,24 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// `Name<argument>(args)`, of a `shared struct`.
+    fn shared(&mut self, target: &str, argument: Option<&str>, mut args: Vec<Expr>, span: Span) -> R<ExprKind> {
+        let mut argument = argument.map(|t| (t.to_string(), span));
+        if let Some(t) = &mut argument {
+            self.ty(t)?;
+        }
+        for a in &mut args {
+            self.expr(a)?;
+        }
+        if target.starts_with(CHANNEL) {
+            if args.len() > 1 {
+                return fail("'Channel' takes at most the buffer size", span);
+            }
+            return Ok(ExprKind::MakeChan(argument, args.pop().map(Box::new)));
+        }
+        Ok(ExprKind::New(argument.map_or(target.to_string(), |t| format!("{target}<{}>", t.0)), args))
+    }
+
     fn expr(&mut self, e: &mut Expr) -> R<()> {
         let span = e.span;
         // `ns.x` and `ns.f(...)` now refer to the symbol of the other module
@@ -999,13 +1038,20 @@ impl Resolver<'_> {
                     match s.kind {
                         Kind::Const | Kind::Let => e.kind = ExprKind::Var(s.target),
                         Kind::Struct => return fail(format!("'{field}' is a struct: create it with 'new'"), span),
+                        Kind::Shared => return fail(format!("'{field}' is a type: {field}() creates one"), span),
                         Kind::Fn | Kind::Extern => return fail(format!("'{field}' is a function: call it"), span),
                     }
                     return Ok(());
                 }
             }
             ExprKind::MethodCall(object, method, args) => {
+                let (method, argument) = split_argument(method);
                 if let Some(s) = self.member(object, method, span)? {
+                    if s.kind == Kind::Shared {
+                        let args = std::mem::take(args);
+                        e.kind = self.shared(&s.target, argument, args, span)?;
+                        return Ok(());
+                    }
                     if !matches!(s.kind, Kind::Fn | Kind::Extern) {
                         return fail(format!("'{method}' is not a function"), span);
                     }
@@ -1029,6 +1075,12 @@ impl Resolver<'_> {
             }
             ExprKind::Var(name) => self.name(name, span)?,
             ExprKind::Call(name, args) => {
+                let (bare, argument) = split_argument(name);
+                if let Some(Binding::Symbol(s)) = self.symbol(bare).filter(|b| matches!(b, Binding::Symbol(s) if s.kind == Kind::Shared)) {
+                    let args = std::mem::take(args);
+                    e.kind = self.shared(&s.target, argument, args, span)?;
+                    return Ok(());
+                }
                 self.name(name, span)?;
                 for a in args.iter_mut() {
                     self.expr(a)?;

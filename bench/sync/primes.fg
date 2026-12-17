@@ -1,0 +1,24 @@
+import * as sync from "fogu:sync"
+
+const total = sync.Atomic(0)
+
+fn primes(from: int, to: int, gate: sync.Semaphore, wg: sync.WaitGroup) {
+    gate.acquire()
+    let n = 0
+    for i in from..to {
+        let d = 2
+        let prime = i > 1
+        while d * d <= i { if i % d == 0 { prime = false; break }; d += 1 }
+        if prime { n += 1 }
+    }
+    total.add(n)
+    gate.release()
+    wg.done()
+}
+fn main() {
+    const wg = sync.WaitGroup()
+    const gate = sync.Semaphore(4)
+    for i in 0..40 { wg.add(); fg primes(i * 200000, (i + 1) * 200000, gate, wg) }
+    wg.wait()
+    print(total.get())
+}

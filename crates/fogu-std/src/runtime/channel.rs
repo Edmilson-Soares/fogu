@@ -2,25 +2,25 @@
 
 use super::memory::{drop_value, raw, raw_free, raw_zeroed, value};
 use super::output::die;
-use super::task::{add_timer, remove_timer, schedule, several, wake, Op, Timer};
+use super::task::{add_timer, give_up, remove_timer, several, wait, wake, Op, Timer};
 use super::text::Str;
 use std::cell::Cell;
 use std::ptr::null_mut;
 use std::sync::atomic::{fence, AtomicBool, AtomicI64, Ordering::*};
 
 /// In the queue of a channel, from the stack of the task or the `select` that waits.
-struct Waiter {
-    op: *mut Op,
-    index: i64,
-    value: i64,
-    next: *mut Waiter,
+pub(super) struct Waiter {
+    pub op: *mut Op,
+    pub index: i64,
+    pub value: i64,
+    pub next: *mut Waiter,
 }
 
 impl Waiter {
-    const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, next: null_mut() };
+    pub const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, next: null_mut() };
 }
 
-struct Channel {
+pub(super) struct Channel {
     items: *mut i64,
     capacity: i64,
     first: i64,
@@ -28,13 +28,17 @@ struct Channel {
     references: AtomicI64,
     /// While several cores run, who uses the rest has this. Nobody waits, or ends a program, for long with it.
     busy: AtomicBool,
-    closed: bool,
-    receivers: *mut Waiter,
+    pub closed: bool,
+    pub receivers: *mut Waiter,
     senders: *mut Waiter,
+    /// What `fogu:sync` counts with it: permits, or tasks that are not done.
+    pub number: i64,
+    /// The largest one, if what waits gives it back.
+    pub most: i64,
 }
 
 impl Channel {
-    fn lock(&self) {
+    pub fn lock(&self) {
         let mut tries = 0u32;
         while several() && self.busy.swap(true, Acquire) {
             tries += 1;
@@ -45,7 +49,7 @@ impl Channel {
         }
     }
 
-    fn unlock(&self) {
+    pub fn unlock(&self) {
         if several() {
             self.busy.store(false, Release);
         }
@@ -64,7 +68,7 @@ impl Channel {
     }
 }
 
-unsafe fn channel<'a>(h: i64) -> &'a mut Channel {
+pub(super) unsafe fn channel<'a>(h: i64) -> &'a mut Channel {
     &mut *(h as *mut Channel)
 }
 
@@ -73,7 +77,7 @@ fn closed() -> ! {
 }
 
 /// The first one that still waits; the caller has to wake it.
-unsafe fn take(queue: *mut *mut Waiter) -> Option<*mut Waiter> {
+pub(super) unsafe fn take(queue: *mut *mut Waiter) -> Option<*mut Waiter> {
     while !(*queue).is_null() {
         let w = *queue;
         *queue = (*w).next;
@@ -84,7 +88,7 @@ unsafe fn take(queue: *mut *mut Waiter) -> Option<*mut Waiter> {
     None
 }
 
-unsafe fn add(mut queue: *mut *mut Waiter, w: *mut Waiter) {
+pub(super) unsafe fn add(mut queue: *mut *mut Waiter, w: *mut Waiter) {
     (*w).next = null_mut();
     while !(*queue).is_null() {
         queue = &raw mut (**queue).next;
@@ -92,7 +96,7 @@ unsafe fn add(mut queue: *mut *mut Waiter, w: *mut Waiter) {
     *queue = w;
 }
 
-unsafe fn remove(mut queue: *mut *mut Waiter, w: *mut Waiter) {
+pub(super) unsafe fn remove(mut queue: *mut *mut Waiter, w: *mut Waiter) {
     while !(*queue).is_null() {
         if *queue == w {
             *queue = (*w).next;
@@ -109,7 +113,7 @@ pub unsafe extern "C" fn fogu_chan_new(capacity: i64) -> i64 {
     }
     let c: *mut Channel = value(size_of::<Channel>()).cast();
     let items = if capacity > 0 { raw(capacity as usize * 8).cast() } else { null_mut() };
-    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: AtomicBool::new(false), closed: false, receivers: null_mut(), senders: null_mut() });
+    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: AtomicBool::new(false), closed: false, receivers: null_mut(), senders: null_mut(), number: 0, most: 0 });
     c as i64
 }
 
@@ -162,11 +166,9 @@ pub unsafe extern "C" fn fogu_chan_free(h: i64) {
     drop_value(h as *mut Channel);
 }
 
+/// The channel is open.
 unsafe fn try_send(h: i64, v: i64) -> bool {
     let c = channel(h);
-    if c.closed {
-        closed();
-    }
     if let Some(w) = take(&raw mut c.receivers) {
         (*(*w).op).received = v;
         wake((*w).op, (*w).index);
@@ -197,37 +199,72 @@ unsafe fn try_receive(h: i64) -> Option<i64> {
     c.closed.then_some(0)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn fogu_chan_send(h: i64, v: i64) {
-    channel(h).lock();
+pub(super) enum Sent {
+    Yes,
+    Closed,
+    /// Nobody will ever receive it (`task::wait`).
+    Stuck,
+}
+
+pub(super) unsafe fn send(h: i64, v: i64) -> Sent {
+    let c = channel(h);
+    c.lock();
+    if c.closed {
+        c.unlock();
+        return Sent::Closed;
+    }
     if try_send(h, v) {
-        return channel(h).unlock();
+        c.unlock();
+        return Sent::Yes;
     }
     let mut op = Op::new();
     let op = &raw mut op;
     let mut w = Waiter { op, value: v, ..Waiter::NONE };
-    add(&raw mut channel(h).senders, &raw mut w);
-    channel(h).unlock();
-    schedule();
-    if (*op).closed {
-        closed();
+    add(&raw mut c.senders, &raw mut w);
+    c.unlock();
+    if !wait(op) {
+        c.lock();
+        remove(&raw mut c.senders, &raw mut w);
+        c.unlock();
+        return Sent::Stuck;
+    }
+    if (*op).closed { Sent::Closed } else { Sent::Yes }
+}
+
+/// `None` if nobody will ever send (`task::wait`).
+pub(super) unsafe fn receive(h: i64) -> Option<i64> {
+    let c = channel(h);
+    c.lock();
+    if let Some(v) = try_receive(h) {
+        c.unlock();
+        return Some(v);
+    }
+    let mut op = Op::new();
+    let op = &raw mut op;
+    let mut w = Waiter { op, ..Waiter::NONE };
+    add(&raw mut c.receivers, &raw mut w);
+    c.unlock();
+    if !wait(op) {
+        c.lock();
+        remove(&raw mut c.receivers, &raw mut w);
+        c.unlock();
+        return None;
+    }
+    Some((*op).received)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_chan_send(h: i64, v: i64) {
+    match send(h, v) {
+        Sent::Yes => {}
+        Sent::Closed => closed(),
+        Sent::Stuck => give_up(),
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_chan_receive(h: i64) -> i64 {
-    channel(h).lock();
-    if let Some(v) = try_receive(h) {
-        channel(h).unlock();
-        return v;
-    }
-    let mut op = Op::new();
-    let op = &raw mut op;
-    let mut w = Waiter { op, ..Waiter::NONE };
-    add(&raw mut channel(h).receivers, &raw mut w);
-    channel(h).unlock();
-    schedule();
-    (*op).received
+    receive(h).unwrap_or_else(|| give_up())
 }
 
 #[no_mangle]
@@ -333,6 +370,7 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
     for i in 0..count {
         let c = case(h, i);
         if matches!((*c).kind, Kind::Send) && channel((*c).channel).closed {
+            unlock(channels);
             closed();
         }
     }
@@ -375,7 +413,7 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
         }
     }
     unlock(channels);
-    schedule();
+    let chosen = wait(op);
     let channels = locked(h, count);
     for i in 0..count {
         let c = case(h, i);
@@ -386,6 +424,9 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
         }
     }
     unlock(channels);
+    if !chosen {
+        give_up();
+    }
     if (*op).closed {
         closed();
     }

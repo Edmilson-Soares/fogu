@@ -1,0 +1,5 @@
+import * as sync from "fogu:sync"
+fn main() {
+    const n = sync.Atomic(9223372036854775807)
+    n.add()
+}

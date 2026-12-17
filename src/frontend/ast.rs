@@ -183,6 +183,8 @@ pub struct Struct {
     /// The `new` method.
     pub ctor: Option<Function>,
     pub methods: Vec<Function>,
+    /// A `shared struct`, which is a channel with a name and methods, and whether it is written `Name<T>`.
+    pub shared: Option<bool>,
     pub span: Span,
 }
 
