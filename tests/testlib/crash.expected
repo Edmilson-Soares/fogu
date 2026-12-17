@@ -38,8 +38,11 @@ crash/crash.test.fg
   FAIL  afterAll dies > afterAll
         error: crash/crash.test.fg:47: expected nil not to be nil
   ok    last
+crash/slow.test.fg
+  ok    each call has its own time > one
+  ok    each call has its own time > two
 crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-9 passed, 15 failed
+11 passed, 15 failed

@@ -1,0 +1,13 @@
+// The time limit (--timeout 1s in run.sh) is for each call of a test or a hook, from when it starts: not
+// for the compiling, nor for the hooks and the test together.
+import { test, describe, beforeAll, beforeEach, afterEach, afterAll } from "fogu:test"
+import { sleep } from "fogu:time"
+
+describe("each call has its own time", () => {
+    beforeAll(() => sleep(600))
+    beforeEach(() => sleep(600))
+    afterEach(() => sleep(600))
+    afterAll(() => sleep(600))
+    test("one", () => sleep(600))
+    test("two", () => sleep(600))
+})

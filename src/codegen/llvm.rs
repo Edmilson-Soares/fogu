@@ -502,6 +502,7 @@ pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver
         let main = ee
             .get_function::<unsafe extern "C" fn() -> i32>("main")
             .map_err(|e| format!("JIT: {e}"))?;
+        fogu_std::base::test::begin();
         main.call()
     };
     if let Some(n) = native {

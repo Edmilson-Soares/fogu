@@ -29,3 +29,10 @@ pub unsafe extern "C" fn fogu_test_event(text: Str) {
     Stream::Out.write([b"\x01fogu-test ", bytes(text), b"\n"].concat());
     Stream::Out.flush();
 }
+
+/// The program is compiled and starts: for `fogu test`, the time limit is for what comes after this.
+pub fn begin() {
+    if std::env::var_os("FOGU_TEST_EVENTS").is_some() {
+        unsafe { fogu_test_event(c"begin".as_ptr().cast()) }
+    }
+}

@@ -406,7 +406,6 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let number = id.parse::<usize>().unwrap_or(usize::MAX);
             let message = |rest: &str| format!("error: {}\n", rest.replace("\\n", "\n"));
-            let mut restart = false;
             match kind {
                 "test" => {
                     state.names.insert(number, rest.replace("\\n", "\n"));
@@ -419,7 +418,6 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     state.owed.test = Some((number, 0));
                     output.clear();
                     started = now;
-                    restart = true;
                 }
                 "call" => {
                     let (what, more) = (id, rest);
@@ -435,8 +433,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                                 // the cleanup of a test of the process before
                                 place = Place::Cleanup(n);
                                 output.clear();
-                                restart = true;
-                            } else {
+                                        } else {
                                 place = Place::Test(n, "afterEach");
                             }
                         }
@@ -453,8 +450,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                             place = Place::AfterAll(n);
                             output.clear();
                             started = now;
-                            restart = true;
-                        }
+                                }
                         _ => {}
                     }
                 }
@@ -478,7 +474,6 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     state.owed.groups.push((number, 0));
                     place = Place::BeforeAll(number, rest.split(',').filter_map(|n| n.parse().ok()).collect());
                     output.clear();
-                    restart = true;
                 }
                 "leave" => {
                     state.owed.groups.retain(|(g, _)| *g != number);
@@ -505,7 +500,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             if place == Place::Top {
                 output.clear();
             }
-            restart
+            true
         });
         let (status, why) = match ended {
             Ended::Status(status) if finished && status.success() => return file_state.reports,
@@ -581,8 +576,11 @@ enum Ended {
     NotStarted(String),
 }
 
-/// Runs the registered tests of a file once; `event` sees each line that it writes, and says whether the
-/// time limit starts again.
+/// The longest that `fogu jit` may take to compile a test file, before it runs.
+const COMPILING: Duration = Duration::from_secs(300);
+
+/// Runs the registered tests of a file once; `event` sees each line that it writes, and says whether it was
+/// an event. Each event starts the time limit again: each call of a test or a hook has its own.
 fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: &str, groups: &str, timeout: Duration, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
     let (reader, writer) = match std::io::pipe() {
         Ok(pair) => pair,
@@ -615,14 +613,17 @@ fn launch(fogu: &Path, file: &str, filter: &str, done: &str, cleanup: &str, grou
             line.clear();
         }
     });
+    // until `begin`, the program is compiled: the time limit is for what it runs
     let mut since = Instant::now();
+    let mut limit = timeout.max(COMPILING);
     loop {
-        let left = timeout.saturating_sub(since.elapsed());
+        let left = limit.saturating_sub(since.elapsed());
         match lines.recv_timeout(left) {
             Ok(line) => {
                 let now = Instant::now();
                 if event(&line, now) {
                     since = now;
+                    limit = timeout;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
