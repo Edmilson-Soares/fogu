@@ -1,0 +1,12 @@
+// a method that changes self, with a reference to the same struct
+struct P {
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    reset(o: &P) { for t in o.tags { self.tags = [] print(t) } }
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.add("first item " + "a")
+    m.p.add("second item " + "b")
+    m.p.reset(m.p)
+}

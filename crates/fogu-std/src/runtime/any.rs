@@ -94,6 +94,11 @@ pub struct Object {
     call: extern "C" fn(i64, i64, i64) -> Any,
     end: extern "C" fn(i64),
     see: extern "C" fn(i64),
+    /// How many references to it are in use that only read it: a call that has `&T` from an `any`, or a
+    /// method that does not change it.
+    shared: u32,
+    /// A reference that changes it is in use: `&mut T` from an `any`, or a method that changes it.
+    exclusive: bool,
 }
 
 impl Object {
@@ -130,8 +135,37 @@ impl Value {
     }
 }
 
-// structs that the program has a reference to
-per_thread! { static BORROWED: Vec<Any> = Vec::new(); }
+// structs that the program has a reference to, and if that reference changes them
+per_thread! { static BORROWED: Vec<(Any, bool)> = Vec::new(); }
+
+/// While a reference to a struct of an `any` is in use, no other path to it (another argument, `self`, a
+/// global) may change it: what the reference reads (a `str` of a field, a loop over a list) would be freed.
+/// Like a `RefCell`: one that changes it, or any number that read it. `strict`: a reference that reads it
+/// cannot begin while one that changes it is in use; a method that only reads may, because it ends first.
+unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
+    let frozen = !matches!((*node(v)).frozen, Frozen::No);
+    if exclusive {
+        change(v);
+        if (*o).exclusive || (*o).shared > 0 {
+            die([&b"cannot change this "[..], &shown((*o).name), b": a reference to it is in use (a parameter, or the self of a method)"].concat());
+        }
+        (*o).exclusive = true;
+    } else if (*o).exclusive && strict {
+        die([&b"cannot take a reference to this "[..], &shown((*o).name), b": a reference that changes it is in use"].concat());
+    } else if !frozen {
+        // what a const froze never changes, and several cores may read it
+        (*o).shared += 1;
+    }
+}
+
+/// The end of what `lend` began.
+unsafe fn give_back(v: Any, o: *mut Object, exclusive: bool) {
+    if exclusive {
+        (*o).exclusive = false;
+    } else if matches!((*node(v)).frozen, Frozen::No) && (*o).shared > 0 {
+        (*o).shared -= 1;
+    }
+}
 
 fn node(v: Any) -> *mut Node {
     if v & 7 == 0 { v as *mut Node } else { null_mut() }
@@ -379,7 +413,7 @@ pub unsafe extern "C" fn fogu_any_struct(handle: i64, name: Str, fields: Str, me
     let o: *mut Object = value(size_of::<Object>()).cast();
     let (access, call) = (transmute(access as usize), transmute(call as usize));
     let (end, see) = (transmute(end as usize), transmute(see as usize));
-    o.write(Object { handle, name, fields, methods, access, call, end, see });
+    o.write(Object { handle, name, fields, methods, access, call, end, see, shared: 0, exclusive: false });
     make(Value::Struct(o))
 }
 /// Takes a channel. `name`: "chan<int>".
@@ -502,10 +536,8 @@ pub unsafe extern "C" fn fogu_any_to_map(v: Any, wanted: Str) -> i64 {
 pub unsafe extern "C" fn fogu_any_borrow(v: Any, changes: i64, wanted: Str) -> i64 {
     match read(v) {
         Value::Struct(o) if text::bytes((*o).name) == text::bytes(wanted) => {
-            if changes != 0 {
-                change(v);
-            }
-            BORROWED.get().push(retain(v));
+            lend(v, o, changes != 0, true);
+            BORROWED.get().push((retain(v), changes != 0));
             &raw mut (*o).handle as i64
         }
         other => mismatch(wanted, other),
@@ -513,9 +545,12 @@ pub unsafe extern "C" fn fogu_any_borrow(v: Any, changes: i64, wanted: Str) -> i
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_returned(address: i64) {
-    let same = |v: &Any| matches!(read(*v), Value::Struct(o) if &raw mut (*o).handle as i64 == address);
+    let same = |(v, _): &(Any, bool)| matches!(read(*v), Value::Struct(o) if &raw mut (*o).handle as i64 == address);
     if let Some(i) = BORROWED.get().iter().rposition(same) {
-        let v = BORROWED.get().remove(i);
+        let (v, exclusive) = BORROWED.get().remove(i);
+        if let Value::Struct(o) = read(v) {
+            give_back(v, o, exclusive);
+        }
         fogu_any_release(v);
     }
 }
@@ -863,13 +898,13 @@ pub unsafe fn struct_method(v: Any, o: *mut Object, name: Str, args: &[Any]) -> 
             continue;
         }
         let wants = parts.next().and_then(|n| std::str::from_utf8(n).ok()?.parse().ok()).unwrap_or(0);
-        if parts.next() == Some(b"m") {
-            change(v);
-        }
+        let changes = parts.next() == Some(b"m");
         let args = arguments(args, wants);
+        lend(v, o, changes, false);
         // it may be the last one that has the struct
         retain(v);
         let result = ((*o).call)(&raw mut (*o).handle as i64, k as i64, args.as_ptr() as i64);
+        give_back(v, o, changes);
         fogu_any_release(v);
         return Some(result);
     }
@@ -933,8 +968,9 @@ pub unsafe extern "C" fn fogu_any_option(v: Any, name: Str, whole: Str) -> Any {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_set_field(v: Any, name: Str, x: Any) {
     if let Value::Struct(o) = read(v) {
-        change(v);
         let Some(k) = (*o).field(name) else { no_member(o, "field", name) };
+        lend(v, o, true, false);
+        give_back(v, o, true);
         // 0 is the sign to read
         ((*o).access)((*o).handle, k, if x == 0 { NIL } else { retain(x) });
         return;
