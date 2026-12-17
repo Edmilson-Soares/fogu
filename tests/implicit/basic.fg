@@ -1,0 +1,30 @@
+// x = 3 declares x; then x = 5 assigns to it; the types are inferred as with let
+fn main() {
+    x = 3
+    print(x)
+    x = 5
+    print(x)
+    n = 42
+    s = "text" + "!"
+    b = true
+    f = 1.5
+    print(typeof(n), typeof(s), typeof(b), typeof(f))
+    print(n, s, b, f)
+    count = 0
+    if b {
+        // the outer variable
+        count = count + 1
+    }
+    print(count)
+    {
+        // an explicit let is independent
+        let count = 100
+        count = count + 1
+        print(count)
+    }
+    print(count)
+    typed: i32 = 7
+    print(typeof(typed), typed)
+    typed: i32 = 8
+    print(typed)
+}

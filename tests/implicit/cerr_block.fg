@@ -1,0 +1,7 @@
+fn main() {
+    const c = true
+    if c {
+        x = 1
+    }
+    print(x)
+}

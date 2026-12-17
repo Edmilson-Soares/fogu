@@ -1,0 +1,27 @@
+// a name first assigned in a loop body is a new variable in each iteration
+fn main() {
+    let total = 0
+    for i in 0..3 {
+        let sq = i * i
+        total += sq
+        let label = `item ${i}`
+        print(label, sq)
+    }
+    print(total)
+    let k = 0
+    while k < 3 {
+        k += 1
+        let msg = "k=" + str(k)
+        print(msg)
+    }
+    let names = ["a" + "1", "b" + "2"]
+    for nm in names {
+        let up = nm + "!"
+        print(up)
+    }
+    loop {
+        let last = total * 2
+        print(last)
+        break
+    }
+}

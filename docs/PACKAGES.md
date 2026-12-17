@@ -39,10 +39,24 @@ In a terminal, `fogu init` asks for the name and the entry file; with `-y` it do
 | `link` | code in other languages: see below. Fogu 0.8 does not have it |
 | `service` | the program as a service: see `fogu --compile` |
 | `exclude` | a list of files and folders of a package that Fogu 0.8 leaves out of an executable. Here only the code that the program uses goes in, so it changes nothing |
+| `compiler` | options of the language for the files of the project: see below. Fogu 0.8 does not have it |
 
 Any other key is kept when `fogu` writes the file, and ignored; only `embed` is an error in `fogu --compile`, which does not put files inside the executable yet. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
 
 The project files of before, `fogu.toml` and `be.toml`, are not read: `fogu` says so when it finds one.
+
+## Options of the compiler
+
+```json
+"compiler": { "implicit_variables": true, "warn_implicit_variables": true }
+```
+
+| Key | Default | |
+|---|---|---|
+| `implicit_variables` | `false` | `x = 3` in a function declares `x` when no variable `x` is visible, as `let x = 3` would (see "Implicit declaration" in `SPECIFICATION.md`) |
+| `warn_implicit_variables` | `true` | with `implicit_variables`, a warning for each variable declared that way. A name close to that of a visible variable is always warned about |
+
+Each value is `true` or `false`; anything else is an error, which names the key. Unknown keys inside `compiler` are ignored and kept. The options apply to the files of the project, each one with those of the closest `fogu.json` above it: a package keeps its own. `fogu new` and `fogu init` do not write them. A file outside any project, code given with `-p` or on stdin, and the standard modules have them off.
 
 ## Scripts
 

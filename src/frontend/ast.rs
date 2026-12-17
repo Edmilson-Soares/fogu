@@ -101,8 +101,8 @@ pub struct Stmt {
 #[derive(Debug, Clone)]
 pub enum StmtKind {
     Let { name: String, mutable: bool, ty: Option<(String, Span)>, init: Expr },
-    /// `op` is `None` for `=`, and the operator for `+=`, `-=`, ...
-    Assign { name: String, op: Option<BinOp>, value: Expr },
+    /// `op` is `None` for `=`, and the operator for `+=`, `-=`, ...; `ty` is that of `x: T = v` (see `implicit`).
+    Assign { name: String, op: Option<BinOp>, ty: Option<(String, Span)>, value: Expr },
     Expr(Expr),
     If { cond: Expr, then: Vec<Stmt>, els: Vec<Stmt> },
     While { cond: Expr, body: Vec<Stmt> },
@@ -214,6 +214,10 @@ pub struct Program {
     pub inner_names: std::collections::HashSet<String>,
     /// The `const` of the imported modules: text in them is copied by who reads it, and never moved.
     pub constants: std::collections::HashSet<String>,
+    /// Notes for the error "undefined variable" at these places (see `implicit`).
+    pub notes: std::collections::HashMap<Span, (String, Option<Span>)>,
+    /// Warnings of the compiler, in no order.
+    pub warnings: Vec<crate::diag::Diagnostic>,
 }
 
 /// `import d from "p"`, `import * as n from "p"`, `import { a, b as c } from "p"`.

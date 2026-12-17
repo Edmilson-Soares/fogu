@@ -1,0 +1,16 @@
+// inside a function without a name, a name visible nowhere is a local of that function
+fn main() {
+    let base = 10
+    let add = fn(n: int): int {
+        let result = n + base
+        return result
+    }
+    print(add(5), add(1))
+    print(base)
+    let label = "v" + "1"
+    let show = fn(): String {
+        let text = label + "!"
+        return text
+    }
+    print(show())
+}

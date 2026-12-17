@@ -1,0 +1,14 @@
+// an implicit variable is borrowed and moved as one declared with let
+fn show(t: &String) { print(*t) }
+fn take(t: String) { print(len(t)) }
+fn bump(n: &mut int) { *n += 1 }
+fn main() {
+    s = "a" + "b"
+    show(&s)
+    c = 1
+    bump(&mut c)
+    print(c)
+    view: str = s
+    print(view)
+    take(s)
+}

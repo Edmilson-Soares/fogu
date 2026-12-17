@@ -1,0 +1,6 @@
+fn main() {
+    a = String("x")
+    v: str = a
+    a = "y" + "z"
+    print(v)
+}

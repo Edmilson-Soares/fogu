@@ -1,0 +1,6 @@
+fn main() {
+    let counter = 0
+    for i in 0..3 { counter += i }
+    let couter = counter + 1
+    print(couter)
+}

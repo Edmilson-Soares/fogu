@@ -1,0 +1,54 @@
+// `?`, early returns, structs, lists, maps, templates and String
+struct Point {
+    x: int = 0
+    y: int = 0
+    fn moved(d: int) {
+        let nx = self.x + d
+        return nx
+    }
+}
+fn parse(s: String) {
+    if len(s) == 0 { return nil, error("empty") }
+    return len(s), nil
+}
+fn twice(s: String) {
+    let n = parse(s)?
+    let doubled = n * 2
+    if doubled > 6 {
+        let note = "big " + str(doubled)
+        print(note)
+        return doubled, nil
+    }
+    return doubled, nil
+}
+fn first_big(xs: list<int>): int {
+    for v in xs {
+        let big = v > 10
+        if big { return v }
+    }
+    return -1
+}
+fn main() {
+    const v, err = twice("abcd" + "")
+    print(v, err)
+    const w, err2 = twice("" + "")
+    print(w, err2)
+    print(first_big([1, 20, 3]), first_big([1]))
+    let p = new Point()
+    p.x = 3
+    print(p.x, p.y, p.moved(2))
+    let m = {a: 1, b: 2}
+    m["c"] = 3
+    print(len(m), m["c"])
+    let items = [1, 2]
+    items.push(3)
+    print(len(items), items[2])
+    let words = ["x" + "y"]
+    words.push("z" + "w")
+    print(words)
+    let t = `x=${p.x} n=${len(items)}`
+    print(t)
+    let s = String("own")
+    s = s + "ed"
+    print(s)
+}

@@ -1,7 +1,8 @@
 //! Projects: `fogu new`, `fogu init` and the `fogu.json` file, which has the format of Fogu 0.8.
 //!
 //! `fogu.json` says where a program starts, so that `fogu run` needs no file; where its packages come from (see
-//! `packages`), the libraries of other languages (`link`, see `native`) and the scripts. What else it has is kept.
+//! `packages`), the libraries of other languages (`link`, see `native`), the scripts and the options of the compiler
+//! (`compiler`). What else it has is kept.
 
 use super::json::{object, Json};
 use std::collections::BTreeMap;
@@ -32,6 +33,49 @@ pub struct Project {
     pub service: Json,
     /// Files that Fogu 0.8 puts inside the executable.
     pub embed: bool,
+    /// The `"compiler"` object.
+    pub compiler: Compiler,
+}
+
+/// The `"compiler"` object of `fogu.json`: options of the language for the files of the project. A key that is not
+/// there is `None`; unknown keys are ignored.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Compiler {
+    /// `x = 3` declares `x` when no variable `x` is visible. Off by default.
+    pub implicit_variables: Option<bool>,
+    /// A warning for each variable declared that way. On by default when they are on.
+    pub warn_implicit_variables: Option<bool>,
+}
+
+impl Compiler {
+    fn read(json: &Json) -> Result<Compiler, String> {
+        let options = match json.get("compiler") {
+            None | Some(Json::Null) => return Ok(Compiler::default()),
+            Some(options @ Json::Object(_)) => options,
+            Some(_) => return Err("\"compiler\" must be an object: { \"implicit_variables\": true }".into()),
+        };
+        let flag = |key: &str| match options.get(key) {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(format!("\"{key}\", in \"compiler\", must be true or false")),
+        };
+        Ok(Compiler { implicit_variables: flag("implicit_variables")?, warn_implicit_variables: flag("warn_implicit_variables")? })
+    }
+
+    /// The options of the project that has `file`: those of the closest `fogu.json`, going up. A file outside
+    /// projects, or that does not exist (code given on the command line), has none. A `fogu.json` that is not
+    /// JSON is reported by the commands that need the project, as before: here it has no options.
+    pub fn of_file(file: &Path) -> Result<Compiler, String> {
+        if !file.is_file() {
+            return Ok(Compiler::default());
+        }
+        let Ok(file) = std::path::absolute(file) else { return Ok(Compiler::default()) };
+        let Some(root) = file.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file()) else { return Ok(Compiler::default()) };
+        match read_manifest(root) {
+            Ok(Some(json)) => Compiler::read(&json).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
+            _ => Ok(Compiler::default()),
+        }
+    }
 }
 
 impl Project {
@@ -306,6 +350,7 @@ fn parse(json: &Json, root: &Path) -> Result<Project, String> {
         scripts: texts("scripts")?,
         service: json.get("service").cloned().unwrap_or_default(),
         embed: json.get("embed").is_some_and(|e| !matches!(e, Json::Null) && *e != Json::List(Vec::new())),
+        compiler: Compiler::read(json)?,
     })
 }
 
@@ -326,6 +371,9 @@ mod tests {
         assert_eq!((p.entry.as_path(), p.name.as_str()), (Path::new("/p/main.fg"), "p"));
         assert_eq!(project(r#"{"main": "a.fg"}"#).unwrap().entry, Path::new("/p/a.fg"));
         assert_eq!(project(r#"{"name": "../My App"}"#).unwrap().name, "My-App");
+        assert_eq!(project("{}").unwrap().compiler, Compiler::default());
+        let c = project(r#"{"compiler": {"implicit_variables": true, "other": [1]}}"#).unwrap().compiler;
+        assert_eq!(c, Compiler { implicit_variables: Some(true), warn_implicit_variables: None });
     }
 
     #[test]
@@ -339,6 +387,9 @@ mod tests {
             (r#"{"link": {"": "system"}}"#, "invalid library name ''"),
             (r#"{"link": {"../x": "system"}}"#, "invalid library name '../x'"),
             (r#"{"link": {"a b": "system"}}"#, "invalid library name 'a b'"),
+            (r#"{"compiler": true}"#, "\"compiler\" must be an object"),
+            (r#"{"compiler": {"implicit_variables": "yes"}}"#, "\"implicit_variables\", in \"compiler\", must be true or false"),
+            (r#"{"compiler": {"warn_implicit_variables": 1}}"#, "\"warn_implicit_variables\", in \"compiler\", must be true or false"),
         ] {
             assert!(project(text).unwrap_err().contains(message), "{text}");
         }

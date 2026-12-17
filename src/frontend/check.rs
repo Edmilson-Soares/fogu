@@ -1764,7 +1764,12 @@ impl<'a> Checker<'a> {
         if self.prog.functions.iter().any(|f| f.name == name) || is_builtin(name) {
             return fail(format!("'{name}' is a function of the language: it cannot be a value"), span);
         }
-        fail(format!("undefined variable '{name}'"), span)
+        let error = Diagnostic::new(format!("undefined variable '{name}'"), span);
+        Err(match self.prog.notes.get(&span) {
+            Some((note, Some(at))) => error.with_note_at(note.clone(), *at),
+            Some((note, None)) => error.with_note(note.clone()),
+            None => error,
+        })
     }
 
     fn condition(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
@@ -1911,8 +1916,15 @@ impl<'a> Checker<'a> {
                 }
                 out.push(TStmt::ReturnPair(v, err, scoped(fr, 0)));
             }
-            StmtKind::Assign { name, op, value } => {
+            StmtKind::Assign { name, op, ty, value } => {
                 let var = self.lookup(fr, name, s.span)?;
+                // `x: T = v` to a variable that exists: `T` is its type
+                if let Some(t) = ty {
+                    let want = annotation(t, &self.names)?;
+                    if want != var.ty {
+                        return fail(format!("type mismatch: '{name}' is {}, not {}", var.ty.name(), want.name()), t.1);
+                    }
+                }
                 if let Place::Local(l) = var.place {
                     if fr.unchecked.iter().any(|&(_, e)| e == l) {
                         return fail(format!("cannot assign to '{name}' before checking it"), s.span);

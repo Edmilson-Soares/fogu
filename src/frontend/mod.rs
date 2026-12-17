@@ -4,6 +4,7 @@
 pub mod ast;
 pub mod check;
 pub mod cores;
+pub mod implicit;
 pub mod lexer;
 pub mod lower;
 pub mod modules;
@@ -39,7 +40,14 @@ pub fn compile_file(src: &str, file: &str, start: Start) -> Result<(ir::Module, 
 
 fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
     let mut sources = modules::Sources::default();
-    let (typed, functions) = analyse(src, file, start, &mut sources, &mut Seen::default()).map_err(|d| sources.render(&d))?;
+    let mut seen = Seen::default();
+    let result = analyse(src, file, start, &mut sources, &mut seen);
+    // to stderr, also when there is an error; they do not change the exit code
+    let warnings = seen.warnings.take();
+    if !warnings.is_empty() {
+        eprint!("{}", sources.render_warnings(&warnings));
+    }
+    let (typed, functions) = result.map_err(|d| sources.render(&d))?;
     let module = lower::lower(&typed);
     crate::driver::check_ir(&module, "lowering")?;
     Ok((module, functions))
@@ -60,6 +68,8 @@ pub fn diagnose(src: &str, file: &str, start: Start) -> (Option<modules::Report>
 pub struct Seen {
     /// Each variable where it is used, with its type.
     pub types: std::cell::RefCell<Vec<(String, crate::diag::Span, String)>>,
+    /// The warnings of the program (see `implicit`).
+    pub warnings: std::cell::RefCell<Vec<crate::diag::Diagnostic>>,
     modules: Vec<String>,
 }
 
@@ -77,6 +87,7 @@ fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, 
     let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
     let program = modules::load(src, file, start, &|name| crate::driver::packages::locate(dir, name), sources)?;
     seen.modules = program.modules.clone();
+    seen.warnings.replace(program.warnings.clone());
     let mut typed = check::check(&program, seen)?;
     own::check(&mut typed)?;
     Ok((typed, program.functions.len()))

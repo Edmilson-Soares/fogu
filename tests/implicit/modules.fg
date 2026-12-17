@@ -1,0 +1,7 @@
+import { greet, limit } from "./lib/helper"
+
+fn main() {
+    msg = greet("ana")
+    total = limit + 1
+    print(msg, total)
+}

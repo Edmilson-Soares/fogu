@@ -1,0 +1,4 @@
+fn f(n: int) {
+    n = "text"
+}
+fn main() { f(1) }

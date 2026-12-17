@@ -71,7 +71,7 @@ fn stmt(s: &Stmt) -> String {
     match &s.kind {
         StmtKind::Let { name, mutable, ty, init } => format!("({} {name} {} {})", binding(mutable), ty_or(ty), expr(init)),
         StmtKind::LetPair { value, error, mutable, init } => format!("({} {value},{error} {})", binding(mutable), expr(init)),
-        StmtKind::Assign { name, op, value } => format!("({} {name} {})", assign(op), expr(value)),
+        StmtKind::Assign { name, op, value, .. } => format!("({} {name} {})", assign(op), expr(value)),
         StmtKind::AssignThrough { target, op, value } => format!("({} (deref {}) {})", assign(op), expr(target), expr(value)),
         StmtKind::AssignField { object, field, op, value } => format!("({} (. {} {field}) {})", assign(op), expr(object), expr(value)),
         StmtKind::AssignIndex { object, index, op, value } => {

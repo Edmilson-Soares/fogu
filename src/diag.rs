@@ -1,6 +1,6 @@
 //! Spans and diagnostics (error messages with location).
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -52,6 +52,15 @@ impl Diagnostic {
 
     /// Formats the error with line/column and the source line underlined.
     pub fn render(&self, file: &str, src: &str) -> String {
+        self.render_as("error", file, src)
+    }
+
+    /// The same as a warning, which does not stop the compiler.
+    pub fn render_warning(&self, file: &str, src: &str) -> String {
+        self.render_as("warning", file, src)
+    }
+
+    fn render_as(&self, kind: &str, file: &str, src: &str) -> String {
         let start = self.span.start.min(src.len());
         let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
         let line_end = src[start..].find('\n').map_or(src.len(), |i| start + i);
@@ -62,7 +71,7 @@ impl Diagnostic {
         let gutter = line_no.to_string();
         let pad = " ".repeat(gutter.len());
 
-        let mut out = format!("error: {}\n", self.message);
+        let mut out = format!("{kind}: {}\n", self.message);
         out += &format!("{pad}--> {file}:{line_no}:{col}\n");
         out += &format!("{pad} |\n");
         out += &format!("{gutter} | {}\n", &src[line_start..line_end]);

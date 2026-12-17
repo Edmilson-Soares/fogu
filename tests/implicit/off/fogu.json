@@ -1,0 +1,6 @@
+{
+  "name": "off",
+  "compiler": {
+    "implicit_variables": false
+  }
+}

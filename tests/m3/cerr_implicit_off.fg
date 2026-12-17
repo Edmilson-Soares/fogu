@@ -1,0 +1,5 @@
+// outside a project, an assignment never declares a variable
+fn main() {
+    x = 3
+    print(x)
+}

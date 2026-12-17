@@ -1,0 +1,6 @@
+fn main() {
+    counter = 0
+    for i in 0..3 { counter += i }
+    couter = counter + 1
+    print(couter)
+}

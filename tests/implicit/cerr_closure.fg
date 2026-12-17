@@ -1,0 +1,5 @@
+fn main() {
+    n = 1
+    const f = fn() { n = 2 }
+    f()
+}

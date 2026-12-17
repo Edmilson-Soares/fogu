@@ -28,7 +28,7 @@ const MAX_DEPTH: usize = 200;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), notes: Default::default(), warnings: Vec::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -691,6 +691,13 @@ impl Parser {
             return self.error("imports and exports go at the top level of a file");
         } else if self.is_word("fn") {
             return self.error("a function inside another one is a value: const f = fn(...) { ... }");
+        } else if matches!(self.peek(), Tok::Ident(_)) && self.peek_at(1) == &Tok::Punct(":") && !self.toks[self.pos + 1].nl {
+            // `x: T = v`: a declaration by assignment, see `implicit`
+            let (name, _) = self.ident()?;
+            self.bump();
+            let ty = self.type_name()?;
+            self.expect("=")?;
+            StmtKind::Assign { name, op: None, ty: Some(ty), value: self.expr()? }
         } else {
             let e = self.expr()?;
             if self.is("<-") && !self.nl() {
@@ -713,7 +720,7 @@ impl Parser {
                 Some(op) => match e.kind {
                     ExprKind::Var(name) => {
                         self.bump();
-                        StmtKind::Assign { name, op, value: self.expr()? }
+                        StmtKind::Assign { name, op, ty: None, value: self.expr()? }
                     }
                     ExprKind::Deref(target) => {
                         self.bump();

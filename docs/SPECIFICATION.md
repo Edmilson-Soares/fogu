@@ -10,6 +10,25 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function.
 - Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
 
+## Implicit declaration
+
+Off by default; on per project with `"compiler": { "implicit_variables": true }` in `fogu.json` (see `PACKAGES.md`). A file outside any project has it off. Neither Fogu 0.8.9 nor 0.9.0-beta.1 declared a variable with `x = 3`: with the option off, a program means what it meant, and `x = 3` with no `x` is still "undefined variable 'x'" (with a note on how to declare it, when the project does not set the option).
+
+With it on, in the body of a function (and of a method, a constructor or a function without a name):
+
+- `x = v` and `x: T = v` declare `x` when no variable `x` is visible: in the current block, in the blocks around it, among the parameters of the function or among the top-level variables of the file. The declaration is exactly `let x = v` (`let x: T = v`): mutable, its type inferred by the same rules, with the same ownership, borrowing and destruction. The program is the same as the one written with `let`, and so is its Fogu IR: it costs nothing at run time.
+- If `x` is visible, the statement assigns to that variable, as before: never a new one. A constant is refused, the type must be the same (a later assignment never changes it), and the rules of borrowing apply. `x: T = v` to a visible `x` is an assignment that also says the type: `T` must be the type of `x`. An inner block that assigns to a name of an outer block changes the outer variable; to hide it, use `let`.
+- The variable belongs to the block where it is assigned: `if c { x = 1 } print(x)` is "undefined variable 'x'", with a note that says where it was declared. In a loop, a name first assigned in the body is a new variable in each iteration, as with `let`.
+- Only a simple assignment to a name declares: not `x += 1`, not `a.b = 1`, not `a[0] = 1`, not `*p = 1`, and not two names (`v, err = f()`: write `let v, err = f()`).
+- Never a global (the top level of a file only has declarations) and never a parameter. The name of a function, a struct, a C function, an import or a builtin (`print`, `int`, ...), and `_`, are never declared by an assignment: the assignment is refused as before.
+- Inside a function without a name, a name visible around it follows the rule of today for what it keeps: it cannot be assigned ("the function keeps a copy of it"); a name visible nowhere is a new local of that function. `fg f()` only launches a call, so the same holds there.
+- `x = f()?`, templates, structs, lists, maps and `String`s behave as with `let`, because it is `let`.
+
+Warnings, in source order, on stderr; they do not change the exit code:
+
+- With `"warn_implicit_variables"` (on by default when the option is on): `warning: 'couter' is a new variable`, with the note "assigning to a name that does not exist declares it; write `let couter = ...` to declare it on purpose".
+- Always, even with that warning off: when the new name is close to that of a visible variable, the warning is "'couter' is a new variable: did you mean 'counter'?". Close is an edit distance of at most 2, and at most a third of the length of the longer name, so that short names (`x`, `i`, `id`) are not all close to each other; the closest wins, and between equals the innermost, then the first in alphabetical order.
+
 ## Types
 
 - Integers: `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64`; `int` = `i64`. `usize` and `isize` are `size_t` and `ssize_t` of C: in memory and in a C function they have the size of a pointer of the target, and in Fogu 64 bits.

@@ -1,0 +1,7 @@
+// no warnings: they are off in this project
+fn main() {
+    x = 3
+    x = x + 1
+    name = "q" + "!"
+    print(x, name)
+}

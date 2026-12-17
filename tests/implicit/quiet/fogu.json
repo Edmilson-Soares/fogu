@@ -1,0 +1,7 @@
+{
+  "name": "quiet",
+  "compiler": {
+    "implicit_variables": true,
+    "warn_implicit_variables": false
+  }
+}

@@ -232,3 +232,56 @@ fn compile() {
     dir.write("fogu.json", "{ \"entry\": \"lib.fg\" }");
     fails(&["--compile"], "is a library");
 }
+
+/// `"compiler": {"implicit_variables": true}`: `x = 3` declares `x` (see "Implicit declaration" in the specification).
+#[test]
+fn implicit_variables_follow_fogu_json() {
+    let dir = Scratch::new("implicit");
+    let root = dir.path("");
+    dir.write("main.fg", "fn main() {\n    x = 3\n    print(x)\n}\n");
+    let note = "an assignment only declares a variable with \"implicit_variables\": true in the \"compiler\" object of fogu.json";
+
+    // off when the project does not say, with a note; off without a note when it says so
+    for (manifest, with_note) in [("{}", true), (r#"{"compiler": {}}"#, true), (r#"{"compiler": {"implicit_variables": false}}"#, false)] {
+        dir.write("fogu.json", manifest);
+        let o = at(&root, &["jit", "main.fg"]);
+        assert_eq!(code(&o), 1, "{manifest}");
+        assert!(stderr(&o).starts_with("error: undefined variable 'x'\n"), "{manifest}: {}", stderr(&o));
+        assert_eq!(stderr(&o).contains(note), with_note, "{manifest}: {}", stderr(&o));
+    }
+
+    // on: the warning is in the format of the errors, and the exit code does not change
+    dir.write("fogu.json", r#"{"name": "p", "compiler": {"implicit_variables": true, "mine": 1}}"#);
+    let warning = "warning: 'x' is a new variable\n --> main.fg:2:5\n  |\n2 |     x = 3\n  |     ^\n  = note: assigning to a name that does not exist declares it; write `let x = ...` to declare it on purpose\n\n";
+    for args in [&["jit", "main.fg"][..], &["run"], &["build", "run", "main.fg"]] {
+        let o = at(&root, args);
+        assert_eq!((code(&o), stdout(&o).as_str()), (0, "3\n"), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).starts_with(warning), "{args:?}: {}", stderr(&o));
+    }
+    let o = at(&root, &["check", "main.fg"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stderr(&o).starts_with(warning), "{}", stderr(&o));
+    dir.write("fogu.json", r#"{"compiler": {"implicit_variables": true, "warn_implicit_variables": false}}"#);
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!((code(&o), stdout(&o).as_str(), stderr(&o).as_str()), (0, "3\n", ""));
+    // a file outside the project has it off, and so does code given on the command line
+    let outside = Scratch::new("implicit_outside");
+    outside.write("main.fg", "fn main() {\n    x = 3\n    print(x)\n}\n");
+    assert_eq!(code(&at(&outside.path(""), &["jit", "main.fg"])), 1);
+    assert_eq!(code(&at(&root, &["-e", "x = 3 print(x)"])), 1);
+
+    // mistakes in the "compiler" object
+    for (manifest, message) in [
+        (r#"{"compiler": true}"#, "\"compiler\" must be an object"),
+        (r#"{"compiler": {"implicit_variables": "yes"}}"#, "\"implicit_variables\", in \"compiler\", must be true or false"),
+        (r#"{"compiler": {"warn_implicit_variables": 0}}"#, "\"warn_implicit_variables\", in \"compiler\", must be true or false"),
+    ] {
+        dir.write("fogu.json", manifest);
+        let o = at(&root, &["run"]);
+        assert_eq!(code(&o), 2, "{manifest}");
+        assert!(stderr(&o).contains(message), "{manifest}: {}", stderr(&o));
+        let o = at(&root, &["jit", "main.fg"]);
+        assert_eq!(code(&o), 1, "{manifest}");
+        assert!(stderr(&o).contains(message) && stderr(&o).contains("fogu.json"), "{manifest}: {}", stderr(&o));
+    }
+}

@@ -1,0 +1,6 @@
+export const limit = 10
+
+export fn greet(name: str): String {
+    out = `hi ${name}`
+    return out
+}

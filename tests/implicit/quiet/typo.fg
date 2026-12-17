@@ -1,0 +1,7 @@
+// a name close to a visible one is warned about even with the warnings off
+fn main() {
+    counter = 0
+    counter += 2
+    couter = counter + 1
+    print(couter)
+}

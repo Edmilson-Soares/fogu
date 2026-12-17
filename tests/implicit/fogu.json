@@ -1,0 +1,6 @@
+{
+  "name": "implicit",
+  "compiler": {
+    "implicit_variables": true
+  }
+}

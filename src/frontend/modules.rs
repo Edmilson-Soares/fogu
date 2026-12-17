@@ -5,7 +5,7 @@
 //! of each module become `name$mK` (`extern`s stay as they are: they are C names).
 
 use super::ast::*;
-use super::{check, lexer, parser, stdlib};
+use super::{check, implicit, lexer, parser, stdlib};
 use crate::diag::{Diagnostic, Span};
 use crate::driver::canonicalize;
 use std::cell::RefCell;
@@ -73,6 +73,19 @@ impl Sources {
         let base = self.0.last().map_or(0, |s| s.base + s.src.len() + 1);
         self.0.push(Source { path, src, base });
         self.0.len() - 1
+    }
+
+    /// The warnings in the order of the files and, in each one, of the text; each one ends with an empty line.
+    pub fn render_warnings(&self, warnings: &[Diagnostic]) -> String {
+        let mut sorted: Vec<&Diagnostic> = warnings.iter().collect();
+        sorted.sort_by_key(|d| (d.span.start, d.span.end));
+        let mut out = String::new();
+        for d in sorted {
+            let (s, local) = self.localize(d);
+            out += &local.render_warning(&s.path, &s.src);
+            out.push('\n');
+        }
+        out
     }
 
     /// The file of the error, and the error with positions in that file.
@@ -306,12 +319,20 @@ fn take_main(p: &mut Program, name: &str, base: usize) -> R<Stmt> {
 
 fn parse(sources: &Sources, i: usize) -> R<Program> {
     let s = &sources.0[i];
-    let program = parser::parse(lexer::lex_at(&s.src, s.base)?)?;
+    let mut program = parser::parse(lexer::lex_at(&s.src, s.base)?)?;
     let standard = stdlib::find(&s.path).is_some();
-    match program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
-        Some(f) => fail(format!("'{}' is already declared or reserved", f.name), f.span),
-        None => Ok(program),
+    if let Some(f) = program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
+        return fail(format!("'{}' is already declared or reserved", f.name), f.span);
     }
+    // the options of the project of each file; the standard modules have none
+    let settings = if standard {
+        implicit::Settings::default()
+    } else {
+        let options = crate::driver::project::Compiler::of_file(Path::new(&s.path)).map_err(|e| Diagnostic::new(e, Span::new(s.base, s.base)))?;
+        implicit::Settings::of(options)
+    };
+    implicit::apply(&mut program, settings)?;
+    Ok(program)
 }
 
 impl Loader<'_> {
@@ -464,6 +485,8 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         modules: modules.iter().map(|m| m.path.clone()).collect(),
         inner_names: HashSet::new(),
         constants: HashSet::new(),
+        notes: Default::default(),
+        warnings: Vec::new(),
     };
     let mut externs: HashMap<String, String> = HashMap::new();
     let mut mains: Vec<Vec<Stmt>> = Vec::new();
@@ -517,6 +540,8 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         let mut p = modules[m].program.clone();
         let uses = r.program(&mut p)?;
         all.inner_names.extend(r.inner_names.take());
+        all.notes.extend(std::mem::take(&mut p.notes));
+        all.warnings.append(&mut p.warnings);
         if m != entry {
             all.constants.extend(p.main.iter().filter_map(|s| match &s.kind {
                 StmtKind::Let { name, mutable: false, .. } => Some(name.clone()),
