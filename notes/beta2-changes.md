@@ -1,0 +1,57 @@
+# Changes in 0.9.0-beta.2 that programs written for 0.9.0-beta.1 can see
+
+Draft of the release notes. `any` (`docs/DYNAMIC.md`) is new in beta.2; this lists only what changes for
+code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the output of 0.9.0-beta.1.
+
+## Accepted now
+
+- A `let` without a type whose value has no single type is an `any`, as in Fogu 0.8.9: `let l = []`,
+  `let l = [1, 2.0]`, `let p = nil`, `const c = chan()`, a function that returns `nil` without a written
+  type. Before: `an empty list needs a type`, `type mismatch`, `cannot infer`.
+- A template takes a list, a map and an optional: `` `${l}` `` gives `[1, 2]`, `` `${o}` `` gives `nil` or the
+  value. Before: `a template does not take list<int>` (and `P?`). A struct optional is still refused, now
+  with `P? cannot be part of a text`.
+- A field written `str` is allowed, and is a `String` (the struct owns its text). Before: `a field cannot be
+  str`. Such a field, and one without a type whose default is text (`name = ""`), takes a `str` too, of which
+  it keeps a copy, as a `let` does (`x.name = name` with `name: str`). A field written `String` still asks
+  for a `String`.
+
+## Refused, or different messages
+
+- `nil` where a written type cannot hold it (`let n: int = nil`, an argument, a field, `push`, a map value,
+  a return, `&mut`) is refused when the program compiles with `'nil' does not fit in int: only an optional
+  (T?), an any, an error or a pointer can be nil`. Before: `'nil' needs a pointer type, e.g. let p: *u8 = nil`.
+- Borrow errors name the variable that owns the value, not the reference through which it is reached:
+  `cannot borrow 'a' while it is borrowed` for `let r = &mut a; f(r, r)` (before: `'r'`;
+  `tests/m2/cerr_same_ref_twice.fg`, `tests/m3/cerr_ref_iter_push.fg`).
+- `a reference cannot outlive the temporary value it points to` (`const r = &make()`) points at the whole
+  statement (column 5 in `tests/m3/cerr_ref_temp_call.fg`), not at `&make()` (column 16).
+- `'?.'` on a written optional (`p?.name` with `p: P?`) says `'?.' is for an any; on a P? it is not supported
+  yet: test it with 'if x != nil { ... }', inside which it is a P`. Before: `'?' needs a call that returns
+  (T, error)`.
+- `contains` and `index_of` of a typed list of structs or lists, which `==` does not compare, say so and
+  how to have it: `'contains' of a list<K> needs '==' of its elements, which K does not have: leave the list
+  without a written type, so that it is an any and calls their 'equals'`. A list literal without a type,
+  `[k("a"), k("b")]`, used so is now an `any`, as the same list made with `push` was, and calls the
+  argument's `equals` (as 0.8.9). Before: `'contains' works on numbers, bool, char and text`, and for
+  `index_of` an error about `list_index_of`.
+- `&mut` of a list or map that has a second name (`let b = a; push(&mut a, 3)` with
+  `push(l: &mut list<int>, ...)`) is refused: `'a' is an any (it has a second name, or values of several
+  types), and a '&mut list<int>' would change a copy of it: give the parameter the type any`. Before
+  beta.2 made it, the second name was a move (`use of moved value 'a'`).
+
+## Standard library
+
+- `fogu:json`: `o.remove(k)` returns the value that was removed, or `nil` if there was none, as in Fogu 0.8.9.
+  Before: `true` or `false`. A JSON value is an `any` now: `o.push(x)` on an object fails with
+  `'map' has no method 'push'` (before: `json: 'push' needs an array, and this is object`), and it prints.
+- `json.parse` refuses text that is not valid UTF-8.
+
+## Maps without a written type
+
+A map literal without a type is an `any` and behaves as in 0.8.9 (`docs/DYNAMIC.md`, "A map literal
+without a type"): its keys are read in alphabetical order, a missing key is `nil`, and `clone()` is
+shallow. So the clone of a `const` map can get new keys, but the lists and maps inside are still the ones
+of the `const`, and changing them stops the program with `cannot change a value held by a const`
+(0.8.9 does the same); `deep_clone()` copies them. A typed `map<K, V>` keeps the beta.1 behaviour, in
+which `clone()` copies everything.

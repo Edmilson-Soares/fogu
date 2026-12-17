@@ -14,11 +14,15 @@ Fogu 0.8 was dynamic. Fogu 0.9 infers a type for everything that has one, and th
 
 The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, functions, structs and channels. A list is the runtime's own list with `any` elements, and a map is its map with text keys and `any` values, so `list<any>` and `map<str, any>` become `any` without copying the elements. A map is read in the alphabetical order of its keys, as in 0.8; a typed `map<K, V>` keeps the order of insertion.
 
+A field of text without a written type (`name = ""`), or written `str`, takes any text, as a `let` without a type does: `x.name = name` with a `str` parameter keeps a copy (`untyped_text_field.fg`). A field written `String` asks for a `String`.
+
 A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
 
 ## Which `equals` is called
 
 As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(element)`, from the first element, and stop at the first that is equal; `a == b` of lists calls each element's, `a[i].equals(b[i])`, and stops at the first that is not. An `equals` that is not symmetric therefore gives answers that depend on the side (`tests/any/equals_side.fg`). What is compared is what the lists had when the comparison began.
+
+A list literal without a type whose elements are structs, `[k("a"), k("b")]`, is a `list<K>` until `contains` or `index_of` is called on it, which a typed list of structs does not have (`==` does not compare them): then it is an `any`, as the same list made with `push` is, and they call the argument's `equals` (`equals_literal_list.fg`). A typed `list<K>` says so: `'contains' of a list<K> needs '==' of its elements, which K does not have`.
 
 ## A map literal without a type
 
@@ -39,7 +43,7 @@ As in 0.8.9: `l.contains(x)` and `l.index_of(x)` call the argument's, `x.equals(
 
 A value of 0.8 may have several names: `let b = a` and a parameter are the same list. So an `any` is shared with a number of references, as channels and functions already are: no moves and no borrows, and the last reference frees it.
 
-`const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others.
+`const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others. What the closures in it keep is not frozen, as in 0.8.9 (`const c = counter(); c()` counts, `tests/any/const_closure_local.fg`), except by a top-level `const` that functions read (see "Differences from 0.8.9 that remain"). Freezing a struct while a reference that changes it is in use (a `&mut P` parameter, a method that changes it) stops the program: `cannot freeze this P in a const: a reference that changes it is in use`.
 
 Freeing (also through structs and functions that keep an `any`), freezing, the collector, `print`, `str`, `==`, `clone` and `deep_clone` do not recurse: a chain of any length (`tests/any/deep_values.fg` has 200,000 levels of structs, functions, lists, maps and all mixed, also in a task) does not overflow the stack. What a struct or function keeps waits in a list of the core while the one before it is freed.
 
@@ -72,6 +76,9 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 
 - **To `any`**: implicit, where the place is `any`. Numbers and text are copied. The int of an `any` is an `i64`: a `u64` or `usize` above 9223372036854775807 does not fit, and the program stops (`... does not fit in an any, whose int is i64`); one that comes out of an `any` into a `u64` is checked against the range of `u64`. A typed list, map or `bytes` is converted into a new value; a variable with one is moved, because what is changed in one would not be seen in the other. A list or struct without an annotation that goes into an `any`, or gets a second name, is an `any` from the start.
 - **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked. A struct is taken by reference, `&P` or `&mut P`, as the argument of a call, which keeps it alive meanwhile; a variable for it has no type. While that call runs, no other path to the same struct (another argument, the `self` of a method, a global, an `any` argument, a function that keeps the `any`, another task) may change it, because the reference may be reading a field or going through a list: as with a `RefCell`, a `&mut P`, a method that changes the struct, or setting a field through the `any` needs that no other reference is in use (`cannot change this P: a reference to it is in use`), and a `&P` cannot begin while a `&mut P` or a method that changes it is in use (`cannot take a reference to this P: a reference that changes it is in use`). A method that only reads may run while one that changes is in use, since it ends first; reading a field through the `any` gives a copy and is always allowed.
+- The errors name the type that the program wrote: `expected str, got int` for a `str` (which is a `String` once it comes out), and for what is inside a list or map, which one: `expected int for an element of list<int>, got str`, `expected int for a value of map<str, int>, got str`. A number beyond the range of a `float32` does not fit (`1e300 does not fit in float32`), as an int beyond that of an `i8` does not.
+- `&mut` of a variable that is an `any` because it has a second name, or values of several types, is refused when it compiles: what the parameter changed would be a copy, which the other names do not see (`cerr_mutref_shared.fg`). Give the parameter the type `any`. A variable that is an `any` only because it was empty (`let l = []`) takes the type of the parameter (`mutref_promoted.fg`).
+- `?.` is for an `any`. On a written optional, `p?.name` with `p: P?`, it is refused with what to write instead: `if p != nil { ... }`, inside which `p` is a `P`.
 - `for x in v` with an `any`: the elements of a list, the keys of a map, the characters of text, the bytes of `bytes`, as they are when the loop begins; of a channel, what it receives until it is closed, one at a time, as over a typed channel (`for k, v` is not for channels).
 - A map given to a struct: a literal is checked when it compiles, and costs what `new P()` does. An `any` is checked when it runs, with the name of what is wrong. See "Options" in `STDLIB.md`.
 - Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others.
@@ -87,6 +94,8 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 
 ## Differences from 0.8.9 that remain
 
+- A top-level `const` that functions read freezes also what its closures keep, so a function in it that changes what it keeps stops with `cannot change a value held by a const` (`err_const_closure.fg`); 0.8.9 lets it change. Tasks on every core read such a `const` at once, without atomic references, and a closure in it may be called by several of them: if what it keeps could change, two cores would change the same list, and the numbers of references of what is in it, at the same time. A `const` in a function, or a top-level one that only `main` reads, is a variable of `main` that no task reaches except through a channel, `fg f(x)` or a closure, which keep those tasks on the first core: it leaves what closures keep as 0.8.9 does.
+
 - `sort()` without a function and a `NaN`: a `NaN` is neither before nor after a number, so it stays where the merge leaves it (`[3.0, NaN, 1.0, 2.0].sort()` gives `[1.0, 2.0, 3.0, NaN]`, `[NaN, 3.0, 1.0].sort()` gives `[NaN, 1.0, 3.0]`), which may differ from 0.8.9.
 - `json.parse` refuses text that is not valid UTF-8, which 0.8.9 accepts.
 
@@ -95,3 +104,5 @@ A task that only uses its own `any` values, such as one that reads JSON and send
 - Interfaces: an `any` with a struct knows its methods by name, so checking that it has those of an interface needs no change in the value.
 - A run-time error says what is wrong but not where, as all those of 0.9.
 - A function prints as `<fn>`, without its name.
+
+What changes for programs written for 0.9.0-beta.1 is listed in `notes/beta2-changes.md`.
