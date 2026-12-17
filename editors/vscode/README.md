@@ -15,7 +15,7 @@ It needs `fogu`: from the `PATH`, from `~/.fogu/bin/fogu`, or from the setting `
 The extension is not in the Marketplace. Download the `.vsix` from the [site](https://fogu.vercel.app/download) or from the [releases](https://github.com/Edmilson-Soares/fogu/releases), then:
 
 ```sh
-code --install-extension fogu-0.9.0-beta.2.vsix
+code --install-extension fogu-0.9.0-beta.1.1.vsix
 ```
 
 Or, in VS Code: **Extensions** → **…** (Views and More Actions) → **Install from VSIX...**, and choose the file. A newer `.vsix` installs over the old one.
