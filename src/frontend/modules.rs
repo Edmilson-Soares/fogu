@@ -913,6 +913,12 @@ impl Resolver<'_> {
                 self.expr(value)?;
                 self.assignable(name, span)?;
             }
+            StmtKind::Mutability { name, .. } => {
+                if !self.is_local(name) && !self.own.contains_key(name.as_str()) && self.imports.contains_key(name.as_str()) {
+                    return fail(format!("can only change the mutability of a variable of this function: '{name}' is imported"), span);
+                }
+                self.name(name, span)?;
+            }
             StmtKind::AssignField { object, field, value, .. } => {
                 if self.member(object, field, span)?.is_some() {
                     return fail(format!("cannot assign to '{field}': it is imported"), span);

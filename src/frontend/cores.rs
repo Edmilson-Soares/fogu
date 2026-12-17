@@ -178,7 +178,7 @@ fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
                 }
                 default.iter().for_each(|b| statements(b, see));
             }
-            TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => {}
+            TStmt::Drop { .. } | TStmt::Break | TStmt::Continue | TStmt::Mutability { .. } => {}
         }
     }
 }

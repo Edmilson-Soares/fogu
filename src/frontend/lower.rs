@@ -523,6 +523,7 @@ impl FnLower<'_> {
                 self.terminate(Term::Br(head));
                 self.cur = exit;
             }
+            TStmt::Mutability { .. } => {}
             TStmt::Break | TStmt::Continue => {
                 let (cont, brk) = *self.loops.last().expect("checked: inside a loop");
                 self.terminate(Term::Br(if matches!(s, TStmt::Break) { brk } else { cont }));

@@ -1,0 +1,5 @@
+fn main() {
+    mutable x = 1
+    unmult x
+    print(x)
+}

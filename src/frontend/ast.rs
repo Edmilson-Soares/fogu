@@ -100,7 +100,11 @@ pub struct Stmt {
 
 #[derive(Debug, Clone)]
 pub enum StmtKind {
-    Let { name: String, mutable: bool, ty: Option<(String, Span)>, init: Expr },
+    /// `let` (`mutable`), `const` and `mutable x = ...` (`controlled`, which is also `mutable`: it is
+    /// stored like a `let`, but starts not mutable and changes with `mult` and `unmult`).
+    Let { name: String, mutable: bool, controlled: bool, ty: Option<(String, Span)>, init: Expr },
+    /// `mult x` (`mutable` true) and `unmult x` (false).
+    Mutability { name: String, mutable: bool },
     /// `op` is `None` for `=`, and the operator for `+=`, `-=`, ...
     Assign { name: String, op: Option<BinOp>, value: Expr },
     Expr(Expr),

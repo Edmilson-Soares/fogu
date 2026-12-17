@@ -1,0 +1,30 @@
+start 1
+after unmult 5
+toggled 50
+abc! 4
+view abc!
+3 2
+[10, 7, 3] 20
+{a: 2, b: 2}
+5 5 10
+[xy, zw]
+16
+n 16
+k 2
+seen 0
+seen 2
+seen 30
+sum 13
+found 8
+deep 3
+inner 11
+outer 2
+[bye!]
+t=3
+t=4
+level 1
+level 2
+4 0
+2 nil
+0 error: odd 3
+1 nil

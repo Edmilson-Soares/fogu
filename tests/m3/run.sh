@@ -25,5 +25,11 @@ for f in "$dir"/*.fg; do
   esac
   echo "done $name"
 done
+# `mult` and `unmult` give no code: `mutable.fg` and its version with `let` compile to the same IR
+for o in 0 2; do
+  $fogu build --emit llvm-ir -O$o "$dir/mutable.fg" -o "$tmp/mutable.ll" && $fogu build --emit llvm-ir -O$o "$dir/mutable_let.fg" -o "$tmp/let.ll" \
+    && cmp -s "$tmp/mutable.ll" "$tmp/let.ll" || { echo "FAIL mutable (-O$o): the IR is not that of mutable_let.fg"; fail=1; }
+done
+echo "done mutable IR"
 rm -rf "$tmp"
 exit $fail

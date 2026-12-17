@@ -7,7 +7,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 ## Program
 
 - Every program has a `fn main() { ... }` in the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
-- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function.
+- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`, `mutable`. Statements go inside a function.
 - Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
 
 ## Types
@@ -25,6 +25,41 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `&T` (immutable) and `&mut T` (exclusive), with no references that outlive the owner.
 - `*T` and `*mut T`; dereferencing, arithmetic and unverifiable FFI only in `unsafe`.
 - Deterministic destruction at end of scope; `Box<T>` and `list<T>` for dynamic memory; no general-purpose `free()`.
+
+## Controlled mutability: `mutable`, `mult`, `unmult`
+
+From the proposal of Draft 0.1 (project owner). Besides `let` (always mutable) and `const` (never mutable), a variable may be declared with `mutable`, and its permission to change is switched by statements:
+
+```fogu
+mutable total = 0            // or `mutable total: int = 0`; starts NOT mutable
+print(total)                 // reads are always allowed
+mult total                   // from here on, writes are allowed
+total += 10
+unmult total                 // from here on, writes are refused again
+```
+
+Rules:
+
+- **R1** a `mutable` starts immutable.
+- **R2** it may only be changed while it is mutable.
+- **R3** `mult x` makes it mutable; **R4** `unmult x` makes it immutable again.
+- **R5** everything is checked by the compiler: `mult` and `unmult` generate no code and there is no check at run time. A program compiles to the same code as the same program with `let` (the test `tests/m3/mutable.fg` compares the LLVM IR with `mutable_let.fg` at `-O0` and `-O2`).
+- **R6** the state belongs to the variable and follows its lexical scope: it holds until the next `mult`/`unmult` of that variable or until the variable goes out of scope. A `mult` inside a nested block stays in effect after the block (the block is not a separate path); a shadowing declaration has its own state, which starts immutable.
+- **R7** the type does not change with the state.
+- **R8** a `mutable` must be initialised: `mutable x` without a value is an error. It declares one variable (`mutable v, err = f()` is not allowed).
+
+`mult` and `unmult` only take the name of a `mutable` variable: not a `let`, a `const`, a parameter, a loop variable, a field, an element, an expression or a temporary.
+
+Decisions taken where the proposal left room:
+
+1. **Immutable is `const`, mutable is `let`.** While immutable, a `mutable` refuses every change that a `const` refuses: assignment and compound assignment, field and element assignment, the methods that change a list, map or struct (`push`, `pop`, `set`, methods that change `self`, ...), `&mut x` and therefore passing it to a `&mut` parameter. While mutable, it allows what a `let` allows. Reads, `&x`, moves and copies follow the rules of `let` and `const` in either state; ownership, moves and the drop at the end of the scope do not change. The checker reuses the same checks as `const`/`let`; only the message differs.
+2. **Joins.** At every point the state of each `mutable` must be known: after `if`/`else` (and `else if`) and `select`, every branch that continues must leave the same state, otherwise *"inconsistent mutability of 'x': mutable on one path and not on another"* at the statement. A branch that does not continue (`return`, `break`, `continue`) needs no particular state. Loops (`while`, `for`, `for ... in`, `loop`): the state at the end of the body and at each `continue` must be the state at the start of the loop, otherwise an error at the loop (or at the `continue`); each `break` joins after the loop with the other ways out (for a loop with a condition, the state at the start; for `loop`, the other `break`s). Leaving the variable's scope (`return`, `?`, a `break` out of the block that declares it) needs no particular state. `match`/`switch` do not exist yet; they will follow the same rule.
+3. **The end of the scope** may be reached in either state.
+4. **Functions without a name and tasks.** `mult`/`unmult` only name a `mutable` declared in the same function: a function without a name keeps copies (which never change), so `mult x` there is *"can only change the mutability of a variable of this function"*. A top-level `mutable` can be switched only in `main` (the top level only has declarations); the other functions see it immutable, always. Captures and task arguments (`fg f(x)`) are moved or copied as today, whatever the state.
+5. **Borrows.** `mult x` is refused while a shared borrow of `x` (a `&x` or a `str` view) is still used later, *"cannot `mult x` while 'r' borrows it"*; `unmult x` is refused while a `&mut x` is still used later, *"cannot `unmult x` while 'r' borrows it mutably"*: an alias taken while mutable cannot be used to write after `unmult`. Once the borrow ends (its last use), the state may change. `&mut x` needs the mutable state.
+6. **Redundant switches are errors**: `mult x` when it is already mutable is *"'x' is already mutable"*, and `unmult x` when it is not mutable is *"'x' is already not mutable"*.
+7. **Messages.** *"cannot assign to 'x': it is not mutable here (write `mult x` first)"*, *"cannot change 'xs': it is not mutable here (write `mult xs` first)"* (fields, elements, methods), *"cannot borrow 'x' as mutable: it is not mutable here (write `mult x` first)"*, *"cannot change the mutability of 'x': it is a let"* (*a const*, *a parameter*, *not declared with `mutable`*).
+8. **Reserved words.** `mutable`, `mult` and `unmult` are reserved, also as field and method names. Fogu 0.8 programs that use them as names have to rename them (none of the tests, examples, `std/` or the site's examples do).
 
 ## Errors
 

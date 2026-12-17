@@ -1,0 +1,6 @@
+fn main() {
+    mutable s: String = "a" + "b"
+    const v: str = s
+    mult s
+    print(v)
+}

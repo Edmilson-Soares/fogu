@@ -1,0 +1,6 @@
+fn bump(x: &mut int) { *x += 1 }
+fn main() {
+    mutable x = 1
+    bump(&mut x)
+    print(x)
+}

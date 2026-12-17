@@ -1,0 +1,13 @@
+fn main() {
+    mutable x = 1
+    let i = 0
+    loop {
+        i += 1
+        if i == 2 {
+            mult x
+            break
+        }
+        if i == 5 { break }
+    }
+    print(x)
+}

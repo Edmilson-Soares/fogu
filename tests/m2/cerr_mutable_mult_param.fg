@@ -1,0 +1,5 @@
+fn f(n: int) {
+    mult n
+    print(n)
+}
+fn main() { f(1) }

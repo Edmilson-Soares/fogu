@@ -1,0 +1,10 @@
+fn main() {
+    const c: chan<int> = chan(1)
+    c <- 1
+    mutable x = 1
+    select {
+        case v = <-c: mult x
+        default: print(x)
+    }
+    print(x)
+}

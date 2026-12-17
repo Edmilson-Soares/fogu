@@ -1,0 +1,10 @@
+fn main() {
+    mutable x = 1
+    mult x
+    if x > 0 {
+        unmult x
+    } else {
+        x = 3
+    }
+    print(x)
+}

@@ -1,0 +1,11 @@
+struct C {
+    n: int = 0
+    fn add() { self.n += 1 }
+    fn get(): int { return self.n }
+}
+fn main() {
+    mutable c = new C()
+    print(c.get())
+    c.add()
+    print(c.get())
+}

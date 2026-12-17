@@ -1,0 +1,214 @@
+// `mutable`, `mult` and `unmult`: the state changes what may be written, and nothing else.
+struct Counter {
+    value: int = 0
+    fn add(n: int) { self.value += n }
+    fn get(): int { return self.value }
+    fn twice(): int {
+        mutable t = self.value
+        mult t
+        t *= 2
+        unmult t
+        return t
+    }
+}
+// a top-level `mutable`: `main` may make it mutable; the functions only read it
+mutable level = 1
+fn show_level() { print("level", level) }
+fn bump(x: &mut int) { *x += 1 }
+fn grow(t: &mut String) { *t += "!" }
+fn total(xs: &list<int>): int {
+    let s = 0
+    for x in *xs { s += x }
+    return s
+}
+fn halve(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error("odd " + str(n)) }
+    return n / 2, nil
+}
+// a `mutable` of a function, with `?` and an early return in the middle
+fn steps(n: int): (int, error) {
+    mutable acc = n
+    mult acc
+    acc = halve(acc)?
+    if acc == 1 { return acc, nil }
+    acc = halve(acc)?
+    unmult acc
+    return acc, nil
+}
+// the state of each call is its own
+fn count(limit: int): int {
+    mutable c = 0
+    mult c
+    while c < limit { c += 1 }
+    unmult c
+    return c
+}
+
+fn main() {
+    // declare, toggle and write
+    mutable x = 1
+    print("start", x)
+    mult x
+    x = 2
+    x += 3
+    unmult x
+    print("after unmult", x)
+    mult x
+    x *= 10
+    unmult x
+    print("toggled", x)
+
+    // annotated, and text that grows
+    mutable s: String = "a"
+    mult s
+    s += "b"
+    s = s + "c"
+    grow(&mut s)
+    unmult s
+    print(s, len(s))
+    const view: str = s
+    print("view", view)
+
+    // lists, maps and structs: the methods that change them need the permission
+    mutable xs: list<int> = [1, 2]
+    print(total(&xs), len(xs))
+    mult xs
+    xs.push(3)
+    xs[0] = 10
+    xs[1] += 5
+    unmult xs
+    print(xs, total(&xs))
+    mutable m: map<str, int> = {a: 1}
+    mult m
+    m["b"] = 2
+    m["a"] += 1
+    unmult m
+    print(m)
+    mutable c = new Counter()
+    mult c
+    c.add(4)
+    c.value += 1
+    unmult c
+    print(c.get(), c.value, c.twice())
+    mutable names: list<String> = ["x" + "y"]
+    mult names
+    names.push("z" + "w")
+    unmult names
+    print(names)
+
+    // a reference while it is mutable; `unmult` once the borrow is over
+    mutable n = 5
+    mult n
+    bump(&mut n)
+    const r = &mut n
+    *r += 10
+    print(*r)
+    unmult n
+    print("n", n)
+
+    // the same state on both paths of an `if`
+    mutable k = 0
+    if n > 3 {
+        mult k
+        k = 1
+    } else {
+        mult k
+        k = 2
+    }
+    k += 1
+    unmult k
+    print("k", k)
+    // a path that leaves needs no particular state
+    for i in 0..4 {
+        mutable seen = i
+        if i == 1 {
+            mult seen
+            continue
+        }
+        if i == 3 {
+            mult seen
+            seen = 30
+            print("seen", seen)
+            break
+        }
+        print("seen", seen)
+    }
+
+    // loops: each iteration starts and ends in the same state
+    mutable sum = 0
+    for i in 0..5 {
+        mult sum
+        sum += i
+        unmult sum
+    }
+    mult sum
+    let j = 0
+    while j < 3 {
+        sum += j
+        j += 1
+    }
+    unmult sum
+    print("sum", sum)
+    mutable found = 0
+    loop {
+        mult found
+        found = 7
+        break
+    }
+    found += 1
+    unmult found
+    print("found", found)
+
+    // nested blocks: the state belongs to the variable, not to the block
+    mutable deep = 1
+    {
+        mult deep
+        {
+            deep = 2
+        }
+    }
+    deep = 3
+    unmult deep
+    print("deep", deep)
+
+    // shadowing: each declaration has its own state
+    mutable sh = 1
+    mult sh
+    {
+        mutable sh = 10
+        mult sh
+        sh += 1
+        print("inner", sh)
+    }
+    sh += 1
+    print("outer", sh)
+
+    // the scope may end while it is mutable
+    {
+        mutable left: list<String> = []
+        mult left
+        left.push("bye" + "!")
+        print(left)
+    }
+
+    // templates read it in any state
+    mutable t = 3
+    print(`t=${t}`)
+    mult t
+    t += 1
+    print(`t=${t}`)
+
+    show_level()
+    mult level
+    level = 2
+    show_level()
+    unmult level
+
+    print(count(4), count(0))
+    const a, err = steps(8)
+    print(a, err)
+    const b, err2 = steps(6)
+    print(b, err2)
+    const d, err3 = steps(4)
+    print(d, err3)
+}

@@ -9,8 +9,8 @@ type R<T> = Result<T, Diagnostic>;
 
 /// Fogu 0.8 reserved words that are not implemented yet.
 const NOT_YET: [&str; 4] = ["interface", "embed", "match", "defer"];
-const KEYWORDS: [&str; 22] =
-    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false"];
+const KEYWORDS: [&str; 25] =
+    ["mutable", "mult", "unmult", "import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false"];
 
 pub struct Parser {
     toks: Vec<Token>,
@@ -628,6 +628,28 @@ impl Parser {
             self.select()?
         } else if self.eat_word("unsafe") {
             StmtKind::Unsafe(self.block()?)
+        } else if self.eat_word("mutable") {
+            let (name, _) = self.ident()?;
+            if self.is(",") {
+                return self.error("`mutable` declares a single variable");
+            }
+            let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
+            if !self.is("=") {
+                return self.error("a `mutable` variable needs a value: mutable x = ...");
+            }
+            self.bump();
+            StmtKind::Let { name, mutable: true, controlled: true, ty, init: self.expr()? }
+        } else if self.is_word("mult") || self.is_word("unmult") {
+            let mutable = self.is_word("mult");
+            self.bump();
+            if !matches!(self.peek(), Tok::Ident(_)) {
+                return self.error("`mult` and `unmult` take the name of a `mutable` variable");
+            }
+            let (name, _) = self.ident()?;
+            if (self.is(".") || self.is("[") || self.is("(")) && !self.nl() {
+                return self.error("only a variable has `mult` and `unmult`, not a field, an element or a call");
+            }
+            StmtKind::Mutability { name, mutable }
         } else if self.is_word("let") || self.is_word("const") {
             let mutable = self.is_word("let");
             self.bump();
@@ -639,7 +661,7 @@ impl Parser {
             } else {
                 let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
                 self.expect("=")?;
-                StmtKind::Let { name, mutable, ty, init: self.expr()? }
+                StmtKind::Let { name, mutable, controlled: false, ty, init: self.expr()? }
             }
         } else if self.is_word("if") {
             return self.if_stmt();

@@ -467,6 +467,8 @@ pub enum TStmt {
     Spawn(TExpr),
     Send(TExpr, TExpr),
     Select { cases: Vec<TCase>, default: Option<Vec<TStmt>> },
+    /// `mult x` and `unmult x`: no code; only for the borrow checks.
+    Mutability { local: usize, mutable: bool, span: Span },
 }
 
 #[derive(Debug, Clone)]
@@ -528,6 +530,39 @@ struct Var {
     mutable: bool,
     /// `let` without annotation: may go from `str` to `String` (position of the declaration).
     decl: Option<Span>,
+    origin: Origin,
+}
+
+/// How a variable was declared. For `Mutable`, `Var::mutable` is its state at this point of the program.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Origin {
+    Let,
+    Const,
+    Mutable,
+    Param,
+    /// A copy that a function without a name keeps.
+    Kept,
+    /// Loop variables and the like.
+    Other,
+}
+
+impl Origin {
+    fn of(mutable: bool) -> Origin {
+        if mutable {
+            Origin::Let
+        } else {
+            Origin::Const
+        }
+    }
+}
+
+/// The state of each `mutable` variable at a point: (scope, name, mutable).
+type Modes = Vec<(usize, String, bool)>;
+
+/// The states at the start of a loop, and at each `break` (with its position).
+struct LoopModes {
+    start: Modes,
+    breaks: Vec<(Modes, Span)>,
 }
 
 /// State of the function being checked.
@@ -554,6 +589,8 @@ struct Frame {
     narrowed: HashSet<usize>,
     /// What was known at each `break` and `continue` of the loop being checked.
     exits: Vec<HashSet<usize>>,
+    /// The `mutable` states of each loop being checked.
+    modes: Vec<LoopModes>,
 }
 
 /// A function that is also a value: its first parameters are what it keeps.
@@ -911,7 +948,7 @@ impl Writes<'_> {
             StmtKind::Select { cases, default } => {
                 cases.iter().any(|c| any(&c.body)) || default.as_ref().is_some_and(|b| any(b))
             }
-            StmtKind::Break | StmtKind::Continue => false,
+            StmtKind::Break | StmtKind::Continue | StmtKind::Mutability { .. } => false,
         })
 
     }
@@ -986,6 +1023,11 @@ pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<St
                     out.insert(name.clone());
                 }
                 expr(value, &bound, out);
+            }
+            StmtKind::Mutability { name, .. } => {
+                if !bound.contains(name) {
+                    out.insert(name.clone());
+                }
             }
             StmtKind::AssignIndex { object, index, value, .. } => {
                 expr(object, &bound, out);
@@ -1066,6 +1108,59 @@ pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<St
 }
 
 /// No path continues after these statements.
+/// The states of the `mutable` variables of the scopes below `depth`.
+fn modes(fr: &Frame, depth: usize) -> Modes {
+    let mut out: Modes = (fr.scopes.iter().take(depth).enumerate())
+        .flat_map(|(i, s)| s.iter().filter(|(_, v)| v.origin == Origin::Mutable).map(move |(n, v)| (i, n.clone(), v.mutable)))
+        .collect();
+    out.sort();
+    out
+}
+
+fn all_modes(fr: &Frame) -> Modes {
+    modes(fr, fr.scopes.len())
+}
+
+fn set_modes(fr: &mut Frame, modes: &Modes) {
+    for (i, name, mutable) in modes {
+        if let Some(v) = fr.scopes.get_mut(*i).and_then(|s| s.get_mut(name)) {
+            v.mutable = *mutable;
+        }
+    }
+}
+
+/// The first variable whose state is not the same in `a` and in `b`, with its state in `a`.
+fn differ<'m>(a: &'m Modes, b: &Modes) -> Option<(&'m str, bool)> {
+    a.iter().find(|x| b.iter().any(|y| y.0 == x.0 && y.1 == x.1 && y.2 != x.2)).map(|x| (x.1.as_str(), x.2))
+}
+
+fn inconsistent(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(format!("inconsistent mutability of '{name}': mutable on one path and not on another"), span)
+}
+
+fn mode_name(mutable: bool) -> &'static str {
+    if mutable {
+        "mutable"
+    } else {
+        "not mutable"
+    }
+}
+
+/// What the paths that continue after a choice (`if`, `select`) leave: each `Some` is the end of a path
+/// that reaches the join; all have to agree.
+fn join_modes(fr: &mut Frame, start: &Modes, ends: &[Modes], span: Span) -> R<()> {
+    match ends.split_first() {
+        None => set_modes(fr, start),
+        Some((first, rest)) => {
+            if let Some((name, _)) = rest.iter().find_map(|e| differ(first, e)) {
+                return Err(inconsistent(name, span));
+            }
+            set_modes(fr, first);
+        }
+    }
+    Ok(())
+}
+
 fn always_exits(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match &s.kind {
         StmtKind::Return(_) | StmtKind::ReturnPair(..) | StmtKind::Break | StmtKind::Continue => true,
@@ -1495,7 +1590,7 @@ impl<'a> Checker<'a> {
             fr.locals.push((p.name.clone(), *ty));
             self.note(&p.name, p.span, *ty);
             // what it keeps is a copy: to change it would do nothing outside
-            fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None });
+            fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, origin: if k >= kept { Origin::Param } else { Origin::Kept } });
         }
         let mut body = self.stmts(&mut fr, &f.body)?;
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
@@ -1594,13 +1689,13 @@ impl<'a> Checker<'a> {
             if !mutable {
                 self.fixed.insert(self.globals.len() - 1);
             }
-            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None });
+            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None, origin: Origin::of(mutable) });
             place
         } else {
             fr.locals.push((name.to_string(), ty));
             Place::Local(fr.locals.len() - 1)
         };
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None, origin: Origin::of(mutable) });
         self.note(name, span, ty);
         Ok(place)
     }
@@ -1790,6 +1885,83 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `mult x` and `unmult x`: only a `mutable` of this function, and only to the other state. The borrows
+    /// are checked with the others, in `own`.
+    fn mutability(&mut self, fr: &mut Frame, name: &str, mutable: bool, span: Span, out: &mut Vec<TStmt>) -> R<()> {
+        let Some(var) = fr.scopes.iter().rev().find_map(|s| s.get(name)).copied() else {
+            self.lookup(fr, name, span)?;
+            return fail(format!("can only change the mutability of a variable of this function ('{name}' comes from outside)"), span);
+        };
+        let what = match var.origin {
+            Origin::Mutable => None,
+            Origin::Kept => {
+                return fail(format!("can only change the mutability of a variable of this function ('{name}' is a copy that it keeps)"), span)
+            }
+            Origin::Let => Some("a let"),
+            Origin::Const => Some("a const"),
+            Origin::Param => Some("a parameter"),
+            Origin::Other => Some("not declared with `mutable`"),
+        };
+        if let Some(what) = what {
+            return Err(Diagnostic::new(format!("cannot change the mutability of '{name}': it is {what}"), span)
+                .with_note(format!("only a variable declared with `mutable {name} = ...` has `mult` and `unmult`")));
+        }
+        if var.mutable == mutable {
+            return fail(format!("'{name}' is already {}", mode_name(mutable)), span);
+        }
+        self.note(name, span, var.ty);
+        if let Some(v) = fr.scopes.iter_mut().rev().find_map(|s| s.get_mut(name)) {
+            v.mutable = mutable;
+        }
+        if let Place::Local(local) = var.place {
+            out.push(TStmt::Mutability { local, mutable, span });
+        }
+        Ok(())
+    }
+
+    /// A `mutable` variable changed while it is not mutable.
+    fn not_mutable(&self, fr: &Frame, what: String, name: &str, span: Span) -> Diagnostic {
+        let here = fr.scopes.iter().any(|s| s.contains_key(name));
+        let how = if here { format!("write `mult {name}` first") } else { "only the function that declares it can make it mutable".into() };
+        Diagnostic::new(format!("{what}: it is not mutable here ({how})"), span)
+    }
+
+    /// Checks a loop with `check`: each iteration starts with the same states of the `mutable` variables, and
+    /// after the loop they are those of the ways out (the end of the condition and each `break`).
+    fn looped<T>(
+        &mut self,
+        fr: &mut Frame,
+        conditional: bool,
+        body: &[Stmt],
+        span: Span,
+        check: impl FnOnce(&mut Self, &mut Frame) -> R<T>,
+    ) -> R<T> {
+        let start = all_modes(fr);
+        fr.modes.push(LoopModes { start: start.clone(), breaks: Vec::new() });
+        let r = check(self, fr);
+        let state = fr.modes.pop().unwrap();
+        let r = r?;
+        if !always_exits(body) {
+            if let Some((name, at)) = differ(&start, &all_modes(fr)) {
+                let message = format!(
+                    "inconsistent mutability of '{name}': {} at the start of the loop and {} at the end of its body",
+                    mode_name(at),
+                    mode_name(!at)
+                );
+                return fail(message, span);
+            }
+        }
+        // without a condition, only the `break`s leave the loop
+        let out = if conditional { Some(&start) } else { state.breaks.first().map(|b| &b.0) };
+        if let Some(out) = out {
+            if let Some((name, at)) = state.breaks.iter().find_map(|(b, at)| differ(out, b).map(|(n, _)| (n, *at))) {
+                return Err(inconsistent(name, span).with_note_at("the `break` on line {line} leaves the loop in another state", at));
+            }
+        }
+        set_modes(fr, out.unwrap_or(&start));
+        Ok(r)
+    }
+
     fn let_pair(
         &mut self,
         fr: &mut Frame,
@@ -1850,7 +2022,8 @@ impl<'a> Checker<'a> {
 
     fn stmt(&mut self, fr: &mut Frame, s: &Stmt, out: &mut Vec<TStmt>) -> R<()> {
         match &s.kind {
-            StmtKind::Let { name, mutable, ty, init } => {
+            StmtKind::Mutability { name, mutable } => self.mutability(fr, name, *mutable, s.span, out)?,
+            StmtKind::Let { name, mutable, controlled, ty, init } => {
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = want.is_none() && self.promoted.contains(&s.span);
                 let v = match want.or(promote.then_some(Type::String)) {
@@ -1878,6 +2051,14 @@ impl<'a> Checker<'a> {
                         g.decl = Some(s.span);
                     }
                 }
+                if *controlled {
+                    // it starts not mutable; the functions that use it always see it so
+                    let var = fr.scopes.last_mut().unwrap().get_mut(name).unwrap();
+                    (var.origin, var.mutable) = (Origin::Mutable, false);
+                    if let Some(g) = self.global_names.get_mut(name) {
+                        (g.origin, g.mutable) = (Origin::Mutable, false);
+                    }
+                }
                 out.push(TStmt::Store(place, v));
             }
             StmtKind::Spawn(e) => {
@@ -1889,7 +2070,7 @@ impl<'a> Checker<'a> {
                 let v = self.message(fr, value, element)?;
                 out.push(TStmt::Send(c, v));
             }
-            StmtKind::Select { cases, default } => self.select(fr, cases, default.as_ref(), out)?,
+            StmtKind::Select { cases, default } => self.select(fr, cases, default.as_ref(), s.span, out)?,
             StmtKind::LetPair { value, error, mutable, init } => {
                 self.let_pair(fr, (value, error), *mutable, init, s.span, out)?
             }
@@ -1924,6 +2105,7 @@ impl<'a> Checker<'a> {
                             let message = format!("cannot assign to '{name}': the function keeps a copy of it");
                             Err(Diagnostic::new(message, s.span).with_note("what functions change is declared at the top level of the file"))
                         }
+                        _ if var.origin == Origin::Mutable => Err(self.not_mutable(fr, format!("cannot assign to '{name}'"), name, s.span)),
                         _ => fail(format!("cannot assign to the constant '{name}'"), s.span),
                     };
                 }
@@ -2009,7 +2191,7 @@ impl<'a> Checker<'a> {
             StmtKind::ForIn { index, var, list, body } => {
                 let before = Known::of(fr);
                 self.widen(fr, body);
-                self.for_in(fr, index.as_deref(), var, list, body, s.span, out)?;
+                self.looped(fr, true, body, s.span, |c, fr| c.for_in(fr, index.as_deref(), var, list, body, s.span, out))?;
                 before.join(fr);
             }
             StmtKind::AssignThrough { target, op, value } => {
@@ -2079,14 +2261,24 @@ impl<'a> Checker<'a> {
                 known_some(cond, false, &mut some_no);
                 let before = fr.unchecked.clone();
                 let narrowed = fr.narrowed.clone();
+                let start = all_modes(fr);
                 self.checked(fr, &yes);
                 self.narrow(fr, &some_yes);
                 let a = self.block(fr, then)?;
                 let after_then = std::mem::replace(&mut fr.narrowed, narrowed);
+                let mut ends = Vec::new();
+                if !always_exits(then) {
+                    ends.push(all_modes(fr));
+                }
+                set_modes(fr, &start);
                 fr.unchecked = before.clone();
                 self.checked(fr, &no);
                 self.narrow(fr, &some_no);
                 let b = self.block(fr, els)?;
+                if !always_exits(els) {
+                    ends.push(all_modes(fr));
+                }
+                join_modes(fr, &start, &ends, s.span)?;
                 fr.unchecked = before;
                 // what is known after the `if` is what the branches that continue guarantee
                 if always_exits(els) {
@@ -2110,8 +2302,9 @@ impl<'a> Checker<'a> {
                 known_some(cond, true, &mut names);
                 self.narrow(fr, &names);
                 fr.loops.push(fr.scopes.len());
-                let checked = self.block(fr, body)?;
+                let checked = self.looped(fr, true, body, s.span, |c, fr| c.block(fr, body));
                 fr.loops.pop();
+                let checked = checked?;
                 before.join(fr);
                 let body = checked;
                 out.push(TStmt::Loop { cond: Some(c), body, step: Vec::new() });
@@ -2120,8 +2313,9 @@ impl<'a> Checker<'a> {
                 let before = Known::of(fr);
                 self.widen(fr, body);
                 fr.loops.push(fr.scopes.len());
-                let checked = self.block(fr, body)?;
+                let checked = self.looped(fr, false, body, s.span, |c, fr| c.block(fr, body));
                 fr.loops.pop();
+                let checked = checked?;
                 before.join(fr);
                 let body = checked;
                 out.push(TStmt::Loop { cond: None, body, step: Vec::new() });
@@ -2162,7 +2356,7 @@ impl<'a> Checker<'a> {
                 if var != "_" {
                     fr.locals.push((var.clone(), ity));
                     let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None });
+                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None, origin: Origin::Other });
                     inner.push(TStmt::Store(place, load(counter)));
                 }
                 // the loop variable belongs to each iteration
@@ -2170,7 +2364,7 @@ impl<'a> Checker<'a> {
                 let end = scoped(fr, fr.scopes.len() - 1);
                 let before = Known::of(fr);
                 self.widen(fr, body);
-                let rest = self.block(fr, body);
+                let rest = self.looped(fr, true, body, s.span, |c, fr| c.block(fr, body));
                 before.join(fr);
                 fr.loops.pop();
                 fr.scopes.pop();
@@ -2189,6 +2383,18 @@ impl<'a> Checker<'a> {
                     return fail("'break' and 'continue' are only valid inside a loop", s.span);
                 };
                 fr.exits.push(fr.narrowed.clone());
+                let now = modes(fr, depth);
+                let state = fr.modes.last_mut().expect("checked: inside a loop");
+                if matches!(s.kind, StmtKind::Break) {
+                    state.breaks.push((now, s.span));
+                } else if let Some((name, at)) = differ(&now, &state.start) {
+                    let message = format!(
+                        "inconsistent mutability of '{name}': {} at the start of the loop and {} at this `continue`",
+                        mode_name(!at),
+                        mode_name(at)
+                    );
+                    return fail(message, s.span);
+                }
                 let places = scoped(fr, depth);
                 if !places.is_empty() {
                     out.push(TStmt::Drop { places, end: false });
@@ -2500,6 +2706,7 @@ impl<'a> Checker<'a> {
         fr: &mut Frame,
         cases: &[SelectCase],
         default: Option<&Vec<Stmt>>,
+        span: Span,
         out: &mut Vec<TStmt>,
     ) -> R<()> {
         for case in cases {
@@ -2509,8 +2716,11 @@ impl<'a> Checker<'a> {
             self.widen(fr, body);
         }
         let (narrowed, unchecked) = (fr.narrowed.clone(), fr.unchecked.clone());
+        let start = all_modes(fr);
+        let mut ends = Vec::new();
         let mut typed = Vec::new();
         for case in cases {
+            set_modes(fr, &start);
             let span = case.span;
             fr.scopes.push(HashMap::new());
             let op = match &case.op {
@@ -2520,7 +2730,7 @@ impl<'a> Checker<'a> {
                     let name = var.as_deref().filter(|n| *n != "_").unwrap_or("$received");
                     fr.locals.push((name.to_string(), ty));
                     let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None });
+                    fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, origin: Origin::Other });
                     TOp::Receive(c, place)
                 }
                 SelectOp::Send { channel, value } => {
@@ -2537,11 +2747,20 @@ impl<'a> Checker<'a> {
                 (body, span)
             });
             fr.scopes.pop();
+            if !always_exits(&case.body) {
+                ends.push(all_modes(fr));
+            }
             typed.push(TCase { op, body: body?.0 });
             fr.narrowed = narrowed.clone();
             fr.unchecked = unchecked.clone();
         }
-        let default = default.map(|b| self.block(fr, b)).transpose()?;
+        set_modes(fr, &start);
+        let typed_default = default.map(|b| self.block(fr, b)).transpose()?;
+        if default.is_some_and(|b| !always_exits(b)) {
+            ends.push(all_modes(fr));
+        }
+        join_modes(fr, &start, &ends, span)?;
+        let default = typed_default;
         fr.narrowed = narrowed;
         fr.unchecked = unchecked;
         out.push(TStmt::Select { cases: typed, default });
@@ -3209,7 +3428,7 @@ impl<'a> Checker<'a> {
     fn hidden(&self, fr: &mut Frame, name: &str, value: TExpr, out: &mut Vec<TStmt>) -> Place {
         let (place, ty) = (Place::Local(fr.locals.len()), value.ty);
         fr.locals.push((name.into(), ty));
-        fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None });
+        fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, origin: Origin::Other });
         out.push(TStmt::Store(place, value));
         place
     }
@@ -3274,7 +3493,7 @@ impl<'a> Checker<'a> {
             let ty = l.ty;
             let place = Place::Local(fr.locals.len());
             fr.locals.push(("$list".into(), ty));
-            fr.scopes.last_mut().unwrap().insert("$list".into(), Var { place, ty, mutable: false, decl: None });
+            fr.scopes.last_mut().unwrap().insert("$list".into(), Var { place, ty, mutable: false, decl: None, origin: Origin::Other });
             out.push(TStmt::Store(place, l));
             l = TExpr { kind: TKind::Load(place), ty, span };
             temporary = Some(place);
@@ -3302,7 +3521,7 @@ impl<'a> Checker<'a> {
                 let ty = value.ty;
                 let place = Place::Local(fr.locals.len());
                 fr.locals.push((name.to_string(), ty));
-                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None });
+                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, origin: Origin::Other });
                 inner.push(TStmt::Store(place, value));
             }
         };
@@ -3372,7 +3591,7 @@ impl<'a> Checker<'a> {
         let ty = channel.ty;
         let held = Place::Local(fr.locals.len());
         fr.locals.push(("$chan".into(), ty));
-        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None });
+        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None, origin: Origin::Other });
         out.push(TStmt::Store(held, channel));
 
         fr.scopes.push(HashMap::new());
@@ -3381,7 +3600,7 @@ impl<'a> Checker<'a> {
         let slot = fr.locals.len();
         fr.locals.push((name.to_string(), item_ty));
         let item = Place::Local(slot);
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None, origin: Origin::Other });
         fr.narrowed.insert(slot);
         let load = |p, ty| TExpr { kind: TKind::Load(p), ty, span };
         let receive = TExpr { kind: TKind::Recv(Box::new(load(held, ty))), ty: item_ty, span };
@@ -3416,6 +3635,7 @@ impl<'a> Checker<'a> {
                 match var.ty {
                     Type::Ref(true, _) => Ok(()),
                     Type::Ref(false, _) => fail(format!("cannot change a struct through '{n}', which is read-only"), e.span),
+                    _ if !var.mutable && var.origin == Origin::Mutable => Err(self.not_mutable(fr, format!("cannot change '{n}'"), n, e.span)),
                     _ if !var.mutable => fail(format!("cannot change the constant '{n}'"), e.span),
                     _ => Ok(()),
                 }
@@ -3612,6 +3832,9 @@ impl<'a> Checker<'a> {
                 if matches!(var.ty, Type::Ref(..) | Type::Str) {
                     let hint = if var.ty == Type::Str { "; declare it as 'String'" } else { "" };
                     return fail(format!("cannot take a reference to a {}{hint}", var.ty.name()), span);
+                }
+                if mutable && !var.mutable && var.origin == Origin::Mutable {
+                    return Err(self.not_mutable(fr, format!("cannot borrow '{name}' as mutable"), name, span));
                 }
                 if mutable && !var.mutable {
                     return fail(format!("cannot borrow the constant '{name}' as mutable"), span);

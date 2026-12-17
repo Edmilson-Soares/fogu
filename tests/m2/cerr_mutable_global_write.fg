@@ -1,0 +1,7 @@
+mutable total = 0
+fn add() { total += 1 }
+fn main() {
+    mult total
+    add()
+    print(total)
+}

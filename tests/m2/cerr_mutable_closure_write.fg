@@ -1,0 +1,9 @@
+fn main() {
+    mutable x = 1
+    mult x
+    const f = fn() {
+        x = 2
+    }
+    f()
+    print(x)
+}

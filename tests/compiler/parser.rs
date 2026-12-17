@@ -69,7 +69,9 @@ fn stmt(s: &Stmt) -> String {
     let assign = |op: &Option<BinOp>| format!("{}=", op.map_or("", BinOp::symbol));
     let binding = |mutable: &bool| if *mutable { "let" } else { "const" };
     match &s.kind {
-        StmtKind::Let { name, mutable, ty, init } => format!("({} {name} {} {})", binding(mutable), ty_or(ty), expr(init)),
+        StmtKind::Let { name, controlled: true, ty, init, .. } => format!("(mutable {name} {} {})", ty_or(ty), expr(init)),
+        StmtKind::Let { name, mutable, ty, init, .. } => format!("({} {name} {} {})", binding(mutable), ty_or(ty), expr(init)),
+        StmtKind::Mutability { name, mutable } => format!("({} {name})", if *mutable { "mult" } else { "unmult" }),
         StmtKind::LetPair { value, error, mutable, init } => format!("({} {value},{error} {})", binding(mutable), expr(init)),
         StmtKind::Assign { name, op, value } => format!("({} {name} {})", assign(op), expr(value)),
         StmtKind::AssignThrough { target, op, value } => format!("({} (deref {}) {})", assign(op), expr(target), expr(value)),
@@ -214,6 +216,7 @@ fn declarations_and_assignments() {
         ("a.b = 1 a.b.c += 2 a[0] = 3 a[i].b[j] *= 4", "(= (. a b) 1) (+= (. (. a b) c) 2) (= ([] a 0) 3) (*= ([] (. ([] a i) b) j) 4)"),
         ("*p = 1; *p += 2; **q = 3", "(= (deref p) 1) (+= (deref p) 2) (= (deref (deref q)) 3)"),
         ("let a: &mut int = r let b: *mut int = q let c: [int; 3] = d", "(let a &mut int r) (let b *mut int q) (let c [int;3] d)"),
+        ("mutable a = 1 mutable b: list<int> = [] mult a a = 2 unmult a", "(mutable a _ 1) (mutable b list<int> (list)) (mult a) (= a 2) (unmult a)"),
     ]);
 }
 
@@ -380,6 +383,14 @@ fn errors_in_statements() {
         ("let 1 = 2", "expected a name", "1"),
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
+        ("let mult = 1", "`mult` is a reserved word", "mult"),
+        ("x = unmult", "`unmult` is a reserved word", "unmult"),
+        ("const mutable = 1", "`mutable` is a reserved word", "mutable"),
+        ("mutable x", "a `mutable` variable needs a value: mutable x = ...", "}"),
+        ("mutable a, b = f()", "`mutable` declares a single variable", ","),
+        ("mult 1", "`mult` and `unmult` take the name of a `mutable` variable", "1"),
+        ("mult a.b", "only a variable has `mult` and `unmult`, not a field, an element or a call", "."),
+        ("unmult a[0]", "only a variable has `mult` and `unmult`, not a field, an element or a call", "["),
         ("let match = 1", "`match` is not supported yet", "match"),
         ("defer f()", "`defer` is not supported yet", "defer"),
         ("x = return", "`return` is a reserved word", "return"),

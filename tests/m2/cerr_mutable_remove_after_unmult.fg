@@ -1,0 +1,8 @@
+fn main() {
+    mutable xs: list<int> = [1, 2]
+    mult xs
+    xs.push(3)
+    unmult xs
+    xs.pop()
+    print(xs)
+}

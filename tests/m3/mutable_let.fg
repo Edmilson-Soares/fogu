@@ -1,0 +1,173 @@
+// `mutable.fg` with `let` and without `mult` and `unmult`: the same program, and the same code.
+struct Counter {
+    value: int = 0
+    fn add(n: int) { self.value += n }
+    fn get(): int { return self.value }
+    fn twice(): int {
+        let t = self.value
+        t *= 2
+        return t
+    }
+}
+// a top-level `mutable`: `main` may make it mutable; the functions only read it
+let level = 1
+fn show_level() { print("level", level) }
+fn bump(x: &mut int) { *x += 1 }
+fn grow(t: &mut String) { *t += "!" }
+fn total(xs: &list<int>): int {
+    let s = 0
+    for x in *xs { s += x }
+    return s
+}
+fn halve(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error("odd " + str(n)) }
+    return n / 2, nil
+}
+// a `mutable` of a function, with `?` and an early return in the middle
+fn steps(n: int): (int, error) {
+    let acc = n
+    acc = halve(acc)?
+    if acc == 1 { return acc, nil }
+    acc = halve(acc)?
+    return acc, nil
+}
+// the state of each call is its own
+fn count(limit: int): int {
+    let c = 0
+    while c < limit { c += 1 }
+    return c
+}
+
+fn main() {
+    // declare, toggle and write
+    let x = 1
+    print("start", x)
+    x = 2
+    x += 3
+    print("after unmult", x)
+    x *= 10
+    print("toggled", x)
+
+    // annotated, and text that grows
+    let s: String = "a"
+    s += "b"
+    s = s + "c"
+    grow(&mut s)
+    print(s, len(s))
+    const view: str = s
+    print("view", view)
+
+    // lists, maps and structs: the methods that change them need the permission
+    let xs: list<int> = [1, 2]
+    print(total(&xs), len(xs))
+    xs.push(3)
+    xs[0] = 10
+    xs[1] += 5
+    print(xs, total(&xs))
+    let m: map<str, int> = {a: 1}
+    m["b"] = 2
+    m["a"] += 1
+    print(m)
+    let c = new Counter()
+    c.add(4)
+    c.value += 1
+    print(c.get(), c.value, c.twice())
+    let names: list<String> = ["x" + "y"]
+    names.push("z" + "w")
+    print(names)
+
+    // a reference while it is mutable; `unmult` once the borrow is over
+    let n = 5
+    bump(&mut n)
+    const r = &mut n
+    *r += 10
+    print(*r)
+    print("n", n)
+
+    // the same state on both paths of an `if`
+    let k = 0
+    if n > 3 {
+        k = 1
+    } else {
+        k = 2
+    }
+    k += 1
+    print("k", k)
+    // a path that leaves needs no particular state
+    for i in 0..4 {
+        let seen = i
+        if i == 1 {
+            continue
+        }
+        if i == 3 {
+            seen = 30
+            print("seen", seen)
+            break
+        }
+        print("seen", seen)
+    }
+
+    // loops: each iteration starts and ends in the same state
+    let sum = 0
+    for i in 0..5 {
+        sum += i
+    }
+    let j = 0
+    while j < 3 {
+        sum += j
+        j += 1
+    }
+    print("sum", sum)
+    let found = 0
+    loop {
+        found = 7
+        break
+    }
+    found += 1
+    print("found", found)
+
+    // nested blocks: the state belongs to the variable, not to the block
+    let deep = 1
+    {
+        {
+            deep = 2
+        }
+    }
+    deep = 3
+    print("deep", deep)
+
+    // shadowing: each declaration has its own state
+    let sh = 1
+    {
+        let sh = 10
+        sh += 1
+        print("inner", sh)
+    }
+    sh += 1
+    print("outer", sh)
+
+    // the scope may end while it is mutable
+    {
+        let left: list<String> = []
+        left.push("bye" + "!")
+        print(left)
+    }
+
+    // templates read it in any state
+    let t = 3
+    print(`t=${t}`)
+    t += 1
+    print(`t=${t}`)
+
+    show_level()
+    level = 2
+    show_level()
+
+    print(count(4), count(0))
+    const a, err = steps(8)
+    print(a, err)
+    const b, err2 = steps(6)
+    print(b, err2)
+    const d, err3 = steps(4)
+    print(d, err3)
+}

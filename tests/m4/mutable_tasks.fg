@@ -1,0 +1,38 @@
+// A `mutable` given to a task is moved or copied as with `let` and `const`, in any state.
+fn work(id: int, items: list<String>, out: chan<String>) {
+    mutable text = "task " + str(id) + ":"
+    mult text
+    for it in items { text += " " + it }
+    unmult text
+    out <- text
+}
+
+fn main() {
+    const out: chan<String> = chan()
+    mutable id = 1
+    mutable items: list<String> = ["a" + "b"]
+    fg work(id, items, out)
+    print(<-out)
+    mult id
+    id += 1
+    unmult id
+    mutable more: list<String> = []
+    mult more
+    more.push("c" + "d")
+    more.push("e")
+    fg work(id, more, out)
+    print(<-out)
+    mutable got = 0
+    const c: chan<int> = chan(1)
+    c <- 5
+    select {
+        case v = <-c:
+            mult got
+            got = v ?? 0
+        default:
+            mult got
+    }
+    got += 1
+    unmult got
+    print("got", got)
+}

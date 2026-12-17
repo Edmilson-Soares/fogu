@@ -1,0 +1,6 @@
+fn main() {
+    mutable xs: list<int> = [1, 2]
+    const r = &xs
+    mult xs
+    print(len(*r))
+}

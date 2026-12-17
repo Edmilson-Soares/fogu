@@ -1,0 +1,11 @@
+fn main() {
+    mutable x = 1
+    mult x
+    const r = &mut x
+    for i in 0..2 {
+        *r += i
+        unmult x
+        mult x
+    }
+    print(x)
+}

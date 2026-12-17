@@ -1,0 +1,7 @@
+fn main() {
+    mutable x = 1
+    if x > 0 {
+        mult x
+    }
+    print(x)
+}

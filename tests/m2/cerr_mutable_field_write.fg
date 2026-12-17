@@ -1,0 +1,6 @@
+struct P { x: int = 0 }
+fn main() {
+    mutable p = new P()
+    p.x = 1
+    print(p.x)
+}

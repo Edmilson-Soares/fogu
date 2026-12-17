@@ -472,6 +472,17 @@ impl Func<'_> {
                 let (_, exit) = self.iteration(cond, body, step)?;
                 self.state = exit;
             }
+            TStmt::Mutability { local, mutable, span } => {
+                // a reader must not see it change, and a writer must not outlive the permission
+                let word = if *mutable { "mult" } else { "unmult" };
+                let holder = if *mutable { self.viewer(*local) } else { self.exclusive(*local) };
+                if let Some(r) = holder {
+                    let how = if *mutable { "" } else { " mutably" };
+                    let name = self.name(*local);
+                    return Err(Diagnostic::new(format!("cannot `{word} {name}` while '{}' borrows it{how}", self.name(r)), *span)
+                        .with_note("the borrow lasts until the last use of the reference"));
+                }
+            }
             TStmt::Break | TStmt::Continue => {
                 let now = std::mem::replace(&mut self.state, dead());
                 let l = self.loops.last_mut().expect("checked: inside a loop");
@@ -930,7 +941,7 @@ fn mentions(s: &TStmt, l: usize) -> bool {
                 op || any(&c.body)
             }) || default.as_ref().is_some_and(|b| any(b))
         }
-        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => false,
+        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue | TStmt::Mutability { .. } => false,
     }
 }
 
