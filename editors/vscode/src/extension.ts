@@ -60,7 +60,7 @@ function executable(): string | undefined {
   const fogu = core.findFogu(settings().get('path', ''))
   if (!fogu && !warned) {
     warned = true
-    void vscode.window.showWarningMessage('Fogu: the "fogu" executable was not found. Install it, or set its path.', 'Open Settings').then((choice) => {
+    void vscode.window.showWarningMessage('Fôgu: the "fogu" executable was not found. Install it, or set its path.', 'Open Settings').then((choice) => {
       if (choice) void vscode.commands.executeCommand('workbench.action.openSettings', 'fogu.path')
     })
   }
@@ -153,7 +153,7 @@ function run(fogu: string, args: string[], cwd: string, input = ''): Promise<{ s
 async function terminal(name: string, args: string[], cwd: string): Promise<void> {
   const fogu = executable()
   if (!fogu) return
-  const task = new vscode.Task({ type: LANGUAGE, args }, vscode.TaskScope.Workspace, name, 'Fogu', new vscode.ProcessExecution(fogu, args, { cwd }))
+  const task = new vscode.Task({ type: LANGUAGE, args }, vscode.TaskScope.Workspace, name, 'Fôgu', new vscode.ProcessExecution(fogu, args, { cwd }))
   task.presentationOptions = { clear: true, focus: false, panel: vscode.TaskPanelKind.Shared, showReuseMessage: false }
   await vscode.tasks.executeTask(task)
 }
@@ -179,14 +179,14 @@ function currentProject(): string | undefined {
   const active = vscode.window.activeTextEditor?.document.uri
   const from = active?.scheme === 'file' ? active.fsPath : join(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '', 'x')
   const root = isAbsolute(from) ? core.projectOf(from) : undefined
-  if (!root) void vscode.window.showErrorMessage('Fogu: this is not a project (no fogu.json).')
+  if (!root) void vscode.window.showErrorMessage('Fôgu: this is not a project (no fogu.json).')
   return root
 }
 
 async function newProject(): Promise<void> {
   const fogu = executable()
   if (!fogu) return
-  const kind = await vscode.window.showQuickPick([{ label: 'Program', description: 'with fn main' }, { label: 'Library', description: 'a package for other projects' }], { title: 'New Fogu project' })
+  const kind = await vscode.window.showQuickPick([{ label: 'Program', description: 'with fn main' }, { label: 'Library', description: 'a package for other projects' }], { title: 'New Fôgu project' })
   const name = kind && (await vscode.window.showInputBox({
     title: 'Name of the project',
     validateInput: (v) => (/^[A-Za-z][A-Za-z0-9_-]*$/.test(v) ? undefined : 'Letters, digits, - and _, starting with a letter'),
@@ -194,7 +194,7 @@ async function newProject(): Promise<void> {
   const folder = name && (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: 'Create here' }))?.[0]
   if (!kind || !name || !folder) return
   const r = await run(fogu, ['new', name, ...(kind.label === 'Library' ? ['--lib'] : [])], folder.fsPath)
-  if (r.status !== 0) void vscode.window.showErrorMessage(`Fogu: ${r.stderr}`)
+  if (r.status !== 0) void vscode.window.showErrorMessage(`Fôgu: ${r.stderr}`)
   else await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.joinPath(folder, name), { forceNewWindow: !!vscode.workspace.workspaceFolders })
 }
 
@@ -296,7 +296,7 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  output = vscode.window.createOutputChannel('Fogu')
+  output = vscode.window.createOutputChannel('Fôgu')
   const checker = new Checker()
   const mode = () => settings().get('check', 'type')
   const checkAll = () => vscode.workspace.textDocuments.forEach((d) => mode() !== 'off' && checker.schedule(d, 0))
