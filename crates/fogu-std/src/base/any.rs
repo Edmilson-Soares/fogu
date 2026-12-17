@@ -230,13 +230,14 @@ unsafe fn of_list(v: Any, l: i64, method: &str, args: &Args) -> Option<Any> {
         }
         "first" => found(all.first()),
         "last" => found(all.last()),
+        // the `equals` of a struct may change the list
         "contains" => {
-            let x = args.get(0);
-            bool(all.iter().any(|v| equal(*v, x)))
+            let (x, held) = (args.get(0), Held::of(l));
+            bool(held.0.iter().any(|v| equal(*v, x)))
         }
         "index_of" => {
-            let x = args.get(0);
-            int(all.iter().position(|v| equal(*v, x)).map_or(-1, |i| i as i64))
+            let (x, held) = (args.get(0), Held::of(l));
+            int(held.0.iter().position(|v| equal(*v, x)).map_or(-1, |i| i as i64))
         }
         "join" => {
             let by = if args.all.is_empty() { &[] } else { text::bytes(args.text(0)) };

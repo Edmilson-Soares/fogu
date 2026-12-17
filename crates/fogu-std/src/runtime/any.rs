@@ -745,49 +745,83 @@ pub unsafe extern "C" fn fogu_any_equal(a: Any, b: Any) -> i64 {
 }
 
 pub unsafe fn equal(a: Any, b: Any) -> bool {
-    equal_inside(a, b, &mut Vec::new())
+    // what a list or map has is taken when it is reached, with a reference: the `equals` of a struct may
+    // change or free it. Without recursion, so that a long chain does not overflow the stack.
+    let mut held = Vec::new();
+    let same = equal_all(a, b, &mut held);
+    held.into_iter().for_each(|v| fogu_any_release(v));
+    same
 }
 
-/// `open`: what is already being compared, which is equal if nothing else says the opposite.
-unsafe fn equal_inside(a: Any, b: Any, open: &mut Vec<(Any, Any)>) -> bool {
+/// `held`: the values that it took. A pair of lists or maps that is already being compared is equal if
+/// nothing else says the opposite.
+unsafe fn equal_all(a: Any, b: Any, held: &mut Vec<Any>) -> bool {
     use Value::*;
-    if a == b {
-        return !matches!(read(a), Float(f) if f.is_nan());
-    }
-    match (read(a), read(b)) {
-        (Nil, Nil) => true,
-        (Int(a), Int(b)) => a == b,
-        (Float(a), Float(b)) => a == b,
-        (Int(a), Float(b)) | (Float(b), Int(a)) => a as f64 == b,
-        (Text(a), Text(b)) | (Error(a), Error(b)) => text::bytes(a) == text::bytes(b),
-        (Bytes(a), Bytes(b)) => bytes::view(a) == bytes::view(b),
-        (List(_) | Pair(_), List(_) | Pair(_)) | (Map(_), Map(_)) if open.contains(&(a, b)) => true,
-        (List(x) | Pair(x), List(y) | Pair(y)) => {
-            let (x, y) = (items(x), items(y));
-            open.push((a, b));
-            let same = x.len() == y.len() && x.iter().zip(y).all(|(a, b)| equal_inside(*a, *b, open));
-            open.pop();
-            same
+    let mut open: std::collections::HashSet<(Any, Any)> = std::collections::HashSet::new();
+    let mut pending = vec![(a, b)];
+    let mut take = |v: Any, pending_side: &mut Vec<Any>| {
+        held.push(retain(v));
+        pending_side.push(v);
+    };
+    while let Some((a, b)) = pending.pop() {
+        if a == b {
+            if matches!(read(a), Float(f) if f.is_nan()) {
+                return false;
+            }
+            continue;
         }
-        (Map(x), Map(y)) => {
-            open.push((a, b));
-            let same = map::entries(x).len() == map::entries(y).len()
-                && map::entries(x).all(|(key, v)| {
+        let same = match (read(a), read(b)) {
+            (Nil, Nil) => true,
+            (Int(a), Int(b)) => a == b,
+            (Float(a), Float(b)) => a == b,
+            (Int(a), Float(b)) | (Float(b), Int(a)) => a as f64 == b,
+            (Text(a), Text(b)) | (Error(a), Error(b)) => text::bytes(a) == text::bytes(b),
+            (Bytes(a), Bytes(b)) => bytes::view(a) == bytes::view(b),
+            (List(_) | Pair(_), List(_) | Pair(_)) | (Map(_), Map(_)) if !open.insert((a, b)) => true,
+            (List(x) | Pair(x), List(y) | Pair(y)) => {
+                let (x, y) = (items(x), items(y));
+                if x.len() != y.len() {
+                    return false;
+                }
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                for (a, b) in x.iter().zip(y) {
+                    take(*a, &mut left);
+                    take(*b, &mut right);
+                }
+                // the first elements are compared first
+                pending.extend(left.into_iter().zip(right).rev());
+                true
+            }
+            (Map(x), Map(y)) => {
+                if map::entries(x).len() != map::entries(y).len() {
+                    return false;
+                }
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                for (key, v) in map::entries(x) {
                     let other = fogu_map_find(y, key as i64) as *const Any;
-                    !other.is_null() && equal_inside(*v, *other, open)
-                });
-            open.pop();
-            same
+                    if other.is_null() {
+                        return false;
+                    }
+                    take(*v, &mut left);
+                    take(*other, &mut right);
+                }
+                pending.extend(left.into_iter().zip(right).rev());
+                true
+            }
+            (Struct(o), Struct(_)) => {
+                let result = struct_method(a, o, c"equals".as_ptr(), &[b]);
+                let same = result.is_some_and(|v| read(v).truthy());
+                result.into_iter().for_each(|v| fogu_any_release(v));
+                same
+            }
+            (Channel(x), Channel(y)) => (*x).handle == (*y).handle,
+            _ => false,
+        };
+        if !same {
+            return false;
         }
-        (Struct(o), Struct(_)) => {
-            let result = struct_method(a, o, c"equals".as_ptr(), &[b]);
-            let same = result.is_some_and(|v| read(v).truthy());
-            result.into_iter().for_each(|v| fogu_any_release(v));
-            same
-        }
-        (Channel(x), Channel(y)) => (*x).handle == (*y).handle,
-        _ => false,
     }
+    true
 }
 
 /// `None` if one is NaN.
