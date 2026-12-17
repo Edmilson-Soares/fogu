@@ -1,0 +1,28 @@
+fn work(o, fails) {
+    defer print("end", o.n)
+    defer { o.n = o.n + 1 }
+    let log = []
+    defer { print(log) }
+    defer log.push("last")
+    log.push("first")
+    if fails { return nil, error("failed " + o.name) }
+    return o.n, nil
+}
+const o = fn() { return { n: 1, name: "x" } }
+let a = o()
+const v, e = work(a, false)
+print(v, e, a.n)
+const w, f = work(a, true)
+print(w, f, a.n)
+fn given() { let l = [1, "b"]  defer l.push(nil)  return l }
+print(given())
+
+// a list without a type has two names here, and it is the same one
+fn names() {
+    let l = ["a"]
+    defer print(l)
+    let o = { l: l }
+    o.l.push(1)
+    return o
+}
+print(names())

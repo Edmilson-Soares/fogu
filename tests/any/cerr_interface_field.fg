@@ -1,0 +1,5 @@
+interface Shape { area(): float }
+struct Rock { weight = 1 }
+struct Holder { shape: Shape? }
+let h = new Holder()
+h.shape = new Rock()

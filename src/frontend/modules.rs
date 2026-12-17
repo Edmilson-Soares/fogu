@@ -151,6 +151,7 @@ pub fn demangle(s: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
+    Interface,
     Fn,
     Struct,
     Const,
@@ -188,7 +189,7 @@ pub struct Package {
 /// Where a file starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Start<'a> {
-    /// A program.
+    /// A program: at its first statement, or in `main` if the top level only has declarations.
     Main,
     /// Nowhere: it only has declarations.
     Library,
@@ -223,14 +224,15 @@ struct Loader<'a> {
 pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut Sources) -> R<Program> {
     let entry = sources.add(file.to_string(), src.to_string());
     let mut program = parse(sources, entry)?;
-    if start != Start::Main {
+    let has_main = program.functions.iter().any(|f| f.name == "main");
+    if start != Start::Main && !program.script {
         if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
             return fail("a library has no 'main' function, and neither does a test file", f.span);
         }
     }
     let first: Vec<String> = match start {
-        Start::Main => vec!["main".into()],
-        Start::Library => Vec::new(),
+        Start::Main if has_main && !program.script => vec!["main".into()],
+        Start::Main | Start::Library => Vec::new(),
         Start::Test(name) => vec![name.into()],
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
     };
@@ -276,7 +278,7 @@ fn uses_methods(src: &str, base: usize) -> bool {
         };
         tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
-                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&name.as_str()),
+                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&stdlib::method_name(name).as_str()),
                 // `bytes(text, "hex")`
                 Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if name == "bytes"),
                 _ => false,
@@ -285,11 +287,10 @@ fn uses_methods(src: &str, base: usize) -> bool {
     lexer::lex_at(src, base).is_ok_and(|tokens| any(&tokens))
 }
 
-/// The program starts in `fn main()`: its body becomes the last block of the entry file.
+/// The body of the function where the program starts becomes the last block of the entry file.
 fn take_main(p: &mut Program, name: &str, base: usize) -> R<Stmt> {
     let Some(i) = p.functions.iter().position(|f| f.name == name) else {
-        return Err(Diagnostic::new(format!("this program has no '{name}' function"), Span { start: base, end: base })
-            .with_note("a program starts in 'fn main() { ... }'"));
+        return fail(format!("this file has no function '{name}'"), Span { start: base, end: base });
     };
     let f = p.functions.remove(i);
     if let Some(again) = p.functions.iter().find(|f| f.name == name) {
@@ -348,8 +349,8 @@ impl Loader<'_> {
                     let parsed = parse(self.sources, next)?;
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
-                    if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {
-                        return fail("only the program has a 'main' function: an imported module only has declarations", f.span);
+                    if let Some(f) = parsed.functions.iter().find(|f| f.name == "main" && !parsed.script) {
+                        return fail("a program is not imported: this file starts in 'main'", f.span);
                     }
                     self.seen.insert(file.clone(), None);
                     self.module(parsed, next, &file)?
@@ -416,10 +417,14 @@ fn display_path(importer: &str, spec: &str) -> String {
 }
 
 /// The symbols declared at the top level of a module.
-fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
+fn declared(p: &Program, m: usize, path: &str) -> R<HashMap<String, Symbol>> {
     let mut out: HashMap<String, Symbol> = HashMap::new();
+    if path == "fogu:json" {
+        // the name that its type had
+        out.insert("Json".into(), Symbol { target: "any".into(), kind: Kind::Struct });
+    }
     let mut add = |name: &str, kind: Kind, span: Span| -> R<()> {
-        if check::is_builtin(name) || name == "bool" || name == "String" {
+        if check::is_reserved(name, kind == Kind::Struct) {
             return fail(format!("'{name}' is already declared"), span);
         }
         let target = if kind == Kind::Extern { name.to_string() } else { format!("{name}$m{m}") };
@@ -430,6 +435,9 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
     };
     for s in &p.structs {
         add(&s.name, Kind::Struct, s.span)?;
+    }
+    for s in &p.interfaces {
+        add(&s.name, Kind::Interface, s.span)?;
     }
     for f in &p.functions {
         add(&f.name, Kind::Fn, f.span)?;
@@ -454,9 +462,11 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
 fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
+        interfaces: Vec::new(),
         externs: Vec::new(),
         functions: Vec::new(),
         main: Vec::new(),
+        script: false,
         imports: Vec::new(),
         exports: Vec::new(),
         standard: sources.0.iter().filter(|s| stdlib::find(&s.path).is_some()).map(|s| Span::new(s.base, s.base + s.src.len())).collect(),
@@ -470,13 +480,13 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let (mut roots, mut inner) = (HashSet::new(), HashMap::<String, HashSet<String>>::new());
     // dependencies are always resolved before whoever imports them
     for m in 0..modules.len() {
-        let own = declared(&modules[m].program, m)?;
+        let own = declared(&modules[m].program, m, &modules[m].path)?;
         let mut imports: HashMap<String, Binding> = HashMap::new();
         for import in &modules[m].program.imports {
             let from = targets[m][&import.path];
             let exports = &modules[from].exports;
             let mut bind = |name: &str, b: Binding, span: Span| -> R<()> {
-                if own.contains_key(name) || check::is_builtin(name) || imports.insert(name.to_string(), b).is_some() {
+                if own.contains_key(name) || check::is_reserved(name, false) || imports.insert(name.to_string(), b).is_some() {
                     return fail(format!("'{name}' is already declared"), span);
                 }
                 Ok(())
@@ -549,6 +559,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             }
         }
         all.structs.extend(p.structs);
+        all.interfaces.extend(p.interfaces);
         all.functions.extend(p.functions);
         mains.push(p.main);
     }
@@ -557,6 +568,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let reached = reachable(roots, inner);
     let keep = |name: &str| reached.contains(name) || !standard.contains(name);
     all.structs.retain(|s| keep(&s.name));
+    all.interfaces.retain(|s| keep(&s.name));
     all.functions.retain(|f| keep(&f.name));
     all.externs.retain(|f| keep(&f.name));
     all.main.retain(|s| {
@@ -795,13 +807,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Interface) => out.push_str(&s.target),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Interface) => out.push_str(&s.target),
                     _ => out.push_str(word),
                 }
             }
@@ -813,8 +825,11 @@ impl Resolver<'_> {
     /// Also says what each declaration refers to: the name of the declaration, and those names.
     fn program(&mut self, p: &mut Program) -> R<Uses> {
         let mut all = Uses::new();
-        for s in &mut p.structs {
+        for s in p.structs.iter_mut().chain(&mut p.interfaces) {
             s.name = self.own[&s.name].target.clone();
+            for e in &mut s.embeds {
+                self.ty(e)?;
+            }
             for f in &mut s.fields {
                 if let Some(t) = &mut f.ty {
                     self.ty(t)?;
@@ -870,20 +885,36 @@ impl Resolver<'_> {
             self.ty(t)?;
         }
         self.scopes.push(locals);
-        for s in &mut f.body {
-            self.stmt(s)?;
+        for d in f.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            self.expr(d)?;
         }
+        self.stmts(&mut f.body)?;
         self.scopes.pop();
         Ok(())
+    }
+
+    fn stmts(&mut self, stmts: &mut [Stmt]) -> R<()> {
+        // a function may be used before its declaration
+        let functions = stmts.iter().filter_map(|s| match &s.kind {
+            StmtKind::Fn(f) => Some(f.name.clone()),
+            _ => None,
+        });
+        self.scopes.last_mut().expect("inside a function or a block").extend(functions);
+        stmts.iter_mut().try_for_each(|s| self.stmt(s))
     }
 
     /// A block: a new scope, with the variables that it introduces itself.
     fn block(&mut self, stmts: &mut [Stmt], bound: &[&str]) -> R<()> {
         self.scopes.push(bound.iter().map(|s| s.to_string()).collect());
-        for s in stmts {
-            self.stmt(s)?;
-        }
+        self.stmts(stmts)?;
         self.scopes.pop();
+        Ok(())
+    }
+
+    /// It sees the variables around it.
+    fn inner_function(&mut self, f: &mut Function) -> R<()> {
+        self.function(f, false)?;
+        check::names_of(f, &HashSet::new(), &mut self.inner_names.borrow_mut());
         Ok(())
     }
 
@@ -929,7 +960,7 @@ impl Resolver<'_> {
                 self.expr(target)?;
                 self.expr(value)?;
             }
-            StmtKind::Expr(e) | StmtKind::Spawn(e) => self.expr(e)?,
+            StmtKind::Expr(e) | StmtKind::Spawn(e) | StmtKind::Give(e) => self.expr(e)?,
             StmtKind::If { cond, then, els } => {
                 self.expr(cond)?;
                 self.block(then, &[])?;
@@ -939,7 +970,7 @@ impl Resolver<'_> {
                 self.expr(cond)?;
                 self.block(body, &[])?;
             }
-            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => self.block(body, &[])?,
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) | StmtKind::Defer { body, .. } => self.block(body, &[])?,
             StmtKind::For { var, start, end, body } => {
                 self.expr(start)?;
                 self.expr(end)?;
@@ -952,6 +983,7 @@ impl Resolver<'_> {
                 self.block(body, &bound)?;
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Fn(f) => self.inner_function(f)?,
             StmtKind::Return(e) => {
                 if let Some(e) = e {
                     self.expr(e)?;
@@ -997,9 +1029,10 @@ impl Resolver<'_> {
             ExprKind::Field(object, field) => {
                 if let Some(s) = self.member(object, field, span)? {
                     match s.kind {
-                        Kind::Const | Kind::Let => e.kind = ExprKind::Var(s.target),
+                        Kind::Const | Kind::Let | Kind::Fn => e.kind = ExprKind::Var(s.target),
+                        Kind::Interface => return fail(format!("'{field}' is an interface, which is only for types"), span),
                         Kind::Struct => return fail(format!("'{field}' is a struct: create it with 'new'"), span),
-                        Kind::Fn | Kind::Extern => return fail(format!("'{field}' is a function: call it"), span),
+                        Kind::Extern => return fail(format!("'{field}' is a C function: call it"), span),
                     }
                     return Ok(());
                 }
@@ -1021,12 +1054,8 @@ impl Resolver<'_> {
             _ => {}
         }
         match &mut e.kind {
-            ExprKind::Lambda(f) => {
-                // it sees the variables around it
-                self.function(f, false)?;
-                let names = f.params.iter().map(|p| p.name.clone()).collect();
-                check::names_in(&f.body, names, &mut self.inner_names.borrow_mut());
-            }
+            ExprKind::Lambda(f) => self.inner_function(f)?,
+            ExprKind::Block(body) => self.block(body, &[])?,
             ExprKind::Var(name) => self.name(name, span)?,
             ExprKind::Call(name, args) => {
                 self.name(name, span)?;
@@ -1057,10 +1086,10 @@ impl Resolver<'_> {
                     self.expr(p)?;
                 }
             }
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) => {
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Look(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) => {
                 self.expr(a)?
             }
-            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Chain(a, _, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
             }

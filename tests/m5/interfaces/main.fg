@@ -1,0 +1,13 @@
+// interfaces of another file: by name, through the module, and inside `list`
+import { area, Named } from "./shapes"
+import * as shapes from "./shapes"
+struct Square {
+    name = "square"
+    area() { return 1.5 }
+}
+fn upper(x: Named) { return x.name.upper() }
+fn length(x: shapes.Named) { return x.name.len() }
+print(area(new Square()), upper(new Square()), length(new Square()))
+let all: list<Named> = []
+all.push(new Square())
+print(all.len())

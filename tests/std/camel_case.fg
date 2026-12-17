@@ -1,0 +1,6 @@
+// the methods that have two words are written in either way
+print("abc".startsWith("a"), "abc".starts_with("a"), "ab".padStart(4, "-"), "abcb".lastIndexOf("b"), "a ".trimEnd())
+print([1, 2].findIndex((x) => x == 2), [1, 2].deepClone())
+let b = bytes(4)
+b.writeU16(0, 513)
+print(b.toList(), b.to_list(), b.readU16(0))

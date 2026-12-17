@@ -3,8 +3,9 @@
 
 use super::number::{self, Digits};
 use super::task;
-use super::text::{bytes, encode, Str};
+use super::text::{bytes, encode, string, Str};
 use libc::FILE;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[cfg(windows)]
 extern "C" {
@@ -16,6 +17,26 @@ extern "C" {
     static mut stdout: *mut FILE;
     #[cfg_attr(target_vendor = "apple", link_name = "__stderrp")]
     static mut stderr: *mut FILE;
+}
+
+/// What is printed goes to the line of the core, also if there is only one.
+static TO_TEXT: AtomicBool = AtomicBool::new(false);
+
+/// What is printed until `fogu_print_text` goes into a text: `${list}`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_print_to_text() {
+    TO_TEXT.store(true, Relaxed);
+    let c = task::core();
+    (*c).text = (*c).line.len();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_print_text() -> Str {
+    TO_TEXT.store(false, Relaxed);
+    let c = task::core();
+    let made = string([&(&(*c).line)[(*c).text..]]);
+    (*c).line.truncate((*c).text);
+    made
 }
 
 #[derive(Clone, Copy)]
@@ -37,7 +58,7 @@ impl Stream {
 
     pub fn write(self, text: impl AsRef<[u8]>) {
         let text = text.as_ref();
-        if task::several() && matches!(self, Stream::Out) {
+        if (task::several() || TO_TEXT.load(Relaxed)) && matches!(self, Stream::Out) {
             // each core has its own line, so that those of two tasks do not mix
             return unsafe { (*task::core()).line.extend_from_slice(text) };
         }
@@ -83,12 +104,14 @@ pub fn out_of_memory() -> ! {
     die("out of memory")
 }
 
-/// 0 division by zero, 1 overflow, 2 negative exponent
+/// 0 division by zero, 1 overflow, 2 negative exponent, 3 negative shift, 4 `nil` where a value was checked
 #[no_mangle]
 pub extern "C" fn fogu_panic(code: i64) {
     die(match code {
         0 => "division by zero",
         1 => "integer overflow",
+        3 => "negative number of places in a shift",
+        4 => "the value is nil: it changed after the program checked it",
         _ => "negative integer exponent in '**' (use float)",
     })
 }
@@ -121,6 +144,10 @@ pub unsafe extern "C" fn fogu_print_str(s: Str) {
 #[no_mangle]
 pub extern "C" fn fogu_print_char(c: i64) {
     Stream::Out.write(encode(c, &mut [0; 4]));
+}
+#[no_mangle]
+pub extern "C" fn fogu_print_duration(ns: i64) {
+    Stream::Out.write(number::duration(ns));
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_print_error(e: Str) {

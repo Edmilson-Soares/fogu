@@ -1,0 +1,6 @@
+fn big(n) { return "ab".repeat(n) }
+fn eat(x: String) { return x }
+fn d(a: String, b: str = a) { const z = eat(a)
+ print(b, z) }
+fn f() { d(big(3)) }
+f()

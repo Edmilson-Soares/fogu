@@ -64,6 +64,7 @@ fn numbers() {
             Duration(10_000_000), Duration(2_000_000_000), Duration(180_000_000_000), Duration(3_600_000_000_000), Duration(5000),
             Duration(7), Duration(1_500_000_000),
         ]),
+        ("1d 5µs 0.5ms", vec![Duration(86_400_000_000_000), Duration(5000), Duration(500_000)]),
         ("10msx", vec![Int(10), word("msx")]),
         // the sign is an operator
         ("-1", vec![Punct("-"), Int(1)]),
@@ -158,7 +159,7 @@ fn errors_say_what_and_where() {
         ("\"abc\\", "unterminated string", 0),
         ("`abc", "unterminated string", 0),
         ("\"a\\qb\"", "unknown escape sequence", 0),
-        ("\"a\\0\"", "unknown escape sequence", 0),
+        ("\"a\\0\"", "a text cannot have a byte 0: it ends the texts of C. Use 'bytes'", 0),
         ("\"\\u41\"", "expected `{` after `\\u`", 0),
         ("\"\\u{110000}\"", "invalid unicode escape", 0),
         ("\"\\u{0}\"", "invalid unicode escape", 0),

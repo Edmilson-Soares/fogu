@@ -19,7 +19,7 @@ A professional compiler with Fogu 0.8's syntax (`../fogulang/lang/docs/grammar.m
 
 ## Language
 
-- Program: `fn main() { ... }`, only in the entry file; the top level of a file only has declarations (`docs/M5.md`). Unlike Fogu 0.8, there are no top-level statements.
+- Program: the statements of the entry file, as in Fogu 0.8; a file with only declarations starts in `fn main() { ... }` (`docs/M5.md`).
 - Types: `int`, `float`, `bool`, `str`, `duration`, sized (`int8` … `uint64`, `float32`), `nil`, `T?`, unions, `any`.
 - Compound: `list<T>`, `map<K, V>`, tuples, ranges, `struct` with methods and `embed`, `interface`, generics, functions and closures.
 - Control: `if`, `while`, `loop`, `for in`, `match`, `defer`, `break`, `continue`.

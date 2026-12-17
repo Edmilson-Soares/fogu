@@ -1,0 +1,3 @@
+import { area } from "./shapes"
+struct Dot { x = 1 }
+print(area(new Dot()))

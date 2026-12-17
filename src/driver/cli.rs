@@ -47,7 +47,7 @@ USAGE:
     fogu --version                            print the version
 
 Inside a project (a folder with fogu.json) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
-A program starts in `fn main()`. `fogu run`, `fogu build run` and `fogu test` give it the variables of the file .env,
+A program runs its statements in order; with only declarations, it starts in `fn main()`. `fogu run`, `fogu build run` and `fogu test` give it the variables of the file .env,
 of the project or of this folder, that the system does not have (FOGU_DOTENV=0: none).
 
 PACKAGES (fogu add):
@@ -67,7 +67,7 @@ OPTIONS:
     --emit <what>              tokens | ast | fogu-ir | llvm-ir | asm | obj | exe (default exe)
     --json                     with check: the error as one line of JSON in stdout, for editors
     --stdin                    with check: the text of <file> comes from stdin (it may not be saved yet)
-    --lib                      with check: the file is a module or a library, without main
+    --lib                      with check: the file is a module or a library: `main` is not the start of a program
     --cores <n | all>          first, or after `run`: how many cores the tasks may use (also FOGU_CORES)
     --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
 PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
@@ -659,15 +659,11 @@ fn exit_code(status: std::io::Result<std::process::ExitStatus>) -> Result<u8, St
     }
 }
 
-/// The code of `fogu -e` as a program: its imports, then a `main` with the rest. `-p` prints it.
+/// The code of `fogu -e` as a program, with `std`. `-p` prints the value of what follows its imports.
 fn program_of(code: &str, print: bool) -> String {
     use crate::frontend::lexer::{self, Tok};
     let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s == w);
     let tokens = lexer::lex(code).unwrap_or_default();
-    // a whole program
-    if tokens.windows(2).any(|t| word(&t[0].tok, "fn") && word(&t[1].tok, "main")) {
-        return code.to_string();
-    }
     // an import ends in the text after `from`
     let mut rest = 0;
     let mut at = 0;
@@ -680,7 +676,7 @@ fn program_of(code: &str, print: bool) -> String {
     // `std` does not need one, and an unused module costs nothing
     let std = if tokens[..at].iter().any(|t| word(&t.tok, "std")) { "" } else { "import * as std from \"fogu:std\"\n" };
     let body = if print { format!("print({body})") } else { body.to_string() };
-    format!("{std}{imports}\nfn main() {{\n{body}\n}}\n")
+    format!("{std}{imports}\n{body}\n")
 }
 
 #[cfg(test)]

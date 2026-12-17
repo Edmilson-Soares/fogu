@@ -1,0 +1,10 @@
+import scale from "./scale"
+import { twice } from "./scale"
+import names from "./names"
+import { area, more } from "./shapes"
+
+fn main() {
+    print(scale(2), twice(2))
+    print(names.len(), names[1])
+    print(area(3), more.area(4))
+}

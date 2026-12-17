@@ -1,0 +1,8 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let l = [big(3)]
+ const ch: chan<int> = chan(1)
+ fn up() { ch <- l.len() }
+ fg up()
+ l.push("z")
+ print(<-ch, l) }
+f()

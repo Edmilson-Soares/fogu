@@ -1,0 +1,67 @@
+let xs = []
+let x = 42
+for i in 0..5 { x = (x * 3 + 1) % 97
+ xs.push(x) }
+const s = xs.sort()
+print(s, s[0])
+fn squares(n) { let out = [] for i in 0..3 { out.push(n * n) } return out }
+print(squares(2), squares(0.5))
+let counts = {}
+for w in ["a", "b", "a"] { counts[w] = counts.has(w) ? counts[w] + 1 : 1 }
+print(counts)
+let groups = {}
+for w in ["apple", "avocado", "banana"] {
+  const k = w.slice(0, 1)
+  if !groups.has(k) { groups[k] = [] }
+  groups[k].push(String(w))
+}
+print(groups)
+let best = nil
+for v in [3, 9, 4] { if best == nil || v > best { best = v } }
+print(best ?? 0)
+struct Bag {
+  items = []
+  last = nil
+  names = {}
+  x
+  new(x) { this.x = x }
+  fn add(v) { this.items.push(v) this.last = v this.names[`n${v}`] = v }
+  fn total() { let t = 0 for i in this.items { t += i } return t }
+}
+let b = new Bag(1.5)
+b.add(4)
+b.add(5)
+print(b.items, b.last ?? 0, b.names, b.x, b.total())
+fn work(c) { for i in 0..3 { c <- i } close(c) }
+const c = chan()
+fg work(c)
+for v in c { print(v) }
+const d = chan<int>(buffer: 2)
+d <- 4
+print(<-d)
+const e = chan(1)
+e <- "text"
+print(<-e)
+let late = []
+fn add(x) { late.push(String(x)) }
+add("q")
+print(late)
+fn none(n) { if n > 0 { return [1] } return [] }
+print(none(0), none(1))
+const words = []
+fn fill() { const f = (w) => `<${w}>` let o = [] o.push(f("a")) return o }
+print(fill())
+let grid = []
+for i in 0..2 { let row = [] for j in 0..2 { row.push(i * j) } grid.push(row) }
+print(grid)
+// nothing is ever put in these
+const nothing = []
+const nobody = nil
+const empty = {}
+print(nothing, nobody == nil, empty.len())
+// a parameter takes the type of each call, and the comparison is already known where it cannot be `nil`
+fn given(x = nil) {
+    if x == nil { return "nothing" }
+    return `some ${x}`
+}
+print(given(), given(3), given("a"))

@@ -23,6 +23,10 @@ fn expr(e: &Expr) -> String {
         ExprKind::Duration(ns) => format!("{ns}ns"),
         ExprKind::Template(parts) => list("template", parts),
         ExprKind::Neg(a) => format!("(neg {})", expr(a)),
+        ExprKind::Look(a) => format!("(look {})", expr(a)),
+        ExprKind::Flip(a) => format!("(flip {})", expr(a)),
+        ExprKind::Chain(a, name, rest) => format!("(?. {} {name} {})", expr(a), expr(rest)),
+        ExprKind::Block(body) => block(body),
         ExprKind::Not(a) => format!("(not {})", expr(a)),
         ExprKind::Binary(op, a, b) => format!("({} {} {})", op.symbol(), expr(a), expr(b)),
         ExprKind::Ternary(c, a, b) => format!("(?: {} {} {})", expr(c), expr(a), expr(b)),
@@ -88,6 +92,9 @@ fn stmt(s: &Stmt) -> String {
             format!("(for {index}{var} {} {})", expr(list), block(body))
         }
         StmtKind::Block(body) => block(body),
+        StmtKind::Defer { body, call } => format!("(defer{} {})", if *call { " call" } else { "" }, block(body)),
+        StmtKind::Give(e) => format!("(give {})", expr(e)),
+        StmtKind::Fn(f) => format!("({} {})", function(f), block(&f.body)),
         StmtKind::Unsafe(body) => format!("(unsafe {})", block(body)),
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),
@@ -115,7 +122,11 @@ fn stmt(s: &Stmt) -> String {
 }
 
 fn params(list: &[Param]) -> String {
-    list.iter().map(|p| format!("{}:{}", p.name, ty_or(&p.ty))).collect::<Vec<_>>().join(",")
+    let param = |p: &Param| {
+        let default = p.default.as_ref().map_or(String::new(), |d| format!("={}", expr(d)));
+        format!("{}{}:{}{default}", if p.rest { "..." } else { "" }, p.name, ty_or(&p.ty))
+    };
+    list.iter().map(param).collect::<Vec<_>>().join(",")
 }
 
 fn function(f: &Function) -> String {
@@ -144,7 +155,7 @@ fn precedence_and_associativity() {
         ("x = a - b - c", "(= x (- (- a b) c))"),
         ("x = (a + b) * c", "(= x (* (+ a b) c))"),
         ("x = a - (b - c)", "(= x (- a (- b c)))"),
-        ("x = a ?? b || c && d == e < f + g * h", "(= x (?? a (|| b (&& c (== d (< e (+ f (* g h))))))))"),
+        ("x = a ?? b || c && d == e < f + g * h", "(= x (|| (?? a b) (&& c (== d (< e (+ f (* g h)))))))"),
         ("x = a * b + c < d == e && f || g ?? h", "(= x (?? (|| (&& (== (< (+ (* a b) c) d) e) f) g) h))"),
         ("x = a && b || c && d", "(= x (|| (&& a b) (&& c d)))"),
         ("x = a == b != c", "(= x (!= (== a b) c))"),
@@ -192,13 +203,39 @@ fn functions_as_values() {
 }
 
 #[test]
+fn the_syntax_of_fogu_0_8() {
+    trees(&[
+        ("x = ~a | b & c ^ d << 1", "(= x (^ (| (flip a) (& b c)) (<< d 1)))"),
+        ("x = a | b == c", "(= x (== (| a b) c))"),
+        ("x = a << b + c", "(= x (+ (<< a b) c))"),
+        ("x = a ?? b ?? c", "(= x (?? (?? a b) c))"),
+        ("x = o.match + o.default", "(= x (+ (. o match) (. o default)))"),
+        ("x = a ** b >> c ** d", "(= x (>> (** a b) (** c d)))"),
+        ("x = a >> b * c >> -d", "(= x (>> (* (>> a b) c) (neg d)))"),
+        ("x = a ? b >> 1 : c | d ? e : f ?? g", "(= x (?: a (>> b 1) (?: (| c d) e (?? f g))))"),
+        ("x = a?.b ? c : d?.e", "(= x (?: (?. a chain@14 (. chain@14 b)) c (?. d chain@25 (. chain@25 e))))"),
+        ("x = a ? match b { 1 => c _ => d } : if e { f } else { g }", "(= x (?: a (?: (== b 1) c d) (?: e f g)))"),
+        ("x |= 1 x <<= 2", "(|= x 1) (<<= x 2)"),
+        ("match a { 1 | 2 => f() _ => {} }", "{(if (|| (== a 1) (== a 2)) {(call f)})}"),
+        ("x = match a { 1 => b n => n + 1 }", "(= x (?: (== a 1) b {(const n _ (look a)) (give (+ n 1))}))"),
+        ("x = if a { b } else { let c = 1 c }", "(= x (?: a b {(let c _ 1) (give c)}))"),
+        ("defer f(1) defer { g() }", "(defer call {(call f 1)}) (defer {(call g)})"),
+        ("fn g(a = 1, ...b: int) { return a }", "(g(a:_=1,...b:list<int>):_ {(return a)})"),
+        ("const c: chan = chan(buffer: 2)", "(const c _ (chan _ 2))"),
+        ("x = (a, b = 2): int => a", "(= x (fn a:_ b:_ int {(return a)}))"),
+    ]);
+    assert_eq!(program("interface A { embed B, f(x: int): str; n: int }").interfaces[0].methods.len(), 1);
+}
+
+#[test]
 fn a_question_mark_after_a_call_is_a_condition_or_passes_the_error_on() {
     trees(&[
         ("x = f()?", "(= x (try (call f)))"),
         ("x = f()? + 1", "(= x (+ (try (call f)) 1))"),
         ("x = f() ? a : b", "(= x (?: (call f) a b))"),
         ("x = f()? ? a : b", "(= x (?: (try (call f)) a b))"),
-        ("x = f()?.g()?.h", "(= x (. (try (method (try (call f)) g)) h))"),
+        // the checker knows if what stops is the function, or the value is `nil`
+        ("x = f()?.g()", "(= x (?. (call f) chain@16 (method chain@16 g)))"),
         ("x = g(f()?, h()?)", "(= x (call g (try (call f)) (try (call h))))"),
         ("x = f() ?? 1", "(= x (?? (call f) 1))"),
         ("f()?\ng()", "(try (call f)) (call g)"),
@@ -380,12 +417,9 @@ fn errors_in_statements() {
         ("let 1 = 2", "expected a name", "1"),
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
-        ("let match = 1", "`match` is not supported yet", "match"),
-        ("defer f()", "`defer` is not supported yet", "defer"),
+        ("let match = 1", "`match` is a reserved word", "match"),
         ("x = return", "`return` is a reserved word", "return"),
-        ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
         ("be f()", "a task is launched with `fg f()`", "be"),
-        ("fn g() { }", "a function inside another one is a value: const f = fn(...) { ... }", "fn"),
         ("import a from \"b\"", "imports and exports go at the top level of a file", "import"),
         ("if a x()", "expected `{`", "x"),
         ("if (a) return", "expected `{`", "return"),
@@ -401,20 +435,24 @@ fn errors_in_statements() {
         ("x = a ? b", "expected `:`", "}"),
         ("x = a.", "expected a name", "}"),
         ("x = * 2 +", "expected an expression", "}"),
-        ("x = a ^ b", "expected an expression", "^"),
+        ("x = a.. 2", "a range is only for a loop: for i in 0..10 { ... }", ".."),
+        ("x = match a { 1 => 2 }", "this 'match' does not say what to do with any other value", "match"),
+        ("x = if a { 1 }", "expected `else`: this 'if' is a value", "}"),
+        ("x = if a { return } else { 1 }", "nothing leaves this block before its end", "return"),
+        ("let [a, b, c] = d", "at most two names are supported for now", "let"),
+        ("x = import(a)", "modules are known before the program runs: import x from \"...\", at the top of the file", "import"),
         ("x = {1: 2}", "expected a key: name, \"text\" or [expr]", "1"),
         ("x = `${a b}`", "`${...}` takes exactly one expression", "b"),
         ("x = `${}`", "expected an expression", ""),
         ("1 = x", "only a variable, a field, an element or '*p' can be assigned to", "1"),
         ("f() = 1", "only a variable, a field, an element or '*p' can be assigned to", "f()"),
         ("a + b += 1", "only a variable, a field, an element or '*p' can be assigned to", "a + b"),
-        ("a = b = c", "expected an expression", "="),
+        ("a = b = c", "one assignment in each statement: write 'b = c', and then 'a = b'", "="),
         ("if a = 1 { }", "expected `{`", "="),
         ("f(a = 1)", "expected `)`", "="),
         ("return 1, nil, 2", "a function returns at most a value and an error", ","),
         ("let c = chan", "expected `(`: chan(n) creates a channel", "}"),
-        ("let c = chan(1, 2)", "'chan' takes at most the buffer size", "}"),
-        ("let c: chan = d", "a channel needs its element type: chan<int>", "="),
+        ("let c = chan(1, 2)", "'chan' takes at most the buffer size", ","),
         ("select { f() }", "expected `case`, `default` or `}`", "f"),
         ("select { case v = c: }", "expected `<-`", "c"),
         ("select { case c: }", "expected `<-`", ":"),
@@ -431,26 +469,22 @@ fn errors_in_statements() {
 #[test]
 fn errors_at_the_top_level() {
     for (src, message, at) in [
-        ("print(1)", "statements go inside a function: the top level only has declarations", "print(1)"),
-        ("let a = 1\na += 1", "statements go inside a function: the top level only has declarations", "a += 1"),
         ("}", "expected an expression", "}"),
         ("fn (a) { }", "expected a name", "("),
         ("fn f { }", "expected `(`", "{"),
         ("fn f(1) { }", "expected a name", "1"),
         ("fn f(a b) { }", "expected `)`", "b"),
-        ("fn f(a = 1) { }", "default parameters are not supported yet", "="),
-        ("fn f(...a) { }", "expected a name", "..."),
+        ("fn f(...a, b) { }", "'...' is only for the last parameter, which has no default value", "a"),
         ("fn f() -> int { }", "expected `{`", "->"),
         ("fn f(): (int, str) { }", "the second result of a function is always 'error'", "str"),
         ("fn f() { let a = 1", "expected `}`", ""),
         ("fn f()", "expected `{`", ""),
         ("fn if() { }", "`if` is a reserved word", "if"),
         ("extern fn f(a) { }", "expected `:`", ")"),
-        ("extern fn f() { }", "statements go inside a function: the top level only has declarations", "{ }"),
+        ("extern fn f() { }", "a C function has no body here", "{"),
         ("extern f()", "expected `fn` after `extern`", "f"),
-        ("interface I { }", "`interface` is not supported yet", "interface"),
+        ("interface I { a }", "expected `:`", "}"),
         ("struct S<T> { }", "generic structs are not supported yet", "<"),
-        ("struct S { embed B }", "`embed` is not supported yet", "embed"),
         ("struct S { 1 }", "expected a name", "1"),
         ("import { a }", "expected `from`", ""),
         ("import a from b", "expected the module path, in quotes", "b"),

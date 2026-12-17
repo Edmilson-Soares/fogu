@@ -31,7 +31,52 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. Nothing may wait there: the module asks again after a `timeout`, and so the other tasks go on. Still missing: closing resources (files, sockets) at the end of a scope.
 
+### Options
+
+A function with options takes them last. Give them a struct, with a default in every field that can be left out:
+
+```fg
+export struct Options {
+    timeout: int = 5000
+    method: str = "GET"
+    onRetry = nil
+}
+
+export fn fetch(url: str, options: &Options): (String, error) { ... }
+```
+
+```fg
+fetch(url)                              // all the defaults
+fetch(url, { timeout: 100 })
+fetch(url, { timout: 100 })             // does not compile: there is no such option
+```
+
+- The literal becomes the struct when the program compiles: no map is made, and a wrong name or type is an error there. A field without a default is an error if it is missing.
+- The last parameter can be missing if it is a struct and all its fields have a default, or an `any`, a `T?` or without a type, which are `nil`.
+- What the caller read or built (an `any`) is accepted too, and checked when the program runs: `type mismatch: expected int for 'timeout', got str`.
+- For Rust, the function in `.fg` passes the fields as typed arguments: `fogu_http_open(url, options.timeout)`. They cost nothing to read, and no error is left for the native side. This is the way for a package too.
+
+When the options do not have a known shape, such as headers or the data of a template, the parameter is an `any`:
+
+```fg
+export fn render(template: str, data: any): String {
+    const title: str = data?.title ?? "untitled"      // checked: a run-time error if it is not text
+    for name, value in data { ... }
+}
+```
+
+A module of `crates/fogu-std` can read the value without copying it: the parameter is `&any`, the `extern` takes a `u64` and receives `fogu_handle(data)`, and the function in Rust uses `runtime/any.rs`. `fogu_json_text` is an example.
+
+| | |
+|---|---|
+| `read(v)` | the `Value`, to `match` on: `Int(n)`, `Text(s)`, `List(l)`, `Map(m)`... |
+| `sorted(m)` | the keys and values of a map, in order |
+| `fogu_any_field(v, name)` | a field, `nil` if it is missing; give it back with `fogu_any_release` |
+| `make` `new_text` `new_list` `put` | new values; `fogu_own_any(handle)` takes one in the `.fg` |
+
 ## Text and lists
+
+The names of two words can also be written as `startsWith`, `padStart` or `readU16`.
 
 Methods, with the names of Fogu 0.8; no import. Positions are of characters, and in `slice` a negative one counts from the end.
 
@@ -182,7 +227,7 @@ const out = build.run()?
 if !out.ok { process.stderr.writeLine(out.stderr) }
 ```
 
-While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them). An empty list of arguments needs a type where there is none: `const none: list<String> = []`.
+While a program runs, or the input has nothing, the other tasks go on (on Windows the input still stops them).
 
 ### `io.system`
 
@@ -276,41 +321,43 @@ The routes are methods (`app.get`) and not a map, a handler returns a `Response`
 ## `fogu:json`
 
 ```
-import * as json from "fogu:json"
+import json from "fogu:json"
 
 fn main() {
     const d = json.parse("{\"user\": {\"name\": \"Ana\", \"tags\": [\"a\", \"b\"]}}")?
-    print(d.text("user.name")?, d.text("user.tags[0]")?, d.size("user.tags")?)
+    print(d.user.name, d.user.tags[0], len(d.user.tags), d.user.age ?? "?")
 
-    let o = json.object()
-    o.setText("name", "Rui")
-    o.setInt("age", 30)
-    print(o.stringify())        // {"name":"Rui","age":30}
+    const o = { name: "Rui", tags: [1, "two", nil] }
+    print(json.stringify(o))        // {"name":"Rui","tags":[1,"two",null]}
 }
 ```
 
-A value is read with the path to it: `user.tags[0]`, `[-1]` for the last one, `["a key"]` for a key with `.` or `[`, and `""` for the value itself.
+| | |
+|---|---|
+| `json.parse(text)` | `(any, error)`: maps, lists, text, `int`, `float`, `bool` and `nil`. The error says the line and column. Up to 200 levels |
+| `json.stringify(x)` `json.pretty(x)` | of any value: in one line; with two spaces for each level. Keys in alphabetical order |
+
+`Json` is another name of the type `any`, for the values that come from a JSON. These methods check what is there, with the path to it: `user.tags[0]`, `[-1]` for the last one, `["a key"]` for a key with `.` or `[`, and `""` for the value itself.
 
 | | |
 |---|---|
-| `json.parse(text)` | `(Json, error)`; the error says the line and column. Up to 200 levels |
 | `d.text(path)` `d.int(path)` `d.float(path)` `d.bool(path)` | the value and an error, if there is nothing there or it is of another type; `float` also reads an int |
 | `d.size(path)` `d.keys(path)` | of an array or object; of an object, in order |
 | `d.kind(path)` | `null`, `bool`, `int`, `float`, `text`, `array`, `object`, or `""` if there is nothing |
 | `d.has(path)` | also true for a `null` |
-| `d.get(path)` | `(Json, error)`: a copy of that part |
-| `json.object()` `json.array()` `json.ofText(x)` `ofInt` `ofFloat` `ofBool` `ofNull()` | new values |
-| `o.setText(key, x)` `setInt` `setFloat` `setBool` `setNull(key)` `o.set(key, value)` `o.remove(key)` | of an object; `set` takes the value |
-| `a.push(value)` | of an array |
-| `d.stringify()` `d.pretty()` | in one line; with two spaces for each level |
+| `d.get(path)` | `(Json, error)`: that part |
+| `json.object()` `json.array()` `json.ofText(x)` `ofInt` `ofFloat` `ofBool` `ofNull()` | new values, the same as `{}`, `[]` and the others |
+| `o.setText(key, x)` `setInt` `setFloat` `setBool` `setNull(key)` `o.set(key, value)` `o.remove(key)` | of an object |
+| `d.stringify()` `d.pretty()` | as `json.stringify(d)` |
 
+- A map with a key of the same name as a method that holds a function has that function, and not the method.
 - Whole numbers that fit are `int`; the others are `float`. NaN and infinity are written as `null`.
-- `set` on what is not an object, or `push` on what is not an array, ends the program.
+- A value that contains itself, or with more than 200 levels, ends the program in `stringify`.
 - A text with `\u0000` or half of a surrogate pair is an error.
 
 ### Differences from Fogu 0.8
 
-Fogu 0.8 gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
+`1e999` is an error instead of `null`.
 
 ## `fogu:net`
 

@@ -1,0 +1,8 @@
+// The statements of a module run once, when the first file imports it
+export let lines = 1
+print("log loaded")
+export fn log(text) {
+    lines += 1
+    print(`${lines}: ${text}`)
+}
+log("ready")

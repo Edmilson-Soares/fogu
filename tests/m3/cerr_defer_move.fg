@@ -1,0 +1,7 @@
+fn eat(l: list<int>) { return l.len() }
+fn f() {
+    let l = [1, 2]
+    defer { print(l.len()) }
+    eat(l)
+}
+f()

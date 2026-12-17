@@ -1,0 +1,6 @@
+const m = { wait: 90s, n: 2 }
+print(m, typeof(m.wait), m.wait == 90s, m.wait > 1s, m.wait == 90)
+print(m.wait * 1.5, 2 * m.wait, m.wait / 4, m.wait / 2s, m.wait % 60s, -m.wait, m.wait + 1ms)
+print(m.wait.ms, m.wait.seconds, m.wait.minutes, [1s, "a"])
+const typed: duration = m.wait
+print(typed)

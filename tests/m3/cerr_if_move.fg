@@ -1,0 +1,6 @@
+fn f(c: bool) {
+    let l = [1, 2]
+    const m = if c { l } else { [3] }
+    print(l, m)
+}
+f(true)

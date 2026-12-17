@@ -1,0 +1,47 @@
+// `a?.b`, and fields that are known not to be `nil` after they are checked
+struct Conn {
+    name: String
+    count = 0
+    new(name) { this.name = String(name) }
+    fn hit() { this.count += 1 }
+    fn label(prefix = "c") { return `${prefix}:${this.name}:${this.count}` }
+}
+struct Server {
+    conn: Conn? = nil
+    title: String? = nil
+    size: int? = nil
+    fn open() {
+        if this.conn == nil { this.conn = new Conn("a") }
+        this.conn.hit()
+    }
+    fn close() { this.conn = nil }
+    fn touch() { this.conn?.hit() }
+    fn show() { return this.conn?.label() ?? "closed" }
+    fn big() {
+        if this.size != nil && this.size > 3 { return "big" }
+        return "small"
+    }
+}
+fn work() {
+    let s = new Server()
+    print(s.show(), s.big())
+    s.touch()
+    s.open()
+    s.touch()
+    print(s.show(), s.conn?.name ?? "none", s.conn?.count ?? 0)
+    s.size = 7
+    s.title = "hello"
+    if s.title != nil { print(s.title, s.title.len(), s.big()) }
+    s.close()
+    print(s.conn?.name ?? "none")
+}
+work()
+fn find(x: int): (Conn, error) {
+    if x == 0 { return nil, error("none") }
+    return new Conn("found"), nil
+}
+fn name(x: int): (int, error) { return find(x)?.name.len(), nil }
+const n, e = name(1)
+if e == nil { print(n) }
+const _, e2 = name(0)
+print(e2)

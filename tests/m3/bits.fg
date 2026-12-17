@@ -1,0 +1,10 @@
+print(5 | 2, 6 & 3, 5 ^ 1, ~5, 1 << 4, -16 >> 2, 1 + 2 << 3)
+let b: u8 = 200
+print(b << 1, ~b, b >> 3, b & 0x0f)
+let bits = 0
+bits |= 4
+bits <<= 2
+bits ^= 1
+bits &= 0xff
+bits >>= 1
+print(bits, (bits & 8) != 0)

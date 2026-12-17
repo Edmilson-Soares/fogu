@@ -1,4 +1,4 @@
 fn main() {
-    let m = {a: 1}
+    let m: map<str, int> = {a: 1}
     print(m.get("a"))
 }

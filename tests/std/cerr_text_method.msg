@@ -1,1 +1,1 @@
-it is called 'starts_with'
+a text has no method 'startWith'

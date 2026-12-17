@@ -1,0 +1,6 @@
+fn f(): list<int> {
+    let l = [1, 2]
+    defer { l.push(3) }
+    return l
+}
+print(f())

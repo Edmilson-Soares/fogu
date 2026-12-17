@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn d(a: String, b = a) { print(a, b) }
+fn f() { d(big(3)) 
+ d(big(3), "k") }
+f()

@@ -1,0 +1,14 @@
+// a call between the check and the use took the value away
+struct Server {
+    size: int? = nil
+    fn close() { this.size = nil }
+    fn twice() {
+        if this.size == nil { return 0 }
+        this.close()
+        return this.size * 2
+    }
+}
+let s = new Server()
+print(s.twice())
+s.size = 4
+print(s.twice())

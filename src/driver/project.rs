@@ -153,7 +153,7 @@ fn write_files(root: &Path, name: &str, entry: &str, library: bool) -> Result<()
     let code = if library {
         "export fn greet(name: str): String {\n    return `Hello, ${name}!`\n}\n".to_string()
     } else {
-        format!("fn main() {{\n    print(\"Hello from {name}!\")\n}}\n")
+        format!("print(\"Hello from {name}!\")\n")
     };
     let mut manifest = new_manifest(name, entry);
     if !library {

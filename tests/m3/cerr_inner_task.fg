@@ -1,0 +1,7 @@
+fn work() {
+    let n = 0
+    fn add() { n += 1 }
+    fg add()
+    print(n)
+}
+work()

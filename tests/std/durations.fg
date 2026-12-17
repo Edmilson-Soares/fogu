@@ -1,0 +1,24 @@
+import time from "fogu:time"
+print(0s, 1d, 90s, 120s, 1500us, 1.5ns, 36h, -1h, 1ms)
+const d = 90s
+print(d.seconds, d.ms, d.minutes, d.hours, d.ns, d.us, typeof(d), 1500us.ms)
+print(`${d}`, str(d), d == 90000ms, d > 1m, [d, 1s], { a: d }, d / 3, d / 500ms, 2 * d, d * 0.5, d % 1m, -d)
+let t = 1s
+t += 5ms
+t *= 2
+print(t, 10ns / 3)
+fn wait(x: duration, y = 5ms) { return x + y }
+print(wait(1s), wait(1s, 1s))
+struct Options {
+    limit = 5s
+    every: duration? = nil
+}
+const o = new Options()
+print(o.limit, o.every ?? 1s)
+const c = chan<duration>(1)
+c <- 3s
+print(<-c)
+const from = time.now()
+time.sleep(20ms)
+print(time.now() - from >= 19)
+select { case <-timeout(d / 9000): print("late") }

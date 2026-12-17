@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let l = [big(9), big(8)]
+ l.each((x) => { l.pop()
+ print(x) }) }
+f()

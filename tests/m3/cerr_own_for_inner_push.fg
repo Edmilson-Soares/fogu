@@ -1,0 +1,6 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let l = [big(9)]
+ fn add() { l.push(big(3)) }
+ for x in l { add()
+ print(x) } }
+f()

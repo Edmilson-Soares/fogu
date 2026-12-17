@@ -361,7 +361,7 @@ fn main() {
     print([t(1), t(2)], {a: t(3), [str(t(4))]: t(5)}, `${t(6)} and ${t(7)}`)
     print(2 ** t(1) ** t(2), -t(3))
 }
-"# => "t 1\nt 2\nt 3\n123\nt 9\nt 8\nt 0\nt 7\nt 6\nt 5\nt 4\n254\nt 1\nt 2\nt 3\nt 4\n3\nt 5\nt 6\nt 7\nt 8\nt 1\nt 2\ntrue false 0.5\nt 1\nt 2\nt 3\nt 4\nt 5\nt 6\nt 7\n[1, 2] {a: 3, 4: 5} 6 and 7\nt 1\nt 2\nt 3\n2 -3\n";
+"# => "t 1\nt 2\nt 3\n123\nt 9\nt 8\nt 0\nt 7\nt 6\nt 5\nt 4\n254\nt 1\nt 2\nt 3\nt 4\n3\nt 5\nt 6\nt 7\nt 8\nt 1\nt 2\ntrue false 0.5\nt 1\nt 2\nt 3\nt 4\nt 5\nt 6\nt 7\n[1, 2] {4: 5, a: 3} 6 and 7\nt 1\nt 2\nt 3\n2 -3\n";
 
     logic_only_evaluates_what_it_needs: r#"
 fn yes(n) { print("yes", n) return true }

@@ -1,0 +1,5 @@
+fn fails(): (int, error) { return nil, error("no luck") }
+const kept = "owned" + " text"
+print(kept)
+const n = fails()?
+print("never", n)

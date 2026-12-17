@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let l = [big(5)]
+ print(l[0], if true { l.pop()
+ 2 } else { 3 }) }
+f()

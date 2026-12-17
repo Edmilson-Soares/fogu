@@ -1,0 +1,5 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let l = [big(5), "b"]
+ match l[0] { "b" => {} n => { l[0] = "q"
+ print(n) } } }
+f()

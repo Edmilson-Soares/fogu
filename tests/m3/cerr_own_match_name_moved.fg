@@ -1,0 +1,6 @@
+fn big(n) { return "ab".repeat(n) }
+fn eat(l: list<String>) { return l.len() }
+fn f() { let l = [big(5), "b"]
+ match l { n => { eat(n)
+ print(n) } } }
+f()

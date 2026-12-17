@@ -1,0 +1,8 @@
+fn big(n) { return "ab".repeat(n) }
+struct N { next: N?  name: String }
+fn f() { let a = new N(nil, big(2))
+ a.next?.name = "no"
+ a.next = new N(nil, big(3))
+ a.next?.name = "yes"
+ print(a.next?.name) }
+f()

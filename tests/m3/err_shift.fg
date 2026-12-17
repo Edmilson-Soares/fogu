@@ -1,0 +1,3 @@
+fn f(n: int) { return 1 << n }
+print(f(3))
+print(f(-1))

@@ -1,0 +1,5 @@
+fn f() { let t: String? = "ab".repeat(20)
+ fn wipe() { t = nil return true }
+ if t != nil { wipe()
+ print(t.len()) } }
+f()

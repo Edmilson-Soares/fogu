@@ -1,0 +1,23 @@
+// Tasks that only use their own values of any type go to any core; each one has its cycles.
+import json from "fogu:json"
+
+fn work(i: int, out: chan<int>) {
+    let sum = 0
+    for n in 0..300 {
+        let d, err = json.parse(`{"n": ${n}, "list": [1, "a", {"k": ${i}}], "b": true}`)
+        if err { out <- -1 return }
+        d.me = d
+        d.list.push({ back: d, text: `t${n}` })
+        sum += int(d.me.list[2].k) + int(d.list[-1].back.n)
+        if d.list[3].text != `t${n}` { out <- -2 return }
+    }
+    out <- sum
+}
+
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..64 { fg work(i, out) }
+    let total = 0
+    for i in 0..64 { total += <-out ?? 0 }
+    print(total)
+}

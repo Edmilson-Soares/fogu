@@ -1,18 +1,20 @@
 # Fogu - experimental compiler (Rust + Inkwell + LLVM)
 
-Fogu is a statically typed language with inference and ownership, without a garbage collector, compiled to native code.
+Fogu is a statically typed language with inference and ownership, compiled to native code. Ownership frees the values; programs that use objects or mixed values also have a collector for their cycles, and the others do not.
 
     source text -> tokens -> AST -> types and ownership -> Fogu IR (SSA, GVN, SCCP) -> LLVM IR -> object -> executable
 
-A program starts in `fn main()`; the top level of a file only has declarations:
+The statements of a file run in order:
 
 ```
 const name = "Fogu"
 
-fn main() {
-    print("Hello,", name)
-}
+fn greet(who) { print("Hello,", who) }
+
+greet(name)
 ```
+
+A file that only has declarations may have a `fn main()`, and then the program starts there.
 
 The language is in development. What exists today is described by milestone:
 

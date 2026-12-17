@@ -1,1 +1,0 @@
-this program has no 'main' function

@@ -1,0 +1,9 @@
+[first, last]
+end 1
+1 nil 2
+[first, last]
+end 2
+nil error: failed x 3
+[1, b, nil]
+[a, 1]
+{l: [a, 1]}

@@ -1,0 +1,6 @@
+fn big(n) { return "ab".repeat(n) }
+fn f() { let n = [big(9)]
+ const r = &n
+ const g = () => r.len()
+ return g }
+print(f()())

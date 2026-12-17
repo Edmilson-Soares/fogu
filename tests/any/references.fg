@@ -1,0 +1,36 @@
+// A struct that is in an `any`, where a function wants a reference; and texts that outlive where they came from.
+struct P {
+    n: int = 1
+    name: str = "n"
+    tags: list<int> = []
+    get(): int { return self.n }
+}
+struct Both { a: int = 0 extra = nil }
+
+fn sum(a: &P, b: &P): int { return a.n + b.get() + len(b.tags) }
+fn grow(p: &mut P) { p.n += 1 p.tags.push(p.n) }
+fn drop(p: &P, holder: any): int {
+    holder.p = nil              // the struct lives while the call has it
+    return p.n
+}
+fn extra(b: &Both) { return b.extra }
+
+fn main() {
+    let m = { p: new P() }
+    grow(m.p)
+    grow(m.p)
+    print(m.p.n, sum(m.p, m.p), sum(m.p, { n: 10 }))
+    const map = { n: 5, tags: [1, 2] }
+    print(sum(map, m.p), sum(map, map))
+    print(drop(m.p, m), m.p)
+    let b = { b: new Both() }
+    b.b.extra = { deep: [1] }
+    print(extra(b.b), extra({ extra: "e" }))
+
+    let t = { s: "a" + "b" }
+    let s: str = t.s
+    let kind: str = typeof(t)
+    let maybe: str? = t.s
+    t = 1
+    print(s, kind, maybe ?? "-")
+}

@@ -1,0 +1,4 @@
+fn f() { let t: int? = 5
+ fn wipe() { t = nil return true }
+ if t != nil && wipe() { print(t + 1) } }
+f()

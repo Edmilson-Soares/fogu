@@ -1,3 +1,1 @@
-fn main() {
-    print("abc".startsWith("a"))
-}
+print("abc".startWith("a"))

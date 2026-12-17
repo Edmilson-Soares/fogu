@@ -1,0 +1,7 @@
+fn f(b: bool) {
+    if b {
+        const t = 1
+        defer { print(t) }
+    }
+}
+f(true)

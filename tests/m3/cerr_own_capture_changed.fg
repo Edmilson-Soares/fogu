@@ -1,0 +1,7 @@
+fn big(n) { return "ab".repeat(n) }
+struct H { f: (fn(): int)? = nil }
+fn f(h: &mut H) { let n = [big(9)]
+ fn inner() { n.push("a") return n.len() }
+ h.f = inner }
+let h = new H()
+f(&mut h)

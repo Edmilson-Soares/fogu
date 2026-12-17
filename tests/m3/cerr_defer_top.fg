@@ -1,0 +1,1 @@
+defer print(1)

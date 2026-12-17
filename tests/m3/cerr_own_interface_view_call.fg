@@ -1,0 +1,11 @@
+struct S { title: String? = nil  list: list<String>? = nil
+ fn set(t) { this.title = String(t) }
+ fn clear() { this.title = nil  this.list = nil } }
+fn made() { let s = new S() s.title = "ab".repeat(20) s.list = ["x".repeat(30)] return s }
+interface Named { title: String? }
+fn t(n: &mut Named) { n.title = nil }
+fn f() { let s = made()
+ if s.title != nil { const v: str = s.title
+ t(&mut s)
+ print(v) } }
+f()

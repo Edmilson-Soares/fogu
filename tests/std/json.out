@@ -1,9 +1,9 @@
-{"name":"Ana","tags":["a","b"],"age":30}
+{"age":30,"name":"Ana","tags":["a","b"]}
 []
 {}
 [1,-2,3.5,1000.0,-0.25,true,false,null]
 "aé😀\n\t\"\\/b"
-{"b":1,"a":{"c":[{},[[]]]}}
+{"a":{"c":[{},[[]]]},"b":1}
 9223372036854775807
 12345678901234567000.0
 1e-7
@@ -41,35 +41,35 @@ error: invalid JSON at line 2, column 7: unexpected character
 error: invalid JSON at line 1, column 6: expected ',' or ']'
 error: invalid JSON at line 1, column 8: text cannot have a zero character
 Ana b a 2.5
-7 7.0 false 2 3 [user, n, ok, none] [name, tags, a.b]
+7 7.0 false 2 3 [n, none, ok, user] [a.b, name, tags]
 object array null bool []
 true false false false
 error: JSON: there is no 'user.age'
 error: JSON: 'user.name' is text, not int
 error: JSON: 'user[' is not a path
-{"name":"Ana","tags":["a","b"],"a.b":2.5} Ana
-true
-false
+{"a.b":2.5,"name":"Ana","tags":["a","b"]} Ana
+NaN
+nil
 7
 {
-  "text": "line\n\"quoted\" \\ é",
-  "int": -3,
+  "copy": {
+    "a.b": 2.5,
+    "name": "Ana",
+    "tags": [
+      "a",
+      "b"
+    ]
+  },
   "float": 2.0,
-  "yes": true,
-  "nothing": null,
+  "int": -3,
   "list": [
     1,
     [],
     {}
   ],
-  "copy": {
-    "name": "Ana",
-    "tags": [
-      "a",
-      "b"
-    ],
-    "a.b": 2.5
-  }
+  "nothing": null,
+  "text": "line\n\"quoted\" \\ é",
+  "yes": true
 }
 true
 1

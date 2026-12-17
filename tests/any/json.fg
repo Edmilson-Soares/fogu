@@ -1,0 +1,22 @@
+import json from "fogu:json"
+fn main() {
+    let data = json.parse("{\"b\": 1, \"a\": [1, 2.5, \"x\", null, true, {\"z\": {}, \"y\": []}], \"u\": \"\\u00e9\\n\"}")
+    print(data)
+    print(json.stringify(data))
+    data.a[5].y.push("new")
+    data.b += 1
+    data.added = { deep: [nil, 1.0, "q\"\\"] }
+    print(json.stringify(data))
+    print(data.a[-1].y[0], data.missing, data.a[3] == nil, typeof(data.a[1]), typeof(data.a))
+    const again = json.parse(json.stringify(data))
+    print(again == data)
+    print(json.stringify([1, "a", nil, { b: 1, a: 2 }]), json.stringify("t"), json.stringify(nil), json.stringify(1.0), json.stringify({}), json.stringify([]))
+    for k, v in data { print(k, json.stringify(v)) }
+    const bad, err = json.parse("{\"a\": }")
+    print(bad, err != nil)
+    const list = json.parse("[{\"id\": 1, \"tags\": [\"x\"]}, {\"id\": 2, \"tags\": []}]")
+    print(list.map(fn(i) { return i.id * 2 }), list[0].tags[0], len(list[1].tags))
+    print(list.filter(fn(i) { return len(i.tags) > 0 }))
+    let config = { db: { host: "h", port: 5432 }, debug: false }
+    print(json.parse(json.stringify(config)).db.port + 1)
+}

@@ -1,0 +1,49 @@
+// No `main`: the statements run in order, and the functions may come later
+print("start", twice(4))
+let total = 0
+for i in 0..4 {
+    let part = i * 2
+    total += part
+}
+print(total)
+
+fn twice(n: int): int { return n * 2 }
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`${n} is odd`) }
+    return n / 2, nil
+}
+
+// `main` is a function like the others
+fn main(name) {
+    total += 1
+    return "main of " + name
+}
+
+const text = main("script")
+print(text, total)
+
+let names: list<String> = []
+fn add(name) { names.push(String(name)) }
+add("a")
+add(text)
+print(names, len(names))
+
+const v, err = half(5)
+if err != nil { print(err.message) } else { print(v) }
+print(half(8)?)
+
+const results = chan<String>(2)
+fn work(id: int, out: chan<String>) { out <- `task ${id}` }
+fg work(1, results)
+fg work(2, results)
+let got = [<-results ?? "", <-results ?? ""]
+got.sort((a, b) => a < b ? -1 : 1)
+print(got.len())
+
+const add_total = fn(n: int) { total += n }
+add_total(5)
+print(total)
+if total > 3 {
+    const inner = "block: " + text
+    print(inner)
+}

@@ -1,0 +1,166 @@
+// Functions inside functions: they see the variables around them, and may change them
+fn counter() {
+    let n = 0
+    fn add(by) { n += by }
+    add(1)
+    add(2)
+    print("n", n)
+    // a variable with the same name, in between
+    {
+        let n = 100
+        add(5)
+        print("inner", n)
+    }
+    n *= 10
+    add(1)
+    print("n", n)
+}
+
+// each one may call the others, also before their declaration
+fn parity(limit) {
+    let calls = 0
+    fn even(n) {
+        calls += 1
+        if n == 0 { return true }
+        return odd(n - 1)
+    }
+    print(even(limit), calls)
+    fn odd(n) {
+        calls += 1
+        if n == 0 { return false }
+        return even(n - 1)
+    }
+    print(odd(limit), calls)
+}
+
+struct Account { total: int = 0
+    log: list<String> = []
+    fn pay(amounts) {
+        fn one(a) {
+            self.total += a
+            self.log.push(`+${a}`)
+        }
+        for a in amounts { one(a) }
+    }
+}
+
+fn texts() {
+    let out = ""
+    let lines: list<String> = []
+    let last: String? = nil
+    const prefix = "> " + str(1)
+    fn say(text) {
+        out += text + ";"
+        lines.push(prefix + " " + text)
+        last = String(text)
+    }
+    say("a")
+    say("b" + str(2))
+    print(out, lines, last ?? "none")
+    fn reset() { last = nil }
+    if last != nil {
+        print(last)
+        reset()
+    }
+    print(last ?? "none")
+    return out
+}
+
+// nested twice, and with types of its own for each call
+fn deep(list) {
+    let seen = 0
+    fn walk(level) {
+        fn note(x) {
+            seen += level
+            return `${x}`
+        }
+        print(note(level), note("level"), note(1.5))
+        if level < 2 { walk(level + 1) }
+    }
+    walk(1)
+    print(seen, len(list))
+    fn size() { return len(list) }
+    return size()
+}
+
+fn failing(l: list<int>) {
+    let tried = 0
+    fn check(x: int): (int, error) {
+        tried += 1
+        if x < 0 { return nil, error(`bad ${x} of ${len(l)}`) }
+        return x * 2, nil
+    }
+    let sum = 0
+    for x in l { sum += check(x)? }
+    print("tried", tried)
+    return sum, nil
+}
+
+// as a value it keeps copies; a function that ends first only borrows
+fn values() {
+    const base = 10
+    const names = ["x", "y"]
+    fn more(x: int): int { return x + base }
+    const f = more
+    print(f(1), [1, 2, 3].map(more))
+    let sum = 0
+    let found: list<String> = []
+    names.each((n) => found.push(n + "!"))
+    for i in 0..2 { [1, 2].each((x) => { sum += x * i }) }
+    print(sum, found, names)
+    const twice = fn(x) { return more(more(x)) }(5)
+    print(twice)
+}
+
+fn tasks() {
+    const out = chan<String>(4)
+    const tag = "t" + str(1)
+    fn work(id) { out <- `${tag} ${id}` }
+    fg work(1)
+    fg work("two")
+    fg fn(n) { out <- str(n * n) }(3)
+    fg (() => { out <- `${tag}` })()
+    let got: list<String> = []
+    for i in 0..4 { got.push(<-out ?? "closed") }
+
+    print(got.sort())
+}
+
+counter()
+parity(3)
+const account = new Account()
+let open = new Account()
+open.pay([1, 2, 3])
+print(account.total, open.total, open.log)
+print(texts())
+print(deep([1, 2]))
+print(failing([1, 2])?)
+const _, err = failing([1, -1])
+if err { print(err.message) }
+values()
+tasks()
+for i in 0..2 {
+    // in a block at the top level too
+    let local = i
+    fn show() { print("block", local)
+        local += 1 }
+    show()
+    show()
+}
+
+// a variable that is only a name for a function whose types come from each call
+const join = (a, b) => `${a}-${b}`
+print(join(1, "x"), join(2.5, true))
+fn named() {
+    let total = 0
+    const add = (x) => { total += x }
+    const bump = fn() { total += 100 }
+    let fact = fn(n) {
+        if n <= 1 { return 1 }
+        return n * fact(n - 1)
+    }
+    add(fact(4))
+    bump()
+    print(total, join(total, total))
+}
+named()

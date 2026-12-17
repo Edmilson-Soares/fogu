@@ -1,0 +1,4 @@
+[[a, 2, end], b, nil] [a, 2, end] [a, 2, end] [nil]
+[{n: 2}, [1]] [{n: 2}, [5, x]] [{n: 5}, [nil]]
+[nil, nil] [1, nil] [1, b]
+6 3 2

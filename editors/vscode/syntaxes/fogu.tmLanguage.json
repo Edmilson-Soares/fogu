@@ -130,7 +130,7 @@
           }
         },
         {
-          "match": "\\b(struct)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(struct|interface|embed)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "storage.type.struct.fogu"
@@ -182,7 +182,7 @@
       "patterns": [
         {
           "name": "keyword.control.fogu",
-          "match": "(?<!\\.)\\b(?:if|else|for|in|while|loop|break|continue|return|select|case|default|timeout(?=\\s*\\())\\b"
+          "match": "(?<!\\.)\\b(?:if|else|for|in|while|loop|break|continue|return|match|defer|select|case|default|timeout(?=\\s*\\())\\b"
         },
         {
           "name": "keyword.control.import.fogu",
@@ -190,7 +190,7 @@
         },
         {
           "name": "storage.type.fogu",
-          "match": "(?<!\\.)\\b(?:fn|struct|let|const|new)\\b"
+          "match": "(?<!\\.)\\b(?:fn|struct|interface|embed|let|const|new)\\b"
         },
         {
           "name": "storage.modifier.fogu",
@@ -202,7 +202,7 @@
         },
         {
           "name": "variable.language.self.fogu",
-          "match": "\\bself\\b"
+          "match": "\\b(?:this|self)\\b"
         }
       ]
     },
@@ -210,7 +210,7 @@
       "patterns": [
         {
           "name": "constant.numeric.fogu",
-          "match": "\\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?(?:ns|us|ms|s|m|h)?)\\b"
+          "match": "\\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?(?:ns|us|µs|ms|s|m|h|d)?)\\b"
         }
       ]
     },
@@ -238,7 +238,7 @@
       "patterns": [
         {
           "name": "keyword.operator.fogu",
-          "match": "<-|->|==|!=|<=|>=|&&|\\|\\||\\*\\*|[-+*/%]=?|[<>=!?&]"
+          "match": "<-|->|=>|==|!=|<<=?|>>=?|<=|>=|\\?\\.|&&|\\|\\||\\*\\*|[-+*/%&|^]=?|[<>=!?~]"
         }
       ]
     }
