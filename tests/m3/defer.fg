@@ -52,3 +52,13 @@ fn maybe(f: File?) { defer { f?.label() } print("maybe") }
 maybe(m)
 const z = new File("z")
 maybe(z)
+
+// what is shared can be the result too
+fn shared() {
+    const c: chan<int> = chan(1)
+    defer print("shared")
+    c <- 4
+    return c
+}
+fn called() { const n = 2  const f = () => n  defer print("called")  return f }
+print(<-shared(), called()())

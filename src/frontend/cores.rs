@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 /// The native functions whose state belongs to each core, or has locks. The modules with files, processes
 /// and signals are not here, nor is what the program declares in C.
-const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_io_print"];
+const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_io_print", "fogu_any_"];
 
 #[derive(Default)]
 struct Reach {
@@ -15,18 +15,52 @@ struct Reach {
     calls: HashSet<usize>,
     /// Types of the functions that it calls as values.
     values: HashSet<Type>,
+    /// Calls a function that is in an `any`: it may be any of those of the program.
+    dynamic: bool,
 }
 
 pub struct Free {
     functions: Vec<bool>,
     /// The types of function whose values may all leave.
     values: HashSet<Type>,
+    /// Those that keep an `any`, which no other core may see.
+    keepers: Keepers,
+    /// Are there functions that come out of an `any`?
+    pub dynamic: bool,
+}
+
+/// Where there may be an `any`.
+struct Keepers {
+    structs: Vec<Vec<Type>>,
+    functions: HashSet<Type>,
+}
+
+impl Keepers {
+    /// Does a value of this type lead to an `any`? No two cores may see it at the same time.
+    fn kept(&self, t: Type) -> bool {
+        self.lead(t, &mut HashSet::new())
+    }
+
+    fn lead(&self, t: Type, seen: &mut HashSet<Type>) -> bool {
+        match t {
+            Type::Any => true,
+            Type::Fn(_) => self.functions.contains(&t),
+            Type::Struct(i, _) => seen.insert(t) && self.structs[i as usize].iter().any(|t| self.lead(*t, seen)),
+            Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => self.lead(*t, seen),
+            _ => false,
+        }
+    }
+
+    fn launched(&self, call: &TExpr) -> bool {
+        let f = matches!(&call.kind, TKind::CallValue(f, _) if self.kept(f.ty));
+        f || matches!(&call.kind, TKind::Call(_, args) | TKind::CallValue(_, args) if args.iter().any(|a| self.kept(a.ty)))
+    }
 }
 
 impl Free {
     /// May the task of this call run on any core?
     pub fn task(&self, call: &TExpr) -> bool {
-        match &call.kind {
+        !self.keepers.launched(call) && match &call.kind {
             TKind::Call(f, _) => self.functions[*f],
             TKind::CallValue(f, _) => self.values.contains(&f.ty),
             _ => false,
@@ -35,40 +69,78 @@ impl Free {
 }
 
 pub fn free(p: &TProgram) -> Free {
-    let constant = constants(p);
+    let mut dynamic = false;
+    let bodies = || p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body);
+    for body in bodies() {
+        statements(body, &mut |part| {
+            dynamic |= matches!(part, Part::Expr(TExpr { kind: TKind::FromAny(..), ty, .. }) if has_function(*ty))
+                || matches!(part, Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) if has_function(e.ty));
+        });
+    }
+    let mut keepers = Keepers { structs: p.structs.clone(), functions: HashSet::new() };
+    loop {
+        let more: Vec<Type> = p.closures.iter().filter(|c| !keepers.functions.contains(&c.ty) && c.kept.iter().any(|t| keepers.kept(*t))).map(|c| c.ty).collect();
+        if more.is_empty() {
+            break;
+        }
+        keepers.functions.extend(more);
+    }
+    if dynamic {
+        keepers.functions.extend(p.closures.iter().map(|c| c.ty));
+    }
+    let constant = constants(p, &keepers);
     let mut all: Vec<Reach> = p
         .functions
         .iter()
         .map(|f| {
             let mut r = Reach::default();
-            statements(&f.body, &mut |part| reach(part, p, &constant, &mut r));
+            statements(&f.body, &mut |part| reach(part, p, &constant, &keepers, &mut r));
             r
         })
         .collect();
     // until nothing changes: a function shares what those that it calls share
     loop {
-        let blocked: HashSet<Type> = p.closures.iter().filter(|c| all[c.function].shared).map(|c| c.ty).collect();
+        let blocked: HashSet<Type> = p.closures.iter().filter(|c| all[c.function].shared || keepers.kept(c.ty)).map(|c| c.ty).collect();
         let next: Vec<usize> = (0..all.len())
-            .filter(|&i| !all[i].shared && (all[i].calls.iter().any(|&c| all[c].shared) || !all[i].values.is_disjoint(&blocked)))
+            .filter(|&i| {
+                let r = &all[i];
+                let values = !r.values.is_disjoint(&blocked) || ((r.dynamic || (dynamic && !r.values.is_empty())) && !blocked.is_empty());
+                !r.shared && (values || r.calls.iter().any(|&c| all[c].shared))
+            })
             .collect();
         if next.is_empty() {
             let values = p.closures.iter().map(|c| c.ty).filter(|t| !blocked.contains(t)).collect();
-            return Free { functions: all.iter().map(|r| !r.shared).collect(), values };
+            return Free { functions: all.iter().map(|r| !r.shared).collect(), values, keepers, dynamic };
         }
         next.into_iter().for_each(|i| all[i].shared = true);
+    }
+}
+
+fn has_function(t: Type) -> bool {
+    match t {
+        Type::Fn(_) => true,
+        Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => has_function(*t),
+        _ => false,
     }
 }
 
 pub enum Part<'a> {
     Expr(&'a TExpr),
     Write(Place),
+    Launch(&'a TExpr),
+    /// What goes through a channel, or the channel that gives it.
+    Send(&'a TExpr),
 }
 
-fn reach(part: Part, p: &TProgram, constant: &HashSet<usize>, r: &mut Reach) {
+fn reach(part: Part, p: &TProgram, constant: &HashSet<usize>, keepers: &Keepers, r: &mut Reach) {
     let global = |place: &Place| matches!(place, Place::Global(g) if !constant.contains(g));
     match part {
         Part::Write(place) => r.shared |= matches!(place, Place::Global(_)),
+        Part::Launch(call) => r.shared |= keepers.launched(call),
+        Part::Send(value) => r.shared |= keepers.kept(value.ty),
         Part::Expr(e) => match &e.kind {
+            TKind::Recv(_) => r.shared |= keepers.kept(e.ty),
+            TKind::AnyCall("call" | "method", _) => r.dynamic = true,
             TKind::Load(place) => r.shared |= global(place),
             TKind::Move(place) | TKind::AddrOf(place) => r.shared |= matches!(place, Place::Global(_)),
             TKind::Extern(i, _) => r.shared |= !FREE.iter().any(|f| p.externs[*i].name.starts_with(f)),
@@ -85,7 +157,7 @@ fn reach(part: Part, p: &TProgram, constant: &HashSet<usize>, r: &mut Reach) {
 
 /// The globals that never change: those of `const`, which cannot change inside either, and those with a
 /// simple value that only `main` writes, once and outside a loop.
-fn constants(p: &TProgram) -> HashSet<usize> {
+fn constants(p: &TProgram, keepers: &Keepers) -> HashSet<usize> {
     let mut writes = vec![0; p.globals.len()];
     let mut count = |place: Place, by: usize| {
         if let Place::Global(g) = place {
@@ -114,7 +186,9 @@ fn constants(p: &TProgram) -> HashSet<usize> {
         }
     }
     main(&p.main.body, 1, &mut count);
-    (0..p.globals.len()).filter(|g| p.fixed.contains(g) || (writes[*g] <= 1 && !p.globals[*g].is_owned())).collect()
+    // the `any` of a `const` is frozen when the program runs, but not those inside a list of them
+    let fixed = |g: &usize| p.fixed.contains(g) && (p.globals[*g] == Type::Any || !keepers.kept(p.globals[*g]));
+    (0..p.globals.len()).filter(|g| fixed(g) || (writes[*g] <= 1 && !p.globals[*g].is_owned())).collect()
 }
 
 /// Every expression and every write of the statements, also of what is inside them.
@@ -125,7 +199,12 @@ pub fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
                 see(Part::Write(*p));
                 expression(e, see);
             }
-            TStmt::Poke(a, b) | TStmt::SetField(a, _, b) | TStmt::Send(a, b) => {
+            TStmt::Send(a, b) => {
+                see(Part::Send(b));
+                expression(a, see);
+                expression(b, see);
+            }
+            TStmt::Poke(a, b) | TStmt::SetField(a, _, b) => {
                 expression(a, see);
                 expression(b, see);
             }
@@ -153,22 +232,27 @@ pub fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
                 expression(call, see);
             }
             // the new task is judged by itself; here are only its arguments
-            TStmt::Spawn(call) => match &call.kind {
-                TKind::Call(_, args) => args.iter().for_each(|e| expression(e, see)),
-                TKind::CallValue(f, args) => {
-                    expression(f, see);
-                    args.iter().for_each(|e| expression(e, see));
+            TStmt::Spawn(call) => {
+                see(Part::Launch(call));
+                match &call.kind {
+                    TKind::Call(_, args) => args.iter().for_each(|e| expression(e, see)),
+                    TKind::CallValue(f, args) => {
+                        expression(f, see);
+                        args.iter().for_each(|e| expression(e, see));
+                    }
+                    _ => expression(call, see),
                 }
-                _ => expression(call, see),
-            },
+            }
             TStmt::Select { cases, default } => {
                 for case in cases {
                     match &case.op {
                         TOp::Receive(c, p) => {
+                            see(Part::Send(c));
                             see(Part::Write(*p));
                             expression(c, see);
                         }
                         TOp::Send(c, v) => {
+                            see(Part::Send(v));
                             expression(c, see);
                             expression(v, see);
                         }

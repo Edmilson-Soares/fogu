@@ -1,0 +1,5 @@
+fn main() {
+    const t = { a: [1, { b: 1 }] }
+    let z = t.a
+    z[1].b = 2
+}

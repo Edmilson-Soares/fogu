@@ -417,8 +417,12 @@ fn display_path(importer: &str, spec: &str) -> String {
 }
 
 /// The symbols declared at the top level of a module.
-fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
+fn declared(p: &Program, m: usize, path: &str) -> R<HashMap<String, Symbol>> {
     let mut out: HashMap<String, Symbol> = HashMap::new();
+    if path == "fogu:json" {
+        // the name that its type had
+        out.insert("Json".into(), Symbol { target: "any".into(), kind: Kind::Struct });
+    }
     let mut add = |name: &str, kind: Kind, span: Span| -> R<()> {
         if check::is_reserved(name, kind == Kind::Struct) {
             return fail(format!("'{name}' is already declared"), span);
@@ -476,7 +480,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let (mut roots, mut inner) = (HashSet::new(), HashMap::<String, HashSet<String>>::new());
     // dependencies are always resolved before whoever imports them
     for m in 0..modules.len() {
-        let own = declared(&modules[m].program, m)?;
+        let own = declared(&modules[m].program, m, &modules[m].path)?;
         let mut imports: HashMap<String, Binding> = HashMap::new();
         for import in &modules[m].program.imports {
             let from = targets[m][&import.path];

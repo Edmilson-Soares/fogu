@@ -1,0 +1,15 @@
+// parameters by default and the rest, with values that are an any or become one
+fn all(...xs) { xs.push(nil)  return xs }
+fn same(a, b = a) { b.push("end")  return a }
+fn f() {
+    let l = ["a", 2]
+    print(all(l, "b"), same(l), l, all())
+}
+f()
+fn options(a, o = { n: 1 }, rest = []) { o.n += 1  rest.push(a)  return [o, rest] }
+print(options(1), options("x", nil, [5]), options(nil, { n: 4 }))
+fn missing(a, b) { return [a, b] }
+print(missing(), missing(1), missing(1, "b"))
+struct Sum { n = 0  opt(a: int = 4, b = 2) { return a + b } }
+let sums = [new Sum(), nil, 1]
+print(sums[0].opt(), sums[0].opt(1), sums[0].opt(1, 1))

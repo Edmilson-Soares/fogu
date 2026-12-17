@@ -1,0 +1,24 @@
+interface Shape { name: String  area(): float }
+struct Square { name = "square"  side = 2.0  area(): float { return this.side * this.side } }
+struct Circle { name = "circle"  r = 1.0  area(): float { return 3.0 * this.r * this.r } }
+
+// a list of several structs is an any: its elements say what they are when the program runs
+let shapes: list<Shape> = []
+shapes.push(new Square())
+shapes.push(new Circle())
+let sum = 0.0
+for s in shapes { print(s.name, s.area())  sum += s.area() }
+print(sum)
+
+fn total(all: list<Shape>): float { let t = 0.0  for s in all { t += s.area() }  return t }
+fn show(s: Shape) { return `${s.name}` }
+print(total(shapes), total([new Square(), new Circle()]), total([new Circle()]))
+print(show(shapes[0]), show(new Circle()))
+
+struct Holder { shape: Shape?  area() { return this.shape?.area() ?? 0.0 } }
+let h = new Holder()
+print(h.area())
+h.shape = new Circle()
+print(h.area(), h.shape.name)
+h.shape = nil
+print(h.area())

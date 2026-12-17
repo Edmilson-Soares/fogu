@@ -207,7 +207,7 @@ impl Func<'_> {
             | TKind::MapNew(_) | TKind::MapGet(..) | TKind::Remove(..) | TKind::Copy(_) | TKind::Keys(_)
             | TKind::Values(_) | TKind::KeyAt(..) | TKind::Nil | TKind::Closure(..) | TKind::MakeChan(_)
             | TKind::Recv(_) | TKind::Close(_) | TKind::Some(_) | TKind::CloneOpt(_) | TKind::MakeError(_)
-            | TKind::IsSome(_) | TKind::ErrorMessage(_)
+            | TKind::IsSome(_) | TKind::ErrorMessage(_) | TKind::ToAny(_) | TKind::FromAny(..) | TKind::AnyCall(..) | TKind::Split(_)
             // what comes out of these has an owner that only they know
             | TKind::Call(..) | TKind::CallValue(..) | TKind::Ternary(..) | TKind::Block(..) | TKind::Bind(..)
             | TKind::Coalesce(..) | TKind::Unwrap(_) | TKind::Try(..) | TKind::TempRef(_)
@@ -230,7 +230,7 @@ impl Func<'_> {
             | TKind::MapNew(_) | TKind::MapGet(..) | TKind::Remove(..) | TKind::Copy(_) | TKind::Keys(_)
             | TKind::Values(_) | TKind::KeyAt(..) | TKind::Nil | TKind::Closure(..) | TKind::MakeChan(_)
             | TKind::Recv(_) | TKind::Close(_) | TKind::Some(_) | TKind::CloneOpt(_) | TKind::MakeError(_)
-            | TKind::IsSome(_) | TKind::ErrorMessage(_)
+            | TKind::IsSome(_) | TKind::ErrorMessage(_) | TKind::ToAny(_) | TKind::FromAny(..) | TKind::AnyCall(..) | TKind::Split(_)
             // what comes out of these has an owner that only they know
             | TKind::Call(..) | TKind::CallValue(..) | TKind::Ternary(..) | TKind::Block(..) | TKind::Bind(..)
             | TKind::Coalesce(..) | TKind::Unwrap(_) | TKind::Try(..) | TKind::TempRef(_)
@@ -621,6 +621,10 @@ impl Func<'_> {
             // a global `str` is static, and so is the `str` that a function returns (`result`)
             TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
             TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
+            // the names that `typeof` gives
+            TKind::AnyCall("typeof", _) => View::Static,
+            // what comes out of an `any` is a copy
+            TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => View::Temporary,
             // the value of a block is a text with an owner, which nobody has yet; what is bound ends here
             TKind::Block(..) | TKind::Bind(..) => View::Temporary,
             // these also make a new text, or take it from a `T?` that was copied
@@ -838,6 +842,19 @@ impl Func<'_> {
                 (self.borrowed, self.borrowed_mut) = outer;
             }
             TKind::Nil => {}
+            // a list, map or struct goes inside: it is moved as in any other place
+            TKind::ToAny(a) => {
+                let moves = a.ty.inner().is_compound();
+                self.expr(a, if moves { mode } else { Mode::Borrow })?;
+            }
+            TKind::FromAny(a, _) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
+            TKind::AnyCall(name, args) => {
+                // the others only look at the value
+                let keeps = matches!(*name, "set_field" | "set_index" | "pair");
+                for a in args {
+                    self.expr(a, if keeps && matches!(a.kind, TKind::ToAny(_)) { Mode::Consume } else { Mode::Borrow })?;
+                }
+            }
             TKind::Some(a) => self.expr(a, mode)?,
             TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
             TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
@@ -1029,6 +1046,7 @@ fn within(body: &[TStmt], hit: &dyn Fn(&TKind) -> bool) -> bool {
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
+        TKind::ToAny(a) | TKind::FromAny(a, _) | TKind::Split(a) => vec![a],
         TKind::Field(a, _) | TKind::FieldAddr(a, _) | TKind::Pop(a) | TKind::TempRef(a) => vec![a],
         TKind::Index(a, b) | TKind::IndexAddr(a, b) | TKind::Push(a, b) | TKind::Contains(a, b) | TKind::Bind(_, a, b) => vec![a, b],
         TKind::ListNew(v) => v.iter().collect(),
@@ -1039,7 +1057,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::New(v, c) => v.iter().chain(c.iter().flat_map(|c| &c.1)).collect(),
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
-        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) => args.iter().collect(),
+        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
         TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, ..) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],

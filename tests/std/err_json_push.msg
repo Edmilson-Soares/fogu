@@ -1,1 +1,1 @@
-json: 'push' needs an array, and this is object
+'map' has no method 'push'

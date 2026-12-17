@@ -1,0 +1,53 @@
+struct P {
+    name: str = "a"
+    n: int = 1
+    tags = []
+    extra = nil
+    inc(by: int): int { self.n += by return self.n }
+    label() { return self.name + ":" + str(self.n) }
+    tag(t) { self.tags.push(t) }
+}
+struct S {
+    total: int = 0
+    new(n: int) { self.total = n }
+    add(x: int) { self.total += x }
+    sum(): int { return self.total }
+    equals(other) { return self.total == other.sum() }
+}
+fn rename(p) { p.name = "renamed" }
+fn store(list, p) { list.push(p) }
+fn main() {
+    let p = new P()
+    p.name = "x"
+    let m = { p: p, list: [p] }
+    m.p.n = 5
+    print(m.p.inc(2), m.p.name, p.n)
+    p.name = "y"
+    print(m, p)
+    print(m.p == p, m.p == new P(), typeof(m.p))
+    let q = m.p
+    q.n = 50
+    print(p.n, p.label(), q.label())
+    p.tag("t1")
+    q.tags.push("t2")
+    print(p.tags, m.list[0].tags)
+    rename(p)
+    rename(m.p)
+    print(m.p.name)
+    let all = []
+    store(all, p)
+    store(all, new P())
+    all[0].extra = { back: p }
+    print(len(all), all[0].extra.back.name, all[1])
+    for x in all { print(x.name, x.inc(1)) }
+    print(all.map(fn(x) { return x.label() }))
+    let sums = { a: new S(5), b: new S(5), c: new S(6) }
+    print(sums.a == sums.b, sums.a == sums.c)
+    sums.a.add(10)
+    print(sums.a.sum(), sums.a)
+    let c = { ch: chan(2), n: 0 }
+    c.ch <- "v"
+    print(<-c.ch, typeof(c.ch))
+    const k = p
+    print(k.name)
+}

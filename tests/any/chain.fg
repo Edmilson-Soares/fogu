@@ -1,0 +1,12 @@
+let o = { user: { name: "Ana", tags: ["x"] }, none: nil }
+print(o?.user?.name, o.none?.name, o.none?.name.len(), o?.missing?.deep?.deeper)
+print(o.user?.tags?.len(), o.none?.tags[3], o.user?.name?.upper())
+print(o.none?.name ?? "nobody", o.user?.name ?? "nobody")
+o.user?.tags?.push("y")
+o.none?.tags?.push("y")
+print(o.user.tags)
+fn name(x) { return str(x?.name ?? "") }
+struct P { name = "struct" }
+print(name(nil), name({ name: "map" }), name(new P()))
+fn get(k) { if k == 1 { return { v: 1 } } return nil }
+print(get(1)?.v, get(2)?.v)

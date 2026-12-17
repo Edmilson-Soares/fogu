@@ -1,0 +1,29 @@
+fn worker(shared, jobs, done) {
+    for job in jobs {
+        shared.total += job.n
+        job.seen = true
+        done <- job
+    }
+}
+fn main() {
+    let shared = { total: 0 }
+    const jobs = chan(4)
+    const done = chan(4)
+    for i in 0..3 { fg worker(shared, jobs, done) }
+    let mine = []
+    for i in 1..5 {
+        let job = { n: i }
+        mine.push(job)
+        jobs <- job
+    }
+    for i in 1..5 { <-done }
+    close(jobs)
+    print(shared, mine)
+    let box = { v: [1] }
+    const c = chan(1)
+    c <- box
+    box.v.push(2)
+    let got = <-c
+    got.v.push(3)
+    print(box, got == box)
+}

@@ -1,0 +1,4 @@
+{n: 2, wait: 90s} duration true true false
+135s 3m 22500ms 45.0 30s -90s 90001ms
+90000 90.0 1.5 [1s, a]
+90s

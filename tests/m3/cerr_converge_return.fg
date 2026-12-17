@@ -1,2 +1,2 @@
-fn f(n) { if n == 0 { return [] } return [f(n - 1)] }
+fn f(n) { return [f(n - 1)] }
 print(f(2))

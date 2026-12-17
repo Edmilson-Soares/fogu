@@ -1,3 +1,0 @@
-let a = []
-a.push(a)
-print(a)

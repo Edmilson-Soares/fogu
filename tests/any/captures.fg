@@ -1,0 +1,34 @@
+fn counter() {
+    let state = { n: 0 }
+    return { next: () => { state.n += 1  return state.n }, read: () => state.n }
+}
+const c = counter()
+c.next()
+print(c.next(), c.read())
+
+fn inside() {
+    let l = []
+    let last = nil
+    fn add(x) { l.push(x)  last = x }
+    add(1)
+    add("b")
+    add({ k: 2 })
+    const seen = () => l.len()
+    l.push(nil)
+    print(l, last, seen())
+    let text = "a"
+    fn grow() { text = [text, 1] }
+    grow()
+    print(text)
+}
+inside()
+
+fn task() {
+    let o = { n: 1 }
+    const ch = chan(1)
+    fn work() { o.n = 2  ch <- o }
+    fg work()
+    const got = <-ch
+    print(got.n, o.n)
+}
+task()

@@ -38,3 +38,13 @@ const v = if bits > 3 {
 print(v, if v > 100 { "a" } else { "b" })
 const l = bits > 3 ? [1, 2] : []
 print(l)
+
+// the name of a function or a channel is one more reference to it
+fn same() {
+    const f = () => "called"
+    const c: chan<int> = chan(1)
+    match f { g => print(g()) }
+    match c { d => { d <- 7 } }
+    print(<-c)
+}
+same()
