@@ -79,8 +79,22 @@ jobs:
           key: bazel-${{ matrix.os }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: bazel-${{ matrix.os }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock') }}-
 
+      # `link` with every language: the test of Zig and Go fails without them (FOGU_REQUIRE_NATIVE)
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Zig
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/ziglang" ziglang==0.17.1
+          echo "$RUNNER_TEMP/ziglang/ziglang" >> "$GITHUB_PATH"
+
       - name: Test
-        run: scripts/bazel.sh test //...
+        run: |
+          zig version && go version
+          scripts/bazel.sh test //...
+        env:
+          FOGU_REQUIRE_NATIVE: zig,go
 
       - name: Package
         run: scripts/package.sh ${{ matrix.name }}
