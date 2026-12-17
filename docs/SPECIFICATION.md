@@ -7,7 +7,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 ## Program
 
 - Every program has a `fn main() { ... }` in the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
-- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function.
+- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function. A test file (`*.test.fg`) is the exception: its top level may have statements, which run in order and register its tests, `test("name", fn)` (`fogu:test` in `STDLIB.md`).
 - Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
 
 ## Types

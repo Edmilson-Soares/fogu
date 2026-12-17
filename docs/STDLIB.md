@@ -486,28 +486,91 @@ There are no named zones (`America/Sao_Paulo`). `add({ months: 1 })` is `addMont
 
 ## `fogu:test` and `fogu test`
 
+A test file is a file whose name ends in `.test.fg`. It is written as in Fogu 0.8: its top level registers tests with `test("name", fn)`, in groups made by `describe`, with hooks, and checks values with `expect(value).toBe(expected)`:
+
 ```
 // tests/math.test.fg
-import { equal, notNil } from "fogu:test"
+import { describe, test, expect, beforeEach } from "fogu:test"
 import { divide } from "../src/lib"
 
-fn test_divide() {
-    equal(divide(10, 2)?, 5)          // an error that reaches the test fails it
-}
+let calls = []
+beforeEach(() => calls.clear())
 
-fn test_divide_by_zero() {
-    const _, err = divide(1, 0)
-    notNil(err)
-    equal(err.message, "division by zero")
-}
+describe("divide", () => {
+    test("two numbers", () => {
+        const n, err = divide(10, 2)
+        expect(err).toBeNil()
+        expect(n).toBe(5)
+    })
+    test("by zero", () => {
+        const _, err = divide(1, 0)
+        expect(err).toBeError()
+        expect(err.message).not.toContain("overflow")
+    })
+})
 ```
 
-`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
+```
+$ fogu test
+tests/math.test.fg
+  ok    divide > two numbers (0 ms)
+  ok    divide > by zero (0 ms)
 
-- Each test is a program of its own, in another process: the top-level variables start again, and a test that fails, crashes or does not end (30 s) does not stop the others. They run at the same time, so two tests must not write the same file.
-- What a test prints is only shown if it fails.
-- The exit code is 0 if everything passed, 1 if something failed or does not compile, 2 if there was nothing to run.
-- A test file has no `main`. It imports the exports of other files; a file with `main` cannot be imported, so what is to be tested goes in a module.
+2 passed, 0 failed [180 ms]
+```
+
+A test file may also have functions `test_*` with expectations as functions, `equal(actual, expected)`, as in 0.9.0-beta.1; both kinds can be in the same file. Only a test file may have statements at its top level, which run in order when it starts, before the tests. It has no `main`, and a file with `main` cannot be imported, so what is tested goes in a module.
+
+### Tests and groups
+
+| | |
+|---|---|
+| `test(name, fn)` `it(name, fn)` | a test: it passes if `fn` ends, and fails if an expectation fails, it stops with a runtime error, or it returns an `error` |
+| `describe(name, fn)` | a group: `fn` declares its tests, hooks and groups; they are named `group > test`, and groups nest |
+| `test.skip(name, fn)` `it.skip` `skip(name, fn)` | shown as skipped, not run |
+| `test.todo(name)` | a test still to write: shown as "to do" |
+| `test.only(name, fn)` `describe.only(name, fn)` | if a file has one, only these tests and the tests of these groups run |
+| `describe.skip(name, fn)` | every test of the group is skipped |
+| `test.skipIf(condition)(name, fn)` | skipped if `condition` is true |
+| `test.if(condition)(name, fn)` | run only if `condition` is true |
+| `test.each(rows)(name, fn)` `describe.each(rows)(name, fn)` | a test (or group) for each row: a list row gives its values as the arguments, another row is the argument. In the name, `%s %d %i %f %j %o %p` take the values of the row in order (`%d` and `%i` as integers, `%j %o %p` in JSON), `%#` is the number of the row, `%%` is `%`, and `$key` is a field of a map row |
+
+The body of a `describe` runs when it is declared: a test is declared in the group whose body is running.
+
+### Hooks
+
+`beforeAll(fn)`, `afterAll(fn)`, `beforeEach(fn)` and `afterEach(fn)` belong to the group they are declared in, or to the file at its top level.
+
+- A group's `beforeAll` runs before its first test, and its `afterAll` after its last one; only if some test of the group runs.
+- Around each test, the `beforeEach` of the outer groups run first, and the `afterEach` of the inner groups first.
+- Cleanup always runs: `afterEach` after a test that failed or a `beforeEach` that failed, `afterAll` after failures.
+- A `beforeAll` that fails fails the tests of its group (`beforeAll failed: ...`); a `beforeEach` or `afterEach` that fails fails its test. An `afterAll` that fails is reported as one more failure, `group > afterAll`.
+- Several hooks of one kind in one group run in the order they were declared.
+
+The order of a file with a group inside another (`tests/testlib/hooks.test.fg`): `file beforeAll`, `outer beforeAll`, then for a test of `outer`: `file beforeEach`, `outer beforeEach`, the test, `outer afterEach`, `file afterEach`; `inner beforeAll` before the first test of `inner`, whose tests also have `inner beforeEach` and `inner afterEach` inside those of `outer`; `inner afterAll` after its last test, `outer afterAll`, and `file afterAll` at the end.
+
+A function keeps a copy of the local variables it uses, so what hooks and tests share is a variable at the top level of the file (`let calls = []`), or a list or map that they change (`let db = { rows: [] }` in the `describe`, and `db.rows.push(x)` in a hook).
+
+### `expect`
+
+`expect(value)` takes any value, as an `any`, and then one matcher. `.not` turns it into the opposite: `expect(x).not.toBe(3)`. The first matcher that fails ends the test, with the place of the `expect` and both values: `error: tests/math.test.fg:9: expected 4 to be 5`. Text is shown in quotes.
+
+| | passes when the value |
+|---|---|
+| `toBe(x)` `toEqual(x)` | is equal to `x`, with `==` of `any`: lists and maps by their contents, inside too; an `int` equals the same `float` |
+| `toBeTruthy()` | is not `nil` nor `false` (`0`, `""` and `[]` are truthy, as in 0.8) |
+| `toBeFalsy()` | is `nil` or `false` |
+| `toBeNil()` | is `nil` |
+| `toBeError()` | is an `error` |
+| `toBeType(name)` | has this `typeof`: `nil` `bool` `int` `float` `str` `buffer` `error` `list` `map` `fn` `chan` `struct` |
+| `toContain(x)` | is a list with an element equal to `x`, text with the text `x` in it, or a map with the key `x` |
+| `toHaveLength(n)` | is a list, a map or text with `n` elements, entries or characters; another value fails the test |
+| `toBeGreaterThan(n)` `toBeLessThan(n)` | is a number greater (less) than `n`; another value fails the test |
+| `toBeCloseTo(x, tolerance?)` | is a number at most `tolerance` from `x` (`0.000000001` if not given) |
+
+### Expectations as functions
+
+The functions of 0.9.0-beta.1 remain, for the functions `test_*` and for any test. Each one ends the test if it fails, with the place of the call.
 
 | | |
 |---|---|
@@ -518,8 +581,29 @@ fn test_divide_by_zero() {
 | `isNil(x)` `notNil(x)` | errors and optionals |
 | `fail(message)` | |
 
-The first expectation that fails ends the test, with the file and line of the call. The compiler adds that place as a last argument: the functions of `std/test.fg` have one parameter more, `at`.
+The compiler adds the place of the call as a last argument: these functions and `expect` have one parameter more in `std/test.fg`, `at`. `test.skip` and the others are functions of `std/test.fg` too, `testSkip`, which the compiler calls for them.
+
+### `fogu test`
+
+`fogu test [path]... [-t text] [--timeout 30s]`
+
+- It looks for the files `*.test.fg` of the project (or of the paths). Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
+- `-t text` (or `--filter text`) runs only the tests with that text in their full name, with their groups: `-t "divide > by"`. For a function, its name.
+- `--timeout` is the time of each test and of each hook, 30 s if not given (also `FOGU_TEST_TIMEOUT`); `500ms`, `30s` and `2m` are times.
+- The tests that a file registers run in one process, one after the other, in the order of the file, as in 0.8: they share the variables of the top level. A test that ends the process (an expectation that fails, a runtime error, a crash, the time limit) fails, and the file starts again in a new process after it: its top level runs again, then the `beforeAll` of the groups that still have tests, the `afterEach` of the test that failed, and the tests that are left. A test that returns an error fails without ending the process.
+- Each function `test_*` is a program of its own, in another process: the top-level variables start again for each one.
+- The files and the functions run at the same time, so two of them must not write the same file.
+- The output shows each file, and in it `ok`, `FAIL`, `skip` or `todo`, the full name of each test and its time. What a test writes is only shown if it fails, before the message. A summary ends it: `3 passed, 1 failed, 2 skipped, 1 to do [250 ms]`. An error at the top level of a file is one failure, `(the top level of the file)`; a file that does not compile is shown with its error.
+- The exit code is 0 if everything passed, 1 if something failed or does not compile, 2 if there was nothing to run (no test files, or no test with the text of `-t`).
+- `fogu run a.test.fg` (or `fogu jit`, or an executable of `fogu build`) runs the registered tests of one file in one process, and prints `ok`, `FAIL`, `skip` and `todo` and the summary; the first test that ends the program ends it, with exit code 1. `fogu check a.test.fg` checks it.
 
 ### Differences from Fogu 0.8
 
-Tests are functions called `test_*`, not `test("name", fn)`. `expect(x).toBe(y)` needs generics, which Fogu does not have yet.
+- A test that ends the process (an expectation that fails, a runtime error) starts the file again: what the top level and the `beforeAll` hooks did happens again, and its variables start again. In 0.8 everything ran once, in one interpreter.
+- The body of a `describe` runs when it is declared; in 0.8, after the top level of the file. It only shows in what the bodies do besides declaring.
+- A runtime error shows what is wrong but not where, as all those of 0.9; a failed expectation shows its place.
+- What a test prints is only shown if it fails. The output says `ok`, `FAIL`, `skip` and `todo` (0.8: `✓`, `✗`, `○`).
+- Each test and hook has 30 seconds if `--timeout` is not given; 0.8 has no limit. `1h` is not a time.
+- A function cannot assign to a local variable around it (see the hooks above), so `let path = ""` in a `describe` and `path = ...` in a `beforeAll` is an error when it compiles: use a top-level `let`, or a map.
+- `toBeGreaterThan`, `toBeLessThan` and `toBeCloseTo` take numbers; 0.8 also takes durations.
+- `?` cannot be used in the function of a test, which has no error result: `const v, err = f()` and `expect(err).toBeNil()`. A function `test_*` may use it.
