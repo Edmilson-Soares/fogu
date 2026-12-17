@@ -129,7 +129,7 @@ fn main() {
 
     let broken = http.server()
     const _, e8 = broken.listenTls("127.0.0.1:0", &new tls.ServerOptions("no/such/file.pem", certs.key))
-    print(e8)
+    print(e8.message.starts_with("cert: no/such/file.pem: "))     // and then what the system says
     broken.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
     broken.close()
     app.close()

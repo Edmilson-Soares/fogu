@@ -19,5 +19,5 @@ slow
 error: the connection ended in the middle of a message
 part
 0
-error: cert: no/such/file.pem: No such file or directory
+true
 true

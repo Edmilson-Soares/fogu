@@ -369,7 +369,7 @@ fn certificates() {
     print(e5)
     print(e6)
     print(e7)
-    print(e8)
+    print(e8.message.starts_with("cert: no/such/file.pem: "))     // and then what the system says
     print(e9)
     return nil, nil
 }

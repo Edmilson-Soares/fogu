@@ -47,6 +47,6 @@ error: it is not a valid certificate error: selfSigned: a name has letters witho
 error: a server needs `cert` and `key`
 error: the key is not the one of the certificate
 error: key: it has no private key in PEM
-error: cert: no/such/file.pem: No such file or directory
+true
 error: to ask for the certificate of a client, `ca` says who signs it
 30 0

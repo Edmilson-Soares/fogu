@@ -6,6 +6,7 @@ exports_files(["Cargo.toml"])
 rust_library(
     name = "fogu_std",
     srcs = glob(["src/**/*.rs"]),
+    crate_features = ["tls"],
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = all_crate_deps(normal = True),

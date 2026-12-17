@@ -92,7 +92,14 @@ for t in $targets; do
       *-msvc) flags="-C target-feature=+crt-static" library=$out/fogu_std.lib ;;
     esac
     compiles_c "$t" || use_zig "$t"
-    cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std -- $flags
+    library() { cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std "$@"; }
+    # there the linker does not take TLS out of the programs that do not use it
+    case $t in *-apple-darwin|*-windows-*)
+        library --no-default-features -- $flags
+        cp "$library" "$out/without_tls.a"
+        set -- "$@" "$t/libfogu_std_without_tls.a=$out/without_tls.a" ;;
+    esac
+    library -- $flags
     set -- "$@" "$t/libfogu_std.a=$library"
 done
 mkdir -p prebuilt

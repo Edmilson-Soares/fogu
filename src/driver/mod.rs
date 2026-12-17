@@ -192,21 +192,20 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let compiler = toolchain::find_for(target)?;
     let native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
     let obj = out.with_extension("o");
+    let tls = with_llvm_for(ir, opt, compiler.triple, |m, machine| {
+        // `fogu:http` can do more than the program asks of it. A library of `[link]` can call any function by its name
+        let rest = if llvm::declares(m, "fogu_tls_") && native.is_empty() { Some(llvm::reached(m, machine)?) } else { None };
+        let m = rest.as_ref().unwrap_or(m);
+        llvm::write_object(m, machine, &obj)?;
+        Ok(llvm::declares(m, "fogu_tls_"))
+    })?;
     // the runtime is only linked when the program uses it
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
-        for (name, content) in prebuilt::files(compiler.prebuilt())? {
+        for (name, content) in prebuilt::files(compiler.prebuilt(), tls)? {
             files.push((out.with_extension(name), content));
         }
     }
-    with_llvm_for(ir, opt, compiler.triple, |m, machine| {
-        // a library of `[link]` can have the same functions, and use them
-        if !compiler.prebuilt().contains("linux") && native.is_empty() && !llvm::calls(m, machine, "fogu_tls_")? {
-            let unused: Vec<_> = files.iter().flat_map(|(_, content)| prebuilt::cryptography(content)).collect();
-            llvm::define_unused(m, &unused)?;
-        }
-        llvm::write_object(m, machine, &obj)
-    })?;
     let written = files.iter().try_for_each(|(file, content)| std::fs::write(file, content).map_err(|e| format!("{}: {e}", file.display())));
     let files: Vec<_> = files.into_iter().map(|(file, _)| file).collect();
     let result = written.and_then(|_| compiler.link_with(&obj, &files, &native, out));
