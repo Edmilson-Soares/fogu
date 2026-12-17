@@ -657,6 +657,9 @@ struct StructInfo {
     ctor: Option<usize>,
     /// Name -> (function, changes `self`).
     methods: HashMap<String, (usize, bool)>,
+    /// The fields of text whose type the program did not write as `String` (`name = ""`, `name: str`): they
+    /// take a `str` too, of which they keep a copy, as a `let` does.
+    texts: Vec<String>,
 }
 
 const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
@@ -878,6 +881,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
     let mut infos = Vec::new();
     for (i, st) in source.structs.iter().enumerate() {
         let mut fields: Vec<(String, Type, Option<Expr>)> = Vec::new();
+        let mut texts = Vec::new();
         for f in &st.fields {
             if fields.iter().any(|x| x.0 == f.name) {
                 return fail(format!("duplicate field '{}'", f.name), f.span);
@@ -916,6 +920,10 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 }
                 _ => {}
             }
+            let written_string = matches!(&f.ty, Some(t) if annotation(t, names)? == Type::String);
+            if ty == Type::String && !written_string {
+                texts.push(f.name.clone());
+            }
             fields.push((f.name.clone(), ty, f.default.clone()));
         }
         let mut add = |f: &Function, mutable: bool| {
@@ -934,7 +942,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 return fail(format!("'{}' is already declared in '{}'", m.name, st.name), m.span);
             }
         }
-        infos.push(StructInfo { name: names[i], fields, ctor, methods: table });
+        infos.push(StructInfo { name: names[i], fields, ctor, methods: table, texts });
     }
     Ok((prog, infos))
 }
@@ -2247,6 +2255,11 @@ impl<'a> Checker<'a> {
                         let lhs = TExpr { kind: TKind::Field(Box::new(obj.clone()), index), ty: want, span: s.span };
                         let rhs = self.adopt(fr, value, want)?;
                         self.binary(*op, lhs, rhs, s.span)?
+                    }
+                    // a field of text without a written `String` keeps a copy of any text, as a `let` does
+                    None if want == Type::String && self.structs[id as usize].texts.contains(field) => {
+                        let v = self.value_as(fr, value, Type::Str)?;
+                        if v.ty == Type::Str { owned(v) } else { v }
                     }
                     None => self.value_as(fr, value, want)?,
                 };

@@ -1,0 +1,20 @@
+// a field of text without a written type, or written str, takes a str too, and keeps a copy of it
+struct P {
+    name = ""
+    tag: str = "t"
+    full: String = ""
+}
+fn named(name: str, tag: str): P {
+    let p = new P()
+    p.name = name
+    p.tag = tag
+    p.full = String(name) + "/" + tag
+    return p
+}
+fn main() {
+    let s = "abc"
+    let p = named(s, "x")
+    print(p.name, p.tag, p.full)
+    p.name = "lit"
+    print(p.name)
+}
