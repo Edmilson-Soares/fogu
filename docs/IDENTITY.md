@@ -38,7 +38,7 @@ All the drawings follow the owner's proposal of v1.2 (the image of the bird with
 | File icon of `fogu.json` | fg on its night tile, with a faint lighter edge so the tile shows on dark themes | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
 | File icon of `fogu.lock` | The head of the bird with an orange padlock, never fg | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
 
-The files are in `assets/branding/fogu/`. Each SVG has a PNG of the same name, except the file icons.
+The files are in `assets/branding/fogu/`. The logos, the mark, the extension, application and toolchain icons have a PNG of the same name; the file icons and `fogu-app-small.svg` (used only inside the ICO and ICNS) have none.
 
 The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The `fogu.json` icon is the monogram too, because the manifest is what the tools read; `fogu.lock` has the bird, with a padlock, so the two files are told apart at a glance in a file list. The edge of the `fogu.json` tile is a muted blue, not orange, so it is not the toolchain icon.
 
