@@ -2,7 +2,7 @@
 # Installs Fogu on Linux and macOS: downloads the compiler of the latest release, checks it, and adds it to the PATH.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.sh | FOGU_VERSION=0.9.0 sh
+#   curl -fsSL https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.sh | FOGU_VERSION=0.9.0-beta.1 sh
 #   sh install.sh --dir /opt/fogu/bin     another folder (the default is ~/.fogu/bin)
 #   sh install.sh --no-path             does not change the files of the shell
 #   sh install.sh --uninstall
