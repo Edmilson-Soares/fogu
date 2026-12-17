@@ -1,27 +1,62 @@
 //! The authorities that this system trusts for the certificates of servers: where each system has them.
-//! `SSL_CERT_FILE` takes their place, as in OpenSSL and Go.
+//! `SSL_CERT_FILE` and `SSL_CERT_DIR` take their place, as in OpenSSL and Go.
 
 use crate::system::reason;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
+use std::ffi::OsString;
 
-/// The certificates of `SSL_CERT_FILE`, if it is set: `Ok(None)` if it is not.
+/// The certificates of the variables, if one of them is set: `Ok(None)` if neither is.
 pub(super) fn from_environment() -> Result<Option<Vec<CertificateDer<'static>>>, String> {
-    let Some(file) = std::env::var_os("SSL_CERT_FILE").filter(|v| !v.is_empty()) else { return Ok(None) };
-    let name = file.to_string_lossy().into_owned();
-    let text = std::fs::read(&file).map_err(|e| format!("SSL_CERT_FILE: {name}: {}", reason(&e)))?;
-    let found = in_pem(&text);
-    if found.is_empty() {
-        return Err(format!("SSL_CERT_FILE: {name}: it has no certificate in PEM"));
+    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let (file, dirs) = (set("SSL_CERT_FILE"), set("SSL_CERT_DIR"));
+    if file.is_none() && dirs.is_none() {
+        return Ok(None);
     }
-    Ok(Some(found))
+    let mut all = Vec::new();
+    if let Some(file) = file {
+        let name = file.to_string_lossy().into_owned();
+        let text = std::fs::read(&file).map_err(|e| format!("SSL_CERT_FILE: {name}: {}", reason(&e)))?;
+        let found = in_pem(&text);
+        if found.is_empty() {
+            return Err(format!("SSL_CERT_FILE: {name}: it has no certificate in PEM"));
+        }
+        all.extend(found);
+    }
+    if let Some(dirs) = dirs {
+        // several folders, as in PATH
+        let separator = if cfg!(windows) { ';' } else { ':' };
+        for dir in dirs.to_string_lossy().split(separator).filter(|d| !d.is_empty()) {
+            let found = in_folder(dir.as_ref()).map_err(|e| format!("SSL_CERT_DIR: {dir}: {}", reason(&e)))?;
+            all.extend(found);
+        }
+        if all.is_empty() {
+            return Err(format!("SSL_CERT_DIR: {}: it has no certificate in PEM", dirs.to_string_lossy()));
+        }
+    }
+    Ok(Some(all))
 }
 
 fn in_pem(text: &[u8]) -> Vec<CertificateDer<'static>> {
     CertificateDer::pem_slice_iter(text).flatten().collect()
 }
 
-/// Linux and the other systems with a file of the authorities: the first of these that has some.
+/// Every file of the folder with certificates in PEM, as `/etc/ssl/certs` (where OpenSSL has links named by hash).
+fn in_folder(dir: &std::path::Path) -> std::io::Result<Vec<CertificateDer<'static>>> {
+    let mut names: Vec<OsString> = std::fs::read_dir(dir)?.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    let mut all = Vec::new();
+    for name in names {
+        // a file that is not readable or not PEM is not one of them
+        if let Ok(text) = std::fs::read(dir.join(&name)) {
+            all.extend(in_pem(&text));
+        }
+    }
+    Ok(all)
+}
+
+/// Linux and the other systems with a file of the authorities: the first of these that has some, and if none
+/// does, the folder that OpenSSL reads.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(super) fn installed() -> Vec<CertificateDer<'static>> {
     const FILES: &[&str] = &[
@@ -29,13 +64,17 @@ pub(super) fn installed() -> Vec<CertificateDer<'static>> {
         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
         "/etc/pki/tls/certs/ca-bundle.crt",                  // the older ones
         "/etc/ssl/ca-bundle.pem",                            // openSUSE
-        "/etc/ssl/cert.pem",                                 // Alpine
+        "/etc/ssl/cert.pem",                                 // Alpine, the BSDs
+        "/etc/pki/tls/cacert.pem",                           // OpenELEC
+        "/usr/local/share/certs/ca-root-nss.crt",            // FreeBSD
     ];
-    let read = |file: &&str| {
-        let all = in_pem(&std::fs::read(file).ok()?);
-        (!all.is_empty()).then_some(all)
+    let usable = |all: Vec<CertificateDer<'static>>| {
+        let mut store = rustls::RootCertStore::empty();
+        let (added, _) = store.add_parsable_certificates(all.iter().cloned());
+        (added > 0).then_some(all)
     };
-    FILES.iter().find_map(read).unwrap_or_default()
+    let read = |file: &&str| usable(in_pem(&std::fs::read(file).ok()?));
+    FILES.iter().find_map(read).or_else(|| usable(in_folder("/etc/ssl/certs".as_ref()).ok()?)).unwrap_or_default()
 }
 
 /// The keychains: the roots of the system and what the administrator and the user said of each certificate
@@ -275,7 +314,7 @@ pub(super) fn installed() -> Vec<CertificateDer<'static>> {
     all
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -284,6 +323,7 @@ mod tests {
     }
 
     /// The keychain, not `/etc/ssl/cert.pem`, which lacks these two that public sites use.
+    #[cfg(target_os = "macos")]
     #[test]
     fn keychain_anchors() {
         let all = installed();
@@ -299,5 +339,37 @@ mod tests {
         let roots = in_pem(&out.stdout);
         let found = roots.iter().filter(|r| all.contains(r)).count();
         assert!(found * 10 >= roots.len() * 9, "{found} of the {} system roots", roots.len());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn bundle() {
+        if std::path::Path::new("/etc/ssl/certs").exists() {
+            assert!(!installed().is_empty());
+        }
+    }
+
+    #[test]
+    fn folder() {
+        let dir = std::env::temp_dir().join(format!("fogu-roots-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pem = "-----BEGIN CERTIFICATE-----\nMIIBgDCCASegAwIBAgICEAAwCgYIKoZIzj0EAwIwNjELMAkGA1UEBhMCUFQxEzAR\nBgNVBAoMCkZvZ3UgdGVzdHMxEjAQBgNVBAMMCUZvZ3Ugcm9vdDAgFw0yMDAxMDEw\nMDAwMDBaGA8yMDk5MDEwMTAwMDAwMFowNjELMAkGA1UEBhMCUFQxEzARBgNVBAoM\nCkZvZ3UgdGVzdHMxEjAQBgNVBAMMCUZvZ3Ugcm9vdDBZMBMGByqGSM49AgEGCCqG\nSM49AwEHA0IABGQgR70lLAzlbegdpL4G91QZP23BUakZQUJBYRqNK3vT2kUdNQgU\nKueDSe5+TPpwyMvpjHPhdsdeplyWG0qFZDujIzAhMA8GA1UdEwEB/wQFMAMBAf8w\nDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0cAMEQCIG96UiEynbqxvVmop7d7\n9CQVTQAJVHGMrMmziWgYj7s5AiBftl0ItZ2fIGGpo1lGazdCOnheaQNf2IuvBkBB\neBzgLA==\n-----END CERTIFICATE-----\n";
+        std::fs::write(dir.join("a.pem"), pem).unwrap();
+        std::fs::write(dir.join("b.txt"), "not a certificate").unwrap();
+        let all = in_folder(&dir).unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(has(&all, "Fogu root"));
+        // SSL_CERT_DIR, with a folder that does not exist besides: that is an error, not nothing
+        std::env::remove_var("SSL_CERT_FILE");
+        std::env::set_var("SSL_CERT_DIR", &dir);
+        let given = from_environment();
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        std::env::set_var("SSL_CERT_DIR", format!("{}{separator}{}", dir.display(), dir.join("none").display()));
+        let missing = from_environment();
+        std::env::remove_var("SSL_CERT_DIR");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(given.unwrap().unwrap().len(), 1);
+        assert!(missing.unwrap_err().starts_with("SSL_CERT_DIR: "));
+        assert_eq!(from_environment(), Ok(None));
     }
 }

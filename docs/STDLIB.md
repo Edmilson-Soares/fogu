@@ -470,11 +470,11 @@ Those of the system are read once, the first time a program checks a server, fro
 
 | | |
 |---|---|
-| Linux | the first that exists of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem` |
+| Linux | the first of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`, `/etc/pki/tls/cacert.pem` and `/usr/local/share/certs/ca-root-nss.crt` that has certificates that can be used; if none has, the files of the folder `/etc/ssl/certs` |
 | macOS | the keychains, through Security.framework, which is part of the system: the roots of the system, and what the administrator and the user set for TLS in Keychain Access (an authority that a company added is trusted, and one that the user refused is not). The framework is only loaded when a program first checks a server |
-| Windows | the store `ROOT` of the user and the machine. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
+| Windows | the store `ROOT` of the user and the machine, those that are for servers. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
 
-With `SSL_CERT_FILE` in the environment, the authorities are the ones of that file, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variable.
+With `SSL_CERT_FILE` (a file in PEM) or `SSL_CERT_DIR` (folders with files in PEM, separated by `:`, `;` on Windows) in the environment, the authorities are the ones there, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variables.
 
 ### Licences of the code that goes in the programs
 

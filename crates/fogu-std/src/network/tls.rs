@@ -119,7 +119,7 @@ fn read_system_authorities() -> Done<RootCertStore> {
     if let Some(given) = roots::from_environment()? {
         store.add_parsable_certificates(given);
         if store.is_empty() {
-            return Err("SSL_CERT_FILE: none of its certificates is of an authority that can be used".into());
+            return Err("SSL_CERT_FILE, SSL_CERT_DIR: none of their certificates is of an authority that can be used".into());
         }
         return Ok(store);
     }
