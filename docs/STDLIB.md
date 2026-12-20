@@ -585,7 +585,7 @@ The compiler adds the place of the call as a last argument: these functions and 
 
 ### `fogu test`
 
-`fogu test [path]... [-t text] [--timeout 30s]`
+`fogu test [path]... [-t text | --filter text] [--timeout 30s]`
 
 - It looks for the files `*.test.fg` of the project (or of the paths). Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
 - `-t text` (or `--filter text`) runs only the tests with that text in their full name, with their groups: `-t "divide > by"`. For a function, its name.

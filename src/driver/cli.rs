@@ -42,7 +42,7 @@ USAGE:
     fogu <script> [args]                      run a script of fogu.json (also: fogu run <script>)
     fogu --watch <file.fg> [args]            run it again when a .fg, fogu.json or .env changes. Also an option
                                             of `fogu run`, `fogu check` and `fogu test`
-    fogu test [path]... [-t text] [--timeout 30s]
+    fogu test [path]... [-t text | --filter text] [--timeout 30s]
                                             run the tests of the files *.test.fg: test(name, fn) and fn test_*()
     fogu --version                            print the version
 

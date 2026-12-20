@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: fogu test [file or folder]... [-t text] [--timeout 30s]";
+const USAGE: &str = "usage: fogu test [file or folder]... [-t text | --filter text] [--timeout 30s]";
 
 struct Options {
     paths: Vec<PathBuf>,
