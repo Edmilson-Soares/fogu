@@ -1,0 +1,20 @@
+// Class 12: fields of function types whose arguments or results are structs, in every position (a list,
+// a map, an optional): the struct goes into an any, prints and the fields are read
+struct In { v: int = 1 }
+struct S {
+    f: fn(In): int = fn(x: In): int { return x.v }
+    g: list<fn(In): In> = []
+    h: map<str, fn(In): int> = {}
+    k: fn(): In = fn(): In { return new In() }
+    o: (fn(In): int)? = nil
+    r: fn(&In): int = fn(x: &In): int { return x.v + 1 }
+    n: list<list<fn(In): In>> = []
+}
+fn main() {
+    let x: any = new S()
+    print(x)
+    print(x.g, x.h, x.o, x.n)
+    print(x.k())
+    let i: any = new In()
+    print(x.r(i))
+}

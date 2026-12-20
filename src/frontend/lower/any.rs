@@ -30,12 +30,30 @@ fn comes_out(t: Type) -> bool {
     match t {
         Type::Struct(..) | Type::Ref(..) | Type::Ptr(..) | Type::Unit | Type::Unknown => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => comes_out(*t),
-        // a function that comes out of an `any` turns its result into the type
-        Type::Fn(f) => match f.ret {
-            Type::Unit => true,
-            Type::Fallible(t) => *t == Type::Unit || comes_out(*t),
-            t => comes_out(t),
-        },
+        // a function that comes out of an `any` turns its result into the type, and its arguments into `any`
+        Type::Fn(f) => {
+            f.params.iter().all(|p| goes_in(*p))
+                && match f.ret {
+                    Type::Unit => true,
+                    Type::Fallible(t) => *t == Type::Unit || comes_out(*t),
+                    t => comes_out(t),
+                }
+        }
+        _ => true,
+    }
+}
+
+/// An argument of a function that goes into an `any` comes out of one: a reference to a struct does too.
+fn argument_comes_out(t: Type) -> bool {
+    t == Type::Any || matches!(t, Type::Ref(_, s) if matches!(*s, Type::Struct(..))) || comes_out(t)
+}
+
+/// Can a value of this type go into an `any`? A function only if its arguments come out of one, since it
+/// is called with `any` arguments; what does not is a function that stops the program when it is called.
+fn goes_in(t: Type) -> bool {
+    match t {
+        Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => goes_in(*t),
+        Type::Fn(f) => f.params.iter().all(|p| argument_comes_out(*p)) && goes_in(match f.ret { Type::Fallible(t) => *t, t => t }),
         _ => true,
     }
 }
@@ -384,6 +402,13 @@ impl FnLower<'_> {
 
     /// Calls `callee` with `first` and the arguments that are at `given`; its result is an `any`.
     fn call_with(&mut self, callee: usize, name: String, first: Value, given: Value, params: &[Type], ret: Type) -> Value {
+        if let Some(p) = params.iter().find(|p| !argument_comes_out(**p)) {
+            // a function that takes a struct, not a reference to one: an `any` has no struct to give it
+            let message = format!("this function takes {}, which does not come out of an any: call it where its type is known", p.name());
+            let message = self.m.string(&message);
+            self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
+            return Value::ConstInt(NIL, Ty::I64);
+        }
         let mut args = vec![first];
         let (mut texts, mut references) = (Vec::new(), Vec::new());
         for (k, &p) in params.iter().enumerate() {
@@ -523,6 +548,13 @@ impl FnLower<'_> {
     }
 
     fn dynamic_result(&mut self, t: Type, v: Value) -> Option<Value> {
+        if t != Type::Unit && !comes_out(t) {
+            let message = format!("this function gives {}, which does not come out of an any", t.name());
+            let message = self.m.string(&message);
+            self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
+            self.free(Type::Any, v);
+            return Some(self.zero(t));
+        }
         let r = (t != Type::Unit).then(|| self.from_any(t, v.clone()));
         self.free(Type::Any, v);
         r
