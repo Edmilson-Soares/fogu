@@ -1,0 +1,5 @@
+// Class 9: return nil, nil where the value is a written int: refused when it compiles
+fn f(): (int, error) { return nil, nil }
+fn main() { let a, e = f()
+ if e != nil { print(e) }
+ print(a) }

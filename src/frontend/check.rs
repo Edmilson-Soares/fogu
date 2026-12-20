@@ -2213,6 +2213,10 @@ impl<'a> Checker<'a> {
                     return fail("this function does not return (T, error)", s.span);
                 }
                 let v = match (&first.kind, fr.declared_ret) {
+                    // `return nil, nil` is a success whose value is `nil`
+                    (ExprKind::Nil, Some(want)) if matches!(second.kind, ExprKind::Nil) && !takes_nil(want) => {
+                        return fail(format!("'nil' does not fit in {}: only an optional (T?), an any, an error or a pointer can be nil", want.name()), first.span);
+                    }
                     (ExprKind::Nil, _) => None,
                     (_, Some(want)) => Some(self.value_as(fr, first, want)?),
                     (_, None) => Some(self.value(fr, first)?),
