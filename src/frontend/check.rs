@@ -644,6 +644,9 @@ struct Checker<'a> {
     examined: HashSet<String>,
     /// The `let`s without a type of a list or map literal: they may take the type of a `&` or `&mut` parameter.
     fresh: HashSet<Span>,
+    /// For each block being checked: the names that each of its statements uses, and the first statement
+    /// that comes after the one being checked (the loop itself, inside a loop, which comes back to it).
+    later: Vec<(std::rc::Rc<Vec<HashSet<String>>>, usize)>,
     /// The `let`s without a type of a list or map, by name: one that `own` finds used after it was moved
     /// has a second name, and is an `any`, as in 0.8.9.
     untyped: Vec<(String, Span)>,
@@ -779,6 +782,7 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
             promoted: promoted.clone(),
             examined: HashSet::new(),
             fresh: HashSet::new(),
+            later: Vec::new(),
             untyped: Vec::new(),
             dynamic: HashSet::new(),
             externs: externs.clone(),
@@ -1800,9 +1804,23 @@ impl<'a> Checker<'a> {
         // the first error that a promotion may cure: the pass goes on to find the other promotions that the
         // next pass would need, so a program does not take a pass for each one
         let mut cured = None;
+        let names: std::rc::Rc<Vec<HashSet<String>>> = std::rc::Rc::new(
+            stmts
+                .iter()
+                .map(|s| {
+                    let mut used = HashSet::new();
+                    names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
+                    used
+                })
+                .collect(),
+        );
         for (i, s) in stmts.iter().enumerate() {
             let before = self.promoted.len();
-            if let Err(e) = self.stmt(fr, s, &mut out) {
+            let repeats = matches!(s.kind, StmtKind::While { .. } | StmtKind::Loop { .. } | StmtKind::For { .. } | StmtKind::ForIn { .. });
+            self.later.push((names.clone(), if repeats { i } else { i + 1 }));
+            let r = self.stmt(fr, s, &mut out);
+            self.later.pop();
+            if let Err(e) = r {
                 let declares = !matches!(s.kind, StmtKind::Expr(_) | StmtKind::Assign { .. } | StmtKind::AssignField { .. } | StmtKind::AssignIndex { .. });
                 if self.promoted.len() == before || declares {
                     return Err(cured.unwrap_or(e));
@@ -1825,6 +1843,12 @@ impl<'a> Checker<'a> {
             Some(e) => Err(e),
             None => Ok(out),
         }
+    }
+
+    /// Is this variable used after the statement being checked, in its block or in one around it?
+    fn used_later(&self, e: &Expr) -> bool {
+        let ExprKind::Var(name) = &e.kind else { return false };
+        self.later.iter().any(|(names, from)| names[*from..].iter().any(|used| used.contains(name)))
     }
 
     fn block(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
@@ -2135,9 +2159,12 @@ impl<'a> Checker<'a> {
                 let v = match want {
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
-                        // `let b = a` of a list or map is a move; if `a` is used after it, the two are the same
-                        // list, as in Fogu 0.8: `own` finds that use, and `a` is made an `any` (see `checked`)
                         let v = self.value(fr, init)?;
+                        // `let b = a`: if `a` is used after it, the two are the same list, as in Fogu 0.8; if not,
+                        // it is a move, and the list keeps its type
+                        if matches!(v.ty, Type::List(_) | Type::Map(..)) && self.used_later(init) {
+                            self.loosen_variable(fr, init);
+                        }
                         match promote {
                             Some(to) => self.value_as(fr, init, to)?,
                             None => v,
