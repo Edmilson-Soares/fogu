@@ -90,6 +90,7 @@ pub extern "C" fn fogu_flush() {
 /// Ends the program with an error.
 pub fn die(message: impl AsRef<[u8]>) -> ! {
     fogu_flush();
+    crate::base::test::dying();
     let line = [b"error: ", message.as_ref(), b"\n"].concat();
     Stream::Error.write(line);
     if task::several() {

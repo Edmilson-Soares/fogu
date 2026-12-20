@@ -346,6 +346,8 @@ struct Registered {
     groups: HashMap<usize, String>,
     done: Vec<usize>,
     owed: Owed,
+    /// The tests that failed after they ended, in a task that they started.
+    blamed: Vec<usize>,
 }
 
 impl Registered {
@@ -378,6 +380,18 @@ impl Registered {
             *text += note;
         }
     }
+
+    /// A test that had passed failed after all: `failure` is in a task that it started.
+    fn fail_after(&mut self, id: usize, failure: &str) {
+        let name = self.name(id);
+        if let Some(report) = self.reports.iter_mut().rev().find(|r| r.name == name) {
+            if let Outcome::Passed = report.outcome {
+                report.outcome = Outcome::Failed(String::new());
+            }
+        }
+        self.note(id, failure);
+        self.blamed.push(id);
+    }
 }
 
 /// The tests that a file registers: they run in one process, and after a test or a hook that ends it, in
@@ -390,12 +404,14 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
     let mut file_state = Registered::default();
     let state = &mut file_state;
     loop {
-        let before = (state.done.len(), state.owed.clone(), state.reports.len());
+        let before = (state.done.len(), state.owed.clone(), state.reports.len(), state.blamed.len());
         let mut place = Place::Top;
         let mut output = String::new();
         let mut started = Instant::now();
         let mut finished = false;
         let mut events = 0;
+        // the test whose task is failing
+        let mut blame = None;
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
         let (cleanup, groups) = state.owed.settings();
         let ended = runs.run(&list, &cleanup, &groups, &mut |line, now| {
@@ -499,6 +515,12 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     finished = true;
                     place = Place::Top;
                 }
+                "task" => {
+                    // what comes after is the error of the task
+                    blame = Some(number);
+                    output.clear();
+                    return true;
+                }
                 _ => {}
             }
             if place == Place::Top {
@@ -520,6 +542,13 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             text += &format!("the test was ended by the system: {why}\n");
         }
         let said = |what: &str| if why.is_empty() { String::new() } else { format!("the {what} {why}\n") };
+        // a task of a test that has ended: that test fails, and what the task interrupted runs again (a
+        // test that it interrupted has its afterEach first, `owed`)
+        let ended_before = blame.filter(|&o| state.done.contains(&o) && !state.blamed.contains(&o) && !matches!(place, Place::Test(id, _) if id == o));
+        if let Some(owner) = ended_before {
+            state.fail_after(owner, &format!("{text}in a task (fg) that the test started, which failed after the test had ended\n"));
+            continue;
+        }
         match place {
             Place::Test(id, phase) => {
                 let text = match phase {
@@ -550,7 +579,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                 return file_state.reports;
             }
         }
-        if events == 0 || (state.done.len(), state.owed.clone(), state.reports.len()) == before {
+        if events == 0 || (state.done.len(), state.owed.clone(), state.reports.len(), state.blamed.len()) == before {
             return file_state.reports;
         }
     }

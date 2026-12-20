@@ -41,8 +41,16 @@ crash/crash.test.fg
 crash/slow.test.fg
   ok    each call has its own time > one
   ok    each call has its own time > two
+crash/tasks.test.fg
+  FAIL  a task that fails while the test waits
+        error: crash/tasks.test.fg:10: expected 1 to be 99
+  FAIL  a task that fails after the test
+        error: crash/tasks.test.fg:8: expected 1 to be 42
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    the next one
+  ok    last
 crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-11 passed, 15 failed
+13 passed, 17 failed

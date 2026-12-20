@@ -24,11 +24,13 @@ pub struct Task {
     /// All the live tasks of the core.
     prior: *mut Task,
     pub later: *mut Task,
+    /// For `fogu test`: the test that started it, or -1.
+    owner: i64,
 }
 
 impl Task {
     const fn new(stack: Stack, core: *mut Core) -> Task {
-        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut() }
+        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut(), owner: -1 }
     }
 }
 
@@ -36,6 +38,7 @@ impl Task {
 struct Start {
     entry: extern "C" fn(i64),
     argument: i64,
+    owner: i64,
 }
 // Safety: its argument has only copies and what it owns.
 unsafe impl Send for Start {}
@@ -199,6 +202,24 @@ pub struct Timer {
 
 impl Timer {
     pub const NONE: Timer = Timer { deadline: 0, op: null_mut(), index: 0, next: null_mut() };
+}
+
+/// For `fogu test`, the test that a new task belongs to: that of the task that starts it, or the one that
+/// runs now (`fogu_test_owner`).
+fn owner() -> i64 {
+    match spawned_owner() {
+        Some(owner) => owner,
+        None => crate::base::test::OWNER.load(Relaxed),
+    }
+}
+
+/// The test that started the task that runs now, if it is not the main one.
+pub fn spawned_owner() -> Option<i64> {
+    let c = CORE.get();
+    if c.is_null() {
+        return None;
+    }
+    unsafe { ((*c).current != &raw mut (*c).main && !(*c).current.is_null()).then(|| (*(*c).current).owner) }
 }
 
 /// Has any task existed?
@@ -452,7 +473,7 @@ pub unsafe fn sleep(ms: i64) {
 unsafe fn new_task(c: *mut Core, start: Start) -> *mut Task {
     let Some(stack) = (*c).spare.pop().or_else(|| Stack::new()) else { die("out of memory: too many tasks") };
     let t: *mut Task = raw(size_of::<Task>()).cast();
-    t.write(Task { entry: Some(start.entry), argument: start.argument, later: (*c).all, ..Task::new(stack, c) });
+    t.write(Task { entry: Some(start.entry), argument: start.argument, owner: start.owner, later: (*c).all, ..Task::new(stack, c) });
     if !(*c).all.is_null() {
         (*(*c).all).prior = t;
     }
@@ -616,7 +637,7 @@ unsafe fn prepare(c: *mut Core) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_spawn(entry: extern "C" fn(i64), argument: i64) {
     let c = core();
-    let start = Start { entry, argument };
+    let start = Start { entry, argument, owner: owner() };
     if (*c).number != 0 {
         // what the whole program shares is only for the first core
         return ring(&*CORES[0].load(Acquire), |inbox| inbox.starts.push(start));
@@ -665,7 +686,7 @@ pub unsafe extern "C" fn fogu_spawn_free(entry: extern "C" fn(i64), argument: i6
         start_cores();
     }
     let mut queue = locked(&QUEUE);
-    queue.push_back(Start { entry, argument });
+    queue.push_back(Start { entry, argument, owner: owner() });
     QUEUED.store(queue.len(), SeqCst);
     drop(queue);
     for core in CORES.iter().take(COUNT.load(Acquire)) {

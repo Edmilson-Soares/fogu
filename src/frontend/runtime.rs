@@ -45,7 +45,7 @@ symbols!(
     fogu_any_struct, fogu_any_channel, fogu_any_copy, fogu_any_borrow, fogu_any_returned, fogu_any_to_channel,
     fogu_any_seen, fogu_any_seeing_all, fogu_any_lost, fogu_any_end, fogu_any_iterable, fogu_any_next, fogu_any_ended, fogu_any_options, fogu_any_is_struct, fogu_any_option, fogu_any_has,
     // fogu:test
-    fogu_test_fail, fogu_test_setting, fogu_test_event,
+    fogu_test_fail, fogu_test_setting, fogu_test_event, fogu_test_owner,
     // fogu:math
     fogu_math_acos, fogu_math_acosh, fogu_math_asin, fogu_math_asinh, fogu_math_atan, fogu_math_atan2,
     fogu_math_atanh, fogu_math_band, fogu_math_bor, fogu_math_bxor, fogu_math_cbrt, fogu_math_ceil,

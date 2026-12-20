@@ -6,6 +6,7 @@ import { stringify } from "fogu:json"
 extern fn fogu_test_fail(message: str)
 extern fn fogu_test_setting(name: str): *u8
 extern fn fogu_test_event(text: str)
+extern fn fogu_test_owner(test: int)
 extern fn fogu_io_exit(code: int)
 
 // ---- expectations as functions: the first one that fails ends its test ----
@@ -466,6 +467,8 @@ fn runAfterAll(g: int, from: int) {
 fn runTest(id: int) {
     let t = tests[id]
     event(`start ${id}`)
+    // the tasks that it starts are its own: if one fails after it, `fogu test` says that it failed
+    unsafe { fogu_test_owner(id) }
     let p = ""
     // beforeEach: outer groups first; one that fails skips the test
     for g in chain(t.group) {
@@ -484,6 +487,7 @@ fn runTest(id: int) {
     }
     // afterEach: inner groups first, always
     result(id, runAfterEach(id, 0, p, false))
+    unsafe { fogu_test_owner(-1) }
 }
 
 // A depth-first walk in the order of the file; `setup` is the error of a beforeAll around it.
@@ -525,9 +529,9 @@ fn walk(g: int, setup: str) {
 // What the process before this one owes: the rest of the afterEach of its test, then the afterAll of
 // the groups that it entered.
 fn cleanUp() {
-    const owner = setting("CLEANUP")
-    if owner != "" {
-        const parts = owner.split(":")
+    const owedTest = setting("CLEANUP")
+    if owedTest != "" {
+        const parts = owedTest.split(":")
         runAfterEach(int(parts[0]), int(parts[1]), "", true)
     }
     const owed = setting("GROUPS")

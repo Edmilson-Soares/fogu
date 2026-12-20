@@ -4,6 +4,26 @@ use crate::buffer::Buffer;
 use crate::per_thread;
 use crate::runtime::output::{die, Stream};
 use crate::runtime::text::{bytes, Str};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+
+/// The test that runs now, or -1: the tasks that it starts belong to it.
+pub static OWNER: AtomicI64 = AtomicI64::new(-1);
+
+#[no_mangle]
+pub extern "C" fn fogu_test_owner(test: i64) {
+    OWNER.store(test, Relaxed);
+}
+
+/// The program ends with an error: if it is in a task that a test started, `fogu test` is told which one,
+/// since that test may have ended already.
+pub fn dying() {
+    if let Some(owner) = crate::runtime::task::spawned_owner().filter(|&o| o >= 0) {
+        if std::env::var_os("FOGU_TEST_EVENTS").is_some() {
+            let text = format!("task {owner}\0");
+            unsafe { fogu_test_event(text.as_ptr().cast()) }
+        }
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_test_fail(message: Str) {
