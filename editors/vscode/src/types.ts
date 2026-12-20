@@ -13,6 +13,8 @@ export type World = {
   /** `fogu:fs` -> its source. */
   standard: Record<string, string>
   read(path: string): string | undefined
+  /** The file of `import ... from "spec"` in `from` that is a package, as the compiler resolves it. */
+  resolve?(from: string, spec: string): string | undefined
 }
 
 /** A module, or a value whose type is written as in `module`. */
@@ -38,12 +40,33 @@ export const parseInfo = (stdout: string): Info | undefined => {
   return line ? (JSON.parse(line) as Info) : undefined
 }
 
+/**
+ * The types of a check that stopped at an error, and those of the last check for the names it did not reach:
+ * the compiler gives the types of what it checked before the error. `T$m2` of `before` is renumbered for `now`.
+ */
+export function merge(before: Info | undefined, now: Info): Info {
+  if (!before) return now
+  const modules = [...now.modules]
+  const index = (m: string) => {
+    const i = modules.indexOf(m)
+    return i >= 0 ? i : modules.push(m) - 1
+  }
+  const renumber = (type: string) => type.replace(/\$m(\d+)/g, (all, n: string) => {
+    const m = before.modules[Number(n)]
+    return m === undefined ? all : `$m${index(m)}`
+  })
+  const seen = new Set(now.types.map((t) => t[0]))
+  const old = before.types.filter((t) => !seen.has(t[0])).map(([n, l, c, t]): [string, number, number, string] => [n, l, c, renumber(t)])
+  return { types: [...now.types, ...old], modules }
+}
+
 const source = (w: World, module: string) => (module === w.file ? w.text : (w.standard[module] ?? w.read(module)))
 
 /** The module that `path` is, imported from `from`. */
 function imported(w: World, from: string, path: string): string | undefined {
   if (path in w.standard) return path
-  return from in w.standard ? undefined : moduleFile(from, path)
+  if (from in w.standard) return undefined
+  return moduleFile(from, path) ?? w.resolve?.(from, path)
 }
 
 /** The comment above a declaration. */
@@ -85,12 +108,18 @@ export function signature(detail: string): { params: string[]; returns?: string 
   return undefined
 }
 
+/** Said of a function declared with `extern fn`: its body is in a linked library. */
+export const NATIVE = 'Native function (C ABI): declared in Fôgu, defined in a linked library.'
+
 function member(text: string, module: string, d: Declaration): Member {
-  const detail = d.detail.replace(/^export\s+(default\s+)?/, '')
+  const native = d.kind === 'function' && /\bextern\s+fn\s+$/.test(code(text.slice(text.lastIndexOf('\n', d.start) + 1, d.start)))
+  const written = d.detail.replace(/^export\s+(default\s+)?/, '')
+  const detail = native && !/^extern\b/.test(written) ? `extern ${written}` : written
   const type = d.kind === 'function' || d.kind === 'method'
     ? signature(detail)?.returns
     : /^(?:let\s+|const\s+)?[\p{L}_][\p{L}\p{N}_]*\s*:\s*([^=]+)/u.exec(detail)?.[1]?.replace(/\/\/.*$/, '').trim()
-  return { name: d.name, kind: d.kind, detail: detail.replace(/\s*\/\/.*$/, ''), doc: docOf(text, d.start) || (/\/\/\s*(.*)$/.exec(detail)?.[1] ?? ''), module, start: d.start, type }
+  const doc = docOf(text, d.start) || (/\/\/\s*(.*)$/.exec(detail)?.[1] ?? '')
+  return { name: d.name, kind: d.kind, detail: detail.replace(/\s*\/\/.*$/, ''), doc: native ? [doc, NATIVE].filter(Boolean).join('\n\n') : doc, module, start: d.start, type }
 }
 
 /** What another file can use of a module; of this file, everything at the top level. */
@@ -269,6 +298,56 @@ function typeOf(w: World, name: string, line: number): string | undefined {
   return (all.filter((t) => t[1] <= line).at(-1) ?? all[0])?.[3]
 }
 
+const NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u
+const lineAt = (text: string, at: number) => text.slice(0, at).split('\n').length
+
+/**
+ * A local that the compiler has not seen, because it was written after the last check that got that far:
+ * `let v: T = …` is a `T`, and `const v = json.object()` what the right side gives, followed in the sources
+ * as after a dot. Nothing is guessed: if the right side cannot be followed, there is no type.
+ */
+function written(w: World, name: string, at: number, depth: number): Ref | undefined {
+  if (depth > 4) return undefined
+  const clean = code(w.text)
+  const declared = (part: string) => part.split(':')[0]!.trim() === name
+  const found = [...clean.slice(0, at).matchAll(/\b(?:let|const)\s+([^=\n;]+?)\s*=(?!=)/gu)].reverse().find((m) => split(m[1]!).some(declared))
+  if (!found) return undefined
+  const names = split(found[1]!)
+  const position = names.findIndex(declared)
+  const part = names[position]!
+  if (part.includes(':')) return { kind: 'value', type: part.slice(part.indexOf(':') + 1).trim(), module: w.file }
+  // the right side: up to the end of the line, or a `;`, outside brackets
+  const from = found.index! + found[0].length
+  let end = from
+  for (let open = 0; end < clean.length; end++) {
+    const c = clean[end]!
+    if ('([{'.includes(c)) open++
+    else if (')]}'.includes(c)) open--
+    else if ((c === '\n' || c === ';') && open <= 0) break
+  }
+  const right = w.text.slice(from, end).trim()
+  if (!right) return undefined
+  let ref: Ref | undefined
+  const made = /^new\s+([\p{L}_][\p{L}\p{N}_.]*)\s*\(/u.exec(right)
+  if (made) ref = { kind: 'value', type: made[1]!, module: w.file }
+  else {
+    const chain = chainBefore(w.text, clean, from + w.text.slice(from, end).trimEnd().length)
+    if (chain && !(chain.steps[0]?.name === name && !chain.literal)) ref = follow(w, chain, lineAt(w.text, from), from, depth + 1)
+  }
+  if (!ref || ref.kind !== 'value' || names.length < 2) return ref
+  // `const v, err = f()`: a part of `(T, error)`
+  const parts = /^\((.*)\)$/.exec(ref.type.trim())
+  const type = parts && split(parts[1]!)[position]
+  return type ? { ...ref, type } : undefined
+}
+
+/** The type of a name used at `at`: what the compiler said, or else what is written above it. */
+function refOfName(w: World, name: string, at: number, depth = 0): Ref | undefined {
+  const type = typeOf(w, name, lineAt(w.text, at))
+  if (type) return { kind: 'value', type, module: w.file }
+  return NAME.test(name) ? written(w, name, at, depth) : undefined
+}
+
 /** The names that can start an expression: those of this file and of its imports. */
 const topLevel = (w: World) => [...importedNames(w, w.file).values(), ...exportsOf(w, w.file)]
 
@@ -278,16 +357,17 @@ function refOf(m: Member, step: Step): Ref | undefined {
   return type ? { kind: 'value', type, module: m.module } : undefined
 }
 
-/** What the steps give; `line`, from 1, is where they are. */
-export function follow(w: World, chain: Chain, line: number): Ref | undefined {
+/** What the steps give; `line`, from 1, is where they are, and `at` the offset, if known. */
+export function follow(w: World, chain: Chain, line: number, at?: number, depth = 0): Ref | undefined {
   let ref: Ref | undefined = chain.literal ? { kind: 'value', type: 'String', module: w.file } : undefined
   const first = chain.literal ? undefined : chain.steps[0]
   const rest = chain.literal ? chain.steps : chain.steps.slice(1)
   if (first) {
-    const type = first.call ? undefined : typeOf(w, first.name, line)
-    if (type) {
-      const t = after(type, first)
-      ref = t ? { kind: 'value', type: t, module: w.file } : undefined
+    const local = first.call ? undefined : at === undefined ? typeOf(w, first.name, line) : undefined
+    const value: Ref | undefined = local ? { kind: 'value', type: local, module: w.file } : first.call || at === undefined ? undefined : refOfName(w, first.name, at, depth)
+    if (value?.kind === 'value') {
+      const t = after(value.type, first)
+      ref = t ? { ...value, type: t } : undefined
     } else if (first.call && (first.name === 'str' || first.name === 'String')) ref = { kind: 'value', type: 'String', module: w.file }
     else {
       const found = topLevel(w).find((m) => m.name === first.name)
@@ -302,8 +382,6 @@ export function follow(w: World, chain: Chain, line: number): Ref | undefined {
   return ref
 }
 
-const lineAt = (text: string, at: number) => text.slice(0, at).split('\n').length
-
 /** What can be written at `at`, if it is after a dot. */
 export function completions(w: World, at: number): Member[] | undefined {
   const clean = code(w.text)
@@ -311,7 +389,7 @@ export function completions(w: World, at: number): Member[] | undefined {
   while (i > 0 && WORD.test(clean[i - 1]!)) i--
   if (clean[i - 1] !== '.' || clean[i - 2] === '.') return undefined
   const chain = chainBefore(w.text, clean, i - 1)
-  const ref = chain && follow(w, chain, lineAt(w.text, at))
+  const ref = chain && follow(w, chain, lineAt(w.text, at), i - 1)
   return ref ? membersOf(w, ref) : []
 }
 
@@ -324,12 +402,35 @@ export function describe(w: World, at: number): Member | undefined {
   const name = clean.slice(start, end)
   if (!name || /^\d/.test(name)) return undefined
   if (clean[start - 1] === '.' && clean[start - 2] !== '.') return completions(w, start)?.find((m) => m.name === name)
-  const line = lineAt(w.text, start)
   const called = /^\s*\(/.test(clean.slice(end))
   const before = /(?:fn|struct|new)\s+$/.test(clean.slice(Math.max(0, start - 12), start))
-  const type = called || before ? undefined : typeOf(w, name, line)
-  if (type) return { name, kind: 'variable', detail: `${name}: ${type.replace(/\$m\d+/g, '')}`, doc: '', module: '', start: 0, type }
-  return topLevel(w).find((m) => m.name === name)
+  const declared = topLevel(w).find((m) => m.name === name)
+  // a call of a function of the file or an import; or of a local that is a function: `const double = fn(…)`
+  const ref = before || (called && declared) ? undefined : refOfName(w, name, start)
+  if (ref?.kind === 'value') return { name, kind: 'variable', detail: `${name}: ${ref.type.replace(/\$m\d+/g, '')}`, doc: '', module: '', start: 0, type: ref.type }
+  return declared
+}
+
+/** The names that can be used at `at` without a dot: the parameters and locals written above it in its function. */
+export function localsAt(w: World, at: number): { name: string; type?: string }[] {
+  const clean = code(w.text)
+  const inside = declarations(w.text).filter((d) => (d.kind === 'function' || d.kind === 'method') && d.start < at && (d.stop >= at || d.stop <= d.start)).at(-1)
+  const out = new Map<string, string | undefined>()
+  const add = (name: string) => {
+    if (!NAME.test(name) || out.has(name)) return
+    const ref = refOfName(w, name, at)
+    out.set(name, ref?.kind === 'value' ? ref.type.replace(/\$m\d+/g, '') : undefined)
+  }
+  for (const p of (inside && signature(inside.detail)?.params) ?? []) add(p.split(':')[0]!.trim())
+  const body = clean.slice(inside ? clean.lastIndexOf('\n', inside.start) + 1 : 0, at)
+  for (const m of body.matchAll(/\b(?:let|const)\s+([^=\n;]+?)\s*=(?!=)/gu)) for (const n of split(m[1]!)) add(n.split(':')[0]!.trim())
+  for (const m of body.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) add(n.trim())
+  for (const m of body.matchAll(/\bfn\s*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) add(p.split(':')[0]!.trim())
+  // the word being written is not a local yet
+  let word = at
+  while (word > 0 && WORD.test(clean[word - 1]!)) word--
+  const typing = clean.slice(word, at)
+  return [...out].filter(([n]) => n !== typing).map(([name, type]) => ({ name, type }))
 }
 
 /** The call around `at`: what it calls, and which argument is being written. */
@@ -346,10 +447,13 @@ export function callAt(w: World, at: number): { member: Member; argument: number
       const found = describe(w, i - 1)
       if (!found) return undefined
       if (found.kind !== 'struct') return signature(found.detail) ? { member: found, argument } : undefined
-      // `new Name(`: the constructor
+      // `new Name(`: the constructor, shown as `new Name(…)`
       const text = source(w, found.module) ?? ''
-      const make = declarations(text).find((d) => d.parent === found.name && d.name === 'new')
-      return make && { member: { ...member(text, found.module, make), name: found.name }, argument }
+      const declared = /struct\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name
+      const make = declarations(text).find((d) => d.parent === declared && d.name === 'new')
+      if (!make) return undefined
+      const m = member(text, found.module, make)
+      return { member: { ...m, name: found.name, detail: m.detail.replace(/^new\b/, `new ${found.name}`) }, argument }
     }
   }
   return undefined

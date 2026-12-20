@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as types from '../src/types.ts'
 
-const fogu = join(import.meta.dirname, '../../../bin/fogu')
+const fogu = process.env.FOGU || join(import.meta.dirname, '../../../bin/fogu')
 const skip = !existsSync(fogu) && 'bin/fogu does not exist'
 const folder = mkdtempSync(join(tmpdir(), 'fogu-types-'))
 writeFileSync(join(folder, 'shapes.fg'), '// Shapes.\n\n// A square.\nexport struct Square {\n    side: int = 1\n    // Its area.\n    area(): int { return self.side * self.side }\n}\nexport fn square(side: int): Square {\n    let s = new Square()\n    s.side = side\n    return s\n}\n')
@@ -111,4 +111,47 @@ test('the arguments of a call', { skip }, () => {
   assert.deepEqual(at('p.greet(|'), ['greet', 'to: str'])
   assert.deepEqual(at('new process.Command(|'), ['Command', 'program: String'])
   assert.equal(at('[1, |'), undefined)
+})
+
+test('the types of the last check, for what a check that stopped did not reach', () => {
+  const before: types.Info = { types: [['a', 1, 1, 'Json$m0'], ['b', 2, 1, 'int']], modules: ['fogu:json'] }
+  const now: types.Info = { types: [['b', 2, 1, 'str'], ['c', 3, 1, 'Stat$m1']], modules: ['fogu:time', 'fogu:fs'] }
+  assert.deepEqual(types.merge(before, now), {
+    types: [['b', 2, 1, 'str'], ['c', 3, 1, 'Stat$m1'], ['a', 1, 1, 'Json$m2']],
+    modules: ['fogu:time', 'fogu:fs', 'fogu:json'],
+  })
+  assert.equal(types.merge(undefined, now), now)
+})
+
+test('locals written after the last check', { skip }, () => {
+  const has = (line: string, ...names: string[]) => {
+    const all = after(line)
+    for (const name of names) assert.ok(all.includes(name), `${line} has ${name}: ${all}`)
+  }
+  // the right side is followed in the sources; a written type is taken as it is
+  has('let v = json.parse("1")?\n    v.|', 'kind')
+  has('const t, e = fs.stat("/")\n    t.|', 'size')
+  has('let ws: list<String> = []\n    ws.|', 'push', 'join')
+  has('const q = new Person()\n    q.|', 'greet')
+  // nothing is guessed: an unknown right side gives nothing
+  assert.deepEqual(after('const u = nowhere()\n    u.|'), [])
+  const { w, at } = world('const double = fn(n: int): int { return n * 2 }\n    const ok = true\n    d|')
+  const locals = types.localsAt(w, at).map((l) => l.name)
+  for (const name of ['p', 'stat', 's', 'square', 'words', 'out', 'double', 'n', 'ok']) assert.ok(locals.includes(name), `${name} in ${locals}`)
+  assert.ok(!locals.includes('d'), 'the word being written')
+  assert.equal(types.localsAt(w, at).find((l) => l.name === 'stat')?.type, 'Stat')
+})
+
+test('native functions and constructors', { skip }, () => {
+  const { w } = world('native(1)')
+  const text = w.text.replace('fn make()', '// From C.\nextern fn native(n: int): int\n\nfn make()')
+  const found = types.describe({ ...w, text }, text.indexOf('native(1)') + 2)!
+  assert.equal(found.detail, 'extern fn native(n: int): int')
+  assert.ok(found.doc.startsWith('From C.') && found.doc.includes(types.NATIVE), found.doc)
+  const call = (line: string) => {
+    const { w, at } = world(line)
+    return types.callAt(w, at)?.member.detail
+  }
+  assert.equal(call('new Person(|'), undefined)
+  assert.equal(call('new process.Command(|'), 'new Command(program: String, args: list<String>)')
 })

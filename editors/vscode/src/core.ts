@@ -1,12 +1,13 @@
 // What does not need VS Code: finding the executable, reading its answer, and the names in a file.
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { delimiter, dirname, extname, join } from 'node:path'
 
 /** One error, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
 export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null }
 
 export function parseReport(stdout: string): Report | undefined {
-  const line = stdout.split('\n').find((l) => l.startsWith('{'))
+  // with --types a line {"types": …} follows, also when there is no error
+  const line = stdout.split('\n').find((l) => l.startsWith('{"file"'))
   return line ? (JSON.parse(line) as Report) : undefined
 }
 
@@ -27,6 +28,44 @@ export function findFogu(setting: string, env: Record<string, string | undefined
   const path = env.PATH ?? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
   const folders = (path ?? '').split(delimiter).filter(Boolean)
   return [...folders, join(env.FOGU_HOME || join(home, '.fogu'), 'bin')].map((f) => join(f, process.platform === 'win32' ? 'fogu.exe' : 'fogu')).find(isExecutable)
+}
+
+/** Every `fogu` that could be meant, in the order they are looked for: to say which other one exists. */
+export function allFogus(setting: string, env: Record<string, string | undefined> = process.env): string[] {
+  const home = env.HOME ?? env.USERPROFILE ?? ''
+  const path = env.PATH ?? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
+  const folders = (path ?? '').split(delimiter).filter(Boolean)
+  const found = [...folders, join(env.FOGU_HOME || join(home, '.fogu'), 'bin')].map((f) => join(f, process.platform === 'win32' ? 'fogu.exe' : 'fogu')).filter(isExecutable)
+  const first = setting ? [setting.replace(/^~(?=[\\/])/, home)] : []
+  return [...first, ...found].filter((f, i, all) => all.findIndex((g) => samePath(f, g)) === i)
+}
+
+export type Version = { major: number; minor: number; patch: number; text: string }
+
+/** `fogu 0.9.0-beta.1` -> 0.9.0-beta.1 */
+export function parseVersion(stdout: string): Version | undefined {
+  const m = /(\d+)\.(\d+)\.(\d+)([-+][\w.+-]*)?/.exec(stdout)
+  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), text: m[0] } : undefined
+}
+
+/** Can this version answer `check --json --types` and `modules`, which the extension is built on? */
+export const supported = (v: Version | undefined) => !!v && (v.major > 0 || v.minor >= 9)
+
+/** The file itself, through links; on Windows, with the case that the disk has. */
+export function real(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path
+  }
+}
+
+/** Do both name the same file? The compiler gives real paths (`C:\\…`); VS Code gives `c:\\…`, and links. */
+export function samePath(a: string, b: string): boolean {
+  if (a === b) return true
+  if (a.startsWith('fogu:') || b.startsWith('fogu:')) return false
+  const [x, y] = [real(a), real(b)]
+  return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y
 }
 
 /** The folder with the fogu.json of the project that has `file`. */
@@ -142,11 +181,34 @@ export function imports(text: string): Import[] {
   return out
 }
 
-/** The file of `import ... from "./path"`. Packages are in the store of `fogu`: they are not followed. */
+/**
+ * The file of `import ... from "./path"`, as the compiler finds it (`resolve` in src/frontend/modules.rs): the
+ * path if it is a file or has an extension, or else with `.fg`. Packages are found by asking `fogu`.
+ */
 export function moduleFile(from: string, path: string): string | undefined {
   if (!/^\.\.?\//.test(path)) return undefined
   const file = join(dirname(from), path)
-  return [file, `${file}.fg`].find((f) => existsSync(f) && statSync(f).isFile())
+  const found = isFile(file) || extname(file) ? file : `${file}.fg`
+  return isFile(found) ? found : undefined
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** `name` or `@scope/name`, with a file after it or not: a package, as the compiler accepts it (src/driver/project.rs). */
+export function isPackageImport(spec: string): boolean {
+  if (spec.startsWith('fogu:') || /^\.\.?\//.test(spec) || /["\\\n]/.test(spec) || spec.split('/').includes('..')) return false
+  const scope = spec.startsWith('@') ? spec.indexOf('/') + 1 : 0
+  const slash = spec.indexOf('/', scope)
+  const name = slash < 0 ? spec : spec.slice(0, slash)
+  const part = (p: string) => !!p && !/^[.-]/.test(p) && !p.includes('..') && /^[A-Za-z0-9_.-]+$/.test(p)
+  const parts = name.startsWith('@') ? name.slice(1).split('/') : ['scope', name]
+  return name.length <= 100 && parts.length === 2 && part(parts[0]!) && part(parts[1]!)
 }
 
 export const builtins: Record<string, string> = {
@@ -163,17 +225,6 @@ export const builtins: Record<string, string> = {
   char: 'char(n) — the character with that code.',
   fg: 'fg f(args) — starts a cooperative task.',
 }
-export const keywords = ['fn', 'let', 'const', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
+export const keywords = ['fn', 'let', 'const', 'mutable', 'mult', 'unmult', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
   'fg', 'select', 'case', 'default', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
 export const types = ['bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'isize', 'float32']
-export const methods: Record<string, string> = {
-  push: 'list.push(x) — adds at the end.',
-  pop: 'list.pop() — removes the last element and gives it.',
-  contains: 'list.contains(x)',
-  has: 'map.has(key)',
-  get: 'map.get(key, default)',
-  remove: 'map.remove(key)',
-  keys: 'map.keys() — a list, in insertion order.',
-  values: 'map.values() — a list, in insertion order.',
-  message: 'error.message — the text of an error.',
-}

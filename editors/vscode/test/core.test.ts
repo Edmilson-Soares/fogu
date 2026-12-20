@@ -9,7 +9,7 @@ import * as core from '../src/core.ts'
 
 const here = import.meta.dirname
 const lang = join(here, '../../..')
-const fogu = join(lang, 'bin/fogu')
+const fogu = process.env.FOGU || join(lang, 'bin/fogu')
 
 test('declarations: the top level and the members of structs', () => {
   const text = [
@@ -52,9 +52,35 @@ test('where fogu is', () => {
   assert.equal(core.findFogu('', { HOME: home, PATH: '/nothing' }), join(home, '.fogu/bin/fogu'))
 })
 
+test('the version of fogu', () => {
+  assert.deepEqual(core.parseVersion('fogu 0.9.0-beta.1\n'), { major: 0, minor: 9, patch: 0, text: '0.9.0-beta.1' })
+  assert.equal(core.parseVersion('Fogu 0.8.12')?.text, '0.8.12')
+  assert.equal(core.supported(core.parseVersion('fogu 0.8.12')), false)
+  assert.equal(core.supported(core.parseVersion('fogu 0.9.0-beta.1')), true)
+  assert.equal(core.supported(core.parseVersion('fogu 1.0.0')), true)
+  assert.equal(core.supported(undefined), false)
+})
+
+test('imports of packages and of files', () => {
+  for (const spec of ['greet', 'greet/extra', '@ana/greet', '@ana/greet/x.fg', 'a.b-c_d']) assert.ok(core.isPackageImport(spec), spec)
+  for (const spec of ['./a', '../a', 'fogu:fs', '-x', '.x', '@ana', 'a/../b', 'a"b', '']) assert.ok(!core.isPackageImport(spec), spec)
+  const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  writeFileSync(join(root, 'a.fg'), '')
+  writeFileSync(join(root, 'b.txt'), '')
+  const from = join(root, 'main.fg')
+  assert.equal(core.moduleFile(from, './a'), join(root, 'a.fg'))
+  assert.equal(core.moduleFile(from, './a.fg'), join(root, 'a.fg'))
+  assert.equal(core.moduleFile(from, './b.txt'), join(root, 'b.txt'))
+  assert.equal(core.moduleFile(from, './c'), undefined)
+  assert.ok(core.samePath(join(root, 'a.fg'), join(root, '.', 'a.fg')))
+  assert.ok(!core.samePath(join(root, 'a.fg'), join(root, 'b.txt')))
+})
+
 test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const check = (text: string) => core.parseReport(spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout)
   assert.equal(check('fn main() { }'), undefined)
+  // the types come in a line of their own, also when there is no error
+  assert.equal(core.parseReport(spawnSync(fogu, ['check', '--json', '--types', '--stdin', 'new.fg'], { input: 'fn main() { }', encoding: 'utf8' }).stdout), undefined)
   const r = check('fn main() {\n    print(missing)\n}\n')!
   assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.fg', 2, 11, 18])
   const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
