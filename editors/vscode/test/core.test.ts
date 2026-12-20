@@ -94,12 +94,13 @@ test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler 
 
 test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/fogu.json'), 'utf8'))
-  const top = new Set(['main', 'fn', 'fne', 'struct', 'import'])
+  const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'import', 'importstd'])
   const before = 'const list = [1]\n  const condition = true\n  const channel = chan<int>(1)\n'
   for (const { prefix, body } of Object.values(snippets)) {
-    if (prefix === 'import' || prefix === 'test') continue
-    const rest = prefix === 'fn' ? 'return n' : ''
-    const text = body.join('\n').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace('$0', rest)
+    if (prefix === 'import' || prefix === 'test' || prefix === 'testfile') continue
+    const rest = prefix === 'fn' || prefix === 'fnv' ? 'return n' : ''
+    // ${1|a,b|} is its first choice, and $1 after it the same
+    const text = body.join('\n').replace(/\$\{\d+\|([^,|]*)[^}]*\}/g, '$1').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\{1\}/g, 'fs').replace('$0', rest).replace(/\$\d+/g, '')
     const helper = 'fn call(): (int, error) { return 1, nil }\n'
     const file = prefix === 'main' ? text : top.has(prefix) ? `${text}\nfn main() { }` : `${helper}fn main() {\n  ${before}${text}\n}`
     const r = spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: file, encoding: 'utf8' })
@@ -140,6 +141,11 @@ test('grammar', async () => {
   assert.equal(scope('fn add(c: &mut Counter) {', 'mut'), 'storage.modifier.mut.fogu')
   assert.equal(scope('inc(&mut c)', 'mut'), 'storage.modifier.mut.fogu')
   assert.equal(scope('let p: *mut int', 'mut'), 'storage.modifier.mut.fogu')
+  // the controlled mutability of the next compiler: harmless in beta.1 code
+  assert.equal(scope('    mutable count = 1', 'mutable'), 'storage.type.fogu')
+  assert.equal(scope('    mutable count = 1', 'count'), 'variable.other.fogu')
+  assert.equal(scope('    mult count', 'mult'), 'storage.type.fogu')
+  assert.equal(scope('    unmult count', 'unmult'), 'storage.type.fogu')
   assert.equal(scope('import { now } from "fogu:time"', 'from'), 'keyword.control.import.fogu')
 })
 

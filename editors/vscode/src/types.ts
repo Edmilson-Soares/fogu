@@ -310,7 +310,7 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   if (depth > 4) return undefined
   const clean = code(w.text)
   const declared = (part: string) => part.split(':')[0]!.trim() === name
-  const found = [...clean.slice(0, at).matchAll(/\b(?:let|const)\s+([^=\n;]+?)\s*=(?!=)/gu)].reverse().find((m) => split(m[1]!).some(declared))
+  const found = [...clean.slice(0, at).matchAll(/\b(?:let|const|mutable)\s+([^=\n;]+?)\s*=(?!=)/gu)].reverse().find((m) => split(m[1]!).some(declared))
   if (!found) return undefined
   const names = split(found[1]!)
   const position = names.findIndex(declared)
@@ -423,7 +423,7 @@ export function localsAt(w: World, at: number): { name: string; type?: string }[
   }
   for (const p of (inside && signature(inside.detail)?.params) ?? []) add(p.split(':')[0]!.trim())
   const body = clean.slice(inside ? clean.lastIndexOf('\n', inside.start) + 1 : 0, at)
-  for (const m of body.matchAll(/\b(?:let|const)\s+([^=\n;]+?)\s*=(?!=)/gu)) for (const n of split(m[1]!)) add(n.split(':')[0]!.trim())
+  for (const m of body.matchAll(/\b(?:let|const|mutable)\s+([^=\n;]+?)\s*=(?!=)/gu)) for (const n of split(m[1]!)) add(n.split(':')[0]!.trim())
   for (const m of body.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) add(n.trim())
   for (const m of body.matchAll(/\bfn\s*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) add(p.split(':')[0]!.trim())
   // the word being written is not a local yet

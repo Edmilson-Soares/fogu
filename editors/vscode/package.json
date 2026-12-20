@@ -1,8 +1,8 @@
 {
   "name": "fogu-lang",
   "displayName": "Fôgu",
-  "description": "Fôgu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules, signatures, outline, definitions and snippets.",
-  "version": "0.9.0-beta.1.2",
+  "description": "Fôgu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules and of packages, signatures, outline, definitions and snippets.",
+  "version": "0.9.0-beta.1.3",
   "publisher": "microaitec",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -27,6 +27,13 @@
         "icon": { "light": "./images/file.svg", "dark": "./images/file.svg" }
       },
       {
+        "id": "fogu-test",
+        "aliases": ["Fôgu Test", "fogu-test"],
+        "filenamePatterns": ["*.test.fg"],
+        "configuration": "./language-configuration.json",
+        "icon": { "light": "./images/fogu-test.svg", "dark": "./images/fogu-test.svg" }
+      },
+      {
         "id": "fogu-json",
         "aliases": ["Fôgu Project", "fogu-json"],
         "filenames": ["fogu.json"],
@@ -44,6 +51,7 @@
     "jsonLanguageParticipants": [{ "languageId": "fogu-json" }, { "languageId": "fogu-lock" }],
     "grammars": [
       { "language": "fogu", "scopeName": "source.fogu", "path": "./syntaxes/fogu.tmLanguage.json" },
+      { "language": "fogu-test", "scopeName": "source.fogu.test", "path": "./syntaxes/fogu-test.tmLanguage.json" },
       { "language": "fogu-json", "scopeName": "source.json.fogu", "path": "./syntaxes/fogu-json.tmLanguage.json" },
       { "language": "fogu-lock", "scopeName": "source.json.fogu-lock", "path": "./syntaxes/fogu-lock.tmLanguage.json" },
       {
@@ -53,7 +61,7 @@
         "embeddedLanguages": { "meta.embedded.block.fogu": "fogu" }
       }
     ],
-    "snippets": [{ "language": "fogu", "path": "./snippets/fogu.json" }],
+    "snippets": [{ "language": "fogu", "path": "./snippets/fogu.json" }, { "language": "fogu-test", "path": "./snippets/fogu.json" }],
     "configuration": {
       "title": "Fôgu",
       "properties": {
@@ -79,14 +87,15 @@
       { "command": "fogu.test", "title": "Run All Tests", "category": "Fôgu" },
       { "command": "fogu.newProject", "title": "New Project...", "category": "Fôgu" },
       { "command": "fogu.addPackage", "title": "Add Package...", "category": "Fôgu" },
-      { "command": "fogu.installPackages", "title": "Install Packages", "category": "Fôgu" }
+      { "command": "fogu.installPackages", "title": "Install Packages", "category": "Fôgu" },
+      { "command": "fogu.showOutput", "title": "Show Output", "category": "Fôgu" }
     ],
     "menus": {
-      "editor/title/run": [{ "command": "fogu.run", "when": "resourceLangId == fogu && resourceScheme == file", "group": "navigation" }],
+      "editor/title/run": [{ "command": "fogu.run", "when": "resourceLangId =~ /^fogu(-test)?$/ && resourceScheme == file", "group": "navigation" }],
       "commandPalette": [
-        { "command": "fogu.run", "when": "resourceLangId == fogu" },
-        { "command": "fogu.build", "when": "resourceLangId == fogu" },
-        { "command": "fogu.buildRun", "when": "resourceLangId == fogu" }
+        { "command": "fogu.run", "when": "resourceLangId =~ /^fogu(-test)?$/" },
+        { "command": "fogu.build", "when": "resourceLangId =~ /^fogu(-test)?$/" },
+        { "command": "fogu.buildRun", "when": "resourceLangId =~ /^fogu(-test)?$/" }
       ]
     }
   },

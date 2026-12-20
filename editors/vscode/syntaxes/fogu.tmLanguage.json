@@ -158,7 +158,7 @@
           }
         },
         {
-          "match": "\\b(let|const)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(let|const|mutable)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "storage.type.fogu"
@@ -201,7 +201,7 @@
         },
         {
           "name": "storage.type.fogu",
-          "match": "(?<!\\.)\\b(?:fn|struct|let|const|new)\\b"
+          "match": "(?<!\\.)\\b(?:fn|struct|let|const|mutable|mult|unmult|new)\\b"
         },
         {
           "name": "storage.modifier.fogu",
