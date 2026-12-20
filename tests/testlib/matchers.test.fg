@@ -89,4 +89,9 @@ describe("numbers", () => {
         expect(1.0).not.toBeCloseTo(1.2, 0.1)
         expect(0.1 + 0.2).not.toBeCloseTo(0.31)
     })
+    test("not not", () => {
+        expect(1).not.not.toBe(1)
+        expect("a").not.not.not.toBe("b")
+        expect([1]).not.not.toContain(1)
+    })
 })

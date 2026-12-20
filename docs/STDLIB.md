@@ -553,7 +553,7 @@ A function keeps a copy of the local variables it uses, so what hooks and tests 
 
 ### `expect`
 
-`expect(value)` takes any value, as an `any`, and then one matcher. `.not` turns it into the opposite: `expect(x).not.toBe(3)`. The first matcher that fails ends the test, with the place of the `expect` and both values: `error: tests/math.test.fg:9: expected 4 to be 5`. Text is shown in quotes.
+`expect(value)` takes any value, as an `any`, and then one matcher. `.not` turns it into the opposite: `expect(x).not.toBe(3)`; two of them cancel out, as in 0.8. The first matcher that fails ends the test, with the place of the `expect` and both values: `error: tests/math.test.fg:9: expected 4 to be 5`. Text is shown in quotes.
 
 | | passes when the value |
 |---|---|

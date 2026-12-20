@@ -767,6 +767,17 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// Is this `expect(x)` of `fogu:test`, or `expect(x).not`...?
+    fn is_expectation(&self, e: &Expr) -> bool {
+        let Some(m) = self.test else { return false };
+        match &e.kind {
+            ExprKind::Call(name, _) => matches!(self.symbol(name), Some(Binding::Symbol(s)) if s.target == format!("expect$m{m}")),
+            ExprKind::MethodCall(object, method, _) => method == "expect" && self.module(object).is_some_and(|(n, _)| n == m),
+            ExprKind::Field(inner, field) => field == "not" && self.is_expectation(inner),
+            _ => false,
+        }
+    }
+
     /// `test.skip`, `describe.each`...: the function of `fogu:test` that they are, `testSkip`.
     fn variant(&self, object: &Expr, method: &str) -> Option<String> {
         const VARIANTS: [(&str, &[&str]); 3] =
@@ -1034,6 +1045,17 @@ impl Resolver<'_> {
 
     fn expr(&mut self, e: &mut Expr) -> R<()> {
         let span = e.span;
+        // `expect(x).not.not`: as in 0.8, two `not` cancel out
+        if let ExprKind::Field(object, field) = &e.kind {
+            if let ExprKind::Field(inner, inner_field) = &object.kind {
+                if field == "not" && inner_field == "not" && self.is_expectation(inner) {
+                    let ExprKind::Field(mut object, _) = std::mem::replace(&mut e.kind, ExprKind::Nil) else { unreachable!() };
+                    let ExprKind::Field(inner, _) = std::mem::replace(&mut object.kind, ExprKind::Nil) else { unreachable!() };
+                    *e = *inner;
+                    return self.expr(e);
+                }
+            }
+        }
         // `ns.x` and `ns.f(...)` now refer to the symbol of the other module
         match &mut e.kind {
             ExprKind::Field(object, field) => {
