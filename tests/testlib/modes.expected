@@ -19,5 +19,11 @@ modes.test.fg
   ok    group 2 > positive
   ok    group 2 > nested > knows n
   skip  skipped group > inside
+  skip  t.test.skip
+  todo  t.it.todo
+  ok    t.test.if
+  ok    t.test.each 1
+  ok    t.describe.each x > inside
+  skip  t.describe.skip > inside
 
-13 passed, 0 failed, 6 skipped, 1 to do
+16 passed, 0 failed, 8 skipped, 2 to do

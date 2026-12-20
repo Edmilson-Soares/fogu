@@ -1,5 +1,6 @@
 // skip, todo, only-if, and one test (or group) per row; the same file runs in Fogu 0.8.9.
 import { test, it, describe, expect, skip } from "fogu:test"
+import * as t from "fogu:test"
 
 test.skip("skipped", () => expect(1).toBe(2))
 skip("skipped by skip", () => expect(1).toBe(2))
@@ -23,4 +24,16 @@ describe.each([[1], [2]])("group %d", (n) => {
 })
 describe.skip("skipped group", () => {
     test("inside", () => expect(1).toBe(2))
+})
+
+// the same through the name of the module
+t.test.skip("t.test.skip", () => expect(1).toBe(2))
+t.it.todo("t.it.todo")
+t.test.if(true)("t.test.if", () => t.expect(1).not.not.toBe(1))
+t.test.each([[1, 1]])("t.test.each %d", (a, b) => t.expect(a).toBe(b))
+t.describe.each([["x"]])("t.describe.each %s", (s) => {
+    t.test("inside", () => t.expect(s).toBe("x"))
+})
+t.describe.skip("t.describe.skip", () => {
+    t.test("inside", () => t.expect(1).toBe(2))
 })

@@ -778,18 +778,28 @@ impl Resolver<'_> {
         }
     }
 
-    /// `test.skip`, `describe.each`...: the function of `fogu:test` that they are, `testSkip`.
+    /// `test.skip`, `describe.each`, `t.test.skip`...: the function of `fogu:test` that they are, `testSkip`.
     fn variant(&self, object: &Expr, method: &str) -> Option<String> {
         const VARIANTS: [(&str, &[&str]); 3] =
             [("test", &["skip", "only", "todo", "each", "skipIf", "if"]), ("it", &["skip", "only", "todo", "each", "skipIf", "if"]), ("describe", &["skip", "only", "each"])];
-        let ExprKind::Var(name) = &object.kind else { return None };
         let m = self.test?;
-        let Some(Binding::Symbol(s)) = self.symbol(name) else { return None };
-        let (_, methods) = VARIANTS.iter().find(|(f, _)| s.target == format!("{f}$m{m}"))?;
+        let target = match &object.kind {
+            ExprKind::Var(name) => match self.symbol(name) {
+                Some(Binding::Symbol(s)) => s.target,
+                _ => return None,
+            },
+            // through `import * as t from "fogu:test"`
+            ExprKind::Field(module, name) if self.module(module).is_some_and(|(n, _)| n == m) => match self.modules[m].exports.get(name) {
+                Some(Binding::Symbol(s)) => s.target.clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (_, methods) = VARIANTS.iter().find(|(f, _)| target == format!("{f}$m{m}"))?;
         if !methods.contains(&method) {
             return None;
         }
-        let group = if s.target.starts_with("describe$") { "describe" } else { "test" };
+        let group = if target.starts_with("describe$") { "describe" } else { "test" };
         let mut chars = method.chars();
         let function = format!("{group}{}{}", chars.next()?.to_ascii_uppercase(), chars.as_str());
         let target = format!("{function}$m{m}");
