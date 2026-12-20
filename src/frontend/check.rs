@@ -642,8 +642,8 @@ struct Checker<'a> {
     promoted: any::Promoted,
     /// Variables that the function looks at with `typeof`, or compares with `nil`.
     examined: HashSet<String>,
-    /// The `let`s without a type of an empty list or map: they may take the type of a `&mut` parameter.
-    empty: HashSet<Span>,
+    /// The `let`s without a type of a list or map literal: they may take the type of a `&` or `&mut` parameter.
+    fresh: HashSet<Span>,
     /// The `let`s without a type of a list or map, by name: one that `own` finds used after it was moved
     /// has a second name, and is an `any`, as in 0.8.9.
     untyped: Vec<(String, Span)>,
@@ -778,7 +778,7 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
             depth: 0,
             promoted: promoted.clone(),
             examined: HashSet::new(),
-            empty: HashSet::new(),
+            fresh: HashSet::new(),
             untyped: Vec::new(),
             dynamic: HashSet::new(),
             externs: externs.clone(),
@@ -2127,8 +2127,8 @@ impl<'a> Checker<'a> {
             StmtKind::Let { name, mutable, ty, init } => {
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = if want.is_none() { self.promotion(s.span) } else { None };
-                if want.is_none() && (matches!(&init.kind, ExprKind::List(v) if v.is_empty()) || matches!(&init.kind, ExprKind::Map(v) if v.is_empty())) {
-                    self.empty.insert(s.span);
+                if want.is_none() && matches!(&init.kind, ExprKind::List(_) | ExprKind::Map(_)) {
+                    self.fresh.insert(s.span);
                 }
                 let v = match want {
                     Some(t) => self.value_as(fr, init, t)?,

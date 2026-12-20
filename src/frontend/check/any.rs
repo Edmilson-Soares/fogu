@@ -286,9 +286,9 @@ impl Checker<'_> {
         let (ExprKind::Ref(_, variable), Type::Ref(_, to @ (Type::List(_) | Type::Map(..)))) = (&e.kind, want) else { return Ok(()) };
         let ExprKind::Var(name) = &variable.kind else { return Ok(()) };
         if let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) {
-            // an `any` for another reason than being empty (`let b = a`, `let x = s.l`) is shared with what it
+            // an `any` that is not a literal of its own (`let b = a`, `let x = s.l`) is shared with what it
             // came from
-            if self.promoted.made_any(decl) || !self.empty.contains(&decl) {
+            if self.promoted.made_any(decl) || !self.fresh.contains(&decl) {
                 return fail(
                     format!(
                         "'{name}' is an any (it has a second name, or values of several types), and a '{}' would change a copy of it: give the parameter the type any",
