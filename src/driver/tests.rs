@@ -114,6 +114,9 @@ fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
     let failed = |text: String| (Outcome::Failed(text), start.elapsed());
     let mut command = Command::new(fogu);
     command.args(["jit", "--test", &test.name]).arg(&test.file);
+    // only for `begin`: the time limit is for what runs, and not for the compiling
+    let mark = event_mark();
+    command.env("FOGU_TEST_EVENTS", &mark);
     let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -127,12 +130,36 @@ fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
             String::from_utf8_lossy(&bytes).into_owned()
         })
     };
-    let out = reader(Box::new(child.stdout.take().expect("piped")));
+    let (began, begin) = mpsc::channel();
+    let out = {
+        let mut pipe = std::io::BufReader::new(child.stdout.take().expect("piped"));
+        let begin_line = format!("\u{1}fogu-test {mark} begin\n");
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let (mut bytes, mut line) = (Vec::new(), Vec::new());
+            while pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                match line.windows(begin_line.len()).position(|w| w == begin_line.as_bytes()) {
+                    Some(at) => {
+                        bytes.extend_from_slice(&line[..at]);
+                        let _ = began.send(Instant::now());
+                    }
+                    None => bytes.extend_from_slice(&line),
+                }
+                line.clear();
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+    };
     let err = reader(Box::new(child.stderr.take().expect("piped")));
+    let mut since = None;
     let status = loop {
+        if since.is_none() {
+            since = begin.try_recv().ok();
+        }
+        let limit = if since.is_some() { timeout } else { timeout.max(COMPILING) };
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(2)),
+            Ok(None) if since.unwrap_or(start).elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

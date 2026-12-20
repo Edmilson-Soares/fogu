@@ -11,3 +11,8 @@ describe("each call has its own time", () => {
     test("one", () => sleep(600))
     test("two", () => sleep(600))
 })
+
+// the same for a function test_*, which is compiled in its own process
+fn test_slow_function() {
+    sleep(800)
+}

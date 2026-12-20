@@ -43,6 +43,7 @@ crash/forged.test.fg
   ok    the next one
   ok    sees no setting of fogu test
 crash/slow.test.fg
+  ok    test_slow_function
   ok    each call has its own time > one
   ok    each call has its own time > two
 crash/tasks.test.fg
@@ -57,4 +58,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-16 passed, 17 failed
+17 passed, 17 failed
