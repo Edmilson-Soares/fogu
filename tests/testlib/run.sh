@@ -15,7 +15,7 @@ check() {
   (cd "$dir" && $fogu test "$@") >"$tmp/out" 2>&1; got=$?
   untimed <"$tmp/out" >"$tmp/clean"
   if [ $got != "$want" ] || ! cmp -s "$tmp/clean" "$dir/$expected"; then
-    echo "FAIL fogu test $* (exit $got)"; diff "$dir/$expected" "$tmp/clean" | head -20; head -5 "$tmp/err"; fail=1
+    echo "FAIL fogu test $* (exit $got)"; diff "$dir/$expected" "$tmp/clean" | head -20; fail=1
   fi
 }
 for name in matchers hooks modes only; do
