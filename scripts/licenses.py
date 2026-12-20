@@ -2,8 +2,16 @@
 (prebuilt/std.pack), with the licence files that each crate has, as cargo has them in its registry. No network:
 the crates have to be there already (`cargo fetch --locked` puts them there).
 
+The texts of what is linked and is not a crate (LLVM, the standard library of Rust and the crates that it uses,
+and the C libraries that zig links into the executables) are copied word for word in third_party/licenses, with
+their source and sha256 in its SOURCES.
+
 usage: python3 scripts/licenses.py           rewrites the file
-       python3 scripts/licenses.py --check   fails if the file is not what it would write
+       python3 scripts/licenses.py --check   fails if the file is not what it would write, or if a component that
+                                             is linked has no notices (another Rust, zig or LLVM; the executables
+                                             of release.yml without the file)
+       python3 scripts/licenses.py --rust    copies the notices of the standard library of the Rust that is
+                                             installed (its rust-src) into third_party/licenses
 """
 import hashlib, json, os, pathlib, re, subprocess, sys
 
@@ -22,9 +30,17 @@ all of them; an executable made by `fogu build` has those of fogu-std that it us
 (fogu:tls, or https in fogu:http) carries rustls, rustls-webpki, ring, untrusted, subtle and the others of the
 cryptography. Whoever distributes the compiler or such an executable has to give these notices with it.
 
-First come LLVM, linked into the compiler, and the standard library of Rust, in the compiler and in the
-executables, which are not crates; then the crates. The notices of the crates that the standard library of Rust
-itself uses are in share/doc/rust/COPYRIGHT-library.html of the Rust toolchain.
+First come the components that are not crates of Cargo.lock:
+- LLVM, linked into the compiler;
+- the standard library of Rust, in the compiler and in the executables, and the crates that it uses itself
+  (gimli, addr2line, object, rustc-demangle, memchr, hashbrown and the others below);
+- what zig links into the executables that `fogu build` makes for the targets that have no C library of the
+  system: musl for Linux (*-linux-musl*), the C runtime of mingw-w64, winpthreads and libunwind for Windows
+  (x86_64-pc-windows-gnu), and compiler_rt of zig.
+On Windows, a compiler built with gcc carries winpthreads and libgcc (GCC Runtime Library Exception, which asks
+for no notice). For *-linux-gnu, glibc is a library of the system, not in the executable; with MSVC, the C
+runtime of Microsoft is under the licence of Visual Studio.
+Then the crates.
 
 This file is made by scripts/licenses.py from Cargo.lock and third_party/licenses: do not change it by hand.
 """
@@ -79,6 +95,64 @@ def notices(folder):
 
 
 OTHERS = ROOT / "third_party" / "licenses"
+# the crates that the standard library of Rust uses itself, on the targets above (library/Cargo.lock of rust-src),
+# and the folders of library/ that have their own notices
+STD_CRATES = ("addr2line", "adler2", "cfg-if", "foldhash", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide",
+              "object", "rustc-demangle")
+STD_FOLDERS = ("compiler-builtins", "compiler-builtins/libm", "stdarch", "backtrace", "portable-simd")
+
+
+def rust():
+    """(version, library folder of rust-src or None) of the rustc that is installed, or None without rustc."""
+    try:
+        out = subprocess.run(["rustc", "--version"], check=True, capture_output=True, text=True).stdout
+        sysroot = subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    library = pathlib.Path(sysroot.strip()) / "lib" / "rustlib" / "src" / "rust" / "library"
+    return out.split()[1], (library if (library / "Cargo.lock").exists() else None)
+
+
+def std_versions(library):
+    """{crate: version} of STD_CRATES in library/Cargo.lock (the crates of crates.io, not those of the build)."""
+    found = {}
+    for block in (library / "Cargo.lock").read_text(encoding="utf-8").split("[[package]]"):
+        name = re.search(r'^name = "([^"]+)"', block, re.M)
+        version = re.search(r'^version = "([^"]+)"', block, re.M)
+        if name and version and name.group(1) in STD_CRATES and "registry+" in block:
+            found[name.group(1)] = version.group(1)
+    return found
+
+
+def copy_rust():
+    """--rust: the notices of the standard library of the installed Rust into third_party/licenses."""
+    found = rust()
+    if not found or not found[1]:
+        sys.exit("licenses: --rust needs rustc with its sources: rustup component add rust-src")
+    version, library = found
+    lines = []
+    def copy(source, folder, what, origin):
+        names = sorted(f.name for f in source.iterdir() if f.is_file() and NOTICE.match(f.name))
+        if not names:
+            sys.exit(f"licenses: {source} has no licence file")
+        (OTHERS / folder).mkdir(parents=True, exist_ok=True)
+        sums = []
+        for name in names:
+            data = (source / name).read_bytes()
+            (OTHERS / folder / name).write_bytes(data)
+            sums += [name, hashlib.sha256(data).hexdigest()]
+        lines.append(f"{folder} | {what} | {origin} | {' '.join(sums)}")
+    commit = subprocess.run(["rustc", "-vV"], check=True, capture_output=True, text=True).stdout
+    commit = re.search(r"^commit-hash: (\S+)", commit, re.M).group(1)
+    for name, v in sorted(std_versions(library).items()):
+        copy(library / "vendor" / f"{name}-{v}", f"rust-std-{version}/{name}-{v}",
+             f"{name} {v}, used by the standard library of Rust {version}", f"https://crates.io/crates/{name}/{v}")
+    for folder in STD_FOLDERS:
+        copy(library / folder, f"rust-std-{version}/{folder}", f"library/{folder} of Rust {version}",
+             f"https://github.com/rust-lang/rust/tree/{commit}/library/{folder}")
+    old = [l for l in (OTHERS / "SOURCES").read_text(encoding="utf-8").splitlines() if not l.startswith("rust-std-")]
+    (OTHERS / "SOURCES").write_text("\n".join(old + lines) + "\n", encoding="utf-8")
+    print(f"licenses: copied the notices of the standard library of Rust {version}")
 
 
 def others():
@@ -98,9 +172,38 @@ def others():
         found.append((folder, what, source, files))
     # the LLVM of scripts/setup_llvm.sh has to be the one whose licence is there
     llvm = re.search(r"^VERSION=(\S+)", (ROOT / "scripts" / "setup_llvm.sh").read_text(), re.M).group(1)
-    if not any(f == f"llvm-{llvm}" for f, *_ in found):
-        sys.exit(f"licenses: third_party/licenses has no licence of LLVM {llvm} (scripts/setup_llvm.sh)")
+    folders = {f for f, *_ in found}
+    def need(folder, why):
+        if folder not in folders:
+            sys.exit(f"licenses: third_party/licenses has no {folder} in SOURCES: {why}")
+    need(f"llvm-{llvm}", f"the LLVM of scripts/setup_llvm.sh is {llvm}")
+    # the zig of CI is the one whose musl, mingw-w64 and libunwind go into the executables
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for zig in sorted(set(re.findall(r"ziglang==([0-9][\w.]*)", workflow.read_text(encoding="utf-8")))):
+            for part in ("", "/musl", "/mingw", "/libunwind"):
+                need(f"zig-{zig}{part}", f"{workflow.name} installs zig {zig}")
+    if not any(f.startswith("mingw-w64-") for f in folders):
+        need("mingw-w64-<version>", "the C runtime of mingw-w64 is in the executables for Windows")
+    # the Rust that is installed is the one whose standard library is in the compiler and in std.pack
+    installed = rust()
+    if installed:
+        version, library = installed
+        need(f"rust-{version}", f"rustc is {version}")
+        crates = {f.split("/", 1)[1] for f in folders if f.startswith(f"rust-std-{version}/")}
+        wanted = ({f"{n}-{v}" for n, v in std_versions(library).items()} | set(STD_FOLDERS)) if library else None
+        if not crates or (wanted is not None and crates != wanted):
+            sys.exit(f"licenses: the notices of the standard library of Rust {version} are not in third_party/licenses"
+                     + (f" ({', '.join(sorted(wanted ^ crates))})" if wanted is not None and crates else "")
+                     + ": run python3 scripts/licenses.py --rust")
     return found
+
+
+def released():
+    """release.yml publishes executables alone: the notices have to be published with them."""
+    release = ROOT / ".github" / "workflows" / "release.yml"
+    text = release.read_text(encoding="utf-8") if release.exists() else ""
+    if "alone/" in text and not re.search(r'for notice in LICENSE THIRD_PARTY_LICENSES; do\n.*> "alone/fogu-\$notice\.txt"', text):
+        sys.exit("licenses: release.yml publishes the executables alone without LICENSE and THIRD_PARTY_LICENSES")
 
 
 def render(packages):
@@ -113,7 +216,7 @@ def render(packages):
         for name, text in files:
             text = text.replace("\r\n", "\n").rstrip()
             out.append(f"\n---- {name} ----\n")
-            out.append(text)
+            out.append(f"(the same text as {given[text]})" if text in given else text)
             given.setdefault(text, f"{folder}: {name}")
     out.append("\n" + "=" * 100 + "\n")
     out.append("Crates\n------\n")
@@ -143,6 +246,9 @@ def render(packages):
 
 
 def main():
+    if sys.argv[1:] == ["--rust"]:
+        return copy_rust()
+    released()
     meta = metadata()
     packages = linked(meta)
     for p in packages:
