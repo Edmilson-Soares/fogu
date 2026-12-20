@@ -2133,11 +2133,9 @@ impl<'a> Checker<'a> {
                 let v = match want {
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
+                        // `let b = a` of a list or map is a move; if `a` is used after it, the two are the same
+                        // list, as in Fogu 0.8: `own` finds that use, and `a` is made an `any` (see `checked`)
                         let v = self.value(fr, init)?;
-                        if matches!(v.ty, Type::List(_) | Type::Map(..)) {
-                            // `let b = a`: in Fogu 0.8 the two are the same list
-                            self.loosen_variable(fr, init);
-                        }
                         match promote {
                             Some(to) => self.value_as(fr, init, to)?,
                             None => v,
