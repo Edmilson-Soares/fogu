@@ -15,11 +15,19 @@ code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the o
   str`. Such a field, and one without a type whose default is text (`name = ""`), takes a `str` too, of which
   it keeps a copy, as a `let` does (`x.name = name` with `name: str`). A field written `String` still asks
   for a `String`.
+- A list or map without a type that is used after it went into a list literal (`let outer = [a]`) or a
+  closure that keeps it is shared by both, as in 0.8.9: a change through one is seen through the other.
+  Before: `use of moved value 'a'`. So is one into which an `any` is pushed (`a.push(y)` with `y = []`),
+  which before compiled and stopped when it ran with `type mismatch: expected int, got list`.
+- `nil` given to a variable whose type was inferred, `let x = 5; x = nil`, makes it an `any`; only a written
+  type refuses `nil`.
+- `contains` and `index_of` of a list without a type with a value of another kind (`[1, 2].contains("a")`)
+  give `false` and `-1`, as in 0.8.9: the list is an `any`.
 
 ## Refused, or different messages
 
 - `nil` where a written type cannot hold it (`let n: int = nil`, an argument, a field, `push`, a map value,
-  a return, `&mut`) is refused when the program compiles with `'nil' does not fit in int: only an optional
+  a return, `&mut`, `return nil, nil` for `(int, error)`) is refused when the program compiles with `'nil' does not fit in int: only an optional
   (T?), an any, an error or a pointer can be nil`. Before: `'nil' needs a pointer type, e.g. let p: *u8 = nil`.
 - Borrow errors name the variable that owns the value, not the reference through which it is reached:
   `cannot borrow 'a' while it is borrowed` for `let r = &mut a; f(r, r)` (before: `'r'`;
@@ -35,10 +43,11 @@ code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the o
   `[k("a"), k("b")]`, used so is now an `any`, as the same list made with `push` was, and calls the
   argument's `equals` (as 0.8.9). Before: `'contains' works on numbers, bool, char and text`, and for
   `index_of` an error about `list_index_of`.
-- `&mut` of a list or map that has a second name (`let b = a; push(&mut a, 3)` with
-  `push(l: &mut list<int>, ...)`) is refused: `'a' is an any (it has a second name, or values of several
-  types), and a '&mut list<int>' would change a copy of it: give the parameter the type any`. Before
-  beta.2 made it, the second name was a move (`use of moved value 'a'`).
+- `&mut` of a list or map that has a second name (`let b = a; push(&mut b, 3)` with
+  `push(l: &mut list<int>, ...)`, also `let x = s.l` of an `any`, and in either order) is refused: `'b' is
+  an any (it has a second name, or values of several types), and a '&mut list<int>' would change a copy of
+  it: give the parameter the type any`. The other name would not have seen the change. Only an empty
+  literal without other names, `let l = []`, takes the type of the parameter.
 
 ## Standard library
 

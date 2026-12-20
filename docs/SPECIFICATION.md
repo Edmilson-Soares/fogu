@@ -55,7 +55,7 @@ With an `any`:
 
 ## Errors
 
-`T?` is absence. Success or failure is as in Fogu 0.8: the function returns `v, err` (`return nil, error("x")`), it is received with `const v, err = f()` and `?` propagates. There is no `Result<T, E>`. `?.`, `??` and `match`.
+`T?` is absence. Success or failure is as in Fogu 0.8: the function returns `v, err` (`return nil, error("x")`), it is received with `const v, err = f()` and `?` propagates. There is no `Result<T, E>`. `??` gives a value for `nil`; `?.` is for an `any` (`docs/DYNAMIC.md`): on a written `T?` it is refused, and `if x != nil { ... }` reads it. `match` is not supported yet.
 
 ## Concurrency and library
 
