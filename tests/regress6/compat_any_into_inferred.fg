@@ -1,0 +1,18 @@
+// Class 6: an any (an empty list, a map literal) pushed into a list whose type was inferred makes that
+// list an any, as in 0.8.9, instead of a conversion that fails when the program runs
+fn main() {
+    let y = []
+    y.push(3)
+    let a = [1]
+    a.push(y)
+    let e = []
+    let b = [2]
+    b.push(e)
+    let m = {}
+    m.k = 3
+    let c = [4]
+    c.push(m)
+    let n = 0
+    n = m
+    print(a, b, c, n)
+}

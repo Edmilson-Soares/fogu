@@ -311,7 +311,13 @@ impl Checker<'_> {
 
     /// `value_as` for what goes into a list or map.
     pub(super) fn value_into(&mut self, fr: &mut Frame, object: &Expr, value: &Expr, want: Type) -> R<TExpr> {
-        self.value_as(fr, value, want).inspect_err(|_| self.loosen(fr, object))
+        let v = self.value_as(fr, value, want).inspect_err(|_| self.loosen(fr, object))?;
+        // an `any` put into a list or map whose type was inferred may hold anything: so may the list, as in
+        // 0.8.9, instead of a conversion that fails when the program runs
+        if matches!(v.kind, TKind::FromAny(..)) {
+            self.loosen(fr, object);
+        }
+        Ok(v)
     }
 
     /// The elements of a literal and their type: that of the first one if all are like it, and `any` if
