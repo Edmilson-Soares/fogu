@@ -43,21 +43,6 @@ fn comes_out(t: Type) -> bool {
     }
 }
 
-/// The name of a list or map type with `str` for its text, as the program writes it.
-fn texts(t: Type) -> String {
-    let name = t.name();
-    let mut out = String::new();
-    let mut rest = name.as_str();
-    while let Some(at) = rest.find("String") {
-        let before = rest[..at].chars().last();
-        let after = rest[at + 6..].chars().next();
-        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        out.push_str(&rest[..at]);
-        out.push_str(if word(before) || word(after) { "String" } else { "str" });
-        rest = &rest[at + 6..];
-    }
-    out + rest
-}
 
 /// An argument of a function that goes into an `any` comes out of one: a reference to a struct does too.
 fn argument_comes_out(t: Type) -> bool {

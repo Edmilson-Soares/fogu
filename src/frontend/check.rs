@@ -3359,7 +3359,10 @@ impl<'a> Checker<'a> {
                 let this = self.address_of(fr, place, false)?;
                 let kind = if elem == Type::String && matches!(name, "first" | "last") { "texts" } else { "list" };
                 match self.prelude(fr, kind, this, name, args, span) {
-                    Some(call) if name == "index_of" => return call.inspect_err(|_| self.loosen(fr, object)),
+                    Some(call) if name == "index_of" => {
+                        let list = texts(obj.ty);
+                        return call.inspect_err(|_| self.loosen(fr, object)).map_err(|e| e.with_note(format!("'index_of' on a {list} looks for {}: a list without a written type takes any value", texts(elem))));
+                    }
                     Some(call) => return call,
                     None => return fail(format!("{} has no method '{name}'", obj.ty.name()), span),
                 }
@@ -3400,7 +3403,8 @@ impl<'a> Checker<'a> {
                     self.value_as(fr, &args[0], elem)
                 };
                 // another kind of value: a list without a type is an `any`, whose `contains` says false, as 0.8.9
-                let v = v.inspect_err(|_| self.loosen(fr, object))?;
+                let list = texts(obj.ty);
+                let v = v.inspect_err(|_| self.loosen(fr, object)).map_err(|e| e.with_note(format!("'contains' on a {list} looks for {}: a list without a written type takes any value", texts(elem))))?;
                 (TKind::Contains(obj, Box::new(v)), Type::Bool)
             }
         };
@@ -4616,6 +4620,21 @@ fn convert_returns(stmts: &mut [TStmt], ret: Type, span: Span) -> R<()> {
     Ok(())
 }
 
+/// The name of a list or map type with `str` for its text, as the program writes it.
+pub(crate) fn texts(t: Type) -> String {
+    let name = t.name();
+    let mut out = String::new();
+    let mut rest = name.as_str();
+    while let Some(at) = rest.find("String") {
+        let before = rest[..at].chars().last();
+        let after = rest[at + 6..].chars().next();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..at]);
+        out.push_str(if word(before) || word(after) { "String" } else { "str" });
+        rest = &rest[at + 6..];
+    }
+    out + rest
+}
 #[cfg(test)]
 mod tests {
     use super::*;
