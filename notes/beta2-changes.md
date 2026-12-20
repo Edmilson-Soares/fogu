@@ -23,6 +23,11 @@ code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the o
   type refuses `nil`.
 - `contains` and `index_of` of a list without a type with a value of another kind (`[1, 2].contains("a")`)
   give `false` and `-1`, as in 0.8.9: the list is an `any`.
+- With a written type (`let a: list<int>`), such a `contains` or `index_of` is still refused, and the error
+  now has a note that names the method: `'contains' on a list<int> looks for int: a list without a written
+  type takes any value`.
+- Text inside a list or map read out of an `any` is named `str` in the error, as the program writes it:
+  `expected str for an element of list<str>, got int`. Before: `String` and `list<String>`.
 
 - A method may return a field of an owned type, `return self.items` with `items: list<int>`, and
   `let x = self.items` is allowed: both are a copy, deep as `clone()` gives. Before: `cannot move a value
