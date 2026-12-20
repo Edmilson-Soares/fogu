@@ -52,7 +52,7 @@ if [ $got != 1 ] || ! grep -q "^0 passed, 20 failed" "$tmp/out" || [ $((t2 - t1)
 fi
 echo "done once"
 # -t: the full name, with the groups
-check 0 filter.expected hooks.test.fg modes.test.fg -t "group 2 >"
+check 0 filter.expected hooks.test.fg modes.test.fg -t "group 2 >" --timeout 30
 check 0 filter_nested.expected matchers.test.fg hooks.test.fg modes.test.fg only.test.fg -t "outer > inner"
 check 2 nothing.expected matchers.test.fg hooks.test.fg -t "no such test"
 echo "done filters"

@@ -44,13 +44,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// `500ms`, `30s`, `2m`.
+/// `500ms`, `30s` (or `30`, as in 0.8), `2m`.
 fn duration(text: &str) -> Option<Duration> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let n: u64 = text[..digits].parse().ok().filter(|n| *n > 0)?;
     match &text[digits..] {
         "ms" => Some(Duration::from_millis(n)),
-        "s" => Some(Duration::from_secs(n)),
+        "s" | "" => Some(Duration::from_secs(n)),
         "m" => Some(Duration::from_secs(n.checked_mul(60)?)),
         _ => None,
     }
@@ -897,7 +897,8 @@ mod tests {
         assert_eq!(duration("500ms"), Some(Duration::from_millis(500)));
         assert_eq!(duration("30s"), Some(Duration::from_secs(30)));
         assert_eq!(duration("2m"), Some(Duration::from_secs(120)));
-        for bad in ["", "30", "s", "0s", "-1s", "1h", "99999999999999999999s", "18446744073709551615m"] {
+        assert_eq!(duration("30"), Some(Duration::from_secs(30)));
+        for bad in ["", "s", "0", "0s", "-1s", "1h", "99999999999999999999s", "18446744073709551615m"] {
             assert_eq!(duration(bad), None, "{bad}");
         }
     }
