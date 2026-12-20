@@ -38,6 +38,15 @@ crash/crash.test.fg
   FAIL  afterAll dies > afterAll
         error: crash/crash.test.fg:47: expected nil not to be nil
   ok    last
+crash/exit.test.fg
+  FAIL  ends the program
+        the test ended the program with exit code 3
+  FAIL  ends it with 0
+        the test ended the program with exit code 0
+  ok    a hook > before it
+  FAIL  a hook > afterAll
+        the hook ended the program with exit code 4
+  ok    after them
 crash/forged.test.fg
   ok    writes lines that look like events
   ok    the next one
@@ -58,4 +67,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-17 passed, 17 failed
+19 passed, 20 failed

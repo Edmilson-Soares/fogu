@@ -1,0 +1,11 @@
+// A test or a hook that ends the program itself, with exit(code), fails, and fogu test says so.
+import { test, describe, afterAll } from "fogu:test"
+import { process } from "fogu:io"
+
+test("ends the program", () => process.exit(3))
+test("ends it with 0", () => process.exit(0))
+describe("a hook", () => {
+    afterAll(() => process.exit(4))
+    test("before it", () => {})
+})
+test("after them", () => {})

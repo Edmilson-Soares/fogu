@@ -81,6 +81,12 @@ pub unsafe extern "C" fn fogu_test_event(text: Str) {
     event(bytes(text));
 }
 
+/// The program ends itself, with `exit(code)`: under `fogu test`, a test or a hook that does it fails, and
+/// it says so.
+pub fn exiting(code: i64) {
+    event(format!("exit {}", code & 255).as_bytes());
+}
+
 /// The program is compiled and starts: for `fogu test`, the time limit is for what comes after this.
 pub fn begin() {
     event(b"begin");
@@ -88,7 +94,7 @@ pub fn begin() {
 
 /// `fogu test` compiles a test file once, in a process that does not run it: each time that it asks, with
 /// a line in the input (FOGU_TEST_DONE, FOGU_TEST_CLEANUP and FOGU_TEST_GROUPS, apart with tabs), a copy
-/// of the process runs the program; it says `pid` when the copy starts and `exit` with its status when it
+/// of the process runs the program; it says `pid` when the copy starts and `status` with its status when it
 /// ends. Returns in the copy, which goes on to `main`; the end of the input ends the process.
 #[cfg(unix)]
 pub fn serve() {
@@ -142,7 +148,7 @@ pub fn serve() {
             return;
         }
         if pid < 0 {
-            say(format!("exit {}", 1 << 8));
+            say(format!("status {}", 1 << 8));
             continue;
         }
         say(format!("pid {pid}"));
@@ -152,7 +158,7 @@ pub fn serve() {
                 break;
             }
         }
-        say(format!("exit {status}"));
+        say(format!("status {status}"));
     }
 }
 

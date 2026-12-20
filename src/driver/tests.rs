@@ -445,6 +445,8 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         let mut events = 0;
         // the test whose task is failing
         let mut blame = None;
+        // the code of `exit(code)`
+        let mut exited = None;
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
         let (cleanup, groups) = state.owed.settings();
         let ended = runs.run(&list, &cleanup, &groups, &mut |line, now| {
@@ -548,6 +550,10 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     finished = true;
                     place = Place::Top;
                 }
+                "exit" => {
+                    exited = Some(number);
+                    return true;
+                }
                 "task" => {
                     // what comes after is the error of the task
                     blame = Some(number);
@@ -574,7 +580,11 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         if let Some(why) = status.as_ref().and_then(super::crash) {
             text += &format!("the test was ended by the system: {why}\n");
         }
-        let said = |what: &str| if why.is_empty() { String::new() } else { format!("the {what} {why}\n") };
+        let said = |what: &str| match exited {
+            Some(code) if why.is_empty() => format!("the {what} ended the program with exit code {code}\n"),
+            _ if why.is_empty() => String::new(),
+            _ => format!("the {what} {why}\n"),
+        };
         // a task of a test that has ended: that test fails, and what the task interrupted runs again (a
         // test that it interrupted has its afterEach first, `owed`)
         let ended_before = blame.filter(|&o| state.done.contains(&o) && !state.blamed.contains(&o) && !matches!(place, Place::Test(id, _) if id == o));
@@ -698,7 +708,7 @@ impl Drop for Server {
     }
 }
 
-/// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `exit`, with its number and what came before
+/// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `status`, with its number and what came before
 /// it in the line (what a copy wrote without ending the line).
 #[cfg(unix)]
 fn server_event<'a>(line: &'a str, mark: &str) -> Option<(&'a str, i64, &'a str)> {
@@ -706,7 +716,7 @@ fn server_event<'a>(line: &'a str, mark: &str) -> Option<(&'a str, i64, &'a str)
     let at = line.find(&start)?;
     let event = line[at + start.len()..].trim_end_matches(['\n', '\r']);
     let (kind, number) = event.split_once(' ').unwrap_or((event, "0"));
-    ["ready", "pid", "exit"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0), &line[..at]))
+    ["ready", "pid", "status"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0), &line[..at]))
 }
 
 impl Runs<'_> {
@@ -765,7 +775,7 @@ impl Runs<'_> {
                             pid = n;
                             since = now;
                         }
-                        Some(("exit", status, _)) => return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32))),
+                        Some(("status", status, _)) => return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32))),
                         _ => {
                             if event(&line, now) && killed.is_none() {
                                 since = now;
