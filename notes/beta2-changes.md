@@ -24,6 +24,10 @@ code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the o
 - `contains` and `index_of` of a list without a type with a value of another kind (`[1, 2].contains("a")`)
   give `false` and `-1`, as in 0.8.9: the list is an `any`.
 
+- A method may return a field of an owned type, `return self.items` with `items: list<int>`, and
+  `let x = self.items` is allowed: both are a copy, deep as `clone()` gives. Before: `cannot move a value
+  out of a field or element`.
+
 ## Refused, or different messages
 
 - `nil` where a written type cannot hold it (`let n: int = nil`, an argument, a field, `push`, a map value,

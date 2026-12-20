@@ -253,7 +253,7 @@ impl Func<'_> {
     fn part(&mut self, obj: &TExpr, ty: Type, consume: bool, span: Span) -> R<()> {
         if consume {
             return Err(Diagnostic::new("cannot move a value out of a field or element", span)
-                .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
+                .with_note("copy it: text with String(...), a list, map or struct with clone(); or borrow it with '&', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
         for l in in_order(&self.roots(obj)?) {
@@ -271,6 +271,16 @@ impl Func<'_> {
                 self.borrowed.insert(l);
             }
         }
+        Ok(())
+    }
+
+    /// A field or element that would be moved (`return self.items`, `let x = self.items`): it is a copy of it,
+    /// deep, as `clone()` gives, and the field keeps its value.
+    fn copy_part(&mut self, obj: &TExpr, e: &mut TExpr, span: Span) -> R<()> {
+        self.part(obj, e.ty, false, span)?;
+        let ty = e.ty;
+        let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
+        e.kind = if ty == Type::String { TKind::Convert(Box::new(part)) } else { TKind::Copy(Box::new(part)) };
         Ok(())
     }
 
@@ -763,6 +773,8 @@ impl Func<'_> {
                     self.part(&o, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
+                } else if consume && e.ty.is_owned() {
+                    self.copy_part(&o, e, span)?;
                 } else {
                     self.part(&o, e.ty, consume, span)?;
                 }
@@ -776,6 +788,8 @@ impl Func<'_> {
                     self.part(&o, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
+                } else if consume && e.ty.is_owned() {
+                    self.copy_part(&o, e, span)?;
                 } else {
                     self.part(&o, e.ty, consume, span)?;
                 }

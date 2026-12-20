@@ -49,6 +49,7 @@ With an `any`:
 ## Memory
 
 - Each value with resources has an owner; moving invalidates the previous one.
+- A field or element of an owned type (`String`, `bytes`, a list, map, struct, or an optional of one) read where it would be moved, `return self.items` or `let x = self.items`, is a copy, deep as `clone()` gives: the field keeps its value. It costs what `clone()` costs, proportional to everything inside. References cannot be returned today (`references cannot be returned`), so there is no zero-copy return of a field; a method that only reads can work on `self.items` in place.
 - `&T` (immutable) and `&mut T` (exclusive), with no references that outlive the owner.
 - `*T` and `*mut T`; dereferencing, arithmetic and unverifiable FFI only in `unsafe`.
 - Deterministic destruction at end of scope; `Box<T>` and `list<T>` for dynamic memory; no general-purpose `free()`.

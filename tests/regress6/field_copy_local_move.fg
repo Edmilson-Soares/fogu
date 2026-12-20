@@ -1,0 +1,6 @@
+// Class 15: a local list given to another name is still a move when it is written list<int>
+fn main() {
+    let a: list<int> = [1]
+    let b = a
+    print(a, b)
+}

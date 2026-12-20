@@ -1,0 +1,22 @@
+// Class 15: `let x = self.field` in a method binds a copy of an owned field; the field keeps its value
+struct Bag {
+    items: list<int> = []
+    names: map<str, int> = {}
+    title: String = "t"
+    fn grow(): int {
+        let x = self.items
+        x.push(9)
+        let m = self.names
+        m["z"] = 1
+        let t = self.title
+        return len(x) + len(m) + len(t)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.items.push(1)
+    print(b.grow(), b.items, b.names, b.title)
+    let local = [1, 2]
+    let moved = local
+    print(moved)
+}

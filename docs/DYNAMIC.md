@@ -41,6 +41,8 @@ A list literal without a type whose elements are structs, `[k("a"), k("b")]`, is
 
 ## Ownership
 
+A method that returns a field of an owned type (a list, map, `bytes`, `String`, struct, or an optional of one), `fn all(): list<int> { return self.items }`, returns a copy of it, deep as `clone()` gives, and so does `let x = self.items` (`tests/regress6/field_copy_*`); 0.8.9 returns the field itself, so a change to what was returned changes the struct there, and not in 0.9. The copy costs what `clone()` costs; references cannot be returned yet, so there is no zero-copy way to return a field.
+
 A value of 0.8 may have several names: `let b = a` and a parameter are the same list. So an `any` is shared with a number of references, as channels and functions already are: no moves and no borrows, and the last reference frees it.
 
 `const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others. What the closures in it keep is not frozen, as in 0.8.9 (`const c = counter(); c()` counts, `tests/any/const_closure_local.fg`), except by a top-level `const` that functions read (see "Differences from 0.8.9 that remain"). Freezing a struct while a reference that changes it is in use (a `&mut P` parameter, a method that changes it) stops the program: `cannot freeze this P in a const: a reference that changes it is in use`.
