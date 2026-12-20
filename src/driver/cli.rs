@@ -6,49 +6,59 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The tag of a release is `v` and this; also in Cargo.toml and Cargo.lock.
-const VERSION: &str = "0.9.0";
+const VERSION: &str = "0.9.0-beta.1";
 
 const USAGE: &str = "\
 fogu - experimental compiler (Rust + Inkwell + LLVM)
 
 USAGE:
     fogu new   <name>                         create a project in a new folder
-    fogu init                                 create a project in this folder
+    fogu init [-y]                            create a project in this folder (-y: without questions)
                                             (--lib, in both: a library, with exports and no main)
     fogu add <source>...                      add packages to the project (also: fogu get)
     fogu remove <name>...                     remove packages from the project
-    fogu install [--frozen]                   install the packages of fogu.toml (--frozen: fogu.lock must not change)
-    fogu update [name]...                     move to the latest versions that fogu.toml allows
+    fogu install [--frozen]                   install the packages of fogu.json (--frozen: fogu.lock must not change)
+    fogu update [name]...                     move to the latest versions that fogu.json allows
     fogu list                                 the packages of the project
+    fogu audit [--json]                       compare what is installed with fogu.lock, and show the licenses
+                                            (-g, in these six: the packages of ~/.fogu, for files without a project)
     fogu <file.fg> [args]                    run it at once, in memory (JIT): no file is written and no C
                                             compiler is needed
     fogu run [options] <file.fg> [args]      the same, with options (also: fogu jit). What begins with `-`
                                             goes to the program only after `--`
-    fogu .                                    run the project of this folder (also: fogu <folder>)
+    fogu .                                    run the project of this folder: its script `start`, or else its
+                                            entry (also: fogu <folder>)
+    fogu <package>/<file.fg> [args]           run a file of an installed package
     fogu -e '<code>' [args]                   run the code; it can use all of `std`
     fogu -p '<expression>' [args]             print its value
     fogu build <file.fg> [-o out] [options]  compile to a native executable
     fogu build run [options] <file.fg> [-o out] [args]
                                             compile to a native executable and run it
+    fogu --compile [file|folder] [-o dist] [--target <system>,...|all]
+                                            the executable to distribute, in dist/, with everything inside
+                                            (-O2 without another level; also: fogu build --compile)
+    fogu build --targets                      the systems, and those that this machine can compile for
     fogu check <file.fg>                     type-check only
-    fogu <script> [args]                      run a command of [scripts], in fogu.toml (also: fogu run <script>)
-    fogu --watch <file.fg> [args]            run it again when a .fg, fogu.toml or .env changes. Also an option
+    fogu <script> [args]                      run a script of fogu.json (also: fogu run <script>)
+    fogu --watch <file.fg> [args]            run it again when a .fg, fogu.json or .env changes. Also an option
                                             of `fogu run`, `fogu check` and `fogu test`
     fogu test [path]... [-t text] [--timeout 30s]
                                             run the functions test_* of the files *.test.fg
     fogu --version                            print the version
 
-Inside a project (a folder with fogu.toml) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
+Inside a project (a folder with fogu.json) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
 A program starts in `fn main()`. `fogu run`, `fogu build run` and `fogu test` give it the variables of the file .env,
 of the project or of this folder, that the system does not have (FOGU_DOTENV=0: none).
 
 PACKAGES (fogu add):
+    name, name@1.2.0           a library of the Fogu server (FOGU_SERVER is another one)
     user/repo                  GitHub; also gitlab:, bitbucket: and codeberg:
     user/repo@^1.2.0           the highest tag v1.2.3 in the range (^ ~ 1.x \">=1.0.0 <2.0.0\")
     user/repo#main             a branch, a tag or a commit
     https://host/repo.git      any git repository (https, ssh, git@host:user/repo.git)
     https://host/pkg.tar.gz    an archive
-    ./folder                   a local folder, used in place
+    ./folder                   a local folder or .tar.gz file, copied; after a change: fogu update
+    link:./folder              a local folder, used in place
     name@<source>              another name for the imports
 
 OPTIONS:
@@ -58,6 +68,7 @@ OPTIONS:
     --json                     with check: the error as one line of JSON in stdout, for editors
     --stdin                    with check: the text of <file> comes from stdin (it may not be saved yet)
     --lib                      with check: the file is a module or a library, without main
+    --cores <n | all>          first, or after `run`: how many cores the tasks may use (also FOGU_CORES)
     --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
 PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
     --gvn                      also run global value numbering (optional)
@@ -68,24 +79,26 @@ PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2re
                                (--gvn and --sccp need SSA)
     -o <path>                  output file (text outputs go to stdout without it)
 
-TARGETS (fogu build --target):
-    x86_64-unknown-linux-musl  or linux-x86_64       static: it runs on any Linux
+TARGETS (--target):
+    x86_64-unknown-linux-musl  or linux-x64          static: it runs on any Linux
     aarch64-unknown-linux-musl or linux-arm64        also a Raspberry Pi with a 64-bit system
     armv7-unknown-linux-musleabihf or linux-armv7    32 bits: a Raspberry Pi 2 or later
     arm-unknown-linux-musleabihf   or linux-armv6    32 bits: any Raspberry Pi, also the first and the Zero
-    x86_64-unknown-linux-gnu   or linux-x86_64-gnu   with the C library of the system
+    x86_64-unknown-linux-gnu   or linux-x64-gnu      with the C library of the system
     aarch64-unknown-linux-gnu  or linux-arm64-gnu
-    x86_64-apple-darwin        or macos-x86_64
+    x86_64-apple-darwin        or macos-x64
     aarch64-apple-darwin       or macos-arm64
-    x86_64-pc-windows-gnu      or windows-x86_64
+    x86_64-pc-windows-gnu      or windows-x64
 
 The C compiler that links the programs is the first of cc, clang and gcc, or the one in FOGU_CC.
 For another system it is the cross compiler of GCC (such as x86_64-w64-mingw32-gcc), or zig.
 ";
 
-/// No script can have these names.
-pub const COMMANDS: [&str; 18] =
-    ["new", "init", "add", "get", "remove", "rm", "install", "i", "update", "up", "list", "ls", "test", "run", "jit", "build", "check", "modules"];
+/// A script with one of these names runs only with `fogu run <name>`.
+const COMMANDS: [&str; 24] = [
+    "new", "init", "add", "a", "get", "remove", "rm", "uninstall", "install", "i", "update", "up", "upgrade", "list", "ls", "audit", "test", "run", "jit",
+    "build", "check", "modules", "help", "version",
+];
 
 struct Opts {
     cmd: String,
@@ -171,9 +184,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             let project = match folder {
                 Some(folder) => {
                     let folder = canonicalize(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                    project::read(&folder)?.ok_or_else(|| format!("'{}' is not a project (no fogu.toml)", folder.display()))?
+                    project::read(&folder)?.ok_or_else(|| format!("'{}' is not a project (no fogu.json)", folder.display()))?
                 }
-                None => project::find(&here)?.ok_or("missing input file, and this is not a project (no fogu.toml)")?,
+                None => project::find(&here)?.ok_or("missing input file, and this is not a project (no fogu.json)")?,
             };
             library |= project.is_library();
             if library && cmd != "check" {
@@ -217,7 +230,7 @@ fn take_watch(args: &mut Vec<String>) -> bool {
     let mut names = 0;
     for i in 1..args.len() {
         match args[i].as_str() {
-            "--watch" => {
+            "--watch" | "-w" => {
                 args.remove(i);
                 return true;
             }
@@ -255,50 +268,91 @@ fn watch(args: &[String]) -> Result<u8, String> {
 /// The script with the name of `args[0]`, or of `args[1]` after `run`: the project, the name and its arguments.
 fn script(args: &[String]) -> Result<Option<(project::Project, String, Vec<String>)>, String> {
     let (name, rest) = match args {
-        [run, name, rest @ ..] if run == "run" && !PathBuf::from(name).exists() => (name, rest),
+        [run, name, rest @ ..] if run == "run" => (name, rest),
         [name, rest @ ..] if !COMMANDS.contains(&name.as_str()) => (name, rest),
         _ => return Ok(None),
     };
-    if name.starts_with('-') || name.ends_with(".fg") {
+    if name.starts_with('-') || name.ends_with(".fg") || Path::new(name).is_file() {
         return Ok(None);
     }
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let Some(project) = project::find(&here)? else { return Ok(None) };
     if !project.scripts.contains_key(name) {
+        if Path::new(name).is_dir() {
+            return Ok(None);
+        }
         let known: Vec<_> = project.scripts.keys().map(String::as_str).collect();
-        let known = if known.is_empty() { "fogu.toml has no [scripts]".into() } else { format!("the scripts are: {}", known.join(", ")) };
+        let known = if known.is_empty() { "fogu.json has no \"scripts\"".into() } else { format!("the scripts are: {}", known.join(", ")) };
         return Err(format!("`{name}` is not a command, a file or a script ({known})"));
     }
     Ok(Some((project, name.clone(), rest.to_vec())))
 }
 
+/// For `fogu .` and `fogu <folder>`: the script `start` of the project in that folder.
+fn start_script(folder: &str, args: &[String]) -> Option<(project::Project, String, Vec<String>)> {
+    let folder = canonicalize(Path::new(folder)).ok()?;
+    // a mistake in fogu.json is reported when the project runs
+    let project = project::read(&folder).ok().flatten()?;
+    project.scripts.contains_key("start").then(|| (project, "start".to_string(), args.to_vec()))
+}
+
+/// An argument in the line of a script, for the shell that runs it.
+#[cfg(not(windows))]
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Twice: for the program, where `\` protects a quote, and for `cmd`, which counts every quote and for which `^`
+/// protects what is out of them. It always replaces `%NAME%`.
+#[cfg(any(windows, test))]
+fn quoted_for_cmd(text: &str) -> String {
+    let plain = !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_./\\:=,+@".contains(c));
+    let mut inner = String::new();
+    let mut slashes = 0;
+    for c in text.chars() {
+        if c == '"' {
+            inner.push_str(&"\\".repeat(slashes + 1));
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+        inner.push(c);
+    }
+    if plain {
+        return inner;
+    }
+    let mut out = String::new();
+    let mut inside = false;
+    for c in format!("\"{inner}{}\"", "\\".repeat(slashes)).chars() {
+        inside ^= c == '"';
+        if !inside && "&|<>^()".contains(c) {
+            out.push('^');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// In the folder of the project, with this `fogu` as `fogu` and the variables of `.env`.
 fn run_script(project: &project::Project, name: &str, args: &[String]) -> Result<u8, String> {
-    let text = &project.scripts[name];
+    #[cfg(windows)]
+    use quoted_for_cmd as quoted;
+    let line = std::iter::once(project.scripts[name].clone()).chain(args.iter().map(|a| quoted(a))).collect::<Vec<_>>().join(" ");
+    eprintln!("$ {line}");
     let mut command;
     #[cfg(unix)]
     {
         command = Command::new("/bin/sh");
-        if args.is_empty() {
-            command.arg("-c").arg(text);
-        } else {
-            command.arg("-c").arg(format!("{text} \"$@\"")).arg(name).args(args);
-        }
+        command.arg("-c").arg(&line);
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        if args.iter().any(|a| a.contains(['"', '%', '\n', '\r'])) {
-            return Err("on Windows, an argument of a script cannot have quotes, % or line breaks".into());
-        }
         command = Command::new("cmd");
-        let all: String = args.iter().map(|a| format!(" \"{a}\"")).collect();
-        command.raw_arg("/D /S /C").raw_arg(format!("\"{text}{all}\""));
+        command.raw_arg("/D /S /C").raw_arg(format!("\"{line}\""));
     }
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let folders = own.parent().map(PathBuf::from).into_iter().chain(std::env::split_paths(&path));
-    command.env("PATH", std::env::join_paths(folders).map_err(|e| e.to_string())?);
+    command.env("PATH", std::env::join_paths(folders).map_err(|e| e.to_string())?).env("FOGU_PROJECT", &project.root);
     let variables = env::load(&project.root)?;
     let names: Vec<&str> = variables.iter().map(|v| v.0.as_str()).collect();
     command.env(env::FROM_FILE, names.join(",")).envs(variables.iter().map(|v| (&v.0, &v.1))).current_dir(&project.root);
@@ -311,7 +365,16 @@ fn run_script(project: &project::Project, name: &str, args: &[String]) -> Result
 
 pub fn run(mut args: Vec<String>) -> ExitCode {
     watch::follow_parent();
-    let watched = args.first().is_some_and(|a| a == "--watch");
+    // `--cores 4`, first or after `run`, is FOGU_CORES=4
+    let first = usize::from(args.first().is_some_and(|a| a == "run"));
+    if args.get(first).is_some_and(|a| a == "--cores") {
+        let Some(n) = args.get(first + 1).filter(|n| *n == "all" || n.parse::<u16>().is_ok_and(|n| n > 0)) else {
+            return finish(Err("`--cores` needs a number or `all`".into()));
+        };
+        std::env::set_var("FOGU_CORES", n);
+        args.drain(first..first + 2);
+    }
+    let watched = args.first().is_some_and(|a| a == "--watch" || a == "-w");
     if watched {
         args.remove(0);
         if args.is_empty() {
@@ -330,7 +393,15 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             args[0] = "<code>".into();
         }
         // `fogu app.fg a -b` is `fogu run app.fg -- a -b`
-        let folder = first == "." || (first.contains(['/', '\\']) && std::path::Path::new(&first).is_dir());
+        let folder = !COMMANDS.contains(&first.as_str()) && Path::new(&first).is_dir() && (is_path(&first) || !matches!(script(&args), Ok(Some(_))));
+        if let Some((project, name, rest)) = start_script(&first, &args[1..]).filter(|_| folder && !watched) {
+            return finish(run_script(&project, &name, &rest));
+        }
+        if first.ends_with(".fg") && !is_path(&first) && !Path::new(&first).exists() {
+            if let Some(file) = packages::file_of(&first) {
+                args[0] = file.display().to_string();
+            }
+        }
         if code.is_some() || folder || first.ends_with(".fg") {
             args.insert(0, "run".into());
             if args.get(2).is_some_and(|a| a != "--") {
@@ -344,11 +415,11 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             None => finish(watch(&args)),
         };
     }
-    if args.first().is_some_and(|a| a == "-V" || a == "--version") {
+    if args.first().is_some_and(|a| ["-V", "-v", "--version", "version"].contains(&a.as_str())) {
         println!("fogu {VERSION}");
         return ExitCode::SUCCESS;
     }
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+    if args.is_empty() || ["-h", "--help", "help"].contains(&args[0].as_str()) {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
@@ -368,28 +439,34 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             }
         };
     }
-    const PROJECT: [&str; 11] = ["new", "init", "add", "get", "remove", "rm", "install", "i", "update", "up", "list"];
-    if PROJECT.contains(&args[0].as_str()) || args[0] == "ls" {
-        let result = match (args[0].as_str(), &args[1..]) {
-            ("new", [name]) => project::create(name, false),
-            ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => project::create(name, true),
-            ("init", []) => project::init(false),
-            ("init", [lib]) if lib == "--lib" => project::init(true),
-            ("new", _) => Err("usage: fogu new <name> [--lib]".into()),
-            ("init", _) => Err("usage: fogu init [--lib] (in the folder of the project)".into()),
-            ("add" | "get", packages) => packages::add(packages),
-            ("remove" | "rm", names) => packages::remove(names),
-            ("install" | "i", options) => packages::install(options),
-            ("update" | "up", names) => packages::update(names),
-            (_, options) => packages::list(options),
-        };
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("fogu: {e}");
-                ExitCode::from(1)
-            }
-        };
+    if args[0] == "--compile" {
+        return finish(compile::run(&args));
+    }
+    // what comes after `fogu build run` is of the program
+    if args[0] == "build" && args.get(1).is_none_or(|a| a != "run") {
+        if args.iter().any(|a| a == "--targets") {
+            compile::targets();
+            return ExitCode::SUCCESS;
+        }
+        if args.iter().any(|a| a == "--compile" || a == "--build") {
+            return finish(compile::run(&args[1..]));
+        }
+    }
+    let project_command = match (args[0].as_str(), &args[1..]) {
+        ("new", [name]) => Some(project::create(name, false)),
+        ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => Some(project::create(name, true)),
+        ("new", _) => Some(Err("usage: fogu new <name> [--lib]".into())),
+        ("init", options) => Some(project::init(options)),
+        ("add" | "a" | "get", packages) => Some(packages::add(packages)),
+        ("remove" | "rm" | "uninstall", names) => Some(packages::remove(names)),
+        ("install" | "i", options) => Some(packages::install(options)),
+        ("update" | "up" | "upgrade", names) => Some(packages::update(names)),
+        ("list" | "ls", options) => Some(packages::list(options)),
+        ("audit", options) => return finish(packages::audit(options).map(|fine| u8::from(!fine))),
+        _ => None,
+    };
+    if let Some(result) = project_command {
+        return finish(result.map(|_| 0));
     }
     if code.is_none() {
         match script(&args) {
@@ -568,6 +645,11 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     }
 }
 
+/// Written as a path, and not as a name.
+fn is_path(text: &str) -> bool {
+    [".", ".."].contains(&text) || text.starts_with(['/', '\\']) || text.starts_with("./") || text.starts_with("../") || text.contains('\\')
+}
+
 /// That of a program that ended, or why the system ended it.
 fn exit_code(status: std::io::Result<std::process::ExitStatus>) -> Result<u8, String> {
     let status = status.map_err(|e| e.to_string())?;
@@ -599,4 +681,22 @@ fn program_of(code: &str, print: bool) -> String {
     let std = if tokens[..at].iter().any(|t| word(&t.tok, "std")) { "" } else { "import * as std from \"fogu:std\"\n" };
     let body = if print { format!("print({body})") } else { body.to_string() };
     format!("{std}{imports}\nfn main() {{\n{body}\n}}\n")
+}
+
+#[cfg(test)]
+mod unit_tests {
+    #[test]
+    fn arguments_for_cmd() {
+        for (text, expected) in [
+            ("abc", "abc"),
+            ("a b", "\"a b\""),
+            ("", "\"\""),
+            ("c\"d", "\"c\\\"d\""),
+            ("a b\\", "\"a b\\\\\""),
+            ("a&b", "\"a&b\""),
+            ("\"&calc", "\"\\\"^&calc\""),
+        ] {
+            assert_eq!(super::quoted_for_cmd(text), expected, "{text}");
+        }
+    }
 }

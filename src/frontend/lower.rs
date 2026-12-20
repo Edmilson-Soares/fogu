@@ -86,6 +86,8 @@ struct Module_ {
     /// The functions that copy structs, lists and maps, and the fields of each struct.
     copies: HashMap<Type, usize>,
     fields: Vec<Vec<Type>>,
+    /// The types asked about in `recursive`.
+    recursive: HashMap<Type, bool>,
     free: super::cores::Free,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
@@ -117,6 +119,36 @@ impl Module_ {
         self.funcs.len() - 1
     }
 
+    /// The types of the values that one of type `t` may own.
+    fn parts(&self, t: Type) -> Vec<Type> {
+        match t {
+            Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) => vec![*t],
+            Type::Struct(i, _) => self.fields[i as usize].clone(),
+            Type::Fn(_) => self.closures.iter().flat_map(|c| c.kept.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// May a value of this type have another of the same type inside, to any depth?
+    fn recursive(&mut self, t: Type) -> bool {
+        if let Some(&known) = self.recursive.get(&t) {
+            return known;
+        }
+        // one function frees all the functions that are values
+        let same = |part: Type| part == t || matches!((part, t), (Type::Fn(_), Type::Fn(_)));
+        let mut seen = HashSet::new();
+        let mut next = self.parts(t);
+        let mut found = false;
+        while let Some(part) = next.pop().filter(|_| !found) {
+            found = same(part);
+            if seen.insert(part) {
+                next.extend(self.parts(part));
+            }
+        }
+        self.recursive.insert(t, found);
+        found
+    }
+
     fn string(&mut self, s: &str) -> Value {
         let i = match self.strings.iter().position(|x| x == s) {
             Some(i) => i,
@@ -141,6 +173,7 @@ pub fn lower(p: &TProgram) -> Module {
         map_drops: HashMap::new(),
         copies: HashMap::new(),
         fields: p.structs.clone(),
+        recursive: HashMap::new(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
@@ -207,6 +240,7 @@ pub fn lower(p: &TProgram) -> Module {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            copying: false,
             ret: None,
         };
         // a struct that was already moved is 0 and is not freed
@@ -248,6 +282,7 @@ pub fn lower(p: &TProgram) -> Module {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            copying: false,
             ret,
         };
         for k in 0..tf.params.len() {
@@ -299,6 +334,8 @@ struct FnLower<'a> {
     /// Owned values already evaluated and still without an owner in the current statement:
     /// they are freed if a `?` exits midway.
     held: Vec<(Held, Value)>,
+    /// This is a function that copies: what it leaves for later is made by `fogu_copy_deep`, which called the first.
+    copying: bool,
     /// Return type of the function; `None` in `main`.
     ret: Option<Type>,
 }
@@ -529,7 +566,7 @@ impl FnLower<'_> {
                     let addr = self.field_addr(pack.clone(), k);
                     self.poke(a.ty, addr, v);
                 }
-                let address = self.rt(&format!("__fogu_fnaddr.{entry}"), &[], Ty::I64, vec![]);
+                let address = self.address_of(&entry);
                 let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
                 self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
             }
@@ -617,7 +654,7 @@ impl FnLower<'_> {
             }
             Type::Struct(i, _) => {
                 let callee = self.drops[i as usize];
-                self.emit(Inst::Call { dst: None, callee, name: format!("$drop${i}"), args: vec![v] });
+                self.call_free(t, callee, format!("$drop${i}"), v);
             }
             Type::List(elem) | Type::Array(elem, _) => {
                 let (callee, name) = self.list_function(*elem, false);
@@ -629,7 +666,7 @@ impl FnLower<'_> {
             }
             Type::Fn(_) => {
                 let callee = self.closure_drop();
-                self.emit(Inst::Call { dst: None, callee, name: "$drop$fn".into(), args: vec![v] });
+                self.call_free(t, callee, "$drop$fn".into(), v);
             }
             Type::Map(..) => {
                 let (callee, name) = self.map_function(t, false);
@@ -642,6 +679,36 @@ impl FnLower<'_> {
                 self.rt("fogu_str_drop", &[Ty::Str], Ty::Unit, vec![v]);
             }
         }
+    }
+
+    /// Every type that contains itself does it through a struct or a function: only these are freed by the
+    /// runtime, one after the other, and not from inside each other.
+    fn call_free(&mut self, t: Type, callee: usize, name: String, v: Value) {
+        if self.m.recursive(t) {
+            let address = self.address_of(&name);
+            self.rt("fogu_drop_deep", &[Ty::I64, Ty::I64], Ty::Unit, vec![address, v]);
+        } else {
+            self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
+        }
+    }
+
+    fn address_of(&mut self, function: &str) -> Value {
+        self.rt(&format!("__fogu_fnaddr.{function}"), &[], Ty::I64, vec![])
+    }
+
+    /// `copy` to a place inside another copy.
+    fn copy_into(&mut self, t: Type, v: Value, to: Value) {
+        if let Type::Struct(..) = t.inner() {
+            if self.m.recursive(t.inner()) {
+                let callee = self.copy_function(t.inner());
+                let name = self.m.funcs[callee].name.clone();
+                let address = self.address_of(&name);
+                self.rt("fogu_copy_later", &[Ty::I64; 3], Ty::Unit, vec![address, v, to]);
+                return;
+            }
+        }
+        let v = self.copy(t, v);
+        self.poke(t, to, v);
     }
 
     /// A copy of a value, with everything inside it; channels and functions are shared.
@@ -657,8 +724,12 @@ impl FnLower<'_> {
             }
             Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) => {
                 let callee = self.copy_function(t);
-                let dst = self.temp();
                 let name = self.m.funcs[callee].name.clone();
+                if !self.copying {
+                    let address = self.address_of(&name);
+                    return self.rt("fogu_copy_deep", &[Ty::I64, Ty::I64], Ty::I64, vec![address, v]);
+                }
+                let dst = self.temp();
                 self.emit(Inst::Call { dst: Some(dst), callee, name, args: vec![v] });
                 Value::Temp(dst)
             }
@@ -674,6 +745,7 @@ impl FnLower<'_> {
         // registered before its body: a type may refer to itself
         self.m.copies.insert(t, id);
         self.generate_with(&format!("$copy${id}"), vec![Ty::I64], Ty::I64, |l| {
+            l.copying = true;
             let from = Value::Param(0);
             let some = l.cmp(CmpKind::Ne, Ty::I64, from.clone(), Value::ConstInt(0, Ty::I64));
             let (start, end) = (l.new_block(), l.new_block());
@@ -687,9 +759,8 @@ impl FnLower<'_> {
                     for (k, field) in fields.into_iter().enumerate() {
                         let addr = l.field_addr(from.clone(), k);
                         let v = l.peek(field, addr);
-                        let v = l.copy(field, v);
                         let addr = l.field_addr(new.clone(), k);
-                        l.poke(field, addr, v);
+                        l.copy_into(field, v, addr);
                     }
                     new
                 }
@@ -699,9 +770,8 @@ impl FnLower<'_> {
                     let list = new.clone();
                     l.each(from.clone(), |l, _, addr| {
                         let v = l.peek(*elem, addr);
-                        let v = l.copy(*elem, v);
                         let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
-                        l.poke(*elem, addr, v);
+                        l.copy_into(*elem, v, addr);
                     });
                     new
                 }
@@ -710,13 +780,17 @@ impl FnLower<'_> {
                     let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![text]);
                     let map = new.clone();
                     l.count("fogu_map_len", from.clone(), |l, i| {
-                        let k = l.map_key(from.clone(), *key, i.clone());
+                        let k = l.map_key(from.clone(), *key, i);
                         let raw = l.raw(*key, &k);
-                        let addr = l.map_value_at(from.clone(), i);
+                        l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![map, raw]);
+                    });
+                    // a new key can move the values: they come after all the keys, which have the same order
+                    let map = new.clone();
+                    l.count("fogu_map_len", from.clone(), |l, i| {
+                        let addr = l.map_value_at(from.clone(), i.clone());
                         let v = l.peek(*value, addr);
-                        let v = l.copy(*value, v);
-                        let addr = l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![map, raw]);
-                        l.poke(*value, addr, v);
+                        let addr = l.map_value_at(map, i);
+                        l.copy_into(*value, v, addr);
                     });
                     new
                 }
@@ -771,6 +845,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            copying: false,
             ret: None,
         };
         let some = l.cmp(CmpKind::Ne, Ty::I64, Value::Param(0), Value::ConstInt(0, Ty::I64));
@@ -845,6 +920,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            copying: false,
             ret: None,
         };
         body(&mut l);
@@ -1075,18 +1151,17 @@ impl FnLower<'_> {
     }
 
     fn select_statement(&mut self, cases: &[TCase], default: Option<&Vec<TStmt>>) {
-        let n = Value::ConstInt(cases.len() as i64, Ty::I64);
-        let s = self.rt("fogu_select_new", &[Ty::I64], Ty::I64, vec![n]);
         let mark = self.held.len();
         let mut channels = Vec::new();
         let mut sent = Vec::new();
+        // all the operations are evaluated first: one of them may leave the function with `?`
+        let mut operations = Vec::new();
         for (i, case) in cases.iter().enumerate() {
-            let at = Value::ConstInt(i as i64, Ty::I64);
-            match &case.op {
+            operations.push(match &case.op {
                 TOp::Receive(c, _) => {
                     let h = self.operand(c);
                     channels.push((c, h.clone()));
-                    self.rt("fogu_select_receive", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, h]);
+                    ("fogu_select_receive", vec![Ty::I64; 3], vec![h])
                 }
                 TOp::Send(c, v) => {
                     let h = self.operand(c);
@@ -1094,13 +1169,17 @@ impl FnLower<'_> {
                     let value = self.operand(v);
                     sent.push((i, v.ty, value.clone()));
                     let name = if ir_ty(v.ty) == Ty::Str { "fogu_select_send_s" } else { "fogu_select_send" };
-                    self.rt(name, &[Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], Ty::Unit, vec![s.clone(), at, h, value]);
+                    (name, vec![Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], vec![h, value])
                 }
-                TOp::Timeout(d) => {
-                    let ns = self.expr(d);
-                    self.rt("fogu_select_timeout", &[Ty::I64; 3], Ty::Unit, vec![s.clone(), at, ns]);
-                }
-            }
+                TOp::Timeout(d) => ("fogu_select_timeout", vec![Ty::I64; 3], vec![self.expr(d)]),
+            });
+        }
+        let n = Value::ConstInt(cases.len() as i64, Ty::I64);
+        let s = self.rt("fogu_select_new", &[Ty::I64], Ty::I64, vec![n]);
+        for (i, (name, types, values)) in operations.into_iter().enumerate() {
+            let mut args = vec![s.clone(), Value::ConstInt(i as i64, Ty::I64)];
+            args.extend(values);
+            self.rt(name, &types, Ty::Unit, args);
         }
         self.held.truncate(mark);
         let fallback = Value::ConstInt(i64::from(default.is_some()), Ty::I64);
@@ -1195,6 +1274,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            copying: false,
             ret: None,
         };
         let some = l.cmp(CmpKind::Ne, Ty::I64, Value::Param(0), Value::ConstInt(0, Ty::I64));
@@ -2058,6 +2138,25 @@ impl FnLower<'_> {
             (Int, Bytes) => return self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![v]),
             (_, Bytes) => return self.rt("fogu_bytes_from_list", &[Ty::I64], Ty::I64, vec![v]),
             _ => {}
+        }
+        // only templates convert a `T?`: `nil` is the word, as in `print`
+        if let Optional(inner) = from {
+            let some = self.present(from, v.clone());
+            let slot = self.slot(Ty::Str, "$text");
+            let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
+            self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: no });
+            self.cur = yes;
+            let value = if from.is_boxed_optional() { self.peek(*inner, v) } else { v };
+            let text = self.convert(*inner, to, value);
+            self.emit(Inst::Store { slot, val: text });
+            self.terminate(Term::Br(end));
+            self.cur = no;
+            let nil = self.m.string("nil");
+            let text = self.convert(Str, to, nil);
+            self.emit(Inst::Store { slot, val: text });
+            self.terminate(Term::Br(end));
+            self.cur = end;
+            return self.load(slot);
         }
         if from == Error {
             return self.rt("fogu_error_text", &[Ty::Str], Ty::Str, vec![v]);

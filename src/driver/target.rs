@@ -13,6 +13,8 @@ pub struct Target {
     pub name: &'static str,
     /// The names of the downloads are also accepted.
     short: &'static str,
+    /// Those of Fogu 0.8; the first one is in the executables of `fogu --compile`.
+    others: &'static [&'static str],
     /// For LLVM.
     pub triple: &'static str,
     /// For `zig cc -target`; on Linux, with the oldest glibc that the programs accept.
@@ -33,6 +35,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "x86_64-unknown-linux-musl",
         short: "linux-x86_64",
+        others: &["linux-x64", "linux"],
         triple: "x86_64-unknown-linux-musl",
         zig: "x86_64-linux-musl",
         gcc: Some("x86_64-linux-musl-gcc"),
@@ -45,6 +48,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "aarch64-unknown-linux-musl",
         short: "linux-arm64",
+        others: &["linux-arm64", "raspberry", "rpi", "raspberry-arm64"],
         triple: "aarch64-unknown-linux-musl",
         zig: "aarch64-linux-musl",
         gcc: Some("aarch64-linux-musl-gcc"),
@@ -58,6 +62,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "armv7-unknown-linux-musleabihf",
         short: "linux-armv7",
+        others: &["linux-armv7", "raspberry-armv7", "rpi-armv7", "armv7-unknown-linux-gnueabihf"],
         triple: "armv7-unknown-linux-musleabihf",
         zig: "arm-linux-musleabihf",
         gcc: Some("armv7l-linux-musleabihf-gcc"),
@@ -71,6 +76,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "arm-unknown-linux-musleabihf",
         short: "linux-armv6",
+        others: &["linux-armv6"],
         triple: "arm-unknown-linux-musleabihf",
         zig: "arm-linux-musleabihf",
         gcc: Some("armv6-linux-musleabihf-gcc"),
@@ -83,6 +89,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "x86_64-unknown-linux-gnu",
         short: "linux-x86_64-gnu",
+        others: &["linux-x64-gnu"],
         triple: "x86_64-unknown-linux-gnu",
         zig: "x86_64-linux-gnu.2.28",
         gcc: Some("x86_64-linux-gnu-gcc"),
@@ -95,6 +102,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "aarch64-unknown-linux-gnu",
         short: "linux-arm64-gnu",
+        others: &["linux-arm64-gnu"],
         triple: "aarch64-unknown-linux-gnu",
         zig: "aarch64-linux-gnu.2.28",
         gcc: Some("aarch64-linux-gnu-gcc"),
@@ -107,6 +115,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "x86_64-apple-darwin",
         short: "macos-x86_64",
+        others: &["macos-x64", "mac-x64", "darwin-x64"],
         triple: "x86_64-apple-macosx11.0.0",
         zig: "x86_64-macos",
         gcc: None,
@@ -119,6 +128,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "aarch64-apple-darwin",
         short: "macos-arm64",
+        others: &["macos-arm64", "mac", "macos", "darwin-arm64"],
         triple: "arm64-apple-macosx11.0.0",
         zig: "aarch64-macos",
         gcc: None,
@@ -131,6 +141,7 @@ pub static TARGETS: [Target; 9] = [
     Target {
         name: "x86_64-pc-windows-gnu",
         short: "windows-x86_64",
+        others: &["windows-x64", "windows", "win"],
         triple: "x86_64-pc-windows-gnu",
         zig: "x86_64-windows-gnu",
         gcc: Some("x86_64-w64-mingw32-gcc"),
@@ -143,13 +154,28 @@ pub static TARGETS: [Target; 9] = [
 ];
 
 pub fn parse(name: &str) -> Result<&'static Target, String> {
-    TARGETS.iter().find(|t| t.name == name || t.short == name).ok_or_else(|| {
-        let known: Vec<_> = TARGETS.iter().map(|t| format!("\n    {:<30} or {}", t.name, t.short)).collect();
+    TARGETS.iter().find(|t| t.name == name || t.short == name || t.others.contains(&name)).ok_or_else(|| {
+        let known: Vec<_> = TARGETS.iter().map(|t| format!("\n    {:<30} or {}", t.name, t.platform())).collect();
         format!("unknown target `{name}`; the targets are:{}", known.concat())
     })
 }
 
+/// This machine; on Linux, with the C library inside.
+pub fn own() -> Option<&'static Target> {
+    TARGETS.iter().find(|t| t.system == host() && t.arch == std::env::consts::ARCH && (t.is_static || t.system != System::Linux))
+}
+
 impl Target {
+    pub fn platform(&self) -> &'static str {
+        self.others[0]
+    }
+
+    /// The other short names.
+    pub fn others(&self) -> Option<String> {
+        let all: Vec<_> = std::iter::once(&self.short).chain(&self.others[1..]).filter(|n| **n != self.platform()).copied().collect();
+        (!all.is_empty()).then(|| all.join(", "))
+    }
+
     /// Is it this machine? Then nothing changes: the usual C compiler links.
     pub fn is_host(&self) -> bool {
         self.system == host() && self.arch == std::env::consts::ARCH && !self.is_static
@@ -199,9 +225,11 @@ mod tests {
         for t in &TARGETS {
             assert_eq!(parse(t.name), Ok(t));
             assert_eq!(parse(t.short), Ok(t));
+            assert!(t.others.iter().all(|n| parse(n) == Ok(t)), "{}", t.name);
         }
         assert!(parse("sparc").unwrap_err().contains("x86_64-unknown-linux-gnu"));
         assert_eq!(TARGETS.iter().filter(|t| t.is_host()).count(), 1);
+        assert_eq!(own().map(|t| t.arch), Some(std::env::consts::ARCH));
     }
 
     #[test]

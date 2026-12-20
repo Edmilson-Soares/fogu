@@ -64,6 +64,8 @@ pub struct Core {
     all: *mut Task,
     waits: *mut Wait,
     turns: u32,
+    /// How many times a task went on without giving its turn, see `overdue`.
+    steps: u32,
     polled: Vec<Poll>,
     /// Stacks of tasks that ended, for the next ones.
     spare: Vec<Stack>,
@@ -125,6 +127,7 @@ fn new_core(number: usize) -> *mut Core {
         all: null_mut(),
         waits: null_mut(),
         turns: 0,
+        steps: 0,
         polled: Vec::new(),
         spare: Vec::new(),
         live: 0,
@@ -409,6 +412,19 @@ unsafe fn wake_here(key: i64) {
     }
 }
 
+/// A task may go on without ever waiting: it starts others and always finds a value in its channel, or it asks with
+/// `select` and `default`. From time to time the others have a turn anyway.
+unsafe fn overdue(c: *mut Core) -> bool {
+    (*c).steps = (*c).steps.wrapping_add(1);
+    (*c).steps % 64 == 0
+}
+
+pub unsafe fn nothing_ready() {
+    if overdue(core()) {
+        give_turn();
+    }
+}
+
 /// The other tasks have a turn.
 pub unsafe fn give_turn() {
     make_ready(core(), (*core()).current);
@@ -603,10 +619,14 @@ pub unsafe extern "C" fn fogu_spawn(entry: extern "C" fn(i64), argument: i64) {
     let t = new_task(c, start);
     // as in Fogu 0.8, the new task runs right away, until it waits; the one that started it comes next
     let from = (*c).current;
-    (*from).next = (*c).first;
-    (*c).first = from;
-    if (*c).last.is_null() {
-        (*c).last = from;
+    if overdue(c) {
+        make_ready(c, from);
+    } else {
+        (*from).next = (*c).first;
+        (*c).first = from;
+        if (*c).last.is_null() {
+            (*c).last = from;
+        }
     }
     (*c).current = t;
     system::switch(&raw mut (*from).stack, &raw const (*t).stack);

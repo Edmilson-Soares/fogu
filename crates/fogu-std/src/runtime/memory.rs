@@ -4,6 +4,7 @@
 
 use super::output::{die, out_of_memory, Stream};
 use super::{task, text};
+use crate::per_thread;
 use std::ptr::write_bytes;
 
 /// Memory that is not a value of the program: it is not counted.
@@ -82,6 +83,54 @@ pub unsafe extern "C" fn fogu_struct_new(n: i64) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_struct_drop(p: i64) {
     drop_value(p as *mut u8);
+}
+
+// What may have itself inside, as a list by `next`, is freed and copied without recursion: the stack of a
+// task would end long before the memory does.
+
+type Free = extern "C" fn(i64);
+type Copy = extern "C" fn(i64) -> i64;
+
+#[derive(Default)]
+struct Pending {
+    freeing: bool,
+    free: Vec<(Free, i64)>,
+    /// With the place of each copy.
+    copy: Vec<(Copy, i64, *mut i64)>,
+}
+per_thread! { static PENDING: Pending = Pending { freeing: false, free: Vec::new(), copy: Vec::new() }; }
+
+/// Frees a value with `free`; one that is inside another waits until that one ends.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_drop_deep(free: Free, v: i64) {
+    if v == 0 {
+        return;
+    }
+    if PENDING.get().freeing {
+        return PENDING.get().free.push((free, v));
+    }
+    PENDING.get().freeing = true;
+    free(v);
+    while let Some((free, v)) = PENDING.get().free.pop() {
+        free(v);
+    }
+    PENDING.get().freeing = false;
+}
+
+/// A copy made with `copy`, and then of everything that it left for later.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_copy_deep(copy: Copy, v: i64) -> i64 {
+    let new = copy(v);
+    while let Some((copy, v, to)) = PENDING.get().copy.pop() {
+        *to = copy(v);
+    }
+    new
+}
+
+/// The copy of a value inside another: `to` does not change its place until it is made.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_copy_later(copy: Copy, v: i64, to: i64) {
+    PENDING.get().copy.push((copy, v, to as *mut i64));
 }
 
 /// `String(p)` of a `*u8` coming from C.

@@ -575,7 +575,7 @@ fn test_divide_by_zero() {
 }
 ```
 
-`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build` or `node_modules`, and other projects inside this one, are skipped.
+`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
 
 - Each test is a program of its own, in another process: the top-level variables start again, and a test that fails, crashes or does not end (30 s) does not stop the others. They run at the same time, so two tests must not write the same file.
 - What a test prints is only shown if it fails.

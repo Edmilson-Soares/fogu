@@ -1,0 +1,104 @@
+// Lists by `next` whose nodes hold other values: built, cut, joined again and left halfway.
+import * as fs from "fogu:fs"
+
+struct Item {
+    name: String = ""
+    data: bytes = bytes(0)
+    words: list<String> = []
+    ages: map<str, int> = {}
+    more: String? = nil
+    out: list<chan<String>> = []
+    f: (fn(): String)? = nil
+    next: Item? = nil
+}
+
+fn item(i: int): Item {
+    let x = new Item()
+    const name = "item" + str(i)
+    x.name = String(name)
+    x.data.append("data")
+    x.words.push("w" + str(i))
+    x.ages["a" + str(i)] = i
+    x.more = "more" + str(i)
+    const c = chan<String>(1)
+    c <- "c" + str(i)
+    x.out.push(c)
+    x.f = fn(): String { return name + "!" }
+    return x
+}
+fn build(n: int): Item? {
+    let head: Item? = nil
+    for i in 0..n { let x = item(i) x.next = head head = x }
+    return head
+}
+fn size(head: &Item?): int {
+    if head == nil { return 0 }
+    return 1 + size(&head.next)
+}
+fn text(ok: bool): (String, error) { if ok { return "t" + str(1), nil } return nil, error("no text" + str(2)) }
+
+// leaves in the middle of the construction, each time in another way
+fn halfway(n: int, how: int): (Item?, error) {
+    let head: Item? = nil
+    for i in 0..n {
+        let x = item(i)
+        if i == n / 2 {
+            if how == 0 { return head, nil }
+            if how == 1 { break }
+            if how == 2 { x.name = text(false)? }
+            if how == 3 { x.more = text(true)? + text(false)? }
+            if how == 4 { x.words = [text(true)?, text(false)?] }
+            if how == 5 { x.next = head head = x x = item(0) x.name = fs.readText("/no/such/file")? }
+        }
+        x.next = head
+        head = x
+    }
+    return head, nil
+}
+fn copy(list: &Item?): Item? {
+    if list == nil { return nil }
+    return list.clone()
+}
+// the same list, where the node at `at` is cut out
+fn without(list: &Item?, at: int): Item? {
+    if list == nil { return nil }
+    if at == 0 {
+        print("cut", list.name, list.more, list.data.text(), list.words, list.ages)
+        return copy(&list.next)
+    }
+    let node = list.clone()
+    node.next = without(&list.next, at - 1)
+    return node
+}
+
+fn main() {
+    for n in [0, 1, 2, 5] {
+        const l = build(n)
+        print(n, size(&l))
+    }
+    let head = build(3)
+    head = build(1)
+    print(size(&head))
+    head = nil
+    print(size(&head))
+    const five = build(5)
+    head = without(&five, 2)
+    print(size(&five))
+    print(size(&head))
+    for how in 0..6 {
+        const l, err = halfway(6, how)
+        if err { print(how, "error") } else { print(how, size(&l)) }
+    }
+    const big = build(20000)
+    const other = copy(&big)
+    if other != nil { const f = other.f if f != nil { print(other.name, f()) } }
+    const done = chan<int>(0)
+    fg both(done)
+    print(<-done)
+    select { case <-timeout(5): {} }
+}
+fn both(done: chan<int>) {
+    const l = build(20000)
+    const _, err = halfway(20000, 3)
+    done <- err ? 1 : 0
+}

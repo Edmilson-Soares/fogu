@@ -24,7 +24,7 @@ symbols!(
     fogu_select_receive, fogu_select_send, fogu_select_timeout, fogu_select_wait, fogu_select_received, fogu_select_free,
     fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_text, fogu_print_error, fogu_die_error,
     fogu_cell_new, fogu_cell_drop, fogu_str_from_ptr,
-    fogu_struct_new, fogu_struct_drop,
+    fogu_struct_new, fogu_struct_drop, fogu_drop_deep, fogu_copy_deep, fogu_copy_later,
     fogu_list_new, fogu_list_grow, fogu_list_at, fogu_list_pop, fogu_list_len, fogu_list_free,
     fogu_map_new, fogu_map_find, fogu_map_at, fogu_map_put, fogu_map_remove, fogu_map_len,
     fogu_map_key_addr, fogu_map_value_addr, fogu_map_free,

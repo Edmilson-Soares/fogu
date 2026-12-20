@@ -1,0 +1,21 @@
+// A `?` in an operation of a `select` leaves before it waits: what the others evaluated is freed.
+fn wait(i: int): (int, error) {
+    if i % 2 == 0 { return 0, error("no " + str(i)) }
+    return 1, nil
+}
+fn one(i: int, c: chan<String>): (String, error) {
+    select {
+        case c <- "v" + str(i): return "sent", nil
+        case v = <-c: return v ?? "none", nil
+        case <-timeout(wait(i)?): return "late", nil
+    }
+    return "", nil
+}
+
+fn main() {
+    const c = chan<String>(0)
+    for i in 0..4 {
+        const how, err = one(i, c)
+        if err != nil { print(err) } else { print(how) }
+    }
+}

@@ -1,0 +1,16 @@
+// Chains made in one task, cut and copied in another and freed in a third (FOGU_CORES).
+struct N { v: int = 0 next: N? = nil f: (fn(): int)? = nil }
+fn make(n: int, f: fn(): int): N { let h = new N() for i in 0..n { let x = new N() x.v = i x.f = f x.next = h h = x } return h }
+fn maker(n: int, f: fn(): int, out: chan<N>) { for i in 0..4 { out <- make(n, f) } }
+fn changer(from: chan<N>, out: chan<N>) { for i in 0..4 { let a = <-from if a != nil { const b = a.clone() a.next = nil out <- a out <- b } } }
+fn ender(from: chan<N>, done: chan<int>) { let s = 0 for i in 0..8 { const a = <-from if a != nil { s += a.v + 1 } } done <- s }
+fn main() {
+  const l = [1, 2, 3]
+  const f = fn(): int { return len(l) }
+  const done = chan<int>(0)
+  for i in 0..4 { const a = chan<N>(1) const b = chan<N>(1) fg maker(100000, f, a) fg changer(a, b) fg ender(b, done) }
+  let s = 0
+  for i in 0..4 { s += <-done ?? 0 }
+  print(s, f())
+  select { case <-timeout(50): {} }
+}

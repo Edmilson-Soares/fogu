@@ -116,7 +116,7 @@ impl Toolchain {
         }
     }
 
-    /// `runtime`: the files of `prebuilt`; `native`: the arguments for the libraries of `[link]`.
+    /// `runtime`: the files of `prebuilt`; `native`: the arguments for the libraries of `link`.
     pub(super) fn link_with(&self, object: &Path, runtime: &[PathBuf], native: &[String], out: &Path) -> Result<(), String> {
         let msvc = self.triple.is_some_and(|t| t.ends_with("msvc"));
         let mut command = Command::new(&self.command);
@@ -180,7 +180,7 @@ impl Toolchain {
         std::fs::rename(&new, library).map_err(fail)
     }
 
-    /// A C file of `[link]`; `include` is the folder of its headers.
+    /// A C file of `link`; `include` is the folder of its headers.
     pub(super) fn compile(&self, source: &Path, include: &Path, out: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.command);
         command.args(&self.arguments).args(["-O2", "-c"]).arg("-I").arg(include);
@@ -213,7 +213,7 @@ impl Toolchain {
         let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         let missing = ["Undefined symbols", "undefined reference", "undefined symbol", "unresolved external"];
         let note = if missing.iter().any(|m| text.contains(m)) {
-            "\n  no library has a function that the program declares with `extern fn`: see [link] in docs/PACKAGES.md\n"
+            "\n  no library has a function that the program declares with `extern fn`: see \"link\" in docs/PACKAGES.md\n"
         } else {
             ""
         };

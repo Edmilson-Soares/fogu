@@ -6,11 +6,14 @@ fn deep(n: int): int {
     print(below)
     return below + 1
 }
-fn run() {
+fn run(done: chan<bool>) {
     print(deep(0))
+    done <- true
 }
 
 fn main() {
     print("before")
-    fg run()
+    const done = chan<bool>(0)
+    fg run(done)
+    const ended = <-done    // on several cores, `main` would end before the error
 }

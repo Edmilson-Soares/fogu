@@ -1,0 +1,10 @@
+// The same inside `c ? a : b`.
+fn main() {
+    let o: String? = "x" + str(1)
+    const other = "y" + str(1)
+    if o != nil {
+        let v: str = len(other) > 1 ? o : other
+        o = nil
+        print(v)
+    }
+}

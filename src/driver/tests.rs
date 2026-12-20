@@ -3,7 +3,7 @@
 //! Each test is a program of its own, in another process: its body takes the place of `main`. A failure,
 //! a runtime error or a test that does not end says nothing about the others.
 
-use super::project;
+use super::{packages, project};
 use crate::frontend::{self, modules::{Start, TEST_FILE as SUFFIX, TEST_PREFIX}};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let Ok(kind) = e.file_type() else { continue };
         let path = e.path();
         if kind.is_dir() {
-            let skip = name.starts_with('.') || name == "build" || name == "node_modules" || path.join(project::MANIFEST).exists();
+            let skip = name.starts_with('.') || ["build", "dist", packages::MODULES, "node_modules"].contains(&&*name) || path.join(project::MANIFEST).exists();
             if !skip {
                 collect(&path, out)?;
             }

@@ -2,7 +2,7 @@
 
 use super::memory::{drop_value, raw, raw_free, raw_zeroed, value};
 use super::output::die;
-use super::task::{add_timer, remove_timer, schedule, several, wake, Op, Timer};
+use super::task::{add_timer, nothing_ready, remove_timer, schedule, several, wake, Op, Timer};
 use super::text::Str;
 use std::cell::Cell;
 use std::ptr::null_mut;
@@ -361,6 +361,7 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
     }
     if has_default != 0 {
         unlock(channels);
+        nothing_ready();
         return -1;
     }
     let mut op = Op::new();

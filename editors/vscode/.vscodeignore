@@ -2,6 +2,8 @@
 !package.json
 !README.md
 !language-configuration.json
+!language-configuration-json.json
+!CHANGELOG.md
 !dist/extension.js
 !syntaxes/*
 !snippets/*
