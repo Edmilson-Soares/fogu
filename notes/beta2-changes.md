@@ -55,8 +55,10 @@ code that already compiled, or was refused, with 0.9.0-beta.1. "Before" is the o
 - `&mut` of a list or map that has a second name (`let b = a; push(&mut b, 3)` with
   `push(l: &mut list<int>, ...)`, also `let x = s.l` of an `any`, and in either order) is refused: `'b' is
   an any (it has a second name, or values of several types), and a '&mut list<int>' would change a copy of
-  it: give the parameter the type any`. The other name would not have seen the change. Only an empty
-  literal without other names, `let l = []`, takes the type of the parameter.
+  it: give the parameter the type any`. The other name would not have seen the change. A literal of its
+  own without other names (`let l = []`, `let m = {a: 1}`) takes the type of the parameter, and `let b = a`
+  is a second name only if `a` is used after it (else it is a move). A list sent to another task
+  (`fg f(a)`, `c <- a`) and used after it stays refused, with the note `moved at line N, to another task`.
 
 ## Standard library
 
