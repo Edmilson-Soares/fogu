@@ -1,0 +1,7 @@
+// a list without a type sent on a channel and used after it is refused: the other task cannot share it
+fn main() {
+    let c = chan<list<int>>(1)
+    let l = [1]
+    c <- l
+    print(l, <-c)
+}

@@ -108,6 +108,10 @@ struct Func<'a> {
     borrowed: HashSet<usize>,
     state: State,
     loops: Vec<Loop>,
+    /// Inside what `fg` starts or `<-` sends: what is moved there goes to another task.
+    sending: bool,
+    /// Where values were moved to another task: they cannot be shared with it.
+    sent: HashSet<Span>,
 }
 
 pub fn check(p: &mut TProgram) -> R<()> {
@@ -149,6 +153,8 @@ pub fn check(p: &mut TProgram) -> R<()> {
             borrowed_mut: HashSet::new(),
             state: State::default(),
             loops: Vec::new(),
+            sending: false,
+            sent: HashSet::new(),
         };
         c.stmts(&mut f.body)?;
     }
@@ -509,10 +515,18 @@ impl Func<'_> {
                 self.expr(error, Mode::Consume)?;
                 self.state = dead();
             }
-            TStmt::Spawn(call) => self.expr(call, Mode::Borrow)?,
+            TStmt::Spawn(call) => {
+                self.sending = true;
+                let r = self.expr(call, Mode::Borrow);
+                self.sending = false;
+                r?
+            }
             TStmt::Send(channel, value) => {
                 self.expr(channel, Mode::Borrow)?;
-                self.expr(value, Mode::Consume)?;
+                self.sending = true;
+                let r = self.expr(value, Mode::Consume);
+                self.sending = false;
+                r?;
             }
             TStmt::Select { cases, default } => {
                 // the channels and the values to send are evaluated before waiting
@@ -644,6 +658,8 @@ impl Func<'_> {
                 // moved further down, or right here: only a loop gets back to this point
                 let when = if at.start >= span.start { ", in an earlier iteration" } else { "" };
                 let copy = if self.locals[l].1 == Type::String { "; copy it there with String(...)" } else { "" };
+                // a value that another task has cannot be shared with it: `checked` does not make it an `any`
+                let when = if self.sent.contains(&at) { format!("{when}, to another task") } else { when.to_string() };
                 Err(Diagnostic::new(format!("use of moved value '{}'", self.name(l)), span)
                     .with_note_at(format!("moved at line {{line}}{when}{copy}"), at))
             }
@@ -704,6 +720,9 @@ impl Func<'_> {
                         ));
                     }
                     self.state.moved.insert(l, span);
+                    if self.sending {
+                        self.sent.insert(span);
+                    }
                     e.kind = TKind::Move(Place::Local(l));
                 } else if self.locals[l].1.is_owned() {
                     self.borrowed.insert(l);

@@ -809,7 +809,9 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                 Err(e) => {
                     // a list or map without a type used after it went somewhere else (`let outer = [a]`, a
                     // closure): it has a second name, and is an `any`
-                    let moved = e.message.strip_prefix("use of moved value '").and_then(|m| m.strip_suffix('\''));
+                    // but not one that went to another task (`fg f(a)`, `c <- a`): it cannot be shared with it
+                    let sent = e.note.as_deref().is_some_and(|n| n.contains(", to another task"));
+                    let moved = e.message.strip_prefix("use of moved value '").and_then(|m| m.strip_suffix('\'')).filter(|_| !sent);
                     let at = e.related.unwrap_or(e.span);
                     let decl = moved.and_then(|name| untyped.iter().filter(|(n, d)| n == name && d.start <= at.start).max_by_key(|(_, d)| d.start));
                     let before = more.len();
