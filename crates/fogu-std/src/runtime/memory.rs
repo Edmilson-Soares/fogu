@@ -7,12 +7,14 @@ use super::{task, text};
 use crate::per_thread;
 use std::ptr::write_bytes;
 
-/// Memory that is not a value of the program: it is not counted.
+/// Memory that is not a value of the program: it is not counted as one, but its bytes are, for the
+/// collector of cycles (`made`): text, bytes and the items of lists that garbage holds count too.
 pub unsafe fn raw(size: usize) -> *mut u8 {
     let p: *mut u8 = libc::malloc(size.max(1)).cast();
     if p.is_null() {
         out_of_memory();
     }
+    (*task::core()).made += size;
     p
 }
 
@@ -28,6 +30,7 @@ pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     if moved.is_null() {
         out_of_memory();
     }
+    (*task::core()).made += size;
     moved
 }
 
@@ -38,9 +41,7 @@ pub unsafe fn raw_free<T>(p: *mut T) {
 /// A value of the program, which `drop_value` frees.
 pub unsafe fn value(size: usize) -> *mut u8 {
     let p = raw(size);
-    let core = task::core();
-    (*core).live += 1;
-    (*core).made += size;
+    (*task::core()).live += 1;
     p
 }
 

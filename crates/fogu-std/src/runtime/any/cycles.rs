@@ -9,21 +9,25 @@ use std::collections::HashMap;
 
 /// The fewest suspects that are worth the work.
 const FEW: usize = 10_000;
-/// Bytes of values made since the last collection after which fewer suspects are enough: garbage that
-/// holds much memory does not wait for as many suspects as there are values alive.
+/// Bytes made since the last collection (values, text, bytes, the items of lists and maps) after which one
+/// suspect is enough: garbage that holds much memory does not wait for as many suspects as there are values
+/// alive.
 const BYTES: usize = 8 << 20;
 
 struct State {
     suspects: Vec<*mut Node>,
     /// With how many suspects it begins: more if there was a lot to follow, so that the cost is spread.
     limit: usize,
+    /// Bytes made since the last collection after which any suspect is enough: more if there was a lot to
+    /// follow, as `limit`.
+    bytes: usize,
     working: bool,
     seen: Vec<*mut Any>,
     /// The objects of closures that what is being followed keeps, and the function that shows what each
     /// keeps: they are followed one by one, never by recursion.
     closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, working: false, seen: Vec::new(), closures: Vec::new() }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, working: false, seen: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -37,7 +41,7 @@ pub unsafe fn suspect(n: *mut Node) {
     // also while it collects: what loses a reference then is looked at the next time
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
-    let many = state.suspects.len() >= state.limit || (state.suspects.len() >= FEW / 10 && (*task::core()).made >= BYTES);
+    let many = state.suspects.len() >= state.limit || (*task::core()).made >= state.bytes;
     if many && !state.working {
         collect();
     }
@@ -233,6 +237,7 @@ unsafe fn collect() {
     }
     dead.into_iter().for_each(|v| fogu_any_release(v));
     state.limit = FEW.max(survivors);
+    state.bytes = BYTES.max(survivors.saturating_mul(64));
     state.working = false;
 }
 
