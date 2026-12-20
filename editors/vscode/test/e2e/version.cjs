@@ -18,7 +18,9 @@ exports.run = async function () {
   assert.equal(found.version?.text, '0.8.12')
   assert.equal(found.ok, false)
   assert.match(api.log(), /0\.8\.12/)
-  assert.match(api.log(), /fogu\.path/)
+  // the warning, with what to do, once the other fogus have been asked
+  for (let i = 0; i < 50 && !/fogu\.path/.test(api.log()); i++) await sleep(200)
+  assert.match(api.log(), /cannot be used .*Set fogu\.path|set it to a fogu 0\.9/)
   await sleep(1500)
   assert.deepEqual(vscode.languages.getDiagnostics(doc.uri), [], 'no errors from a fogu that cannot check')
 }
