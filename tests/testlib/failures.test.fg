@@ -40,3 +40,5 @@ test("the first failure ends the test", () => {
 })
 test("returns an error", () => error("bad"))
 test("passes", () => expect(1).toBe(1))
+test("control characters in text", () => expect("a\tb\r\u{1}é").toBe("c"))
+test("an error with a backslash", () => error("a\\nb"))

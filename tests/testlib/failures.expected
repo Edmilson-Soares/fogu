@@ -66,5 +66,9 @@ failures.test.fg
   FAIL  returns an error
         error: returned an error: bad
   ok    passes
+  FAIL  control characters in text
+        error: failures.test.fg:43: expected "a\tb\r\u{1}é" to be "c"
+  FAIL  an error with a backslash
+        error: returned an error: a\nb
 
-1 passed, 33 failed
+1 passed, 35 failed

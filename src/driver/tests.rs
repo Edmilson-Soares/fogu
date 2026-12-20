@@ -460,13 +460,13 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             let (kind, rest) = event.split_once(' ').unwrap_or((event, ""));
             let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let number = id.parse::<usize>().unwrap_or(usize::MAX);
-            let message = |rest: &str| format!("error: {}\n", rest.replace("\\n", "\n"));
+            let message = |rest: &str| format!("error: {}\n", unescape(rest));
             match kind {
                 "test" => {
-                    state.names.insert(number, rest.replace("\\n", "\n"));
+                    state.names.insert(number, unescape(rest));
                 }
                 "group" => {
-                    state.groups.insert(number, rest.replace("\\n", "\n"));
+                    state.groups.insert(number, unescape(rest));
                 }
                 "start" => {
                     place = Place::Test(number, "beforeEach");
@@ -626,6 +626,26 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             return file_state.reports;
         }
     }
+}
+
+/// The text of an event: `\\` is `\` and `\n` a new line (`oneLine` in `std/test.fg`).
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            ('\\', Some('n')) => {
+                out.push('\n');
+                chars.next();
+            }
+            ('\\', Some('\\')) => {
+                out.push('\\');
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// `error: a.test.fg:3: message` -> `error: a.test.fg:3: beforeEach failed: message`, in the last error.
@@ -864,6 +884,13 @@ fn print_indented(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_keep_their_text() {
+        assert_eq!(unescape("a\\nb"), "a\nb");
+        assert_eq!(unescape("a\\\\nb"), "a\\nb");
+        assert_eq!(unescape("tab\there\\"), "tab\there\\");
+    }
 
     #[test]
     fn durations() {

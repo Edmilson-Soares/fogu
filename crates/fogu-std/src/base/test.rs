@@ -75,6 +75,15 @@ pub unsafe extern "C" fn fogu_test_setting(name: Str) -> Str {
     text.pointer()
 }
 
+/// Text in quotes, as Fogu 0.8 shows it in a message (as Rust does): `"a\tb\u{1}"`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_test_quote(text: Str) -> Str {
+    per_thread! { static TEXT: Buffer = Buffer::new(); }
+    let buffer = TEXT.get();
+    buffer.set(format!("{:?}", String::from_utf8_lossy(bytes(text))));
+    buffer.pointer()
+}
+
 /// Where `fogu test` is in a file.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_test_event(text: Str) {

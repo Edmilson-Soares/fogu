@@ -7,6 +7,7 @@ extern fn fogu_test_fail(message: str)
 extern fn fogu_test_setting(name: str): *u8
 extern fn fogu_test_event(text: str)
 extern fn fogu_test_owner(test: int)
+extern fn fogu_test_quote(text: str): *u8
 extern fn fogu_io_exit(code: int)
 
 // ---- expectations as functions: the first one that fails ends its test ----
@@ -112,11 +113,10 @@ export struct Expectation {
     toBeCloseTo(x: any, tolerance) { judge("toBeCloseTo", self.value, x, tolerance, false, self.at) }
 }
 
-// A value in a message: text in quotes.
+// A value in a message: text in quotes, with `\t`, `\n`, `\u{1}`... as 0.8 shows it.
 fn show(v: any): String {
     if typeof(v) != "str" { return `${v}` }
-    const quoted = v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-    return `"${quoted}"`
+    unsafe { return String(fogu_test_quote(v)) }
 }
 
 fn number(v: any, matcher: str, at: str) {
@@ -400,7 +400,8 @@ fn problem(result: any): String {
     return `${result.message}`
 }
 
-fn oneLine(text: str): String { return text.replace("\n", "\\n") }
+// For an event: `\` is `\\` and a new line is `\n`.
+fn oneLine(text: str): String { return text.replace("\\", "\\\\").replace("\n", "\\n") }
 
 fn result(id: int, problem: str) {
     const name = tests[id].name
