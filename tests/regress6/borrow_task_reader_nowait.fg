@@ -1,0 +1,40 @@
+// Class 8: a method that only reads, and does not wait, runs while another task waits inside a method
+// that changes the struct (as in 0.8.9: 5 and 12)
+struct Server {
+    count = 0
+    run(jobs, done) {
+        let going = true
+        while going {
+            const j = <-jobs
+            if j == 0 { going = false } else { self.count += j }
+        }
+        done <- 1
+    }
+    status() { return self.count }
+}
+fn runner(s, jobs, done) { s.run(jobs, done) }
+fn watcher(s, ask, answer) {
+    let going = true
+    while going {
+        const x = <-ask
+        if x == 0 { going = false } else { answer <- s.status() }
+    }
+}
+fn main() {
+    let m = { s: new Server() }
+    const jobs = chan(0)
+    const done = chan(1)
+    const ask = chan(0)
+    const answer = chan(0)
+    fg runner(m.s, jobs, done)
+    fg watcher(m.s, ask, answer)
+    jobs <- 5
+    ask <- 1
+    print(<-answer)
+    jobs <- 7
+    jobs <- 0
+    <-done
+    ask <- 1
+    print(<-answer)
+    ask <- 0
+}

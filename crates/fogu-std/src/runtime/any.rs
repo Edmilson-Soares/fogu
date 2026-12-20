@@ -142,9 +142,10 @@ per_thread! { static BORROWED: Vec<(Any, bool)> = Vec::new(); }
 /// While a reference to a struct of an `any` is in use, no other path to it (another argument, `self`, a
 /// global, another task) may change it: what the reference reads (a `str` of a field, a loop over a list)
 /// would be freed. Like a `RefCell`: one that changes it, or any number that read it. `strict`: a reference
-/// that reads it cannot begin while one that changes it is in use. A method that only reads may, in the
-/// task that changes it, because it ends before that task goes on; in another task it may not, since the
-/// method may wait and the one that changes it go on meanwhile.
+/// that reads it cannot begin while one that changes it is in use. A method that only reads may: in the
+/// task that changes it, it ends before that task goes on; in another task (on the same core: the tasks
+/// that share an `any` stay on the first), the one that changes it is waiting, and the method may not wait
+/// until it ends (`task::schedule`), so it ends before that one goes on too.
 unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
     let frozen = !matches!((*node(v)).frozen, Frozen::No);
     let me = task::current();
@@ -154,9 +155,12 @@ unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
             die([&b"cannot change this "[..], &shown((*o).name), b": a reference to it is in use (a parameter, the self of a method, or another task)"].concat());
         }
         (*o).holder = me;
-    } else if (*o).holder != 0 && (strict || (*o).holder != me) {
+    } else if (*o).holder != 0 && strict {
         die([&b"cannot take a reference to this "[..], &shown((*o).name), b": a reference that changes it is in use"].concat());
     } else if !frozen {
+        if (*o).holder != 0 && (*o).holder != me {
+            (*(me as *mut task::Task)).reading += 1;
+        }
         // what a const froze never changes, and several cores may read it
         (*o).shared += 1;
     }
@@ -168,6 +172,10 @@ unsafe fn give_back(v: Any, o: *mut Object, exclusive: bool) {
         (*o).holder = 0;
     } else if matches!((*node(v)).frozen, Frozen::No) && (*o).shared > 0 {
         (*o).shared -= 1;
+        let me = task::current();
+        if (*o).holder != 0 && (*o).holder != me {
+            (*(me as *mut task::Task)).reading -= 1;
+        }
     }
 }
 

@@ -24,11 +24,14 @@ pub struct Task {
     /// All the live tasks of the core.
     prior: *mut Task,
     pub later: *mut Task,
+    /// Methods that read a struct of an `any` which another task, now waiting, is changing: until they end,
+    /// this task may not wait, or that one would go on and change what they read.
+    pub reading: u32,
 }
 
 impl Task {
     const fn new(stack: Stack, core: *mut Core) -> Task {
-        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut() }
+        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut(), reading: 0 }
     }
 }
 
@@ -553,6 +556,9 @@ pub unsafe fn discard(wait: bool) -> End {
 /// Goes to another task; the current one is already registered somewhere, or has ended.
 pub unsafe fn schedule() {
     let c = core();
+    if !(*c).current.is_null() && (*(*c).current).reading > 0 {
+        crate::runtime::output::die("a method that reads a struct which another task is changing cannot wait: that task would go on and change what it reads");
+    }
     (*c).turns = (*c).turns.wrapping_add(1);
     // tasks that are always ready do not stop the others from seeing the system
     if !(*c).waits.is_null() && !(*c).first.is_null() && (*c).turns % 16 == 0 {
