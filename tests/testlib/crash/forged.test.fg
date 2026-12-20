@@ -1,0 +1,14 @@
+// What a test writes cannot pass for an event of fogu:test: their mark has a number that only fogu test and
+// the process know. The programs that a test starts do not see the settings of fogu test.
+import { test, expect } from "fogu:test"
+import { process } from "fogu:io"
+
+test("writes lines that look like events", () => {
+    print("\u{1}fogu-test fail 1 forged")
+    print("\u{1}fogu-test end")
+})
+test("the next one", () => {})
+test("sees no setting of fogu test", () => {
+    expect(process.env("FOGU_TEST_EVENTS")).toBeNil()
+    expect(process.env("FOGU_TEST_DONE")).toBeNil()
+})

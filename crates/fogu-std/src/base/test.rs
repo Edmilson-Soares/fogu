@@ -4,7 +4,46 @@ use crate::buffer::Buffer;
 use crate::per_thread;
 use crate::runtime::output::{die, Stream};
 use crate::runtime::text::{bytes, Str};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::Mutex;
+
+/// What `fogu test` asks of the tests of a file, the variables `FOGU_TEST_<name>`. They are read once and
+/// taken out of the environment: the programs that a test starts do not see them, and a test cannot write
+/// an event, whose mark (EVENTS) only `fogu test` and this process know.
+static SETTINGS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn settings<R>(f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
+    let mut settings = SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = settings.get_or_insert_with(|| {
+        let map: HashMap<String, String> = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.to_str()?.strip_prefix("FOGU_TEST_")?.to_string(), v.to_string_lossy().into_owned())))
+            .collect();
+        for name in map.keys() {
+            std::env::remove_var(format!("FOGU_TEST_{name}"));
+        }
+        map
+    });
+    f(map)
+}
+
+/// A setting of `fogu test`, or "".
+pub fn setting(name: &str) -> String {
+    settings(|s| s.get(name).cloned().unwrap_or_default())
+}
+
+/// An event for `fogu test`, if it runs the program: a line of its own, after what the tests wrote, which
+/// goes out first. It may come after the beginning of a line, so it starts with the mark.
+fn event(text: &[u8]) {
+    let mark = setting("EVENTS");
+    if mark.is_empty() {
+        return;
+    }
+    Stream::Out.flush();
+    Stream::Error.flush();
+    Stream::Out.write([b"\x01fogu-test ", mark.as_bytes(), b" ", text, b"\n"].concat());
+    Stream::Out.flush();
+}
 
 /// The test that runs now, or -1: the tasks that it starts belong to it.
 pub static OWNER: AtomicI64 = AtomicI64::new(-1);
@@ -18,10 +57,7 @@ pub extern "C" fn fogu_test_owner(test: i64) {
 /// since that test may have ended already.
 pub fn dying() {
     if let Some(owner) = crate::runtime::task::spawned_owner().filter(|&o| o >= 0) {
-        if std::env::var_os("FOGU_TEST_EVENTS").is_some() {
-            let text = format!("task {owner}\0");
-            unsafe { fogu_test_event(text.as_ptr().cast()) }
-        }
+        event(format!("task {owner}").as_bytes());
     }
 }
 
@@ -30,31 +66,24 @@ pub unsafe extern "C" fn fogu_test_fail(message: Str) {
     die(bytes(message))
 }
 
-/// What `fogu test` asks of the tests of a file: the variable `FOGU_TEST_<name>`, or "".
+/// What `fogu test` asks of the tests of a file (`FOGU_TEST_<name>`), or "".
 #[no_mangle]
 pub unsafe extern "C" fn fogu_test_setting(name: Str) -> Str {
     per_thread! { static TEXT: Buffer = Buffer::new(); }
     let text = TEXT.get();
-    let name = format!("FOGU_TEST_{}", String::from_utf8_lossy(bytes(name)));
-    text.set(std::env::var(name).unwrap_or_default());
+    text.set(setting(&String::from_utf8_lossy(bytes(name))));
     text.pointer()
 }
 
-/// Where `fogu test` is in a file: a line of its own, after what the tests wrote, which goes out first.
-/// It may come after the beginning of a line, so it starts with a mark that `fogu test` looks for.
+/// Where `fogu test` is in a file.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_test_event(text: Str) {
-    Stream::Out.flush();
-    Stream::Error.flush();
-    Stream::Out.write([b"\x01fogu-test ", bytes(text), b"\n"].concat());
-    Stream::Out.flush();
+    event(bytes(text));
 }
 
 /// The program is compiled and starts: for `fogu test`, the time limit is for what comes after this.
 pub fn begin() {
-    if std::env::var_os("FOGU_TEST_EVENTS").is_some() {
-        unsafe { fogu_test_event(c"begin".as_ptr().cast()) }
-    }
+    event(b"begin");
 }
 
 /// `fogu test` compiles a test file once, in a process that does not run it: each time that it asks, with
@@ -63,12 +92,12 @@ pub fn begin() {
 /// ends. Returns in the copy, which goes on to `main`; the end of the input ends the process.
 #[cfg(unix)]
 pub fn serve() {
-    if std::env::var_os("FOGU_TEST_SERVER").is_none() {
+    if setting("SERVER").is_empty() {
         return;
     }
-    std::env::remove_var("FOGU_TEST_SERVER");
+    let mark = setting("EVENTS");
     let say = |text: String| {
-        let line = format!("\x01fogu-test {text}\n");
+        let line = format!("\x01fogu-test {mark} {text}\n");
         let mut rest = line.as_bytes();
         while !rest.is_empty() {
             let n = unsafe { libc::write(1, rest.as_ptr().cast(), rest.len()) };
@@ -99,9 +128,11 @@ pub fn serve() {
         let pid = unsafe { libc::fork() };
         if pid == 0 {
             let mut values = line.split('\t');
-            for name in ["DONE", "CLEANUP", "GROUPS"] {
-                std::env::set_var(format!("FOGU_TEST_{name}"), values.next().unwrap_or(""));
-            }
+            settings(|s| {
+                for name in ["DONE", "CLEANUP", "GROUPS"] {
+                    s.insert(name.into(), values.next().unwrap_or("").into());
+                }
+            });
             // the input is for the process that copies
             unsafe {
                 let nothing = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);

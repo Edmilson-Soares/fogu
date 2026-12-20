@@ -335,8 +335,13 @@ impl Owed {
     }
 }
 
-/// The mark of the lines of `fogu:test`.
-const EVENT: &str = "\u{1}fogu-test ";
+/// The number in the mark of the lines of `fogu:test` for one file: what the tests write cannot have it by
+/// chance, and they cannot read it (`fogu_std::base::test::setting`).
+fn event_mark() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let number = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{number:016x}")
+}
 
 /// What `fogu test` knows of the registered tests of a file, across the processes that run them.
 #[derive(Default)]
@@ -398,9 +403,10 @@ impl Registered {
 /// another one that first does the cleanup that it owed, and then goes on.
 fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> Vec<Report> {
     #[cfg(unix)]
-    let mut runs = Runs { fogu, file, filter, timeout, server: None };
+    let mut runs = Runs { fogu, file, filter, timeout, mark: event_mark(), server: None };
     #[cfg(not(unix))]
-    let mut runs = Runs { fogu, file, filter, timeout };
+    let mut runs = Runs { fogu, file, filter, timeout, mark: event_mark() };
+    let event_start = format!("\u{1}fogu-test {} ", runs.mark);
     let mut file_state = Registered::default();
     let state = &mut file_state;
     loop {
@@ -415,13 +421,13 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
         let (cleanup, groups) = state.owed.settings();
         let ended = runs.run(&list, &cleanup, &groups, &mut |line, now| {
-            let Some(at) = line.find(EVENT) else {
+            let Some(at) = line.find(&event_start) else {
                 output += line;
                 return false;
             };
             output += &line[..at];
             events += 1;
-            let event = line[at + EVENT.len()..].trim_end_matches(['\n', '\r']);
+            let event = line[at + event_start.len()..].trim_end_matches(['\n', '\r']);
             let (kind, rest) = event.split_once(' ').unwrap_or((event, ""));
             let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let number = id.parse::<usize>().unwrap_or(usize::MAX);
@@ -643,6 +649,8 @@ struct Runs<'a> {
     file: &'a str,
     filter: &'a str,
     timeout: Duration,
+    /// Of the events.
+    mark: String,
     #[cfg(unix)]
     server: Option<Server>,
 }
@@ -666,9 +674,10 @@ impl Drop for Server {
 /// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `exit`, with its number and what came before
 /// it in the line (what a copy wrote without ending the line).
 #[cfg(unix)]
-fn server_event(line: &str) -> Option<(&str, i64, &str)> {
-    let at = line.find(EVENT)?;
-    let event = line[at + EVENT.len()..].trim_end_matches(['\n', '\r']);
+fn server_event<'a>(line: &'a str, mark: &str) -> Option<(&'a str, i64, &'a str)> {
+    let start = format!("\u{1}fogu-test {mark} ");
+    let at = line.find(&start)?;
+    let event = line[at + start.len()..].trim_end_matches(['\n', '\r']);
     let (kind, number) = event.split_once(' ').unwrap_or((event, "0"));
     ["ready", "pid", "exit"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0), &line[..at]))
 }
@@ -677,7 +686,7 @@ impl Runs<'_> {
     fn command(&self) -> Command {
         let mut command = Command::new(self.fogu);
         command.args(["jit"]).arg(self.file).stdin(Stdio::null());
-        command.env("FOGU_TEST_EVENTS", "1").env("FOGU_TEST_FILTER", self.filter);
+        command.env("FOGU_TEST_EVENTS", &self.mark).env("FOGU_TEST_FILTER", self.filter);
         command
     }
 
@@ -700,7 +709,7 @@ impl Runs<'_> {
             let mut said = String::new();
             loop {
                 match server.lines.recv_timeout(COMPILING) {
-                    Ok(line) if server_event(&line).is_some_and(|(kind, ..)| kind == "ready") => break,
+                    Ok(line) if server_event(&line, &self.mark).is_some_and(|(kind, ..)| kind == "ready") => break,
                     Ok(line) => said += &line,
                     Err(_) => return Ended::NotStarted(said),
                 }
@@ -720,7 +729,7 @@ impl Runs<'_> {
             match server.lines.recv_timeout(left) {
                 Ok(line) => {
                     let now = Instant::now();
-                    let server = server_event(&line);
+                    let server = server_event(&line, &self.mark);
                     if let Some((_, _, before)) = server.filter(|(_, _, before)| !before.is_empty()) {
                         event(before, now);
                     }
