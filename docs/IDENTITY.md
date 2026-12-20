@@ -38,16 +38,16 @@ All the drawings follow the owner's proposal of v1.2 (the image of the bird with
 | Application icon | The bird alone on a night rounded square; at 16 to 32 px, its head (`fogu-app-small.svg`) | programs built by Fôgu whose project sets no icon | `application/fogu-app.svg`, `fogu-app-small.svg`, `.png`, `.ico`, `.icns` |
 | File icon of `.fg` | fg on its night rounded square, as in the extension icon | `.fg` files in VS Code | `file-icons/fogu-fg.svg` (`editors/vscode/images/file.svg` is a copy) |
 | File icon of `.test.fg` | The fg, smaller in the top left, and the badge with a cream ✓ | `*.test.fg` files in VS Code | `file-icons/fogu-test.svg` (`editors/vscode/images/fogu-test.svg` is a copy) |
-| File icon of `fogu.json` | fg on its night tile, with a faint lighter edge so the tile shows on dark themes | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
+| File icon of `fogu.json` | The fg, smaller in the top left, and the badge with cream braces `{}` | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
 | File icon of `fogu.lock` | The fg, smaller in the top left, and the badge with a cream padlock | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
 
-The badge is the same in every file icon that has one: an orange disc (Orange to Orange-red, top to bottom) of radius 116 centred at (384, 384) of the 512 px canvas, cut out of the tile by a Night ring 22 wide, with one cream sign; the fg beside it is at 0.56 of its size in the extension icon, centred at (186, 184). At 16 px the badge is about 7 px across: the ✓ reads, and the padlock is a cream lock. No file icon has a word: "TEST" would not be legible at 16 px, the size at which VS Code shows them.
+The badge is the same in every file icon that has one: an orange disc (Orange to Orange-red, top to bottom) of radius 104 centred at (372, 372) of the 512 px canvas, cut out of the tile by a Night ring 20 wide that stays inside the tile, with one cream sign; the fg beside it is at 0.56 of its size in the extension icon, centred at (186, 184). At 16 px the badge is about 6.5 px across: the ✓ reads, the padlock has its shackle open above the body, and the braces are two cream strokes. No file icon has a word: "TEST" would not be legible at 16 px, the size at which VS Code shows them.
 
 The files are in `assets/branding/fogu/`. The logos, the mark, the extension, application and toolchain icons have a PNG of the same name; the file icons and `fogu-app-small.svg` (used only inside the ICO and ICNS) have none.
 
 v1.3 (2026-12-20) changed only the file icons: in v1.2 `.fg` and `fogu.lock` had the head of the bird; `.test.fg` is new.
 
-The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The file icons are the monogram too; `.test.fg` and `fogu.lock` add the badge, so the files are told apart at a glance in a file list. The edge of the `fogu.json` tile is a muted blue, not orange, so it is not the toolchain icon.
+The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The file icons are the monogram too; `.test.fg`, `fogu.lock` and `fogu.json` add the badge, so the files are told apart at a glance in a file list.
 
 The application and toolchain icons are assets here. Putting them into executables (the `fogu` binary, and programs built without an icon of their own) is work of the compiler, in another branch.
 
