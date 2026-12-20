@@ -1,0 +1,16 @@
+// Greetings.
+
+// Someone to greet.
+export struct Person {
+    name: String
+    new(name: str) { self.name = String(name) }
+    // Hello to this person.
+    hello(): String { return "hello " + self.name }
+}
+
+// Greets by name.
+export fn greet(name: str, times: int): String {
+    return "hi " + name
+}
+
+export const DEFAULT = "world"

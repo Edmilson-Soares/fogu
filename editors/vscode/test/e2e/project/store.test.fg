@@ -1,0 +1,7 @@
+import { equal } from "fogu:test"
+import { open } from "./store"
+
+fn test_add() {
+    let s = open()
+    equal(s.add("a"), 1)
+}
