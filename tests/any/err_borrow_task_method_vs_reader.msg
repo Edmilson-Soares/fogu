@@ -1,1 +1,1 @@
-cannot take a reference to this P: a reference that changes it is in use
+a method that reads a struct which another task is changing cannot wait
