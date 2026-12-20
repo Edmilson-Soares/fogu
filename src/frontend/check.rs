@@ -3359,6 +3359,7 @@ impl<'a> Checker<'a> {
                 let this = self.address_of(fr, place, false)?;
                 let kind = if elem == Type::String && matches!(name, "first" | "last") { "texts" } else { "list" };
                 match self.prelude(fr, kind, this, name, args, span) {
+                    Some(call) if name == "index_of" => return call.inspect_err(|_| self.loosen(fr, object)),
                     Some(call) => return call,
                     None => return fail(format!("{} has no method '{name}'", obj.ty.name()), span),
                 }
@@ -3394,10 +3395,12 @@ impl<'a> Checker<'a> {
             _ => {
                 let v = if elem == Type::String {
                     let v = self.value(fr, &args[0])?;
-                    coerce(v, Type::Str, args[0].span)?
+                    coerce(v, Type::Str, args[0].span)
                 } else {
-                    self.value_as(fr, &args[0], elem)?
+                    self.value_as(fr, &args[0], elem)
                 };
+                // another kind of value: a list without a type is an `any`, whose `contains` says false, as 0.8.9
+                let v = v.inspect_err(|_| self.loosen(fr, object))?;
                 (TKind::Contains(obj, Box::new(v)), Type::Bool)
             }
         };
