@@ -57,7 +57,8 @@ exports.run = async function () {
     let i = -1
     for (let n = 0; n <= nth; n++) i = doc.getText().indexOf(plain, i + 1)
     assert.ok(i >= 0, `"${plain}" is in ${path.basename(doc.fileName)}`)
-    return doc.positionAt(i + marked.indexOf('|'))
+    // without a |, the start of the piece
+    return doc.positionAt(i + Math.max(0, marked.indexOf('|')))
   }
   const hover = async (doc, marked) => text(await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, at(doc, marked)))
   const complete = async (doc, pos, trigger) => labels(await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, pos, trigger))
