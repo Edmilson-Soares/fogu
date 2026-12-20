@@ -729,8 +729,18 @@ impl Runs<'_> {
 
     /// Runs the registered tests of the file once; `event` sees each line that they write, and says whether
     /// it was an event. Each event starts the time limit again: each call of a test or a hook has its own.
-    #[cfg(unix)]
     fn run(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+        #[cfg(unix)]
+        if std::env::var_os("FOGU_TEST_NO_FORK").is_none() {
+            return self.run_copy(done, cleanup, groups, event);
+        }
+        self.run_fresh(done, cleanup, groups, event)
+    }
+
+    /// The same, in a copy of the process that compiled the file. The run ends when the copy ends, even if a
+    /// program that it started still has its output.
+    #[cfg(unix)]
+    fn run_copy(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
         use std::io::Write;
         use std::os::unix::process::ExitStatusExt;
         if self.server.is_none() {
@@ -796,8 +806,9 @@ impl Runs<'_> {
         }
     }
 
-    #[cfg(not(unix))]
-    fn run(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+    /// The same, with a new `fogu jit` (on Windows, or with FOGU_TEST_NO_FORK, which is for testing this).
+    /// The run ends when the process ends, even if a program that it started still has its output.
+    fn run_fresh(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
         let mut command = self.command();
         command.env("FOGU_TEST_DONE", done).env("FOGU_TEST_CLEANUP", cleanup).env("FOGU_TEST_GROUPS", groups);
         let (mut child, lines) = match start(&mut command) {
@@ -807,26 +818,37 @@ impl Runs<'_> {
         // until `begin`, the program is compiled: the time limit is for what it runs
         let mut since = Instant::now();
         let mut limit = self.timeout.max(COMPILING);
+        let mut status = None;
         loop {
-            let left = limit.saturating_sub(since.elapsed());
+            // after the end, what it wrote is already in the stream
+            let left = if status.is_some() { Duration::from_millis(100) } else { limit.saturating_sub(since.elapsed()).min(Duration::from_millis(10)) };
             match lines.recv_timeout(left) {
                 Ok(line) => {
                     let now = Instant::now();
-                    if event(&line, now) {
+                    if event(&line, now) && status.is_none() {
                         since = now;
                         limit = self.timeout;
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return match child.wait() {
+                    return match status.map_or_else(|| child.wait(), Ok) {
                         Ok(status) => Ended::Status(status),
                         Err(e) => Ended::NotStarted(e.to_string()),
                     };
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ended::TimedOut;
+                    if let Some(status) = status {
+                        return Ended::Status(status);
+                    }
+                    match child.try_wait() {
+                        Ok(Some(ended)) => status = Some(ended),
+                        Ok(None) if since.elapsed() < limit => {}
+                        _ => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Ended::TimedOut;
+                        }
+                    }
                 }
             }
         }

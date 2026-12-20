@@ -1,3 +1,8 @@
+crash/background.test.fg
+  ok    starts a program that goes on
+  FAIL  then ends the process
+        error: crash/background.test.fg:11: expected 1 to be 2
+  ok    after them
 crash/cleanup.test.fg
   FAIL  g > dies
         error: crash/cleanup.test.fg:22: expected 1 to be 2
@@ -67,4 +72,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-19 passed, 20 failed
+21 passed, 21 failed

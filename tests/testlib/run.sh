@@ -38,6 +38,10 @@ export FOGU_TESTLIB_LOG="$tmp/log"
 check 1 crash.expected crash --timeout 1s
 unset FOGU_TESTLIB_LOG
 cmp -s "$tmp/log" "$dir/cleanup.log" || { echo "FAIL the cleanup of crash/cleanup.test.fg"; diff "$dir/cleanup.log" "$tmp/log" | head -20; fail=1; }
+# the same with a new `fogu jit` for each process, as on Windows
+export FOGU_TEST_NO_FORK=1
+check 1 crash.expected crash --timeout 1s
+unset FOGU_TEST_NO_FORK
 echo "done crash"
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
