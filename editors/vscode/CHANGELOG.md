@@ -18,7 +18,6 @@ For Fôgu 0.9.0-beta.1. A full language server, `fogu lsp`, comes with a later c
 - `*.test.fg` files have their own icon, the fg with a ✓ badge, through the language *Fôgu Test*, which has the same grammar, snippets and features.
 - Identity v1.3: the icons of `.fg` and `fogu.lock` are the fg mark; `fogu.lock` has a padlock badge.
 - Snippets `structm`, `fori`, `while`, `ife`, `importstd`, `testfile`; `fnv` has a return type.
-- The keywords `mutable`, `mult` and `unmult` of the next compiler are highlighted and completed.
 - Command *Fôgu: Show Output*.
 
 ## 0.9.0-beta.1.2

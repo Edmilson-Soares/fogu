@@ -141,11 +141,6 @@ test('grammar', async () => {
   assert.equal(scope('fn add(c: &mut Counter) {', 'mut'), 'storage.modifier.mut.fogu')
   assert.equal(scope('inc(&mut c)', 'mut'), 'storage.modifier.mut.fogu')
   assert.equal(scope('let p: *mut int', 'mut'), 'storage.modifier.mut.fogu')
-  // the controlled mutability of the next compiler: harmless in beta.1 code
-  assert.equal(scope('    mutable count = 1', 'mutable'), 'storage.type.fogu')
-  assert.equal(scope('    mutable count = 1', 'count'), 'variable.other.fogu')
-  assert.equal(scope('    mult count', 'mult'), 'storage.type.fogu')
-  assert.equal(scope('    unmult count', 'unmult'), 'storage.type.fogu')
   assert.equal(scope('import { now } from "fogu:time"', 'from'), 'keyword.control.import.fogu')
 })
 

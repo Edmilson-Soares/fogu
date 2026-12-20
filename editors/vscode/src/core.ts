@@ -225,6 +225,6 @@ export const builtins: Record<string, string> = {
   char: 'char(n) — the character with that code.',
   fg: 'fg f(args) — starts a cooperative task.',
 }
-export const keywords = ['fn', 'let', 'const', 'mutable', 'mult', 'unmult', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
+export const keywords = ['fn', 'let', 'const', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
   'fg', 'select', 'case', 'default', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
 export const types = ['bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'usize', 'isize', 'float32']
