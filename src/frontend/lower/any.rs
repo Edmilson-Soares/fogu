@@ -43,6 +43,22 @@ fn comes_out(t: Type) -> bool {
     }
 }
 
+/// The name of a list or map type with `str` for its text, as the program writes it.
+fn texts(t: Type) -> String {
+    let name = t.name();
+    let mut out = String::new();
+    let mut rest = name.as_str();
+    while let Some(at) = rest.find("String") {
+        let before = rest[..at].chars().last();
+        let after = rest[at + 6..].chars().next();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..at]);
+        out.push_str(if word(before) || word(after) { "String" } else { "str" });
+        rest = &rest[at + 6..];
+    }
+    out + rest
+}
+
 /// An argument of a function that goes into an `any` comes out of one: a reference to a struct does too.
 fn argument_comes_out(t: Type) -> bool {
     t == Type::Any || matches!(t, Type::Ref(_, s) if matches!(*s, Type::Struct(..))) || comes_out(t)
@@ -263,7 +279,9 @@ impl FnLower<'_> {
     /// A value of type `t` with its own owner; the program ends if the `any` has something else.
     pub(super) fn from_any(&mut self, t: Type, v: Value) -> Value {
         let asked = std::mem::take(&mut self.m.asked);
-        let name = if std::mem::take(&mut self.m.written_str) && t == Type::String { "str".to_string() } else { t.name() };
+        // the text of a list or map is `str` where it was written so; it is kept as `String`
+        let inside = asked.starts_with(" for an element") || asked.starts_with(" for a value");
+        let name = if (std::mem::take(&mut self.m.written_str) || inside) && t == Type::String { "str".to_string() } else { t.name() };
         let wanted = self.m.string(&format!("{name}{asked}"));
         let one = [Ty::I64, Ty::Str];
         match t {
@@ -335,12 +353,12 @@ impl FnLower<'_> {
             Type::List(_) | Type::Array(..) | Type::Map(..) => {
                 let callee = self.conversion(Conversion::From, t, vec![Ty::I64], |l| {
                     let v = Value::Param(0);
-                    let wanted = l.m.string(&t.name());
+                    let wanted = l.m.string(&texts(t));
                     match t {
                         Type::Map(_, item) => {
                             let from = l.rt("fogu_any_to_map", &one, Ty::I64, vec![v, wanted]);
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
-                            let of = format!(" for a value of {}", t.name());
+                            let of = format!(" for a value of {}", texts(t));
                             l.entries(from, (Type::Any, *item), new.clone(), |l, v| {
                                 l.m.asked = of.clone();
                                 l.from_any(*item, v)
@@ -350,7 +368,7 @@ impl FnLower<'_> {
                         Type::Array(item, n) => {
                             let n = Value::ConstInt(n as i64, Ty::I64);
                             let from = l.rt("fogu_any_to_array", &[Ty::I64, Ty::I64, Ty::Str], Ty::I64, vec![v, n, wanted]);
-                            let of = format!(" for an element of {}", t.name());
+                            let of = format!(" for an element of {}", texts(t));
                             l.elements(from, Type::Any, *item, |l, v| {
                                 l.m.asked = of.clone();
                                 l.from_any(*item, v)
@@ -359,7 +377,7 @@ impl FnLower<'_> {
                         _ => {
                             let item = t.element().expect("a list");
                             let from = l.rt("fogu_any_to_list", &one, Ty::I64, vec![v, wanted]);
-                            let of = format!(" for an element of {}", t.name());
+                            let of = format!(" for an element of {}", texts(t));
                             l.elements(from, Type::Any, item, |l, v| {
                                 l.m.asked = of.clone();
                                 l.from_any(item, v)

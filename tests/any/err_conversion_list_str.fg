@@ -1,0 +1,6 @@
+// the text of a list is named str, as it is written
+fn main() {
+    let a: any = [1, 2]
+    let l: list<str> = a
+    print(l)
+}
