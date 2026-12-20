@@ -1,5 +1,6 @@
 //! Orchestration of the complete pipeline.
 
+pub mod app;
 pub mod cli;
 mod compile;
 mod json;
@@ -9,6 +10,7 @@ pub mod semver;
 pub mod tests;
 pub mod native;
 pub mod prebuilt;
+pub mod resources;
 pub(crate) mod target;
 mod env;
 mod service;
@@ -192,8 +194,14 @@ pub fn build_executable(ir: &ir::Module, opt: u8, out: &Path) -> Result<(), Stri
 
 /// For another system or processor (`--target`), with the libraries of the project that has `input`.
 fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target::Target>, input: Option<&Path>, out: &Path) -> Result<(), String> {
+    // the icon is checked before anything is compiled, also without a C compiler
+    let resources = app::resources(app::project_of(input)?.as_ref(), out)?;
     let compiler = toolchain::find_for(target)?;
-    let native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
+    let mut native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
+    let (system, arch) = target.map_or((target::host(), std::env::consts::ARCH), |t| (t.system, t.arch));
+    // only for Windows: the other executables do not change
+    let resources = app::file(&resources, system, arch, &compiler, out)?;
+    native.extend(resources.iter().map(|(file, _)| file.display().to_string()));
     let obj = out.with_extension("o");
     with_llvm_for(ir, opt, compiler.triple, |m, machine| llvm::write_object(m, machine, &obj))?;
     // the runtime is only linked when the program uses it
@@ -203,11 +211,12 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
             files.push((out.with_extension(name), content));
         }
     }
-    let written = files.iter().try_for_each(|(file, content)| std::fs::write(file, content).map_err(|e| format!("{}: {e}", file.display())));
-    let files: Vec<_> = files.into_iter().map(|(file, _)| file).collect();
-    let result = written.and_then(|_| compiler.link_with(&obj, &files, &native, out));
+    let all = || files.iter().chain(&resources);
+    let written = all().try_for_each(|(file, content)| std::fs::write(file, content).map_err(|e| format!("{}: {e}", file.display())));
+    let runtime: Vec<_> = files.iter().map(|(file, _)| file.clone()).collect();
+    let result = written.and_then(|_| compiler.link_with(&obj, &runtime, &native, out));
     let _ = std::fs::remove_file(&obj);
-    for file in files {
+    for (file, _) in all() {
         let _ = std::fs::remove_file(file);
     }
     result

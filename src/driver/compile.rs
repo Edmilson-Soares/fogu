@@ -129,6 +129,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         // the name may have a dot, as `app-1.2`
         let windows = target.map_or(target::host(), |t| t.system) == System::Windows;
         let out = options.folder.join(if windows { format!("{name}.exe") } else { name });
+        super::app::note_if_ignored(project.as_ref(), target.map_or(target::host(), |t| t.system));
         build_executable_for(&module, options.opt, target, Some(&input), &out)?;
         let size = std::fs::metadata(&out).map_err(|e| format!("{}: {e}", out.display()))?.len();
         println!("built {} ({})", out.display(), in_words(size));

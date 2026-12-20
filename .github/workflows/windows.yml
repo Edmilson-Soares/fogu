@@ -57,6 +57,10 @@ jobs:
       - name: Test
         run: cargo test --release --locked --no-fail-fast
 
+      - name: The icon of the programs, with clang and Microsoft's linker (`cargo test` used MinGW)
+        if: success() || failure()
+        run: FOGU_CC=clang cargo test --release --locked --test compiler windows_executables_have_an_icon
+
       - name: Test the standard modules
         if: success() || failure()
         run: FOGU=$PWD/target/x86_64-pc-windows-msvc/release/fogu.exe sh tests/std/run.sh

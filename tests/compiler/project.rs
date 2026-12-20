@@ -232,3 +232,142 @@ fn compile() {
     dir.write("fogu.json", "{ \"entry\": \"lib.fg\" }");
     fails(&["--compile"], "is a library");
 }
+
+/// The start of a PNG, as far as `fogu` reads it: the size and the kind of pixels.
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(width.to_be_bytes());
+    b.extend(height.to_be_bytes());
+    b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}
+
+/// The images of the icon of Fogu, from the smallest to the largest.
+fn default_icon() -> Vec<Vec<u8>> {
+    let icon = fogu::driver::app::default_icon().unwrap();
+    icon.images.into_iter().map(|i| i.data).collect()
+}
+
+/// A Windows executable has the icon of Fogu, that of its project, or none; and the name of `app`. Elsewhere
+/// with zig, which links for Windows.
+#[test]
+fn windows_executables_have_an_icon() {
+    let zig = Command::new("zig").arg("version").output().is_ok_and(|o| o.status.success());
+    let ready = fogu::driver::prebuilt::files("x86_64-pc-windows-gnu").is_ok();
+    if !cfg!(windows) && !(zig && ready) {
+        eprintln!("skipped: no zig, or a compiler without the library for Windows");
+        return;
+    }
+    let dir = Scratch::new("windows_icon");
+    let root = dir.path("");
+    dir.write("main.fg", "fn main() { print(\"hi\") }\n");
+    // a PNG of 256 pixels, and an .ico with only one bitmap of 32
+    let png = default_icon().pop().unwrap();
+    std::fs::write(dir.path("icon.png"), &png).unwrap();
+    let mut bitmap = 40u32.to_le_bytes().to_vec();
+    bitmap.extend([32, 0, 0, 0, 64, 0, 0, 0, 1, 0, 32, 0]);
+    bitmap.resize(40 + 32 * 32 * 4 + 32 * 4, 0x7f);
+    let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
+    ico.extend((bitmap.len() as u32).to_le_bytes());
+    ico.extend(22u32.to_le_bytes());
+    ico.extend(&bitmap);
+    std::fs::write(dir.path("icon.ico"), &ico).unwrap();
+
+    let windows: &[&str] = if cfg!(windows) { &[] } else { &["--target", "windows-x64"] };
+    let exe = if cfg!(windows) { "dist/hello.exe" } else { "dist/hello-windows-x64.exe" };
+    for (app, icon, title) in [
+        ("", Some(default_icon()), false),
+        (r#", "app": {"icon": true}"#, Some(default_icon()), false),
+        (r#", "app": {"name": "Hello App", "icon": "icon.png"}"#, Some(vec![png.clone()]), true),
+        (r#", "app": {"icon": "icon.ico"}"#, Some(vec![bitmap.clone()]), false),
+        (r#", "app": {"icon": false}"#, None, false),
+    ] {
+        dir.write("fogu.json", &format!(r#"{{"name": "hello", "version": "1.2.0"{app}}}"#));
+        let o = at(&root, &[&["--compile"][..], windows].concat());
+        assert_eq!(code(&o), 0, "{app}: {}", stderr(&o));
+        assert!(!stderr(&o).contains("note:"), "{app}: {}", stderr(&o));
+        let bytes = std::fs::read(dir.path(exe)).unwrap();
+        assert_eq!(fogu::driver::resources::icon_of_pe(&bytes).unwrap(), icon, "{app}");
+        let all = fogu::driver::resources::read_pe(&bytes).unwrap();
+        let version = all.iter().find(|(kind, _, _)| *kind == 16).map(|(_, _, data)| data);
+        let text = version.map(|v| String::from_utf16_lossy(&v.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()));
+        assert_eq!(text.is_some_and(|t| t.contains("Hello App") && t.contains(exe.trim_start_matches("dist/"))), title, "{app}");
+        // only the executable is left
+        assert_eq!(std::fs::read_dir(dir.path("dist")).unwrap().count(), 1, "{app}");
+    }
+    // a file without a project, with `fogu build`
+    std::fs::remove_file(dir.path("fogu.json")).unwrap();
+    let o = at(&root, &[&["build", "main.fg", "-o", "single"][..], windows].concat());
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let bytes = std::fs::read(dir.path("single.exe")).unwrap();
+    assert_eq!(fogu::driver::resources::icon_of_pe(&bytes).unwrap(), Some(default_icon()));
+}
+
+/// The icon of a project is checked on every system, before anything is compiled.
+#[test]
+fn bad_icons_are_errors() {
+    let dir = Scratch::new("bad_icons");
+    let root = dir.path("");
+    dir.write("main.fg", "fn main() { print(\"hi\") }\n");
+    std::fs::write(dir.path("wide.png"), png_header(256, 128)).unwrap();
+    std::fs::write(dir.path("small.png"), png_header(64, 64)).unwrap();
+    std::fs::write(dir.path("icon.gif"), b"GIF89a\x01\x00\x01\x00").unwrap();
+    for (app, message) in [
+        (r#""missing.png""#, "fogu.json: \"app\": \"icon\": missing.png: "),
+        (r#""wide.png""#, "the image is 256 x 128: an icon is square"),
+        (r#""small.png""#, "the image is 64 x 64: too small"),
+        (r#""icon.gif""#, "not a PNG nor an ICO file"),
+        ("1", "\"icon\", in \"app\", must be the path of a .png or .ico file, or false"),
+    ] {
+        dir.write("fogu.json", &format!(r#"{{"name": "hello", "app": {{"icon": {app}}}}}"#));
+        for args in [&["build"][..], &["--compile"], &["build", "--target", "windows-x64"], &["build", "main.fg", "--target", "linux-x64"]] {
+            let o = at(&root, args);
+            assert_ne!(code(&o), 0, "{app} {args:?}");
+            assert!(stderr(&o).contains(message), "{app} {args:?}: {}", stderr(&o));
+        }
+    }
+}
+
+/// On macOS and Linux an executable has no place for an icon: the same file with or without `app`.
+#[test]
+fn other_systems_do_not_change() {
+    if cfg!(windows) {
+        return;
+    }
+    let dir = Scratch::new("no_icon_elsewhere");
+    let root = dir.path("");
+    dir.write("main.fg", "fn main() { print(\"hi\") }\n");
+    std::fs::write(dir.path("icon.png"), default_icon().pop().unwrap()).unwrap();
+    let mut targets = vec![None];
+    if Command::new("zig").arg("version").output().is_ok_and(|o| o.status.success()) {
+        targets.push(Some("linux-x64"));
+    }
+    for target in targets {
+        let mut built = Vec::new();
+        for app in ["", r#", "app": {"name": "Hello App", "icon": "icon.png"}"#, r#", "app": {"icon": false}"#] {
+            dir.write("fogu.json", &format!(r#"{{"name": "hello"{app}}}"#));
+            let mut args = vec!["build", "main.fg", "-o", "hello"];
+            args.extend(target.iter().flat_map(|t| ["--target", t]));
+            let o = at(&root, &args);
+            assert_eq!(code(&o), 0, "{target:?} {app}: {}", stderr(&o));
+            // said once, when the project chose an icon
+            assert_eq!(stderr(&o).contains("note: the icon of \"app\" only goes into Windows executables"), app.contains("png"), "{}", stderr(&o));
+            built.push(std::fs::read(dir.path("hello")).unwrap());
+        }
+        assert!(built.iter().all(|b| *b == built[0]), "{target:?}");
+    }
+}
+
+/// `fogu.exe` has the icon of the toolchain and its version (`build.rs`).
+#[test]
+fn the_toolchain_has_its_icon() {
+    if !cfg!(windows) {
+        return;
+    }
+    let bytes = std::fs::read(FOGU).unwrap();
+    let file = std::fs::read(root().join("assets/branding/fogu/toolchain/fogu-toolchain.ico")).unwrap();
+    let icon = fogu::driver::resources::Icon::read(&file).unwrap();
+    let images: Vec<_> = icon.images.into_iter().map(|i| i.data).collect();
+    assert_eq!(fogu::driver::resources::icon_of_pe(&bytes).unwrap(), Some(images));
+    assert!(fogu::driver::resources::read_pe(&bytes).unwrap().iter().any(|(kind, _, _)| *kind == 16));
+}

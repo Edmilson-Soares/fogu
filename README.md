@@ -111,6 +111,8 @@ For a Raspberry Pi, compile on your computer and copy the executable, which need
 - for Linux and Windows, the cross compiler of GCC (`x86_64-linux-gnu-gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`);
 - for any of them, if that one is missing, [zig](https://ziglang.org/download), or a C compiler in `FOGU_CC` that compiles for that system.
 
+An executable for Windows has an icon: that of Fôgu, or the one of `"app": { "icon": "..." }` in `fogu.json` (`docs/PACKAGES.md`). Those of macOS and Linux have no place for one, and do not change.
+
 The exit code is 0, or 1 after an error. `FOGU_MEMCHECK=1` makes the program report how many values are still alive when it ends.
 
 The programs in `examples/` declare what they print in comments (`// expect-out:`, one per line) and the exit code (`// expect-exit:`). `scripts/smoke.sh` checks them in JIT and native.

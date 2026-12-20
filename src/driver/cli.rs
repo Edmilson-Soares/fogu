@@ -619,6 +619,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("build", "exe") if !opts.run => {
             let out = executable_name_for(opts.output.clone().unwrap_or_else(|| opts.input.with_extension("")), opts.target);
+            let system = opts.target.map_or(super::target::host(), |t| t.system);
+            super::app::note_if_ignored(super::app::project_of(Some(&opts.input))?.as_ref(), system);
             build_executable_for(&module, opts.opt, opts.target, Some(&opts.input), &out)?;
             eprintln!("wrote {}", out.display());
             Ok(0)

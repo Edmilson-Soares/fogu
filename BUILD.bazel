@@ -5,7 +5,8 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 rust_library(
     name = "fogu_lib",
     srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
-    compile_data = ["prebuilt/std.pack"] + glob(["std/**"]),  # include_str! in src/frontend and src/driver
+    # include_str! and include_bytes! in src/frontend and src/driver
+    compile_data = ["prebuilt/std.pack"] + glob(["std/**", "assets/branding/fogu/**/*.ico"]),
     crate_name = "fogu",
     edition = "2021",
     deps = all_crate_deps(normal = True) + ["//crates/fogu-std:fogu_std"],
