@@ -642,6 +642,11 @@ struct Checker<'a> {
     promoted: any::Promoted,
     /// Variables that the function looks at with `typeof`, or compares with `nil`.
     examined: HashSet<String>,
+    /// The `let`s without a type of an empty list or map: they may take the type of a `&mut` parameter.
+    empty: HashSet<Span>,
+    /// The `let`s without a type of a list or map, by name: one that `own` finds used after it was moved
+    /// has a second name, and is an `any`, as in 0.8.9.
+    untyped: Vec<(String, Span)>,
     /// Parameters without a type, (function, position), that are `any`: their function looks at what they are,
     /// and it is not correct with the type of the argument.
     dynamic: HashSet<(usize, usize)>,
@@ -773,6 +778,8 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
             depth: 0,
             promoted: promoted.clone(),
             examined: HashSet::new(),
+            empty: HashSet::new(),
+            untyped: Vec::new(),
             dynamic: HashSet::new(),
             externs: externs.clone(),
             structs: structs.clone(),
@@ -795,8 +802,28 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                 return fail(format!("cannot infer the return type of '{}': annotate it", f.name), f.span);
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
-            let p = TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs };
-            return Ok((p, reruns));
+            let (mut more, untyped) = (c.promoted.clone(), std::mem::take(&mut c.untyped));
+            let mut p = TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs };
+            match super::own::check(&mut p) {
+                Ok(()) => return Ok((p, reruns)),
+                Err(e) => {
+                    // a list or map without a type used after it went somewhere else (`let outer = [a]`, a
+                    // closure): it has a second name, and is an `any`
+                    let moved = e.message.strip_prefix("use of moved value '").and_then(|m| m.strip_suffix('\''));
+                    let at = e.related.unwrap_or(e.span);
+                    let decl = moved.and_then(|name| untyped.iter().filter(|(n, d)| n == name && d.start <= at.start).max_by_key(|(_, d)| d.start));
+                    let before = more.len();
+                    if let Some((_, decl)) = decl {
+                        more.insert(*decl, Type::Any);
+                    }
+                    if more.len() == before {
+                        return Err(e);
+                    }
+                    promoted = more;
+                    reruns += 1;
+                    continue;
+                }
+            }
         }
         hints = next;
         promoted = c.promoted;
@@ -2100,6 +2127,9 @@ impl<'a> Checker<'a> {
             StmtKind::Let { name, mutable, ty, init } => {
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = if want.is_none() { self.promotion(s.span) } else { None };
+                if want.is_none() && (matches!(&init.kind, ExprKind::List(v) if v.is_empty()) || matches!(&init.kind, ExprKind::Map(v) if v.is_empty())) {
+                    self.empty.insert(s.span);
+                }
                 let v = match want {
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
@@ -2138,6 +2168,9 @@ impl<'a> Checker<'a> {
                 let copy = want == Some(Type::Str) && matches!(v.kind, TKind::FromAny(..));
                 let vty = want.filter(|_| !copy).unwrap_or(v.ty);
                 let place = self.declare(fr, name, vty, *mutable, s.span)?;
+                if want.is_none() && matches!(vty, Type::List(_) | Type::Map(..)) && any::convertible(vty) {
+                    self.untyped.push((name.clone(), s.span));
+                }
                 if matches!((vty, place), (Type::Ref(..), Place::Global(_))) {
                     return fail("a reference cannot be a variable that functions use", s.span);
                 }

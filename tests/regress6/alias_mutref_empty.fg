@@ -1,0 +1,10 @@
+// Class 14: an empty list or map with no other name takes the type of the &mut parameter
+fn push(l: &mut list<int>, x: int) { l.push(x) }
+fn put(m: &mut map<str, int>, k: str, v: int) { m[k] = v }
+fn main() {
+    let l = []
+    push(&mut l, 3)
+    let m = {}
+    put(&mut m, "a", 1)
+    print(l, m)
+}

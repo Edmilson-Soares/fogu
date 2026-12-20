@@ -1,0 +1,7 @@
+// Class 14: a list put in a list literal is a second name: both see the change, as in 0.8.9
+fn main() {
+    let a = [1]
+    let outer = [a]
+    a.push(3)
+    print(a, outer)
+}

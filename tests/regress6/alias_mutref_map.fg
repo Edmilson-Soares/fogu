@@ -1,0 +1,8 @@
+// Class 14: a map with a second name passed as &mut map<str, int>: refused, never a copy
+fn put(m: &mut map<str, int>, k: str, v: int) { m[k] = v }
+fn main() {
+    let m = { x: 1 }
+    let n = m
+    put(&mut n, "y", 2)
+    print(m, n)
+}

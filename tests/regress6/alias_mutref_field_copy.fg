@@ -1,0 +1,8 @@
+// Class 14: what a field of an any gives is the same list: a &mut list<int> of it is refused
+fn push(l: &mut list<int>, x: int) { l.push(x) }
+fn main() {
+    let s = { l: [1] }
+    let x = s.l
+    push(&mut x, 2)
+    print(s, x)
+}

@@ -286,7 +286,9 @@ impl Checker<'_> {
         let (ExprKind::Ref(_, variable), Type::Ref(_, to @ (Type::List(_) | Type::Map(..)))) = (&e.kind, want) else { return Ok(()) };
         let ExprKind::Var(name) = &variable.kind else { return Ok(()) };
         if let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) {
-            if self.promoted.made_any(decl) {
+            // an `any` for another reason than being empty (`let b = a`, `let x = s.l`) is shared with what it
+            // came from
+            if self.promoted.made_any(decl) || !self.empty.contains(&decl) {
                 return fail(
                     format!(
                         "'{name}' is an any (it has a second name, or values of several types), and a '{}' would change a copy of it: give the parameter the type any",
@@ -746,8 +748,8 @@ impl Promoted {
     pub(super) fn of(&self, decl: Span) -> Option<Type> {
         let types = self.types.get(&decl)?;
         let has = |t| types.contains(&t).then_some(t);
-        // a type that the program wrote goes first
+        // `any` goes first: a variable with a second name is shared, also if a `&mut` asked for a type
         let written = types.iter().find(|t| !matches!(t, Type::Any | Type::String)).copied();
-        written.or(has(Type::Any)).or(has(Type::String))
+        has(Type::Any).or(written).or(has(Type::String))
     }
 }
