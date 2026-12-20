@@ -1,0 +1,8 @@
+// with the warnings off, a variable that is never read is still warned about
+fn main() {
+    total = 0
+    for i in 0..3 {
+        totla = total + i
+    }
+    print(total)
+}

@@ -62,18 +62,24 @@ impl Compiler {
         Ok(Compiler { implicit_variables: flag("implicit_variables")?, warn_implicit_variables: flag("warn_implicit_variables")? })
     }
 
-    /// The options of the project that has `file`: those of the closest `fogu.json`, going up. A file outside
-    /// projects, or that does not exist (code given on the command line), has none. A `fogu.json` that is not
-    /// JSON is reported by the commands that need the project, as before: here it has no options.
+    /// The options of the project that has `file`: those of the closest `fogu.json`, going up. The file need not
+    /// exist (`fogu check --stdin` of a file not saved yet). Code given on the command line (`<code>`) and a file
+    /// outside projects have none. A `fogu.json` that cannot be read is an error: its options are not known.
     pub fn of_file(file: &Path) -> Result<Compiler, String> {
-        if !file.is_file() {
+        if file.to_string_lossy().starts_with('<') {
             return Ok(Compiler::default());
         }
         let Ok(file) = std::path::absolute(file) else { return Ok(Compiler::default()) };
         let Some(root) = file.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file()) else { return Ok(Compiler::default()) };
-        match read_manifest(root) {
-            Ok(Some(json)) => Compiler::read(&json).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
-            _ => Ok(Compiler::default()),
+        let root = crate::driver::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let manifest = root.join(MANIFEST).display().to_string();
+        match read_manifest(&root) {
+            Ok(Some(json)) => Compiler::read(&json).map_err(|e| format!("{manifest}: {e}")),
+            Ok(None) => Ok(Compiler::default()),
+            Err(e) => {
+                let detail = e.strip_prefix(&manifest).map_or(e.as_str(), |d| d.trim_start_matches(':').trim_start());
+                Err(format!("cannot read {manifest}: {detail}"))
+            }
         }
     }
 }

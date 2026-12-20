@@ -696,7 +696,10 @@ impl Parser {
             let (name, _) = self.ident()?;
             self.bump();
             let ty = self.type_name()?;
-            self.expect("=")?;
+            if !self.eat("=") {
+                // at the annotation: what follows may be on the next line, or nothing
+                return Err(Diagnostic::new(format!("`{name}: {}` needs a value: write `{name}: {} = ...`", ty.0, ty.0), ty.1));
+            }
             StmtKind::Assign { name, op: None, ty: Some(ty), value: self.expr()? }
         } else {
             let e = self.expr()?;

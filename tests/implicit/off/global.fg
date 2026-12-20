@@ -1,0 +1,9 @@
+// with the option off, a function assigns to a top-level variable as before
+let total = 100
+fn reset() {
+    total = 0
+}
+fn main() {
+    reset()
+    print(total)
+}

@@ -1,0 +1,16 @@
+// main, and the blocks inside it, assign to the top-level variables; a function changes them in other ways
+let total = 100
+let calls = 0
+fn sum(xs: list<int>): int {
+    // `let` makes a local with the same name; `+=` is not a plain assignment
+    let total = 0
+    for x in xs { total = total + x }
+    calls += 1
+    return total
+}
+fn main() {
+    print(sum([1, 2, 3]), total, calls)
+    total = 5
+    for i in 0..3 { total = total + i }
+    print(total)
+}

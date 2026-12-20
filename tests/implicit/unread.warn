@@ -1,0 +1,5 @@
+warning: 'total' is a new variable
+warning: 'totla' is assigned but never read: did you mean 'total'?
+warning: 'spare' is assigned but never read
+warning: '_ignored' is a new variable
+warning: 'used' is a new variable

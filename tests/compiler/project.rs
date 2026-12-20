@@ -321,6 +321,64 @@ fn warnings_as_json() {
     assert!(found[0].starts_with("{\"file\":\"main.fg\",\"line\":8,\"column\":11,") && found[0].contains("\"message\":\"undefined variable 'y'\""), "{}", found[0]);
     assert!(found[0].contains("declared inside a block at line 7") && found[0].ends_with("\"severity\":\"error\"}"), "{}", found[0]);
     assert_eq!(found[1], first);
-    assert!(found[3].contains("'y' is a new variable") && found[3].contains("\"line\":7,"), "{}", found[3]);
+    // `y` is never read where it is visible
+    assert!(found[3].contains("'y' is assigned but never read") && found[3].contains("\"line\":7,"), "{}", found[3]);
     assert!(found[4].starts_with("{\"types\""));
+}
+
+/// The options of a file that is not saved yet, a `fogu.json` that is not JSON, the warnings of a package and
+/// `x: T` without a value (see "Implicit declaration" in the specification).
+#[test]
+fn implicit_variables_in_projects() {
+    let dir = Scratch::new("implicit_projects");
+    let root = dir.path("");
+    dir.write("fogu.json", r#"{"name": "app", "compiler": {"implicit_variables": true}}"#);
+    let check_stdin = |path: &str, text: &str| {
+        let mut child = Command::new(fogu::driver::canonicalize(Path::new(FOGU)).unwrap())
+            .args(["check", "--json", "--stdin", path])
+            .current_dir(&root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // a file that does not exist yet, in a folder that does not exist yet, has the options of the project
+    let text = "fn main() {\n    x = 3\n    print(x)\n}\n";
+    let o = check_stdin("src/new/unsaved.fg", text);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("'x' is a new variable") && stdout(&o).contains("\"severity\":\"warning\""), "{}", stdout(&o));
+
+    // a fogu.json that is not JSON: an error that names it, never the options dropped
+    dir.write("fogu.json", r#"{"name": "app", "compiler": {"implicit_variables": true"#);
+    let manifest = fogu::driver::canonicalize(&dir.path("fogu.json")).unwrap().display().to_string();
+    dir.write("main.fg", text);
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!(code(&o), 1, "{}", stderr(&o));
+    assert!(stderr(&o).starts_with(&format!("error: cannot read {manifest}: ")), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("undefined variable"), "{}", stderr(&o));
+    let o = check_stdin("unsaved.fg", text);
+    assert_eq!(code(&o), 1);
+    assert!(stdout(&o).contains(&format!("cannot read {manifest}: ")), "{}", stdout(&o));
+
+    // the warnings of a package are not shown to the project that uses it; its own options still apply to it
+    dir.write("fogu.json", r#"{"name": "app", "dependencies": {"pkg": "1.0.0"}, "compiler": {"implicit_variables": true}}"#);
+    let package = dir.path("fogu_modules/pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("fogu.json"), r#"{"name": "pkg", "entry": "lib.fg", "compiler": {"implicit_variables": true}}"#).unwrap();
+    std::fs::write(package.join("lib.fg"), "export fn f(): int {\n    value = 1\n    spare = 2\n    return value\n}\n").unwrap();
+    dir.write("main.fg", "import { f } from \"pkg\"\n\nfn main() {\n    x = f()\n    print(x)\n}\n");
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!((code(&o), stdout(&o).as_str()), (0, "1\n"), "{}", stderr(&o));
+    assert!(stderr(&o).starts_with("warning: 'x' is a new variable\n --> main.fg:4:5"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("value") && !stderr(&o).contains("spare"), "{}", stderr(&o));
+
+    // `x: int` without `=`: at the annotation, also when the next line is something else
+    dir.write("main.fg", "fn main() {\n    count: int\n    count = 1\n}\n");
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).starts_with("error: `count: int` needs a value: write `count: int = ...`\n --> main.fg:2:12\n"), "{}", stderr(&o));
 }

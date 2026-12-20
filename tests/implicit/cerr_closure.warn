@@ -1,1 +1,1 @@
-warning: 'n' is a new variable
+warning: 'n' is assigned but never read

@@ -1,1 +1,1 @@
-warning: 'last' is a new variable
+warning: 'last' is assigned but never read

@@ -1,4 +1,4 @@
-// a name close to a visible one is warned about even with the warnings off
+// with the warnings off, a name close to a visible one is not warned about either: it is read, so it may be meant
 fn main() {
     counter = 0
     counter += 2

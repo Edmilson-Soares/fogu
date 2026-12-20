@@ -1,1 +1,1 @@
-warning: 'x' is a new variable
+warning: 'x' is assigned but never read

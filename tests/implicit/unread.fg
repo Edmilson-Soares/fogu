@@ -1,0 +1,15 @@
+// a variable declared by an assignment and never read is probably a mistake: warned even with the warnings off
+fn main() {
+    total = 0
+    for i in 0..4 {
+        // `totla` for `total`: two letters swapped are one edit
+        totla = total + i
+    }
+    print(total)
+    spare = 1
+    _ignored = 2
+    let kept = 3
+    used = 4
+    used = used + 1
+    print(used)
+}

@@ -1,0 +1,10 @@
+// a function does not change a top-level variable by assignment: a `let` added later would take over its local
+let total = 100
+fn sum(xs: list<int>): int {
+    total = 0
+    for x in xs { total = total + x }
+    return total
+}
+fn main() {
+    print(sum([1, 2, 3]))
+}

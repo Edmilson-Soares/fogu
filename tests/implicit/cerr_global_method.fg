@@ -1,0 +1,12 @@
+// and inside a method
+let seen = 0
+struct Counter {
+    n: int = 0
+    fn tick() {
+        seen = self.n
+    }
+}
+fn main() {
+    const c = new Counter()
+    c.tick()
+}

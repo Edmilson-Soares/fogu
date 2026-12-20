@@ -375,7 +375,11 @@ impl Loader<'_> {
                     };
                     let shown = if is_path(&spec) { display_path(&self.sources.0[source].path, &spec) } else { file.display().to_string() };
                     let next = self.sources.add(shown, text);
-                    let parsed = parse(self.sources, next)?;
+                    let mut parsed = parse(self.sources, next)?;
+                    if self.roots.iter().any(|r| file.starts_with(r)) {
+                        // a file of a package: its warnings are for whoever writes it, not for who uses it
+                        parsed.warnings.clear();
+                    }
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
                     if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {

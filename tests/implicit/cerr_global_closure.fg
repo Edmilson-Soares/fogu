@@ -1,0 +1,7 @@
+// the same inside a function without a name, also one written in main
+let count = 0
+fn main() {
+    const bump = fn() { count = 1 }
+    bump()
+    print(count)
+}

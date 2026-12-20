@@ -1,0 +1,12 @@
+// names that differ only by a final `s` or by the digits at the end are not suggested for each other
+fn main() {
+    lines = ["a", "b"]
+    for l in lines {
+        line = l + "!"
+        print(line)
+    }
+    row1 = 1
+    row2 = row1 + 1
+    row = row2 * 2
+    print(row)
+}
