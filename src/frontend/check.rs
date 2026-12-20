@@ -2246,6 +2246,8 @@ impl<'a> Checker<'a> {
                     return fail(format!("a reference cannot be reassigned; write *{name} to change the target"), s.span);
                 }
                 let may_promote = var.ty == Type::Str && var.decl.is_some();
+                // `nil` into a variable whose type was inferred, not written: it is an `any`, as in 0.8.9
+                let nil_widens = op.is_none() && matches!(value.kind, ExprKind::Nil) && var.decl.is_some() && !takes_nil(var.ty);
                 if matches!(var.ty, Type::List(_) | Type::Map(..)) {
                     self.loosen_variable(fr, value);
                 }
@@ -2256,6 +2258,7 @@ impl<'a> Checker<'a> {
                         self.binary(*op, lhs, rhs, s.span)?
                     }
                     None if may_promote => self.value(fr, value)?,
+                    None if nil_widens => any::nil(value.span),
                     None => self.value_as(fr, value, var.ty)?,
                 };
                 // what comes out of an `any` may be of any type: so is the variable

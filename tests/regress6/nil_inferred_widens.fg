@@ -1,0 +1,10 @@
+// Class 9: nil into a variable whose type was inferred, not written, makes it an any, as in 0.8.9
+fn main() {
+    let x = 5
+    x = nil
+    let b = true
+    b = nil
+    let l = [1]
+    l = nil
+    print(x, b, l)
+}
