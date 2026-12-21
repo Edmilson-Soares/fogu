@@ -76,6 +76,15 @@ crash/hooktasks.test.fg
         error: crash/hooktasks.test.fg:8: expected 2 to be -1
         in a task (fg) that the afterAll started, which failed after the afterAll had ended
   ok    innocent too
+crash/interrupted.test.fg
+  FAIL  starts a task
+        error: crash/interrupted.test.fg:13: expected 1 to be -1
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    g > g1
+  FAIL  starts another task
+        error: crash/interrupted.test.fg:13: expected 2 to be -1
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    h > h1
 crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
@@ -92,4 +101,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-26 passed, 26 failed
+28 passed, 28 failed

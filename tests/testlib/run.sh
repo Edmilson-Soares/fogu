@@ -37,13 +37,15 @@ ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 # the programs that crash/functions.test.fg starts (sleep 61 and 62) end with its runs, and so does the run:
 # well before them
 left() { pgrep -f "^sleep 6[12]\$" >/dev/null && { echo "FAIL programs of crash/functions.test.fg left ($1)"; pkill -f "^sleep 6[12]\$"; fail=1; }; }
-# the cleanup of the processes that ended, in order: crash/cleanup.test.fg writes it
-export FOGU_TESTLIB_LOG="$tmp/log"
+# the cleanup of the processes that ended, in order: crash/cleanup.test.fg writes it, and
+# crash/interrupted.test.fg the hooks that ran again
+export FOGU_TESTLIB_LOG="$tmp/log" FOGU_TESTLIB_HOOKS="$tmp/hooks"
 t0=$(ms)
 check 1 crash.expected crash --timeout 1s
 t1=$(ms)
-unset FOGU_TESTLIB_LOG
+unset FOGU_TESTLIB_LOG FOGU_TESTLIB_HOOKS
 cmp -s "$tmp/log" "$dir/cleanup.log" || { echo "FAIL the cleanup of crash/cleanup.test.fg"; diff "$dir/cleanup.log" "$tmp/log" | head -20; fail=1; }
+cmp -s "$tmp/hooks" "$dir/interrupted.log" || { echo "FAIL the hooks of crash/interrupted.test.fg"; diff "$dir/interrupted.log" "$tmp/hooks" | head -20; fail=1; }
 [ $((t1 - t0)) -lt 50000 ] || { echo "FAIL crash/ took $((t1 - t0)) ms"; fail=1; }
 left fork
 # the same with a new `fogu jit` for each process, as on Windows
