@@ -312,11 +312,9 @@ class Checker implements vscode.Disposable {
     if (info) {
       // the compiler gives real paths; the open files are known by the paths that VS Code gives them
       info.modules = info.modules.map((m) => (core.samePath(m, file) ? file : openPath(m)))
-      // a check that stopped at an error has the types of what it saw before it; of the last one, only those
-      // that cannot be stale
-      const here = report && core.samePath(isAbsolute(report.file) ? report.file : resolve(dirname(file), report.file), file)
-      const merged = report ? types.merge(known.get(key), info, text, here ? report.line : Infinity) : info
-      known.set(key, { info: merged, text })
+      // a check that stopped at an error has the types of what it saw before it, and only those: an old type
+      // could be stale, as what it came from may have changed
+      known.set(key, { info, text })
       stale()
     }
     void resolveImports(file, text)

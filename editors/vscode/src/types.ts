@@ -1,6 +1,6 @@
 // What a name is: the types come from the compiler (`fogu check --types`), the members of the standard
 // modules from their source (`fogu modules`), and those of other files from the files.
-import { code, declarations, imports, jsonLines, lineAt, lineText, moduleFile, remember, type Declaration, type Kind } from './core.ts'
+import { code, declarations, imports, jsonLines, lineAt, moduleFile, remember, type Declaration, type Kind } from './core.ts'
 
 /** Each name where it is used: name, line, column (from 1, in UTF-16) and type; `T$m2` is from `modules[2]`. */
 export type Info = { types: [string, number, number, string][]; modules: string[] }
@@ -37,45 +37,6 @@ export type Member = {
 
 export const parseInfo = (stdout: string): Info | undefined =>
   jsonLines(stdout).find((o) => Array.isArray(o.types) && Array.isArray(o.modules)) as Info | undefined
-
-/**
- * The types of a check that stopped at an error, with some of the last check's for the names it did not reach:
- * the compiler gives the types of what it checked before the error. An old type is kept only for a name whose
- * declarations are all above the error and are written as they were when it was given (lines may have moved);
- * any other old type could be stale, and is dropped. `T$m2` of `before` is renumbered for `now`.
- */
-export function merge(before: Known | undefined, now: Info, text: string, error: number): Info {
-  if (!before) return now
-  const modules = [...now.modules]
-  const index = (m: string) => {
-    const i = modules.indexOf(m)
-    return i >= 0 ? i : modules.push(m) - 1
-  }
-  const renumber = (type: string) => type.replace(/\$m(\d+)/g, (all, n: string) => {
-    const m = before.info.modules[Number(n)]
-    return m === undefined ? all : `$m${index(m)}`
-  })
-  const seen = new Set(now.types.map((t) => t[0]))
-  const [then, later] = [declaredLines(before.text), declaredLines(text)]
-  /** How many lines the declarations of `name` moved, if it can be kept. */
-  const moved = new Map<string, number | undefined>()
-  const shift = (name: string) => {
-    if (moved.has(name)) return moved.get(name)
-    const [a, b] = [then.get(name) ?? [], later.get(name) ?? []]
-    const same = a.length > 0 && a.length === b.length && b.every((line, i) => line < error && lineText(text, line).trim() === lineText(before.text, a[i]!).trim())
-    const deltas = new Set(b.map((line, i) => line - a[i]!))
-    const delta = same && deltas.size === 1 ? [...deltas][0] : undefined
-    moved.set(name, delta)
-    return delta
-  }
-  const old: [string, number, number, string][] = []
-  for (const [n, l, c, t] of before.info.types) {
-    if (seen.has(n)) continue
-    const delta = shift(n)
-    if (delta !== undefined) old.push([n, l + delta, c, renumber(t)])
-  }
-  return { types: [...now.types, ...old], modules }
-}
 
 /** Types, with the text they were given for. */
 export type Known = { info: Info; text: string }
@@ -373,16 +334,40 @@ function usesOf(info: Info, name: string): Info['types'] {
   return all.get(name) ?? []
 }
 
+/** The names that a function declares itself: its parameters, and its `let`, `const` and `for`. */
+const declaredIn = remember((_text: string) => new Map<number, Set<string>>())
+function localsOf(text: string, f: Declaration): Set<string> {
+  const known = declaredIn(text)
+  let out = known.get(f.start)
+  if (out) return out
+  const clean = code(text)
+  out = new Set<string>()
+  for (const p of signature(f.detail)?.params ?? []) out.add(bound(p.replace(/^(?:&|mut\s)+/, '')))
+  const to = f.stop > f.start ? f.stop : clean.length
+  for (const b of scan(clean, f.start, to)) for (const n of b.names) out.add(bound(n))
+  const body = clean.slice(f.start, to)
+  for (const m of body.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) out.add(n.trim())
+  for (const m of body.matchAll(/\bfn\s*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) out.add(bound(p))
+  known.set(f.start, out)
+  return out
+}
+
 /**
- * The type that the compiler gave to a name at `at`: that of its closest use before it, in the same function
- * (another function may have a local of the same name); for a name of the top level, of any use.
+ * The type that the compiler gave to a name at `at`: that of its closest use before it. A local is looked for in
+ * its function only (another function may have a local of the same name); a name of the top level, in the uses
+ * outside the functions that have a local of that name.
  */
 function typeOf(w: World, name: string, at: number): string | undefined {
   let all = usesOf(w.info, name)
+  if (!all.length) return undefined
   const inside = enclosing(w.text, at)
-  if (inside && !globals(w.text).has(name)) {
-    const [from, to] = [lineAt(w.text, inside.start), inside.stop > inside.start ? lineAt(w.text, inside.stop) : Infinity]
+  const lines = (f: Declaration): [number, number] => [lineAt(w.text, f.start), f.stop > f.start ? lineAt(w.text, f.stop) : Infinity]
+  if (inside && (localsOf(w.text, inside).has(name) || !globals(w.text).has(name))) {
+    const [from, to] = lines(inside)
     all = all.filter((t) => t[1] >= from && t[1] <= to)
+  } else {
+    const shadowed = bodies(w.text).filter((f) => localsOf(w.text, f).has(name)).map(lines)
+    all = all.filter((t) => !shadowed.some(([from, to]) => t[1] >= from && t[1] <= to))
   }
   const line = lineAt(w.text, at)
   return (all.filter((t) => t[1] <= line).at(-1) ?? all[0])?.[3]
@@ -411,7 +396,6 @@ function scan(clean: string, from: number, to: number): Binding[] {
   }
   return out
 }
-const bindings = remember((text: string): Binding[] => scan(code(text), 0, Infinity))
 
 /** The bindings of the function that `at` is in, before `at`; outside a function, none. The last one is kept. */
 let scanned: { text: string; from: number; at: number; found: Binding[] } | undefined
@@ -437,24 +421,6 @@ const topBindings = remember((text: string): Binding[] => {
   return out
 })
 const bound = (part: string) => part.split(':')[0]!.trim()
-
-/** Each name of a text -> the lines, from 1, where it is declared: let, const, for, parameters. */
-const declaredLines = remember((text: string): Map<string, number[]> => {
-  const out = new Map<string, number[]>()
-  const add = (name: string, at: number) => {
-    if (!NAME.test(name)) return
-    const line = lineAt(text, at)
-    const list = out.get(name)
-    if (!list) out.set(name, [line])
-    else if (list.at(-1) !== line) list.push(line)
-  }
-  for (const b of bindings(text)) for (const n of b.names) add(bound(n), b.at)
-  const clean = code(text)
-  for (const m of clean.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) add(n.trim(), m.index)
-  for (const m of clean.matchAll(/\bfn\b[^(\n]*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) add(bound(p.replace(/^(?:&|mut\s)+/, '')), m.index)
-  for (const d of bodies(text)) if (d.kind === 'method') for (const p of signature(d.detail)?.params ?? []) add(bound(p), d.start)
-  return out
-})
 
 /** The literal types: what a number, a text or a bool is. */
 function literal(right: string): string | undefined {

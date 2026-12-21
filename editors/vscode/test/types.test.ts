@@ -114,49 +114,74 @@ test('the arguments of a call', { skip }, () => {
   assert.equal(at('[1, |'), undefined)
 })
 
-test('the types of the last check, for what a check that stopped did not reach', () => {
-  const text = 'fn main() {\n  let a = json.object()\n  let b = 1\n  let c = fs.stat("/")\n}\n'
-  const before: types.Known = { info: { types: [['a', 2, 7, 'Json$m0'], ['b', 3, 7, 'int']], modules: ['fogu:json'] }, text }
-  const now: types.Info = { types: [['b', 3, 7, 'str'], ['c', 4, 7, 'Stat$m1']], modules: ['fogu:time', 'fogu:fs'] }
-  // a is above the error and written as it was: kept, and renumbered
-  assert.deepEqual(types.merge(before, now, text, 5), {
-    types: [['b', 3, 7, 'str'], ['c', 4, 7, 'Stat$m1'], ['a', 2, 7, 'Json$m2']],
-    modules: ['fogu:time', 'fogu:fs', 'fogu:json'],
-  })
-  // the error is above it: dropped
-  assert.deepEqual(types.merge(before, now, text, 2).types.map((t) => t[0]), ['b', 'c'])
-  // lines were added above it: kept, on its new line
-  const moved = '\n\n' + text
-  assert.deepEqual(types.merge(before, now, moved, 9).types.at(-1), ['a', 4, 7, 'Json$m2'])
-  // its declaration changed: dropped
-  assert.deepEqual(types.merge(before, now, text.replace('json.object()', '1'), 5).types.map((t) => t[0]), ['b', 'c'])
-  assert.equal(types.merge(undefined, now, text, 1), now)
-})
-
-/** What a hover on the last `word` of `v2` says, with the types of a check of `v1` and of a check of `v2`. */
-function stale(v1: string, v2: string, word: string): string | undefined {
+/**
+ * What a hover on the last `word` of `v2` says after a check of `v1` and then of `v2`, as the extension does it:
+ * the types of the last check only, and what is written for the rest. `old` is what it said of `v1`: when `v2`
+ * does not compile, the answer is the right type or nothing, never `old`.
+ */
+function stale(v1: string, v2: string, word: string, right: string, from = file): void {
   const check = (text: string) => {
-    const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: text, encoding: 'utf8' })
-    return { report: core.parseReport(r.stdout), info: types.parseInfo(r.stdout)! }
+    const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', from], { input: text, encoding: 'utf8' })
+    return types.parseInfo(r.stdout) ?? { types: [], modules: [] }
   }
-  const [a, b] = [check(v1), check(v2)]
-  const info = b.report ? types.merge({ info: a.info, text: v1 }, b.info, v2, b.report.line) : b.info
-  return types.describe({ file, text: v2, info, standard: {}, read: () => undefined }, v2.lastIndexOf(word) + 1)?.detail
+  const hover = (text: string) => types.describe({ file: from, text, info: check(text), standard: {}, read: (p) => (existsSync(p) ? readFileSync(p, 'utf8') : undefined) }, text.lastIndexOf(word) + 1)?.detail
+  const old = hover(v1)
+  const now = hover(v2)
+  assert.notEqual(old, right, `the case shows a change: ${old}`)
+  assert.ok(now === right || now === undefined || now === word.replace(/\W.*$/, ''), `${JSON.stringify(v2)}: ${now}, not ${right} or nothing (it was ${old})`)
 }
 
 test('no stale type after a check that stopped at an error (the cases of the review)', { skip }, () => {
   // A: an error in the syntax, and the value changed
-  assert.equal(stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x = "hi"\n  print(x)\n  print(\n}\n', 'x)'), 'x: str')
+  stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x = "hi"\n  print(x)\n  print(\n}\n', 'x)', 'x: str')
   // B: the type is written
-  assert.equal(stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x: String = "hi"\n  print(x)\n  let y: int = "a"\n}\n', 'x)'), 'x: String')
+  stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x: String = "hi"\n  print(x)\n  let y: int = "a"\n}\n', 'x)', 'x: String')
   // C: a type error above, and a later local changed
-  assert.equal(stale('fn main() {\n  let a = 1\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let a: int = "s"\n  let x = "now a string"\n  print(x)\n}\n', 'x)'), 'x: str')
+  stale('fn main() {\n  let a = 1\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let a: int = "s"\n  let x = "now a string"\n  print(x)\n}\n', 'x)', 'x: str')
   // D: lines moved, and a local of the same name in another function
-  assert.equal(stale('fn f() {\n  let x = 1\n  print(x)\n}\nfn main() {\n  let x = "s"\n  print(x)\n}\n', 'fn f() {\n  let x = 1\n  print(x)\n}\n\n\n\n\n\nfn main() {\n  let q: int = "e"\n  let x = 2.5\n  print(x)\n}\n', 'x)'), 'x: float')
+  stale('fn f() {\n  let x = 1\n  print(x)\n}\nfn main() {\n  let x = "s"\n  print(x)\n}\n', 'fn f() {\n  let x = 1\n  print(x)\n}\n\n\n\nfn main() {\n  let q: int = "e"\n  let x = 2.5\n  print(x)\n}\n', 'x)', 'x: float')
   // E: the check stopped before the local
-  assert.equal(stale('fn main() {\n  let a = 1\n  let x = 1\n  print(a, x)\n}\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let x = "s"\n  print(x)\n}\n', 'x)'), 'x: str')
+  stale('fn main() {\n  let a = 1\n  let x = 1\n  print(a, x)\n}\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let x = "s"\n  print(x)\n}\n', 'x)', 'x: str')
   // F: the local is now something else
-  assert.equal(stale('fn main() {\n  let a = 1\n  let count = 1\n  print(a, count)\n}\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let count = new Thing()\n  print(count)\n}\nstruct Thing { n: int = 0 }\n', 'count)'), 'count: Thing')
+  stale('fn main() {\n  let a = 1\n  let count = 1\n  print(a, count)\n}\nstruct Thing { n: int = 0 }\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let count = new Thing()\n  print(count)\n}\nstruct Thing { n: int = 0 }\n', 'count)', 'count: Thing')
+  // G: a declaration on two lines
+  stale('fn main() {\n  let x =\n    1\n  print(x)\n}\n', 'fn main() {\n  let x =\n    "s"\n  print(x)\n  print(\n}\n', 'x)', 'x: str')
+  // I: what it comes from changed: the return type of a function
+  stale('fn f(): int { return 1 }\nfn main() {\n  let x = f()\n  print(x)\n}\n', 'fn f(): str { return "a" }\nfn main() {\n  let x = f()\n  print(x)\n  print(\n}\n', 'x)', 'x: str')
+  // J: the type of a parameter
+  stale('fn g(a: int) {\n  let x = a\n  print(x)\n}\nfn main() {}\n', 'fn g(a: str) {\n  let x = a\n  print(x)\n  print(\n}\nfn main() {}\n', 'x)', 'x: str')
+  // K: the type of a field
+  stale('struct P { n: int = 0 }\nfn main() {\n  let p = new P()\n  let x = p.n\n  print(x)\n}\n', 'struct P { n: str = "" }\nfn main() {\n  let p = new P()\n  let x = p.n\n  print(x)\n  print(\n}\n', 'x)', 'x: str')
+  // L: a constant
+  stale('const K = 1\nfn main() {\n  let x = K\n  print(x)\n}\n', 'const K = "a"\nfn main() {\n  let x = K\n  print(x)\n  print(\n}\n', 'x)', 'x: str')
+  // an imported file changed, and has an error now
+  const dir = mkdtempSync(join(tmpdir(), 'fogu-stale-'))
+  const main = join(dir, 'main.fg')
+  const uses = 'import * as dep from "./dep"\nfn main() {\n  let x = dep.f()\n  print(x)\n}\n'
+  writeFileSync(join(dir, 'dep.fg'), 'export fn f(): int { return 1 }\n')
+  const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', main], { input: uses, encoding: 'utf8' })
+  const before = types.describe({ file: main, text: uses, info: types.parseInfo(r.stdout)!, standard: {}, read: (p) => readFileSync(p, 'utf8') }, uses.lastIndexOf('x)') + 1)?.detail
+  assert.equal(before, 'x: int')
+  writeFileSync(join(dir, 'dep.fg'), 'export fn f(): str { return "a" }\nfn broken( {\n')
+  const after = spawnSync(fogu, ['check', '--json', '--types', '--stdin', main], { input: uses, encoding: 'utf8' })
+  assert.ok(core.parseReport(after.stdout), 'the import has an error')
+  const now = types.describe({ file: main, text: uses, info: types.parseInfo(after.stdout) ?? { types: [], modules: [] }, standard: {}, read: (p) => readFileSync(p, 'utf8') }, uses.lastIndexOf('x)') + 1)?.detail
+  assert.ok(now === 'x: str' || now === undefined || now === 'x', `the imported file changed: ${now}`)
+})
+
+test('a name of the top level is not typed by a local of the same name in another function', { skip }, () => {
+  // main does not use n: its only uses after line 1 are those of the local of f
+  const good = 'const n = [1, 2]\nfn f() {\n  let n = "s"\n  print(n)\n}\nfn main() {\n  print(1)\n}\n'
+  const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: good, encoding: 'utf8' })
+  const info = types.parseInfo(r.stdout)!
+  const text = good.replace('print(1)', 'n.')
+  const w: types.World = { file, text, info, standard: {}, read: () => undefined }
+  const names = types.completions(w, text.lastIndexOf('n.') + 2)?.map((m) => m.name) ?? []
+  assert.ok(names.includes('push'), names.join(','))
+  // and in f, the local
+  const inF = good.replace('  print(n)\n}\nfn main', '  n.\n}\nfn main')
+  const local = types.completions({ ...w, text: inF }, inF.indexOf('n.\n') + 2)?.map((m) => m.name) ?? []
+  assert.ok(local.includes('len') && !local.includes('push'), local.join(','))
 })
 
 test('completion without a dot is fast on a big file', () => {
