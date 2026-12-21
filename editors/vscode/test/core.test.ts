@@ -92,6 +92,23 @@ test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler 
   assert.equal(core.entryOf(join(root, 'app')), join(root, 'app/main.fg'))
 })
 
+test('warnings are not errors', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
+  // a fogu that also prints a warning, before and after what the real one prints
+  const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  const warns = join(root, 'fogu')
+  const warning = '{"file":"new.fg","line":1,"column":1,"endLine":1,"endColumn":3,"message":"careful","severity":"warning"}'
+  writeFileSync(warns, `#!/bin/sh\necho '${warning}'\n"${fogu}" "$@"\ns=$?\necho '${warning}'\nexit $s\n`)
+  chmodSync(warns, 0o755)
+  const check = (text: string) => spawnSync(warns, ['check', '--json', '--types', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout
+  const fine = check('fn main() { }')
+  assert.equal(core.parseReport(fine), undefined)
+  assert.deepEqual(core.parseWarnings(fine).map((w) => w.message), ['careful', 'careful'])
+  const bad = check('fn main() {\n    print(missing)\n}\n')
+  assert.equal(core.parseReport(bad)?.line, 2)
+  // a line that is not JSON, or not a report, is left out
+  assert.equal(core.parseReport('{"types":[],"modules":[]}\n{oops\n'), undefined)
+})
+
 test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/fogu.json'), 'utf8'))
   const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'import', 'importstd'])

@@ -2,13 +2,34 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { delimiter, dirname, extname, join } from 'node:path'
 
-/** One error, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
-export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null }
+/** One error, or warning, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
+export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null; severity?: string }
 
+/** The JSON objects that fogu printed, one a line; the other lines are not JSON. */
+export function jsonLines(stdout: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('{')) continue
+    try {
+      const value: unknown = JSON.parse(line)
+      if (value && typeof value === 'object' && !Array.isArray(value)) out.push(value as Record<string, unknown>)
+    } catch {
+      // not JSON
+    }
+  }
+  return out
+}
+
+const isReport = (o: Record<string, unknown>) => typeof o.file === 'string' && typeof o.message === 'string' && typeof o.line === 'number'
+
+/** The error of a check: not a warning, and not the line of the types that follows it. */
 export function parseReport(stdout: string): Report | undefined {
-  // with --types a line {"types": …} follows, also when there is no error
-  const line = stdout.split('\n').find((l) => l.startsWith('{"file"'))
-  return line ? (JSON.parse(line) as Report) : undefined
+  return jsonLines(stdout).find((o) => isReport(o) && o.severity !== 'warning') as Report | undefined
+}
+
+/** The warnings of a check. */
+export function parseWarnings(stdout: string): Report[] {
+  return jsonLines(stdout).filter((o) => isReport(o) && o.severity === 'warning') as Report[]
 }
 
 function isExecutable(path: string): boolean {
@@ -42,30 +63,69 @@ export function allFogus(setting: string, env: Record<string, string | undefined
 
 export type Version = { major: number; minor: number; patch: number; text: string }
 
-/** `fogu 0.9.0-beta.1` -> 0.9.0-beta.1 */
-export function parseVersion(stdout: string): Version | undefined {
-  const m = /(\d+)\.(\d+)\.(\d+)([-+][\w.+-]*)?/.exec(stdout)
-  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), text: m[0] } : undefined
+/** `fogu 0.9.0-beta.1` -> 0.9.0-beta.1, also `fogu 0.9`: the version after the word fogu, not any number. */
+export function parseVersion(output: string): Version | undefined {
+  const m = /(?:^|\s)fogu\s+v?(\d+)\.(\d+)(?:\.(\d+))?([-+][\w.+-]*)?(?=\s|$)/im.exec(output)
+  if (!m) return undefined
+  const text = `${m[1]}.${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}${m[4] ?? ''}`
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3] ?? 0), text }
 }
 
 /** Can this version answer `check --json --types` and `modules`, which the extension is built on? */
 export const supported = (v: Version | undefined) => !!v && (v.major > 0 || v.minor >= 9)
 
-/** The file itself, through links; on Windows, with the case that the disk has. */
+const reals = new Map<string, string>()
+
+/** The file itself, through links; on Windows, with the case that the disk has. Remembered until `forgetPaths`. */
 export function real(path: string): string {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return path
+  let found = reals.get(path)
+  if (found === undefined) {
+    try {
+      found = realpathSync.native(path)
+    } catch {
+      found = path
+    }
+    if (reals.size > 2000) reals.clear()
+    reals.set(path, found)
   }
+  return found
 }
 
-/** Do both name the same file? The compiler gives real paths (`C:\\…`); VS Code gives `c:\\…`, and links. */
+/** Files may have moved: before each check, and when files change. */
+export function forgetPaths(): void {
+  reals.clear()
+}
+
+const folding = new Map<string, boolean>()
+
+/** Does the volume of `path` ignore case? Asked once per root folder: on macOS it usually does, not always. */
+function ignoresCase(path: string): boolean {
+  if (process.platform === 'win32') return true
+  if (process.platform !== 'darwin') return false
+  const root = path.split(/[\\/]/).slice(0, 3).join('/')
+  let found = folding.get(root)
+  if (found === undefined) {
+    try {
+      const flipped = root.replace(/\p{L}/u, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
+      found = flipped !== root && existsSync(flipped) && statSync(flipped).ino === statSync(root).ino
+    } catch {
+      found = false
+    }
+    folding.set(root, found)
+  }
+  return found
+}
+
+/**
+ * Do both name the same file? The compiler gives real paths (`C:\\…`); VS Code gives `c:\\…`, and links. Names are
+ * compared in NFC, as macOS may give them in NFD, and without case only where the disk ignores it.
+ */
 export function samePath(a: string, b: string): boolean {
   if (a === b) return true
   if (a.startsWith('fogu:') || b.startsWith('fogu:')) return false
-  const [x, y] = [real(a), real(b)]
-  return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y
+  const [x, y] = [real(a).normalize('NFC'), real(b).normalize('NFC')]
+  if (x === y) return true
+  return ignoresCase(x) && x.toLowerCase() === y.toLowerCase()
 }
 
 /** The folder with the fogu.json of the project that has `file`. */
@@ -90,9 +150,47 @@ export function entryOf(root: string): string {
 }
 
 /** The same text without comments and the contents of strings, with every character at the same place. */
-export function code(text: string): string {
+export const code = remember((text: string): string => {
   const blank = (s: string) => s.replace(/[^\n]/g, ' ')
   return text.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[^]|[^`\\])*`/g, blank)
+})
+
+/** `f`, which remembers its last few answers: the same text is read many times for one request. */
+export function remember<T>(f: (text: string) => T, size = 8): (text: string) => T {
+  const last = new Map<string, T>()
+  return (text) => {
+    const known = last.get(text)
+    if (known !== undefined) return known
+    const value = f(text)
+    if (last.size >= size) last.delete(last.keys().next().value!)
+    last.set(text, value)
+    return value
+  }
+}
+
+/** The offsets where the lines of a text start. */
+const lineStarts = remember((text: string): number[] => {
+  const out = [0]
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) out.push(i + 1)
+  return out
+})
+
+/** The line, from 1, of the offset `at`. */
+export function lineAt(text: string, at: number): number {
+  const starts = lineStarts(text)
+  let [lo, hi] = [0, starts.length - 1]
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (starts[mid]! <= at) lo = mid
+    else hi = mid - 1
+  }
+  return lo + 1
+}
+
+/** The text of line `n`, from 1. */
+export function lineText(text: string, n: number): string {
+  const starts = lineStarts(text)
+  return n < 1 || n > starts.length ? '' : text.slice(starts[n - 1], (starts[n] ?? text.length + 1) - 1)
 }
 
 export const isTest = (file: string) => file.endsWith('.test.fg')
@@ -108,7 +206,9 @@ const DECLARATION = new RegExp(`\\b(fn|struct|let|const)\\s+(${NAME})`, 'uy')
 const FIELD = new RegExp(`(${NAME})\\s*(?::|(\\())`, 'uy')
 
 /** The declarations at the top level of a file, and the members of its structs. */
-export function declarations(text: string): Declaration[] {
+export const declarations = remember(declare)
+
+function declare(text: string): Declaration[] {
   const clean = code(text)
   const out: Declaration[] = []
   const lineFrom = (at: number) => text.slice(at, (text.indexOf('\n', at) + 1 || text.length + 1) - 1).replace(/\s*\{.*$/, '').trim()
@@ -131,7 +231,7 @@ export function declarations(text: string): Declaration[] {
         struct = undefined
       }
     }
-    if (!/[\p{L}_]/u.test(c) || /[\p{L}\p{N}_]/u.test(clean[i - 1] ?? '')) continue
+    if (!letter(c) || word(clean[i - 1] ?? '')) continue
     const inside = depth === 1 ? struct : undefined
     if (depth === 0 || inside) {
       DECLARATION.lastIndex = i
@@ -158,15 +258,31 @@ export function declarations(text: string): Declaration[] {
       }
     }
     // skip the rest of the word
-    while (/[\p{L}\p{N}_]/u.test(clean[i + 1] ?? '')) i++
+    while (word(clean[i + 1] ?? '')) i++
   }
+  // a function that is not closed, while it is written, goes to the end
+  if (open) open.stop = clean.length
   return out
+}
+
+/** A letter or `_`; and that, or a digit. Plain ASCII is answered without a regex. */
+function letter(c: string): boolean {
+  const n = c.charCodeAt(0)
+  if (n < 128) return (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || n === 95
+  return /[\p{L}_]/u.test(c)
+}
+function word(c: string): boolean {
+  const n = c.charCodeAt(0)
+  if (n < 128) return (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || n === 95 || (n >= 48 && n <= 57)
+  return c !== '' && /[\p{L}\p{N}_]/u.test(c)
 }
 
 export type Import = { path: string; names: Map<string, string>; modules: string[] }
 
 /** `import { a as b } from "./m"`, `import * as m from`, `import m from`: local name -> name in the module. */
-export function imports(text: string): Import[] {
+export const imports = remember(importsOf)
+
+function importsOf(text: string): Import[] {
   const out: Import[] = []
   for (const m of text.matchAll(/^[ \t]*import\s+([^"'\n]*(?:\{[^}]*\})?[^"'\n]*?)\s*from\s*["']([^"'\n]+)["']/gm)) {
     const [, what = '', path = ''] = m
@@ -221,7 +337,7 @@ export const builtins: Record<string, string> = {
   int: 'int(x) — converts to int, a 64-bit integer.',
   float: 'float(x) — converts to float, with 64 bits.',
   str: 'str(x) — converts to text.',
-  String: 'String(x) — an owned copy of a text. A String has one owner and is freed with it.',
+  String: 'String(x) — converts a number, bool, char or text to an owned text; of a text, a copy. A String has one owner and is freed with it.',
   char: 'char(n) — the character with that code.',
   fg: 'fg f(args) — starts a cooperative task.',
 }

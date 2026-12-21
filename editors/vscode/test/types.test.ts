@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as types from '../src/types.ts'
+import * as core from '../src/core.ts'
 
 const fogu = process.env.FOGU || join(import.meta.dirname, '../../../bin/fogu')
 const skip = !existsSync(fogu) && 'bin/fogu does not exist'
@@ -114,13 +115,71 @@ test('the arguments of a call', { skip }, () => {
 })
 
 test('the types of the last check, for what a check that stopped did not reach', () => {
-  const before: types.Info = { types: [['a', 1, 1, 'Json$m0'], ['b', 2, 1, 'int']], modules: ['fogu:json'] }
-  const now: types.Info = { types: [['b', 2, 1, 'str'], ['c', 3, 1, 'Stat$m1']], modules: ['fogu:time', 'fogu:fs'] }
-  assert.deepEqual(types.merge(before, now), {
-    types: [['b', 2, 1, 'str'], ['c', 3, 1, 'Stat$m1'], ['a', 1, 1, 'Json$m2']],
+  const text = 'fn main() {\n  let a = json.object()\n  let b = 1\n  let c = fs.stat("/")\n}\n'
+  const before: types.Known = { info: { types: [['a', 2, 7, 'Json$m0'], ['b', 3, 7, 'int']], modules: ['fogu:json'] }, text }
+  const now: types.Info = { types: [['b', 3, 7, 'str'], ['c', 4, 7, 'Stat$m1']], modules: ['fogu:time', 'fogu:fs'] }
+  // a is above the error and written as it was: kept, and renumbered
+  assert.deepEqual(types.merge(before, now, text, 5), {
+    types: [['b', 3, 7, 'str'], ['c', 4, 7, 'Stat$m1'], ['a', 2, 7, 'Json$m2']],
     modules: ['fogu:time', 'fogu:fs', 'fogu:json'],
   })
-  assert.equal(types.merge(undefined, now), now)
+  // the error is above it: dropped
+  assert.deepEqual(types.merge(before, now, text, 2).types.map((t) => t[0]), ['b', 'c'])
+  // lines were added above it: kept, on its new line
+  const moved = '\n\n' + text
+  assert.deepEqual(types.merge(before, now, moved, 9).types.at(-1), ['a', 4, 7, 'Json$m2'])
+  // its declaration changed: dropped
+  assert.deepEqual(types.merge(before, now, text.replace('json.object()', '1'), 5).types.map((t) => t[0]), ['b', 'c'])
+  assert.equal(types.merge(undefined, now, text, 1), now)
+})
+
+/** What a hover on the last `word` of `v2` says, with the types of a check of `v1` and of a check of `v2`. */
+function stale(v1: string, v2: string, word: string): string | undefined {
+  const check = (text: string) => {
+    const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: text, encoding: 'utf8' })
+    return { report: core.parseReport(r.stdout), info: types.parseInfo(r.stdout)! }
+  }
+  const [a, b] = [check(v1), check(v2)]
+  const info = b.report ? types.merge({ info: a.info, text: v1 }, b.info, v2, b.report.line) : b.info
+  return types.describe({ file, text: v2, info, standard: {}, read: () => undefined }, v2.lastIndexOf(word) + 1)?.detail
+}
+
+test('no stale type after a check that stopped at an error (the cases of the review)', { skip }, () => {
+  // A: an error in the syntax, and the value changed
+  assert.equal(stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x = "hi"\n  print(x)\n  print(\n}\n', 'x)'), 'x: str')
+  // B: the type is written
+  assert.equal(stale('fn main() {\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let x: String = "hi"\n  print(x)\n  let y: int = "a"\n}\n', 'x)'), 'x: String')
+  // C: a type error above, and a later local changed
+  assert.equal(stale('fn main() {\n  let a = 1\n  let x = 1\n  print(x)\n}\n', 'fn main() {\n  let a: int = "s"\n  let x = "now a string"\n  print(x)\n}\n', 'x)'), 'x: str')
+  // D: lines moved, and a local of the same name in another function
+  assert.equal(stale('fn f() {\n  let x = 1\n  print(x)\n}\nfn main() {\n  let x = "s"\n  print(x)\n}\n', 'fn f() {\n  let x = 1\n  print(x)\n}\n\n\n\n\n\nfn main() {\n  let q: int = "e"\n  let x = 2.5\n  print(x)\n}\n', 'x)'), 'x: float')
+  // E: the check stopped before the local
+  assert.equal(stale('fn main() {\n  let a = 1\n  let x = 1\n  print(a, x)\n}\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let x = "s"\n  print(x)\n}\n', 'x)'), 'x: str')
+  // F: the local is now something else
+  assert.equal(stale('fn main() {\n  let a = 1\n  let count = 1\n  print(a, count)\n}\n', 'fn main() {\n  let a = 1\n  print(a)\n  let b: int = "e"\n  let count = new Thing()\n  print(count)\n}\nstruct Thing { n: int = 0 }\n', 'count)'), 'count: Thing')
+})
+
+test('completion without a dot is fast on a big file', () => {
+  // 10k lines, 400 locals each made from the one before
+  let body = ''
+  for (let i = 0; i < 400; i++) body += `  let v${i} = v${Math.max(0, i - 1)}.next()\n`
+  let head = ''
+  for (let f = 0; f < 24; f++) head += `fn f${f}() {\n${body}}\n`
+  // a new text each time, as when typing; the best of three, as the machine may be busy
+  let took = Infinity
+  for (const typed of ['v', 'va', 'val']) {
+    const text = `${head}fn main() {\n${body}  ${typed}\n}\n`
+    assert.ok(text.split('\n').length > 10_000)
+    const at = text.lastIndexOf('\n}\n')
+    const w: types.World = { file: '/x/main.fg', text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
+    const start = performance.now()
+    const locals = types.localsAt(w, at)
+    // and the types of the first items that are shown
+    for (const l of locals.slice(0, 50)) types.typeAt(w, l.name, at)
+    took = Math.min(took, performance.now() - start)
+    assert.equal(locals.length, 400)
+  }
+  assert.ok(took < 100, `${took} ms`)
 })
 
 test('locals written after the last check', { skip }, () => {
@@ -131,7 +190,12 @@ test('locals written after the last check', { skip }, () => {
   // the right side is followed in the sources; a written type is taken as it is
   has('let v = json.parse("1")?\n    v.|', 'kind')
   has('const t, e = fs.stat("/")\n    t.|', 'size')
-  has('let ws: list<String> = []\n    ws.|', 'push', 'join')
+  has('let ws: list<String> = []\n    ws.|', 'push', 'join', 'clone', 'sort', 'map')
+  // an array has a fixed length
+  const array = after('let a: [int; 3] = [1, 2, 3]\n    a.|')
+  for (const name of ['len', 'clone', 'sort', 'map']) assert.ok(array.includes(name), `[int; 3] has ${name}: ${array}`)
+  for (const name of ['push', 'pop', 'sort_by']) assert.ok(!array.includes(name), `[int; 3] has no ${name}`)
+  has('let m: map<str, int> = {}\n    m.|', 'get', 'clone')
   has('const q = new Person()\n    q.|', 'greet')
   // nothing is guessed: an unknown right side gives nothing
   assert.deepEqual(after('const u = nowhere()\n    u.|'), [])
