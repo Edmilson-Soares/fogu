@@ -17,9 +17,6 @@ compiles_c() {
     case $1 in
       "$host") ;;
       *-apple-darwin) [ "$(uname -s)" = Darwin ] ;;
-      # MinGW itself, when it is there: the C that zig compiles for MinGW reaches the variables of ring through
-      # .refptr stubs that the ld of MinGW (gcc on Windows) does not find
-      *-windows-gnu) command -v x86_64-w64-mingw32-gcc >/dev/null ;;
       *) false ;;
     esac
 }
