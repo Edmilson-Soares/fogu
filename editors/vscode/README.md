@@ -14,24 +14,25 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 - **Run** above `fn main`, in the title of the editor and in the command palette; **Run Test** above each `test_` function of a `*.test.fg` file; also *Run All Tests*, *Build Executable*, *Build Executable and Run*, *New Project*, *Add Package*, *Install Packages* and *Show Output*.
 - Outline, and snippets: `main`, `fn`, `fnv` (closure), `fne` (with an error), `struct`, `structm` (with a method), `for`, `fori`, `while`, `if`, `ife`, `err`, `import`, `importstd`, `test`, `testfile`, `select`.
 - When an imported file changes, in the editor or on disk, the open files that import it are checked again; when `fogu.json` or `fogu.lock` change, packages are resolved again.
-- Errors and warnings of the compiler: a warning (`"severity": "warning"`) is shown as a warning.
 - Icons, all with the fg mark: `.fg`; `*.test.fg`, with a ✓ badge; `fogu.json`, with a `{}` badge; `fogu.lock`, with a padlock badge.
 
 ## What compiler 0.9.0-beta.1 does not give, so the extension does not show it
 
 These come with `fogu lsp`:
 
-- Types after the first error: the compiler gives the types of what it checked before it. Until the file compiles again, the extension keeps a type of the last check only for a name declared before the error whose declaration is the same text as then; for the others it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), and where it cannot follow it shows nothing rather than guess or show an old type.
+- Types after the first error: the compiler gives the types of what it checked before it, and the extension uses only those: it keeps no type of an earlier check, as what that type came from may have changed. For the rest it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), with the sources as they are now; where it cannot follow, it shows nothing.
 - After a dot on a value whose type is not known, nothing is suggested.
 - One error at a time: the compiler stops at the first.
 - Find all references, rename, auto-import, code actions, semantic highlighting.
 - Enums, generics and `match`: they are not in the language yet.
 
+Ready for a later compiler: beta.1 prints no warnings, but a check line with `"severity": "warning"` is shown as a warning, not as the error of the check, and does not make a package unresolved.
+
 What the extension writes itself, because no Fôgu source or compiler output has it:
 
 - the descriptions of the built-ins: `print`, `len`, `typeof`, `error`, `close`, `timeout`, `int`, `float`, `str`, `String`, `char`, `fg`;
-- the methods that the compiler implements itself: `push`, `pop`, `len`, `contains` and `clone` of lists (arrays have no `push` or `pop`), `has`, `get`, `remove`, `keys`, `values`, `len` and `clone` of maps;
-- the list of keywords and of the names of the built-in types;
+- the methods that the compiler implements itself, with these signatures and docs: of lists, `push(x)` "Adds at the end.", `pop()` "Removes the last element and gives it.", `len(): int`, `contains(x): bool`, `clone()` "A copy." (arrays have no `push` or `pop`); of maps, `has(key): bool`, `get(key, default)` "The value, or `default` if the key is not there.", `remove(key): bool` "Was it there?", `keys()` and `values()` "A list, in insertion order.", `len(): int`, `clone()` "A copy."; of text, `len(): int` "The number of characters."; of errors, the field `message: str`;
+- the list of keywords, and of the names of the built-in types: `bool`, `list`, `map`, `i8` … `i64`, `int8` … `int64`, `u8` … `u64`, `uint8` … `uint64`, `byte`, `usize`, `isize`, `float64`, `float32`, `bytes` (with `int`, `float`, `str`, `String`, `char` and `error`, which are built-in functions too);
 - the sentence that marks an `extern fn` as native: "Native function (C ABI): declared in Fôgu, defined in a linked library.";
 - forms derived from the sources: the methods of text and lists come from the functions of the prelude (`text_upper(s: str): String` is shown as `upper(): String`, `list_slice_to` as `slice(from, to)`, `list_sort_by` as `sort(f)`); a constructor is shown as `new Name(…)`, from the `new` method of the struct; an imported module as `module "path"`, with the first comment of its file;
 - the types of literals, for a local the compiler has not seen yet: `int`, `float`, `str`, `bool`.
