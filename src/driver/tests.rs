@@ -9,7 +9,6 @@
 
 use super::{packages, project};
 use crate::frontend::{self, modules::{Start, TEST_FILE as SUFFIX, TEST_PREFIX}};
-use std::io::Read;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,6 +36,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
         match a.as_str() {
             "-t" | "--filter" => options.filter = args.next().ok_or(USAGE)?.clone(),
             "--timeout" => options.timeout = args.next().and_then(|t| duration(t)).ok_or(USAGE)?,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
             a if a.starts_with('-') => return Err(format!("unknown option '{a}'\n{USAGE}")),
             path => options.paths.push(PathBuf::from(path)),
         }
@@ -110,77 +113,48 @@ fn tests_of(file: &str) -> Result<(Vec<String>, bool), String> {
 }
 
 fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
-    let start = Instant::now();
-    let failed = |text: String| (Outcome::Failed(text), start.elapsed());
+    let start_time = Instant::now();
     let mut command = Command::new(fogu);
-    command.args(["jit", "--test", &test.name]).arg(&test.file);
-    // only for `begin`: the time limit is for what runs, and not for the compiling
-    let mark = event_mark();
-    command.env("FOGU_TEST_EVENTS", &mark);
-    let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(e) => return failed(format!("could not start the test: {e}\n")),
+    command.args(["jit", "--test", &test.name]).arg(&test.file).stdin(Stdio::null());
+    // the programs that it starts are in its group, which is ended with it
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let (mut child, items) = match start(&mut command, &event_mark()) {
+        Ok(started) => started,
+        Err(e) => return (Outcome::Failed(format!("could not start the test: {e}\n")), start_time.elapsed()),
     };
-    // both pipes are read all the time: a full one would stop the test
-    let reader = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    };
-    let (began, begin) = mpsc::channel();
-    let out = {
-        let mut pipe = std::io::BufReader::new(child.stdout.take().expect("piped"));
-        let begin_line = format!("\u{1}fogu-test {mark} begin\n");
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let (mut bytes, mut line) = (Vec::new(), Vec::new());
-            while pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
-                match line.windows(begin_line.len()).position(|w| w == begin_line.as_bytes()) {
-                    Some(at) => {
-                        bytes.extend_from_slice(&line[..at]);
-                        let _ = began.send(Instant::now());
-                    }
-                    None => bytes.extend_from_slice(&line),
-                }
-                line.clear();
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    };
-    let err = reader(Box::new(child.stderr.take().expect("piped")));
-    let mut since = None;
-    let status = loop {
-        if since.is_none() {
-            since = begin.try_recv().ok();
+    let (mut text, mut began, mut exited) = (String::new(), None, None);
+    let ended = follow(&mut child, &items, timeout, &mut |item, now| match item {
+        Item::Output(output) => {
+            text += &output;
+            false
         }
-        let limit = if since.is_some() { timeout } else { timeout.max(COMPILING) };
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if since.unwrap_or(start).elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
+        Item::Event(event) => {
+            // `begin`: it is compiled, and its time starts
+            match event.split_once(' ') {
+                Some(("exit", code)) => exited = code.parse::<u32>().ok(),
+                _ if event == "begin" => began = Some(now),
+                _ => {}
             }
+            true
         }
-    };
-    let mut text = out.join().unwrap_or_default();
+    });
+    let time = began.unwrap_or(start_time).elapsed();
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    text += &err.join().unwrap_or_default();
-    match status {
-        Some(status) if status.success() => (Outcome::Passed, start.elapsed()),
-        Some(status) => {
+    match ended {
+        Ended::Status(status) if status.success() && exited.is_none() => (Outcome::Passed, time),
+        Ended::Status(status) => {
             if let Some(why) = super::crash(&status) {
                 text += &format!("the test was ended by the system: {why}\n");
+            } else if let Some(code) = exited {
+                text += &format!("the test ended the program with exit code {code}\n");
             }
-            failed(text)
+            (Outcome::Failed(text), time)
         }
-        None => failed(format!("{text}the test did not end in {timeout:?}\n")),
+        Ended::TimedOut => (Outcome::Failed(format!("{text}the test did not end in {timeout:?}\n")), time),
+        Ended::NotStarted(e) => (Outcome::Failed(format!("{text}could not start the test: {e}\n")), time),
     }
 }
 
@@ -333,14 +307,53 @@ fn run_all(tests: &[Test], options: &Options) -> Result<Count, String> {
 enum Place {
     /// Its top level, or `fogu:test` between two calls.
     Top,
-    /// A test: its `beforeEach`, its body (`test`) or its `afterEach`.
-    Test(usize, &'static str),
+    /// A test: its `beforeEach`, its body (`test`) or its `afterEach` (with the number of the afterEach).
+    Test(usize, &'static str, usize),
     /// The `beforeAll` of a group, with the tests that it prepares.
     BeforeAll(usize, Vec<usize>),
-    /// An `afterAll` of a group.
-    AfterAll(usize),
+    /// An `afterAll` of a group, and its number.
+    AfterAll(usize, usize),
     /// An `afterEach` of a test that already has its result: the cleanup that a process that ended owed.
-    Cleanup(usize),
+    Cleanup(usize, usize),
+}
+
+/// What started a task (fg): a test, or the beforeAll or the afterAll of a group (`OWNER` in fogu-std).
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Test(usize),
+    BeforeAll(usize),
+    AfterAll(usize),
+}
+
+impl Owner {
+    fn of(code: i64) -> Option<Owner> {
+        match code {
+            0.. => Some(Owner::Test(code as usize)),
+            -1 => None,
+            _ => {
+                let n = (-2 - code) as usize;
+                Some(if n % 2 == 0 { Owner::BeforeAll(n / 2) } else { Owner::AfterAll(n / 2) })
+            }
+        }
+    }
+
+    /// Is it what was running?
+    fn runs_in(&self, place: &Place) -> bool {
+        match (*self, place) {
+            (Owner::Test(id), Place::Test(t, ..) | Place::Cleanup(t, _)) => id == *t,
+            (Owner::BeforeAll(g), Place::BeforeAll(h, _)) => g == *h,
+            (Owner::AfterAll(g), Place::AfterAll(h, _)) => g == *h,
+            _ => false,
+        }
+    }
+
+    /// A test has its result; a hook that is not running has ended.
+    fn has_ended(&self, state: &Registered) -> bool {
+        match *self {
+            Owner::Test(id) => state.done.contains(&id),
+            _ => true,
+        }
+    }
 }
 
 /// The cleanup that a process owes when it ends: what the next one does first.
@@ -362,8 +375,8 @@ impl Owed {
     }
 }
 
-/// The number in the mark of the lines of `fogu:test` for one file: what the tests write cannot have it by
-/// chance, and they cannot read it (`fogu_std::base::test::setting`).
+/// On Windows, the number in the mark of the events of `fogu:test`, in the output: what the tests write does
+/// not have it by chance.
 fn event_mark() -> String {
     use std::hash::{BuildHasher, Hasher};
     let number = std::collections::hash_map::RandomState::new().build_hasher().finish();
@@ -378,8 +391,8 @@ struct Registered {
     groups: HashMap<usize, String>,
     done: Vec<usize>,
     owed: Owed,
-    /// The tests that failed after they ended, in a task that they started.
-    blamed: Vec<usize>,
+    /// What failed after it had ended, in a task that it started.
+    blamed: Vec<Owner>,
 }
 
 impl Registered {
@@ -387,11 +400,11 @@ impl Registered {
         self.names.get(&id).cloned().unwrap_or_default()
     }
 
-    /// "group > afterAll", or "afterAll" for the file.
-    fn after_all(&self, g: usize) -> String {
+    /// "group > afterAll", or "afterAll" for the file; the same for "beforeAll".
+    fn hook(&self, g: usize, hook: &str) -> String {
         match self.groups.get(&g) {
-            Some(name) if g != 0 => format!("{name} > afterAll"),
-            _ => "afterAll".to_string(),
+            Some(name) if g != 0 => format!("{name} > {hook}"),
+            _ => hook.to_string(),
         }
     }
 
@@ -422,7 +435,6 @@ impl Registered {
             }
         }
         self.note(id, failure);
-        self.blamed.push(id);
     }
 }
 
@@ -433,7 +445,6 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
     let mut runs = Runs { fogu, file, filter, timeout, mark: event_mark(), server: None };
     #[cfg(not(unix))]
     let mut runs = Runs { fogu, file, filter, timeout, mark: event_mark() };
-    let event_start = format!("\u{1}fogu-test {} ", runs.mark);
     let mut file_state = Registered::default();
     let state = &mut file_state;
     loop {
@@ -443,20 +454,22 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         let mut started = Instant::now();
         let mut finished = false;
         let mut events = 0;
-        // the test whose task is failing
+        // whose task is failing (`OWNER` in fogu-std)
         let mut blame = None;
         // the code of `exit(code)`
         let mut exited = None;
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
         let (cleanup, groups) = state.owed.settings();
-        let ended = runs.run(&list, &cleanup, &groups, &mut |line, now| {
-            let Some(at) = line.find(&event_start) else {
-                output += line;
-                return false;
+        let ended = runs.run(&list, &cleanup, &groups, &mut |item, now| {
+            let event = match item {
+                Item::Output(text) => {
+                    output += &text;
+                    return false;
+                }
+                Item::Event(event) => event,
             };
-            output += &line[..at];
             events += 1;
-            let event = line[at + event_start.len()..].trim_end_matches(['\n', '\r']);
+            let event = event.trim_end_matches(['\n', '\r']);
             let (kind, rest) = event.split_once(' ').unwrap_or((event, ""));
             let (id, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let number = id.parse::<usize>().unwrap_or(usize::MAX);
@@ -469,7 +482,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     state.groups.insert(number, unescape(rest));
                 }
                 "start" => {
-                    place = Place::Test(number, "beforeEach");
+                    place = Place::Test(number, "beforeEach", 0);
                     state.owed.test = Some((number, 0));
                     output.clear();
                     started = now;
@@ -479,17 +492,17 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     let mut numbers = more.split(' ').filter_map(|n| n.parse::<usize>().ok());
                     let n = numbers.next().unwrap_or(usize::MAX);
                     match what {
-                        "beforeEach" => place = Place::Test(n, "beforeEach"),
-                        "test" => place = Place::Test(n, "test"),
+                        "beforeEach" => place = Place::Test(n, "beforeEach", 0),
+                        "test" => place = Place::Test(n, "test", 0),
                         "afterEach" => {
                             let i = numbers.next().unwrap_or(0);
                             state.owed.test = Some((n, i + 1));
                             if state.done.contains(&n) {
                                 // the cleanup of a test of the process before
-                                place = Place::Cleanup(n);
+                                place = Place::Cleanup(n, i);
                                 output.clear();
-                                        } else {
-                                place = Place::Test(n, "afterEach");
+                            } else {
+                                place = Place::Test(n, "afterEach", i);
                             }
                         }
                         "beforeAll" => {
@@ -502,10 +515,10 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                             if let Some(owed) = state.owed.groups.iter_mut().find(|(g, _)| *g == n) {
                                 owed.1 = k + 1;
                             }
-                            place = Place::AfterAll(n);
+                            place = Place::AfterAll(n, k);
                             output.clear();
                             started = now;
-                                }
+                        }
                         _ => {}
                     }
                 }
@@ -536,12 +549,12 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                 }
                 "hookfail" => {
                     let text = std::mem::take(&mut output) + &message(rest);
-                    let name = state.after_all(number);
+                    let name = state.hook(number, "afterAll");
                     state.reports.push(Report { name, outcome: Outcome::Failed(text), time: now - started });
                 }
                 "note" => {
                     let note = message(rest);
-                    if matches!(place, Place::Cleanup(_)) {
+                    if matches!(place, Place::Cleanup(..)) {
                         output.clear();
                     }
                     state.note(number, &note);
@@ -556,7 +569,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                 }
                 "task" => {
                     // what comes after is the error of the task
-                    blame = Some(number);
+                    blame = id.parse::<i64>().ok().and_then(Owner::of);
                     output.clear();
                     return true;
                 }
@@ -577,23 +590,47 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        if let Some(why) = status.as_ref().and_then(super::crash) {
-            text += &format!("the test was ended by the system: {why}\n");
-        }
-        let said = |what: &str| match exited {
-            Some(code) if why.is_empty() => format!("the {what} ended the program with exit code {code}\n"),
+        // why it ended, for the test, the hook or the file
+        let crash = status.as_ref().and_then(super::crash);
+        let said = |what: &str| match (&crash, exited) {
+            (Some(crash), _) => format!("the {what} was ended by the system: {crash}\n"),
+            (None, Some(code)) if why.is_empty() => format!("the {what} ended the program with exit code {code}\n"),
             _ if why.is_empty() => String::new(),
             _ => format!("the {what} {why}\n"),
         };
-        // a task of a test that has ended: that test fails, and what the task interrupted runs again (a
-        // test that it interrupted has its afterEach first, `owed`)
-        let ended_before = blame.filter(|&o| state.done.contains(&o) && !state.blamed.contains(&o) && !matches!(place, Place::Test(id, _) if id == o));
+        // a task of a test or a hook that has ended: that one fails, and what the task interrupted runs again
+        let ended_before = blame.filter(|owner| !state.blamed.contains(owner) && !owner.runs_in(&place) && owner.has_ended(state));
         if let Some(owner) = ended_before {
-            state.fail_after(owner, &format!("{text}in a task (fg) that the test started, which failed after the test had ended\n"));
+            let failure = format!("{text}{}", said("task").replace("the task ", "the task (fg) "));
+            match owner {
+                Owner::Test(id) => state.fail_after(id, &format!("{failure}in a task (fg) that the test started, which failed after the test had ended\n")),
+                Owner::BeforeAll(g) | Owner::AfterAll(g) => {
+                    let hook = if matches!(owner, Owner::BeforeAll(_)) { "beforeAll" } else { "afterAll" };
+                    let name = state.hook(g, hook);
+                    let text = format!("{failure}in a task (fg) that the {hook} started, which failed after the {hook} had ended\n");
+                    state.reports.push(Report { name, outcome: Outcome::Failed(text), time: Duration::ZERO });
+                }
+            }
+            state.blamed.push(owner);
+            // the hook that it interrupted runs again, in the cleanup (a test runs again whole)
+            match place {
+                Place::Test(id, "afterEach", i) | Place::Cleanup(id, i) => state.owed.test = Some((id, i)),
+                Place::AfterAll(g, k) => {
+                    if let Some(owed) = state.owed.groups.iter_mut().find(|(owed, _)| *owed == g) {
+                        owed.1 = k;
+                    }
+                }
+                _ => {}
+            }
             continue;
         }
+        // a task of a hook, again (it runs again with what it is for)
+        if let Some(owner @ (Owner::BeforeAll(g) | Owner::AfterAll(g))) = blame.filter(|owner| !owner.runs_in(&place)) {
+            let hook = state.hook(g, if matches!(owner, Owner::BeforeAll(_)) { "beforeAll" } else { "afterAll" });
+            text += &format!("in a task (fg) that {hook} started\n");
+        }
         match place {
-            Place::Test(id, phase) => {
+            Place::Test(id, phase, _) => {
                 let text = match phase {
                     "test" => text + &said("test"),
                     _ => prefixed(&(text + &said("hook")), &format!("{phase} failed: ")),
@@ -607,11 +644,11 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     state.report(id, Outcome::Failed(text.clone()), Duration::ZERO);
                 }
             }
-            Place::AfterAll(g) => {
-                let name = state.after_all(g);
+            Place::AfterAll(g, _) => {
+                let name = state.hook(g, "afterAll");
                 state.reports.push(Report { name, outcome: Outcome::Failed(text + &said("hook")), time: started.elapsed() });
             }
-            Place::Cleanup(id) => {
+            Place::Cleanup(id, _) => {
                 let note = prefixed(&(text + &said("hook")), "afterEach failed: ");
                 state.note(id, &note);
             }
@@ -675,27 +712,124 @@ enum Ended {
 /// The longest that `fogu jit` may take to compile a test file, before it runs.
 const COMPILING: Duration = Duration::from_secs(300);
 
-/// A process with what it writes, out and error, in one stream and in order, a line at a time.
-fn start(command: &mut Command) -> Result<(std::process::Child, mpsc::Receiver<String>), String> {
-    let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
-    command.stdout(writer.try_clone().map_err(|e| e.to_string())?).stderr(writer);
-    let child = command.spawn().map_err(|e| e.to_string());
-    // the ends of the pipe that the process has: the stream ends with it
+/// What a process of the tests gives: what it writes (out and error together), or one of its events.
+enum Item {
+    Output(String),
+    Event(String),
+}
+
+/// Starts a process, with what it writes and its events in their order. On Unix the events have a pipe of
+/// their own, file descriptor 3 of the process (FOGU_TEST_EVENTS=fd:3), and each is answered on 4, which
+/// the programs that it starts do not get: what the tests write is only output. On Windows they are lines of the output with a mark
+/// (`event_mark`). Either way the tests are trusted code: this keeps a test from writing an event by
+/// accident, not one that sets out to.
+fn start(command: &mut Command, mark: &str) -> Result<(std::process::Child, mpsc::Receiver<Item>), String> {
+    let show = |e: std::io::Error| e.to_string();
+    let (reader, writer) = std::io::pipe().map_err(show)?;
+    command.stdout(writer.try_clone().map_err(show)?).stderr(writer);
+    #[cfg(unix)]
+    let (events, events_writer, answers) = {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let (events, events_writer) = std::io::pipe().map_err(show)?;
+        let (answers_reader, answers) = std::io::pipe().map_err(show)?;
+        let (fd, answers_fd) = (events_writer.as_raw_fd(), answers_reader.as_raw_fd());
+        command.env("FOGU_TEST_EVENTS", "fd:3");
+        // Safety: only fcntl, dup2 and close, between fork and exec
+        unsafe { command.pre_exec(move || fogu_std::base::test::events_to_3(fd, answers_fd)) };
+        let _ = mark;
+        (events, (events_writer, answers_reader), answers)
+    };
+    #[cfg(not(unix))]
+    command.env("FOGU_TEST_EVENTS", mark);
+    let child = command.spawn().map_err(show);
+    // the ends of the pipes that the process has: they end with it
     command.stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    drop(events_writer);
     let child = child?;
-    let (send, lines) = mpsc::channel();
+    let (send, items) = mpsc::channel();
+    #[cfg(unix)]
     std::thread::spawn(move || {
-        use std::io::BufRead;
-        let mut reader = std::io::BufReader::new(reader);
-        let mut line = Vec::new();
-        while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
-            if send.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
-                return;
-            }
-            line.clear();
-        }
+        fogu_std::base::test::follow(reader.into(), events.into(), answers.into(), |event, text| send.send(if event { Item::Event(text) } else { Item::Output(text) }).is_ok())
     });
-    Ok((child, lines))
+    #[cfg(not(unix))]
+    {
+        let start = format!("\u{1}fogu-test {mark} ");
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut reader = std::io::BufReader::new(reader);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&line).into_owned();
+                line.clear();
+                let items = match text.find(&start) {
+                    Some(at) => vec![Item::Output(text[..at].to_string()), Item::Event(text[at + start.len()..].trim_end_matches(['\n', '\r']).to_string())],
+                    None => vec![Item::Output(text)],
+                };
+                for item in items {
+                    if send.send(item).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    Ok((child, items))
+}
+
+/// Ends what is left of a process of the tests, and the programs that it started (its group).
+fn end_group(pid: u32) {
+    #[cfg(unix)]
+    fogu_std::base::test::kill_group(pid as i32);
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Follows a process that `start` started, until it ends: then the run ends, even if a program that it
+/// started still has its output, and the programs of its group are ended. `item` sees what it writes and
+/// its events, and says whether it was an event: each one starts the time limit again. Until the first,
+/// the program is compiled.
+fn follow(child: &mut std::process::Child, items: &mpsc::Receiver<Item>, timeout: Duration, item: &mut dyn FnMut(Item, Instant) -> bool) -> Ended {
+    let mut since = Instant::now();
+    let mut limit = timeout.max(COMPILING);
+    let mut status = None;
+    let ended = loop {
+        // after the end, what it wrote is already in the pipes
+        let left = if status.is_some() { Duration::from_millis(100) } else { limit.saturating_sub(since.elapsed()).min(Duration::from_millis(10)) };
+        match items.recv_timeout(left) {
+            Ok(next) => {
+                let now = Instant::now();
+                if item(next, now) && status.is_none() {
+                    since = now;
+                    limit = timeout;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break match status.map_or_else(|| child.wait(), Ok) {
+                    Ok(status) => Ended::Status(status),
+                    Err(e) => Ended::NotStarted(e.to_string()),
+                };
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(status) = status {
+                    break Ended::Status(status);
+                }
+                match child.try_wait() {
+                    Ok(Some(ended)) => status = Some(ended),
+                    Ok(None) if since.elapsed() < limit => {}
+                    _ => {
+                        end_group(child.id());
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Ended::TimedOut;
+                    }
+                }
+            }
+        }
+    };
+    end_group(child.id());
+    ended
 }
 
 /// The processes that run the registered tests of a file. On Unix, `fogu jit` compiles the file once and
@@ -706,7 +840,7 @@ struct Runs<'a> {
     file: &'a str,
     filter: &'a str,
     timeout: Duration,
-    /// Of the events.
+    /// Of the events, on Windows.
     mark: String,
     #[cfg(unix)]
     server: Option<Server>,
@@ -716,68 +850,65 @@ struct Runs<'a> {
 struct Server {
     process: std::process::Child,
     input: std::process::ChildStdin,
-    lines: mpsc::Receiver<String>,
+    items: mpsc::Receiver<Item>,
 }
 
 #[cfg(unix)]
 impl Drop for Server {
     fn drop(&mut self) {
-        // the end of its input ends it
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
 }
 
-/// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `status`, with its number and what came before
-/// it in the line (what a copy wrote without ending the line).
+/// An event of `fogu_std::base::test::serve`, `ready`, `pid` or `status`, with its number.
 #[cfg(unix)]
-fn server_event<'a>(line: &'a str, mark: &str) -> Option<(&'a str, i64, &'a str)> {
-    let start = format!("\u{1}fogu-test {mark} ");
-    let at = line.find(&start)?;
-    let event = line[at + start.len()..].trim_end_matches(['\n', '\r']);
+fn server_event(event: &str) -> Option<(&str, i64)> {
     let (kind, number) = event.split_once(' ').unwrap_or((event, "0"));
-    ["ready", "pid", "status"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0), &line[..at]))
+    ["ready", "pid", "status"].contains(&kind).then(|| (kind, number.parse().unwrap_or(0)))
 }
 
 impl Runs<'_> {
     fn command(&self) -> Command {
         let mut command = Command::new(self.fogu);
         command.args(["jit"]).arg(self.file).stdin(Stdio::null());
-        command.env("FOGU_TEST_EVENTS", &self.mark).env("FOGU_TEST_FILTER", self.filter);
+        command.env("FOGU_TEST_FILTER", self.filter);
         command
     }
 
-    /// Runs the registered tests of the file once; `event` sees each line that they write, and says whether
-    /// it was an event. Each event starts the time limit again: each call of a test or a hook has its own.
-    fn run(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+    /// Runs the registered tests of the file once; `item` sees what they write and their events, and says
+    /// whether it was an event. Each event starts the time limit again: each call of a test or a hook has
+    /// its own.
+    fn run(&mut self, done: &str, cleanup: &str, groups: &str, item: &mut dyn FnMut(Item, Instant) -> bool) -> Ended {
         #[cfg(unix)]
         if std::env::var_os("FOGU_TEST_NO_FORK").is_none() {
-            return self.run_copy(done, cleanup, groups, event);
+            return self.run_copy(done, cleanup, groups, item);
         }
-        self.run_fresh(done, cleanup, groups, event)
+        self.run_fresh(done, cleanup, groups, item)
     }
 
-    /// The same, in a copy of the process that compiled the file. The run ends when the copy ends, even if a
-    /// program that it started still has its output.
+    /// The same, in a copy of the process that compiled the file, in a group of its own. The run ends when
+    /// the copy ends, and then what is left of its group is ended.
     #[cfg(unix)]
-    fn run_copy(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+    fn run_copy(&mut self, done: &str, cleanup: &str, groups: &str, item: &mut dyn FnMut(Item, Instant) -> bool) -> Ended {
         use std::io::Write;
         use std::os::unix::process::ExitStatusExt;
         if self.server.is_none() {
             let mut command = self.command();
             command.env("FOGU_TEST_SERVER", "1").stdin(Stdio::piped());
-            let (mut process, lines) = match start(&mut command) {
+            let (mut process, items) = match start(&mut command, &self.mark) {
                 Ok(started) => started,
                 Err(e) => return Ended::NotStarted(e),
             };
             let input = process.stdin.take().expect("piped");
-            let server = Server { process, input, lines };
+            let server = Server { process, input, items };
             // what it says before it is ready is why it is not
             let mut said = String::new();
             loop {
-                match server.lines.recv_timeout(COMPILING) {
-                    Ok(line) if server_event(&line, &self.mark).is_some_and(|(kind, ..)| kind == "ready") => break,
-                    Ok(line) => said += &line,
+                match server.items.recv_timeout(COMPILING) {
+                    Ok(Item::Event(e)) if server_event(&e).is_some_and(|(kind, _)| kind == "ready") => break,
+                    Ok(Item::Output(text)) => said += &text,
+                    Ok(Item::Event(_)) => {}
                     Err(_) => return Ended::NotStarted(said),
                 }
             }
@@ -793,32 +924,36 @@ impl Runs<'_> {
         loop {
             // after the copy is ended, its status comes at once
             let left = if killed.is_some() { Duration::from_secs(5).saturating_sub(since.elapsed()) } else { self.timeout.saturating_sub(since.elapsed()) };
-            match server.lines.recv_timeout(left) {
-                Ok(line) => {
+            match server.items.recv_timeout(left) {
+                Ok(next) => {
                     let now = Instant::now();
-                    let server = server_event(&line, &self.mark);
-                    if let Some((_, _, before)) = server.filter(|(_, _, before)| !before.is_empty()) {
-                        event(before, now);
-                    }
-                    match server {
-                        Some(("pid", n, _)) => {
+                    let control = match &next {
+                        Item::Event(e) => server_event(e),
+                        Item::Output(_) => None,
+                    };
+                    match control {
+                        Some(("pid", n)) => {
                             pid = n;
                             since = now;
                         }
-                        Some(("status", status, _)) => return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32))),
+                        Some(("status", status)) => {
+                            end_group(pid as u32);
+                            return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32)));
+                        }
                         _ => {
-                            if event(&line, now) && killed.is_none() {
+                            if item(next, now) && killed.is_none() {
                                 since = now;
                             }
                         }
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if killed.is_none() && pid > 0 => {
-                    fogu_std::base::test::kill(pid as i32);
+                    end_group(pid as u32);
                     killed = Some(Ended::TimedOut);
                     since = Instant::now();
                 }
                 Err(_) => {
+                    end_group(pid as u32);
                     self.server = None;
                     return killed.unwrap_or(Ended::NotStarted("the process of the tests ended".into()));
                 }
@@ -827,51 +962,16 @@ impl Runs<'_> {
     }
 
     /// The same, with a new `fogu jit` (on Windows, or with FOGU_TEST_NO_FORK, which is for testing this).
-    /// The run ends when the process ends, even if a program that it started still has its output.
-    fn run_fresh(&mut self, done: &str, cleanup: &str, groups: &str, event: &mut dyn FnMut(&str, Instant) -> bool) -> Ended {
+    fn run_fresh(&mut self, done: &str, cleanup: &str, groups: &str, item: &mut dyn FnMut(Item, Instant) -> bool) -> Ended {
         let mut command = self.command();
         command.env("FOGU_TEST_DONE", done).env("FOGU_TEST_CLEANUP", cleanup).env("FOGU_TEST_GROUPS", groups);
-        let (mut child, lines) = match start(&mut command) {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let (mut child, items) = match start(&mut command, &self.mark) {
             Ok(started) => started,
             Err(e) => return Ended::NotStarted(e),
         };
-        // until `begin`, the program is compiled: the time limit is for what it runs
-        let mut since = Instant::now();
-        let mut limit = self.timeout.max(COMPILING);
-        let mut status = None;
-        loop {
-            // after the end, what it wrote is already in the stream
-            let left = if status.is_some() { Duration::from_millis(100) } else { limit.saturating_sub(since.elapsed()).min(Duration::from_millis(10)) };
-            match lines.recv_timeout(left) {
-                Ok(line) => {
-                    let now = Instant::now();
-                    if event(&line, now) && status.is_none() {
-                        since = now;
-                        limit = self.timeout;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return match status.map_or_else(|| child.wait(), Ok) {
-                        Ok(status) => Ended::Status(status),
-                        Err(e) => Ended::NotStarted(e.to_string()),
-                    };
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(status) = status {
-                        return Ended::Status(status);
-                    }
-                    match child.try_wait() {
-                        Ok(Some(ended)) => status = Some(ended),
-                        Ok(None) if since.elapsed() < limit => {}
-                        _ => {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            return Ended::TimedOut;
-                        }
-                    }
-                }
-            }
-        }
+        follow(&mut child, &items, self.timeout, item)
     }
 }
 

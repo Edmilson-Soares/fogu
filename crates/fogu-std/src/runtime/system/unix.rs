@@ -5,6 +5,7 @@ use crate::runtime::task::{self, Task};
 use std::arch::naked_asm;
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const GUARD_BYTES: usize = 64 * 1024;
 const ALL_BYTES: usize = STACK_BYTES + GUARD_BYTES;
@@ -122,8 +123,33 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
         }
         t = (*t).later;
     }
+    // the main stack, under `fogu test` (`watch_main_stack`)
+    let (low, high) = (MAIN_LOW.load(Relaxed), MAIN_HIGH.load(Relaxed));
+    if low != 0 && at < high && at + 1024 * 1024 >= low && at <= low + GUARD_BYTES {
+        const MAIN: &[u8] = b"error: stack overflow\n";
+        libc::write(2, MAIN.as_ptr().cast(), MAIN.len());
+        libc::_exit(1);
+    }
     // another fault: it happens again, and ends the program as before
     libc::signal(signal, libc::SIG_DFL);
+}
+
+static MAIN_LOW: AtomicUsize = AtomicUsize::new(0);
+static MAIN_HIGH: AtomicUsize = AtomicUsize::new(0);
+
+/// For `fogu test`: an overflow of the main stack says so, as in a task, also in a copy of a process made
+/// with `fork`, where the handler of Rust no longer knows the main stack (it was shown as SIGILL). Its
+/// bottom is the limit of the system below where it is now.
+pub unsafe fn watch_main_stack() {
+    let mut limit: libc::rlimit = std::mem::zeroed();
+    if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
+        return;
+    }
+    let marker = 0u8;
+    let top = &raw const marker as usize;
+    MAIN_HIGH.store(top + 1024 * 1024, Relaxed);
+    MAIN_LOW.store(top.saturating_sub(limit.rlim_cur as usize), Relaxed);
+    watch_stacks(null_mut());
 }
 
 /// The signal runs on a stack of its own, one for each thread: the one of the task has no room.
