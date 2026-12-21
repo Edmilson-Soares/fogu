@@ -42,7 +42,7 @@ async function until(what, get, ok, ms = 15000) {
   throw new Error(`${what}: got ${JSON.stringify(value)?.slice(0, 600)}`)
 }
 
-exports.run = async function () {
+async function test() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath
   const fogu = vscode.workspace.getConfiguration('fogu').get('path')
   const open = async (name) => {
@@ -174,6 +174,15 @@ exports.run = async function () {
   await dot('completion: local declared in this edit, with a written type (let ws: list<String> = []; ws.)', '    let ws: list<String> = []\n    ws.', ['push', 'join'])
   await dot('completion: tuple local declared in this edit (const t3, e3 = store.find(3); t3.)', '    const t3, e3 = store.find(3)\n    t3.', ['title'])
   await dot('completion: local declared in this edit, of a std type (let v = json.object(); v.)', '    let v = json.object()\n    v.', ['setText'])
+
+  await scenario('completion: nothing at all after a dot on an unknown type (const w = nowhere(); w.), no word suggestions either', async () => {
+    assert.equal(vscode.workspace.getConfiguration('editor', { languageId: 'fogu' }).get('wordBasedSuggestions'), 'off')
+    await typed(main, '    print(double', '    const w = nowhere()\n    w.', async (end) => {
+      // every provider, VS Code's own words included
+      const all = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', main.uri, end, '.')
+      assert.deepEqual(labels(all), [])
+    })
+  })
 
   // ---- completion without a dot
   const word = async (name, line, expected, before = '    print(double') => {
@@ -505,4 +514,18 @@ exports.run = async function () {
   if (process.env.FOGU_E2E_REPORT) fs.writeFileSync(process.env.FOGU_E2E_REPORT, report)
   const failed = rows.filter(([s]) => s === 'FAILS')
   if (!audit) assert.equal(failed.length, 0, `${failed.length} scenarios fail:\n${report}`)
+}
+
+// a failure is printed, with where it happened; and the result is written for run.sh, which stops VS Code if it
+// does not quit
+exports.run = async function () {
+  const done = (result) => process.env.FOGU_E2E_RESULT && require('node:fs').writeFileSync(process.env.FOGU_E2E_RESULT, result)
+  try {
+    await test()
+    done('ok')
+  } catch (e) {
+    console.error(`e2e: ${__filename.split(/[\\/]/).pop()}: ${e?.stack ?? e}`)
+    done('failed')
+    throw e
+  }
 }

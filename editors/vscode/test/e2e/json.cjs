@@ -5,7 +5,7 @@ const assert = require('node:assert')
 const path = require('node:path')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-exports.run = async function () {
+async function test() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath
   const open = async (name) => {
     const uri = vscode.Uri.file(path.join(folder, name))
@@ -33,4 +33,18 @@ exports.run = async function () {
   }
   assert.ok(edits?.length > 0, 'fogu.lock is formatted')
   assert.equal(vscode.extensions.getExtension('microaitec.fogu-lang')?.isActive, true)
+}
+
+// a failure is printed, with where it happened; and the result is written for run.sh, which stops VS Code if it
+// does not quit
+exports.run = async function () {
+  const done = (result) => process.env.FOGU_E2E_RESULT && require('node:fs').writeFileSync(process.env.FOGU_E2E_RESULT, result)
+  try {
+    await test()
+    done('ok')
+  } catch (e) {
+    console.error(`e2e: ${__filename.split(/[\\/]/).pop()}: ${e?.stack ?? e}`)
+    done('failed')
+    throw e
+  }
 }
