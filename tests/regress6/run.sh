@@ -32,7 +32,7 @@
 #   args a b ...     arguments of the program (`$dir` is this folder)
 #   timeout S        seconds for each run (default 60); a run that takes longer fails as `timeout`
 #   nogmalloc        not under libgmalloc (programs that allocate millions of blocks)
-#   cores N R        also run the -O2 executable R times with FOGU_CORES=N
+#   cores N R        also run the -O2 executable R times with FOGU_CORES=N (one line for each N)
 #   rss A B X [M]    run the -O2 executable with the argument A and then B (no memcheck) under
 #                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A), or > M megabytes.
 #                    Both runs must exit 0.
@@ -136,14 +136,16 @@ for name in $names; do
       judge $level $? && ok || note "-$level gmalloc"
     fi
   done
-  c=$(opt cores)
-  if [ -n "$c" ] && [ -x "$tmp/O2" ]; then
-    set -- $c; n=$1; reps=$2; i=0
+  # each `cores` line (a test may have several: 1, 4 and 8 cores)
+  awk '$1 == "cores" { print $2, $3 }' "$expect" > "$tmp/cores"
+  while read -r n reps; do
+    [ -x "$tmp/O2" ] || break
+    i=0
     while [ $i -lt "$reps" ]; do
-      env FOGU_CORES=$n FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$tmp/O2" $args >"$tmp/out" 2>"$tmp/err"; judge cores $? && ok || { note "-O2 FOGU_CORES=$n (try $((i + 1)))"; break; }
+      env FOGU_CORES=$n FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$tmp/O2" $args >"$tmp/out" 2>"$tmp/err" </dev/null; judge cores $? && ok || { note "-O2 FOGU_CORES=$n (try $((i + 1)))"; break; }
       i=$((i + 1))
     done
-  fi
+  done < "$tmp/cores"
   r=$(opt rss)
   if [ -n "$r" ] && [ -x "$tmp/O2" ]; then
     set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; rss=""

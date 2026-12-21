@@ -556,9 +556,6 @@ pub unsafe fn discard(wait: bool) -> End {
 /// Goes to another task; the current one is already registered somewhere, or has ended.
 pub unsafe fn schedule() {
     let c = core();
-    if !(*c).current.is_null() && (*(*c).current).reading > 0 {
-        crate::runtime::output::die("a method that reads a struct which another task is changing cannot wait: that task would go on and change what it reads");
-    }
     (*c).turns = (*c).turns.wrapping_add(1);
     // tasks that are always ready do not stop the others from seeing the system
     if !(*c).waits.is_null() && !(*c).first.is_null() && (*c).turns % 16 == 0 {
@@ -596,10 +593,21 @@ pub unsafe fn schedule() {
         (*c).last = null_mut();
     }
     if to != from {
-        (*c).current = to;
-        system::switch(&raw mut (*from).stack, &raw const (*to).stack);
+        switch(c, from, to);
         reap(c);
     }
+}
+
+/// The only way from one task to another (`schedule`, `fogu_spawn`). A task in a method that reads a struct
+/// which another task is changing (`reading`, see `any::lend`) cannot leave: the one that changes it could
+/// run and free what the method reads. Leaving is waiting (a channel, `select`, `sleep`, I/O, a turn) or
+/// starting a task, which runs at once; a task that ended has given back what it read.
+unsafe fn switch(c: *mut Core, from: *mut Task, to: *mut Task) {
+    if (*from).reading > 0 && (*c).finished != from {
+        crate::runtime::output::die("a method that reads a struct which another task is changing cannot wait, nor start a task: that task would go on and change what it reads");
+    }
+    (*c).current = to;
+    system::switch(&raw mut (*from).stack, &raw const (*to).stack);
 }
 
 fn deadlock() -> ! {
@@ -648,8 +656,7 @@ pub unsafe extern "C" fn fogu_spawn(entry: extern "C" fn(i64), argument: i64) {
             (*c).last = from;
         }
     }
-    (*c).current = t;
-    system::switch(&raw mut (*from).stack, &raw const (*t).stack);
+    switch(c, from, t);
     reap(c);
 }
 

@@ -137,7 +137,8 @@ impl Value {
 }
 
 // structs that the program has a reference to, and if that reference changes them
-per_thread! { static BORROWED: Vec<(Any, bool)> = Vec::new(); }
+// (the struct, if the reference changes it, the task that took it, if `lend` raised its `reading`)
+per_thread! { static BORROWED: Vec<(Any, bool, usize, bool)> = Vec::new(); }
 
 /// While a reference to a struct of an `any` is in use, no other path to it (another argument, `self`, a
 /// global, another task) may change it: what the reference reads (a `str` of a field, a loop over a list)
@@ -145,8 +146,9 @@ per_thread! { static BORROWED: Vec<(Any, bool)> = Vec::new(); }
 /// that reads it cannot begin while one that changes it is in use. A method that only reads may: in the
 /// task that changes it, it ends before that task goes on; in another task (on the same core: the tasks
 /// that share an `any` stay on the first), the one that changes it is waiting, and the method may not wait
-/// until it ends (`task::schedule`), so it ends before that one goes on too.
-unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
+/// until it ends (`task::schedule`), so it ends before that one goes on too. Says if it raised the
+/// `reading` of the task, which `give_back` undoes.
+unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) -> bool {
     let frozen = !matches!((*node(v)).frozen, Frozen::No);
     let me = task::current();
     if exclusive {
@@ -155,27 +157,32 @@ unsafe fn lend(v: Any, o: *mut Object, exclusive: bool, strict: bool) {
             die([&b"cannot change this "[..], &shown((*o).name), b": a reference to it is in use (a parameter, the self of a method, or another task)"].concat());
         }
         (*o).holder = me;
+        false
     } else if (*o).holder != 0 && strict {
         die([&b"cannot take a reference to this "[..], &shown((*o).name), b": a reference that changes it is in use"].concat());
     } else if !frozen {
-        if (*o).holder != 0 && (*o).holder != me {
-            (*(me as *mut task::Task)).reading += 1;
-        }
         // what a const froze never changes, and several cores may read it
         (*o).shared += 1;
+        let raised = (*o).holder != 0 && (*o).holder != me;
+        if raised {
+            (*(me as *mut task::Task)).reading += 1;
+        }
+        raised
+    } else {
+        false
     }
 }
 
-/// The end of what `lend` began.
-unsafe fn give_back(v: Any, o: *mut Object, exclusive: bool) {
+/// The end of what `lend` began: `raised`, what it said, in the task `me` that took the reference. The
+/// one that changes the struct may have ended since: what `lend` raised is lowered all the same.
+unsafe fn give_back(v: Any, o: *mut Object, exclusive: bool, me: usize, raised: bool) {
     if exclusive {
         (*o).holder = 0;
     } else if matches!((*node(v)).frozen, Frozen::No) && (*o).shared > 0 {
         (*o).shared -= 1;
-        let me = task::current();
-        if (*o).holder != 0 && (*o).holder != me {
-            (*(me as *mut task::Task)).reading -= 1;
-        }
+    }
+    if raised {
+        (*(me as *mut task::Task)).reading -= 1;
     }
 }
 
@@ -602,8 +609,8 @@ pub unsafe extern "C" fn fogu_any_to_map(v: Any, wanted: Str) -> i64 {
 pub unsafe extern "C" fn fogu_any_borrow(v: Any, changes: i64, wanted: Str) -> i64 {
     match read(v) {
         Value::Struct(o) if text::bytes((*o).name) == text::bytes(wanted) => {
-            lend(v, o, changes != 0, true);
-            BORROWED.get().push((retain(v), changes != 0));
+            let raised = lend(v, o, changes != 0, true);
+            BORROWED.get().push((retain(v), changes != 0, task::current(), raised));
             &raw mut (*o).handle as i64
         }
         other => mismatch(wanted, other),
@@ -611,11 +618,13 @@ pub unsafe extern "C" fn fogu_any_borrow(v: Any, changes: i64, wanted: Str) -> i
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_returned(address: i64) {
-    let same = |(v, _): &(Any, bool)| matches!(read(*v), Value::Struct(o) if &raw mut (*o).handle as i64 == address);
+    // the tasks of a core share the list: the reference of this one
+    let me = task::current();
+    let same = |(v, _, by, _): &(Any, bool, usize, bool)| *by == me && matches!(read(*v), Value::Struct(o) if &raw mut (*o).handle as i64 == address);
     if let Some(i) = BORROWED.get().iter().rposition(same) {
-        let (v, exclusive) = BORROWED.get().remove(i);
+        let (v, exclusive, by, raised) = BORROWED.get().remove(i);
         if let Value::Struct(o) = read(v) {
-            give_back(v, o, exclusive);
+            give_back(v, o, exclusive, by, raised);
         }
         fogu_any_release(v);
     }
@@ -1029,11 +1038,11 @@ pub unsafe fn struct_method(v: Any, o: *mut Object, name: Str, args: &[Any]) -> 
         let wants = parts.next().and_then(|n| std::str::from_utf8(n).ok()?.parse().ok()).unwrap_or(0);
         let changes = parts.next() == Some(b"m");
         let args = arguments(args, wants);
-        lend(v, o, changes, false);
+        let (me, raised) = (task::current(), lend(v, o, changes, false));
         // it may be the last one that has the struct
         retain(v);
         let result = ((*o).call)(&raw mut (*o).handle as i64, k as i64, args.as_ptr() as i64);
-        give_back(v, o, changes);
+        give_back(v, o, changes, me, raised);
         fogu_any_release(v);
         return Some(result);
     }
@@ -1098,8 +1107,8 @@ pub unsafe extern "C" fn fogu_any_option(v: Any, name: Str, whole: Str) -> Any {
 pub unsafe extern "C" fn fogu_any_set_field(v: Any, name: Str, x: Any) {
     if let Value::Struct(o) = read(v) {
         let Some(k) = (*o).field(name) else { no_member(o, "field", name) };
-        lend(v, o, true, false);
-        give_back(v, o, true);
+        let raised = lend(v, o, true, false);
+        give_back(v, o, true, task::current(), raised);
         // 0 is the sign to read
         ((*o).access)((*o).handle, k, if x == 0 { NIL } else { retain(x) });
         return;
