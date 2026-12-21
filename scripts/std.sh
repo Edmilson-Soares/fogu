@@ -52,7 +52,8 @@ use_zig() {
       aarch64-apple-darwin) c="aarch64-macos.11.0" ;;
       *-windows-gnu) c="x86_64-windows-gnu" ;;
       # zig has no headers of Microsoft: those of MinGW do, as `ring` only takes names from them, and not functions
-      *-msvc) c="x86_64-windows-msvc -U_MSC_VER -D__GNUC__=4 -isystem $(zig env | sed -n 's/.*lib_dir[^"]*"\([^"]*\)".*/\1/p')/libc/include/any-windows-any" archiver=lib ;;
+      # (the folder is made absolute: zig from pip says it relative to the folder where it runs, and cc runs elsewhere)
+      *-msvc) c="x86_64-windows-msvc -U_MSC_VER -D__GNUC__=4 -isystem $(cd "$(zig env | sed -n 's/.*lib_dir[^"]*"\([^"]*\)".*/\1/p')" && pwd)/libc/include/any-windows-any" archiver=lib ;;
     esac
     tool "cc-$1" cc -target $c
     tool "ar-$1" $archiver
