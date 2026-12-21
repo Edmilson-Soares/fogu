@@ -18,6 +18,14 @@
     "virtualWorkspaces": { "supported": "limited", "description": "Errors and running need the files on disk." }
   },
   "contributes": {
+    "configurationDefaults": {
+      "[fogu]": {
+        "editor.wordBasedSuggestions": "off"
+      },
+      "[fogu-test]": {
+        "editor.wordBasedSuggestions": "off"
+      }
+    },
     "languages": [
       {
         "id": "fogu",
