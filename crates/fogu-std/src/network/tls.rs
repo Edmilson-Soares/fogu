@@ -402,6 +402,8 @@ struct State {
     tls: Connection,
     /// Nothing more can be written.
     finished: bool,
+    /// TLS failed, and its alert went to the other side.
+    failed: bool,
 }
 
 /// The socket as `rustls` wants it.
@@ -432,6 +434,7 @@ impl State {
         self.tls.process_new_packets().map_err(|e| {
             // the other side also wants to know why
             let _ = self.send(socket);
+            self.failed = true;
             io::Error::other(explain(&e))
         })
     }
@@ -443,7 +446,7 @@ impl State {
 
 impl Session {
     fn new(tls: Connection) -> Arc<Session> {
-        Arc::new(Session { state: Mutex::new(State { tls, finished: false }) })
+        Arc::new(Session { state: Mutex::new(State { tls, finished: false, failed: false }) })
     }
     /// Never kept during a wait.
     fn state(&self) -> MutexGuard<'_, State> {
@@ -517,6 +520,20 @@ impl Layer for Session {
     }
 
     fn close(&self, socket: &Socket) {
+        if self.state().failed {
+            // the alert has to arrive: closing with something unread (Windows), or before the other side read
+            // it, would cut the connection (a reset), and the other side would lose why
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+            let mut rest = [0; 4096];
+            for _ in 0..50 {
+                match Wire(socket).read(&mut rest) {
+                    Ok(1..) => {}
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => unsafe { crate::runtime::task::sleep(2) },
+                    _ => break,
+                }
+            }
+            return;
+        }
         let _ = self.finish(socket);
         // closing with something to read would lose what was just written, and TLS also sends things of its own
         let mut rest = [0; 4096];
