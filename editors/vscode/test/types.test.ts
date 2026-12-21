@@ -189,6 +189,17 @@ test('the types of the last check follow the lines that moved, and lines that ch
   assert.deepEqual(types.shift(info, v1, swapped).types.filter((t) => t[0] === 'x'), [])
 })
 
+test('without any type of the compiler: parameters with a written type, and closures', { skip }, () => {
+  const standard = JSON.parse(execFileSync(fogu, ['modules'], { encoding: 'utf8', maxBuffer: 1 << 24 })) as Record<string, string>
+  const text = 'import * as http from "fogu:http"\n\nfn all(req: &http.Request): (http.Response, error) {\n    req.\n}\n\nfn main() {\n    const double = fn(n: int): int { return n * 2 }\n    double(\n}\n'
+  // a check of this text stops at a syntax error, and gives no types
+  const w: types.World = { file, text, info: { types: [], modules: [] }, standard, read: () => undefined }
+  const names = types.completions(w, text.indexOf('req.') + 4)?.map((m) => m.name) ?? []
+  assert.ok(names.includes('json') && names.includes('params'), names.join(','))
+  assert.equal(types.describe(w, text.lastIndexOf('double(') + 1)?.detail, 'double: fn(int): int')
+  assert.match(types.callAt(w, text.lastIndexOf('double(') + 7)?.member.detail ?? '', /int/)
+})
+
 test('a name of the top level is not typed by a local of the same name in another function', { skip }, () => {
   // main does not use n: its only uses after line 1 are those of the local of f
   const good = 'const n = [1, 2]\nfn f() {\n  let n = "s"\n  print(n)\n}\nfn main() {\n  print(1)\n}\n'

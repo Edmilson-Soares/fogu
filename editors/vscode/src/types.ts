@@ -457,6 +457,16 @@ const topBindings = remember((text: string): Binding[] => {
 })
 const bound = (part: string) => part.split(':')[0]!.trim()
 
+/** `fn(n: int): int { … }` is a `fn(int): int`, as the compiler writes it; without the type of a parameter, nothing. */
+function closure(right: string): string | undefined {
+  const m = /^fn\s*\(([^)]*)\)\s*(?::\s*([^{]+?))?\s*\{/.exec(right)
+  if (!m) return undefined
+  const params = split(m[1]!)
+  if (params.some((p) => !p.includes(':'))) return undefined
+  const types = params.map((p) => p.slice(p.indexOf(':') + 1).trim())
+  return `fn(${types.join(', ')})${m[2] ? `: ${m[2].trim()}` : ''}`
+}
+
 /** The literal types: what a number, a text or a bool is. */
 function literal(right: string): string | undefined {
   if (/^-?\d[\d_]*$/.test(right)) return 'int'
@@ -480,7 +490,13 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   }
   const has = (b: Binding) => b.names.some((n) => bound(n) === name)
   const found = near(bindingsBefore(w.text, at, Infinity, (piece) => piece.some(has)).found) ?? near(topBindings(w.text))
-  if (!found) return undefined
+  if (!found) {
+    // a parameter of the function, with its written type: `req: &http.Request` is an `http.Request`
+    const inside = enclosing(w.text, at)
+    const param = (inside && signature(inside.detail)?.params.find((p) => bound(p.replace(/^(?:&|mut\s)+/, '')) === name)) || undefined
+    const type = param?.includes(':') ? param.slice(param.indexOf(':') + 1).trim().replace(/^&\s*(?:mut\s+)?/, '') : undefined
+    return type ? { kind: 'value', type, module: w.file } : undefined
+  }
   const position = found.names.findIndex((n) => bound(n) === name)
   const part = found.names[position]!
   if (part.includes(':')) return { kind: 'value', type: part.slice(part.indexOf(':') + 1).trim(), module: w.file }
@@ -488,7 +504,7 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   if (!right) return undefined
   let ref: Ref | undefined
   const made = /^new\s+([\p{L}_][\p{L}\p{N}_.]*)\s*\(/u.exec(right)
-  const plain = found.names.length === 1 ? literal(right) : undefined
+  const plain = found.names.length === 1 ? literal(right) ?? closure(right) : undefined
   if (plain) ref = { kind: 'value', type: plain, module: w.file }
   else if (made) ref = { kind: 'value', type: made[1]!, module: w.file }
   else {
