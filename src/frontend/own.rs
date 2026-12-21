@@ -738,8 +738,12 @@ impl Func<'_> {
                     return Ok(());
                 }
                 if consume {
-                    return Err(Diagnostic::new("cannot move out of a variable that functions use", span)
-                        .with_note("copy it with String(...)"));
+                    let note = if e.ty.is_text() {
+                        "copy it with String(...)"
+                    } else {
+                        "copy it with clone() (a change to the copy is not seen by the functions), or borrow it with '&'"
+                    };
+                    return Err(Diagnostic::new("cannot move out of a variable that functions use", span).with_note(note));
                 }
                 // a function may replace the global while we read it: use a copy
                 if self.volatile.contains(g) && e.ty.is_text() {
