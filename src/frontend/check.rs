@@ -4147,13 +4147,17 @@ impl<'a> Checker<'a> {
             TKind::Field(o, i) if !global_root(&o) => TKind::FieldAddr(o, i),
             TKind::Index(o, _) if o.ty == Type::Bytes => return fail("cannot borrow a byte: it is an int, use its value", span),
             TKind::Index(o, i) if !global_root(&o) => TKind::IndexAddr(o, i),
-            TKind::Field(..) | TKind::Index(..) => return fail("cannot borrow from a value that functions use", span),
+            TKind::Field(..) | TKind::Index(..) => {
+                return Err(Diagnostic::new("cannot borrow from a value that functions use", span).with_note(GLOBAL_BORROW));
+            }
             TKind::Deref(r) => {
                 let mut r = *r;
                 r.ty = ty;
                 return Ok(r);
             }
-            TKind::Load(Place::Global(_)) => return fail("cannot borrow a struct or list that functions use", span),
+            TKind::Load(Place::Global(_)) => {
+                return Err(Diagnostic::new("cannot borrow a struct or list that functions use", span).with_note(GLOBAL_BORROW));
+            }
             kind => TKind::TempRef(Box::new(TExpr { kind, ty: e.ty, span })),
         };
         Ok(TExpr { kind, ty, span })
@@ -4352,7 +4356,7 @@ impl<'a> Checker<'a> {
                     return fail(format!("cannot borrow the constant '{name}' as mutable"), span);
                 }
                 let Place::Local(local) = var.place else {
-                    return fail(format!("cannot take a reference to '{name}', which functions use"), span);
+                    return Err(Diagnostic::new(format!("cannot take a reference to '{name}', which functions use"), span).with_note(GLOBAL_BORROW));
                 };
                 fr.boxed.insert(local);
                 Ok(TExpr { kind: TKind::AddrOf(var.place), ty: Type::Ref(mutable, intern(var.ty)), span })
@@ -4854,6 +4858,9 @@ fn only_changes(s: &Stmt, name: &str) -> bool {
         _ => false,
     }
 }
+
+/// Why a reference to a top-level variable that functions use, or to a part of it, is refused.
+const GLOBAL_BORROW: &str = "a function may replace or grow the top-level variable while the reference is in use: copy the value into a local, change it, and store it back (`let t = xs[0]; t += 1; xs[0] = t`), or make it a variable of main and pass it";
 
 /// See `Checker::later`.
 struct Later {
