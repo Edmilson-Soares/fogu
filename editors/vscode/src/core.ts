@@ -1,6 +1,6 @@
 // What does not need VS Code: finding the executable, reading its answer, and the names in a file.
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { delimiter, dirname, extname, join } from 'node:path'
+import { basename, delimiter, dirname, extname, join } from 'node:path'
 
 /** One error, or warning, as `fogu check --json` prints it: lines and UTF-16 columns that start at 1. */
 export type Report = { file: string; line: number; column: number; endLine: number; endColumn: number; message: string; note: string | null; severity?: string }
@@ -98,34 +98,52 @@ export function forgetPaths(): void {
 
 const folding = new Map<string, boolean>()
 
-/** Does the volume of `path` ignore case? Asked once per root folder: on macOS it usually does, not always. */
+/**
+ * Does the volume of `path` ignore case? Asked of the deepest part of it that exists and has a letter: is that
+ * name with its case flipped the same file? On macOS a volume usually ignores case, not always (a case-sensitive
+ * APFS under /Volumes). Remembered per folder.
+ */
 function ignoresCase(path: string): boolean {
   if (process.platform === 'win32') return true
   if (process.platform !== 'darwin') return false
-  const root = path.split(/[\\/]/).slice(0, 3).join('/')
-  let found = folding.get(root)
-  if (found === undefined) {
-    try {
-      const flipped = root.replace(/\p{L}/u, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
-      found = flipped !== root && existsSync(flipped) && statSync(flipped).ino === statSync(root).ino
-    } catch {
-      found = false
+  for (let at = path; at !== dirname(at); at = dirname(at)) {
+    const name = basename(at)
+    if (!/\p{L}/u.test(name) || !existsSync(at)) continue
+    let found = folding.get(at)
+    if (found === undefined) {
+      const flipped = join(dirname(at), name.replace(/\p{L}/u, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())))
+      try {
+        const [a, b] = [statSync(at), statSync(flipped)]
+        found = a.dev === b.dev && a.ino === b.ino
+      } catch {
+        found = false
+      }
+      if (folding.size > 256) folding.clear()
+      folding.set(at, found)
     }
-    folding.set(root, found)
+    return found
   }
-  return found
+  return true
 }
 
 /**
  * Do both name the same file? The compiler gives real paths (`C:\\…`); VS Code gives `c:\\…`, and links. Names are
- * compared in NFC, as macOS may give them in NFD, and without case only where the disk ignores it.
+ * compared in NFC, as macOS may give them in NFD, and without case only where the disk ignores it; two files
+ * that exist are the same if the disk says so.
  */
 export function samePath(a: string, b: string): boolean {
   if (a === b) return true
   if (a.startsWith('fogu:') || b.startsWith('fogu:')) return false
   const [x, y] = [real(a).normalize('NFC'), real(b).normalize('NFC')]
   if (x === y) return true
-  return ignoresCase(x) && x.toLowerCase() === y.toLowerCase()
+  if (x.toLowerCase() !== y.toLowerCase()) return false
+  if (process.platform === 'win32') return true
+  try {
+    const [s, t] = [statSync(x), statSync(y)]
+    return s.dev === t.dev && s.ino === t.ino
+  } catch {
+    return ignoresCase(x)
+  }
 }
 
 /** The folder with the fogu.json of the project that has `file`. */

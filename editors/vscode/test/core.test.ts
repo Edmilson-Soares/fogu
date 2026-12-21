@@ -76,6 +76,26 @@ test('imports of packages and of files', () => {
   assert.ok(!core.samePath(join(root, 'a.fg'), join(root, 'b.txt')))
 })
 
+// FOGU_CASE_VOLUME: a folder on a case-sensitive volume, such as a case-sensitive APFS disk image under /Volumes
+const cased = process.env.FOGU_CASE_VOLUME
+test('paths that differ in case, on a case-sensitive volume', { skip: !cased && 'set FOGU_CASE_VOLUME' }, () => {
+  const root = mkdtempSync(join(cased!, 'fogu-case-'))
+  writeFileSync(join(root, 'A.fg'), '')
+  writeFileSync(join(root, 'a.fg'), '')
+  // two files
+  assert.equal(core.samePath(join(root, 'A.fg'), join(root, 'a.fg')), false)
+  // and names that do not exist yet
+  assert.equal(core.samePath(join(root, 'B.fg'), join(root, 'b.fg')), false)
+})
+
+test('paths that differ in case, on the volume of the temporary folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fogu-case-'))
+  writeFileSync(join(root, 'A.fg'), '')
+  const insensitive = existsSync(join(root, 'a.fg'))
+  assert.equal(core.samePath(join(root, 'A.fg'), join(root, 'a.fg')), insensitive)
+  assert.equal(core.samePath(join(root, 'B.fg'), join(root, 'b.fg')), insensitive)
+})
+
 test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const check = (text: string) => core.parseReport(spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout)
   assert.equal(check('fn main() { }'), undefined)
