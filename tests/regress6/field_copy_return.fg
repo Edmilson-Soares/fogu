@@ -1,5 +1,7 @@
-// Class 15: a method returns a field of an owned type (list, map, bytes, String, struct, optional): it
-// returns a copy, deep as clone() gives, and the field keeps its value (as 0.8.9 returns the field)
+// Class 15: a method returns a field of an owned type (list, map, bytes, String, struct, optional) whose
+// type is written: it returns a copy, deep as clone() gives, and the field keeps its value. Fogu 0.8.9 has
+// no written types and returns the field itself, so there `l.push(4)` changes `b.items` too: a written type
+// is what asks for the copy
 struct In { tags: list<int> = [] }
 struct Bag {
     items: list<int> = []

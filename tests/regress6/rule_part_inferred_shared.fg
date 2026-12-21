@@ -1,0 +1,16 @@
+// THE RULE, S-C: a row of a list of lists whose type is only inferred is shared, as in Fogu 0.8.9 (same
+// output); with a written type it is a copy
+fn main() {
+    let g = [[1], [2]]
+    let r = g[0]
+    r.push(9)
+    print(g, r)
+    let m = {a: [1]}
+    let l = m["a"]
+    l.push(2)
+    print(m, l)
+    let grid: list<list<int>> = [[1], [2]]
+    let row = grid[0]
+    row.push(9)
+    print(grid, row)
+}

@@ -1,0 +1,9 @@
+// THE RULE, S-A: a second name sent on a channel while the first is used after it
+fn main() {
+    let c = chan<list<int>>(1)
+    let a = [1]
+    let b = a
+    c <- b
+    a.push(2)
+    print(a, <-c)
+}

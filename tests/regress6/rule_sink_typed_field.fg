@@ -1,0 +1,10 @@
+// THE RULE, S-B: a list without a type given to a field written list<int> (which keeps a copy), and
+// used after it: Fogu 0.8.9 shares it ([1, 3] [1, 3]); refused, not a copy that goes unseen
+struct S { xs: list<int> = [] }
+fn main() {
+    let s = new S()
+    let a = [1]
+    s.xs = a
+    a.push(3)
+    print(s.xs, a)
+}

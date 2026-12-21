@@ -1,0 +1,9 @@
+// THE RULE, S-B: put into a map<str, list<int>> with a written type, and used after it (0.8.9:
+// {k: [1, 2]} [1, 2])
+fn main() {
+    let m: map<str, list<int>> = {}
+    let a = [1]
+    m["k"] = a
+    a.push(2)
+    print(m, a)
+}

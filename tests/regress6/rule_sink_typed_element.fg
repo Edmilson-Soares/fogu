@@ -1,0 +1,9 @@
+// THE RULE, S-B: pushed into a list<list<int>> with a written type, and used after it (0.8.9:
+// [[1, 2]] [1, 2])
+fn main() {
+    let outer: list<list<int>> = []
+    let a = [1]
+    outer.push(a)
+    a.push(2)
+    print(outer, a)
+}

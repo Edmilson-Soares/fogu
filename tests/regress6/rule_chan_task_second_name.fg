@@ -1,0 +1,16 @@
+// THE RULE, S-A: the same, with the list received and changed by another task
+fn work(c: chan<list<int>>, done: chan<int>) {
+    let l = <-c ?? []
+    l.push(99)
+    done <- len(l)
+}
+fn main() {
+    let c = chan<list<int>>(1)
+    let done = chan<int>(1)
+    let a = [1]
+    let b = a
+    fg work(c, done)
+    c <- b
+    a.push(2)
+    print(<-done ?? -1, a)
+}

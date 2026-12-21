@@ -644,9 +644,14 @@ struct Checker<'a> {
     examined: HashSet<String>,
     /// The `let`s without a type of a list or map literal: they may take the type of a `&` or `&mut` parameter.
     fresh: HashSet<Span>,
-    /// For each block being checked: the names that each of its statements uses, and the first statement
-    /// that comes after the one being checked (the loop itself, inside a loop, which comes back to it).
-    later: Vec<(std::rc::Rc<Vec<HashSet<String>>>, usize)>,
+    /// For each block being checked: what each of its statements uses and declares, the first statement
+    /// that comes after the one being checked (the loop itself, inside a loop, which comes back to it), and
+    /// the frame and scope depth of the block.
+    later: Vec<Later>,
+    /// Inside what `fg` starts or `<-` sends: it goes to another task.
+    sending: bool,
+    /// The declarations of the lists and maps that `let b = a` gave a second name: each with the others.
+    second: HashMap<Span, HashSet<Span>>,
     /// The `let`s without a type of a list or map, by name: one that `own` finds used after it was moved
     /// has a second name, and is an `any`, as in 0.8.9.
     untyped: Vec<(String, Span)>,
@@ -783,6 +788,8 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
             examined: HashSet::new(),
             fresh: HashSet::new(),
             later: Vec::new(),
+            sending: false,
+            second: HashMap::new(),
             untyped: Vec::new(),
             dynamic: HashSet::new(),
             externs: externs.clone(),
@@ -1804,20 +1811,26 @@ impl<'a> Checker<'a> {
         // the first error that a promotion may cure: the pass goes on to find the other promotions that the
         // next pass would need, so a program does not take a pass for each one
         let mut cured = None;
-        let names: std::rc::Rc<Vec<HashSet<String>>> = std::rc::Rc::new(
+        let names: std::rc::Rc<Vec<(HashSet<String>, Vec<String>)>> = std::rc::Rc::new(
             stmts
                 .iter()
                 .map(|s| {
                     let mut used = HashSet::new();
                     names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
-                    used
+                    let declares = match &s.kind {
+                        StmtKind::Let { name, .. } => vec![name.clone()],
+                        StmtKind::LetPair { value, error, .. } => vec![value.clone(), error.clone()],
+                        _ => vec![],
+                    };
+                    (used, declares)
                 })
                 .collect(),
         );
+        let (frame, depth) = (fr as *const Frame as usize, fr.scopes.len());
         for (i, s) in stmts.iter().enumerate() {
             let before = self.promoted.len();
             let repeats = matches!(s.kind, StmtKind::While { .. } | StmtKind::Loop { .. } | StmtKind::For { .. } | StmtKind::ForIn { .. });
-            self.later.push((names.clone(), if repeats { i } else { i + 1 }));
+            self.later.push(Later { names: names.clone(), from: if repeats { i } else { i + 1 }, frame, depth });
             let r = self.stmt(fr, s, &mut out);
             self.later.pop();
             if let Err(e) = r {
@@ -1827,6 +1840,9 @@ impl<'a> Checker<'a> {
                 }
                 cured.get_or_insert(e);
                 continue;
+            }
+            if let StmtKind::Let { name, ty: None, init, .. } = &s.kind {
+                self.lost_change(fr, name, init, &stmts[i + 1..])?;
             }
             // receiving an error and never looking at it is the same as ignoring it
             if let StmtKind::LetPair { error, .. } = &s.kind {
@@ -1845,10 +1861,28 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Is this variable used after the statement being checked, in its block or in one around it?
-    fn used_later(&self, e: &Expr) -> bool {
+    /// Is this variable used after the statement being checked, in its block or in one around it? Only
+    /// where the name is this variable: not in the blocks around the one that declares it, nor after
+    /// another variable of the same name is declared. In another frame (a function value) any use counts.
+    fn used_later(&self, fr: &Frame, e: &Expr) -> bool {
         let ExprKind::Var(name) = &e.kind else { return false };
-        self.later.iter().any(|(names, from)| names[*from..].iter().any(|used| used.contains(name)))
+        let here = fr as *const Frame as usize;
+        // the depth of the block that declares it: its scope is at `depth - 1`
+        let declared = fr.scopes.iter().rposition(|s| s.contains_key(name)).map_or(0, |at| at + 1);
+        self.later.iter().any(|l| {
+            if l.frame == here && l.depth < declared {
+                return false;
+            }
+            for (used, declares) in &l.names[l.from..] {
+                if used.contains(name) {
+                    return true;
+                }
+                if l.frame == here && declares.contains(name) {
+                    break;
+                }
+            }
+            false
+        })
     }
 
     fn block(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
@@ -2160,10 +2194,18 @@ impl<'a> Checker<'a> {
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
                         let v = self.value(fr, init)?;
+                        // `let r = g[0]` of a list of lists without a written type: in Fogu 0.8 `r` is that
+                        // row, so `g` is an `any`, and so is `r`; with a written type it is a copy
+                        if matches!(v.ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) {
+                            self.share_root(fr, init);
+                        }
                         // `let b = a`: if `a` is used after it, the two are the same list, as in Fogu 0.8; if not,
                         // it is a move, and the list keeps its type
-                        if matches!(v.ty, Type::List(_) | Type::Map(..)) && self.used_later(init) {
-                            self.loosen_variable(fr, init);
+                        if matches!(v.ty, Type::List(_) | Type::Map(..) | Type::Any) && self.used_later(fr, init) {
+                            if matches!(v.ty, Type::List(_) | Type::Map(..)) {
+                                self.loosen_variable(fr, init);
+                            }
+                            self.second_name(fr, init, s.span);
                         }
                         match promote {
                             Some(to) => self.value_as(fr, init, to)?,
@@ -2211,13 +2253,18 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::Spawn(e) => {
-                let call = self.spawn(fr, e)?;
+                self.sending = true;
+                let call = self.spawn(fr, e);
+                self.sending = false;
+                let call = call?;
                 out.push(TStmt::Spawn(call));
             }
             StmtKind::Send { channel, value } => {
                 let (c, element) = self.channel(fr, channel)?;
-                let v = self.message(fr, value, element)?;
-                out.push(TStmt::Send(c, v));
+                self.sending = true;
+                let v = self.message(fr, value, element);
+                self.sending = false;
+                out.push(TStmt::Send(c, v?));
             }
             StmtKind::Select { cases, default } => self.select(fr, cases, default.as_ref(), out)?,
             StmtKind::LetPair { value, error, mutable, init } => {
@@ -2617,6 +2664,115 @@ impl<'a> Checker<'a> {
 
     /// Expression whose type is required by the context: literals adopt it.
     fn value_as(&mut self, fr: &mut Frame, e: &Expr, want: Type) -> R<TExpr> {
+        let v = self.value_as_of(fr, e, want)?;
+        // a part of a list or map without a written type into an `any` (a parameter without a type): shared, as
+        // in Fogu 0.8, and not a copy
+        if let TKind::ToAny(inner) = &v.kind {
+            if matches!(inner.ty, Type::List(_) | Type::Map(..)) {
+                self.share_root(fr, e);
+            }
+        }
+        if matches!(v.kind, TKind::FromAny(..)) && matches!(v.ty, Type::List(_) | Type::Map(..)) {
+            self.copied_out(fr, e, v.ty)?;
+        }
+        Ok(v)
+    }
+
+    /// `g[0]`, `m["k"]`, `g[0][1]`, given where Fogu 0.8 would share it: the variable `g`, if it is a list or
+    /// map whose type was inferred (not written), is an `any`, whose parts are shared.
+    fn share_root(&mut self, fr: &Frame, e: &Expr) {
+        let mut root = e;
+        let mut part = false;
+        while let ExprKind::Index(a, _) | ExprKind::Field(a, _) = &root.kind {
+            root = a;
+            part = true;
+        }
+        let ExprKind::Var(name) = &root.kind else { return };
+        if !part {
+            return;
+        }
+        if let Some(Var { ty: Type::List(_) | Type::Map(..), decl: Some(_), .. }) = self.variable(fr, name) {
+            self.loosen(fr, root);
+        }
+    }
+
+    /// `let l = self.items` is a copy (the field has a written type): if `l` is then only changed, and never
+    /// read, returned or stored before it ends, the change is lost, which a program of Fogu 0.8, where `l` was
+    /// the field itself, did not expect. It is refused.
+    fn lost_change(&mut self, fr: &Frame, name: &str, init: &Expr, rest: &[Stmt]) -> R<()> {
+        if !matches!(init.kind, ExprKind::Field(..) | ExprKind::Index(..)) {
+            return Ok(());
+        }
+        let Some(Var { ty: Type::List(_) | Type::Map(..) | Type::Struct(..), .. }) = self.variable(fr, name) else { return Ok(()) };
+        let Some(place) = place_text(init) else { return Ok(()) };
+        let mut first = None;
+        for s in rest {
+            let mut used = HashSet::new();
+            names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
+            if used.contains(name) {
+                if !only_changes(s, name) {
+                    return Ok(());
+                }
+                first.get_or_insert(s.span);
+            }
+            if matches!(&s.kind, StmtKind::Let { name: n, .. } if n == name) {
+                break;
+            }
+        }
+        match first {
+            Some(at) => fail(
+                format!("'{name}' is a copy of {place}, so this change is lost: change {place} directly, or write {place}.clone() if you want a copy"),
+                at,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// `let b = a`, and `a` is used after it: the two names are the same list.
+    fn second_name(&mut self, fr: &Frame, a: &Expr, b: Span) {
+        let ExprKind::Var(name) = &a.kind else { return };
+        let Some(Var { decl: Some(a), .. }) = self.variable(fr, name) else { return };
+        let mut all: HashSet<Span> = self.second.get(&a).cloned().unwrap_or_default();
+        all.extend([a, b]);
+        all.extend(self.second.get(&b).cloned().unwrap_or_default());
+        for d in &all {
+            self.second.insert(*d, all.clone());
+        }
+    }
+
+    /// A list or map that is an `any` (a literal without a type, or one with a second name) given to a place of
+    /// a type (a parameter, a field, an element), which keeps a copy: if it, or another name of it, is used
+    /// after it, Fogu 0.8 would have shared it there, and the copy would go unseen. So it is refused.
+    fn copied_out(&mut self, fr: &Frame, e: &Expr, to: Type) -> R<()> {
+        let ExprKind::Var(name) = &e.kind else { return Ok(()) };
+        let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) else { return Ok(()) };
+        if !self.fresh.contains(&decl) && !self.promoted.made_any(decl) && !self.second.contains_key(&decl) {
+            return Ok(());
+        }
+        // the names that are this list here: this one, and those that `let b = a` gave it
+        let mut names = vec![name.clone()];
+        if let Some(group) = self.second.get(&decl) {
+            for (n, v) in fr.scopes.iter().flat_map(|s| s.iter()) {
+                if n != name && v.decl.is_some_and(|d| group.contains(&d)) && self.variable(fr, n).and_then(|v| v.decl) == v.decl {
+                    names.push(n.clone());
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        let probe = |n: &String| Expr { kind: ExprKind::Var(n.clone()), span: e.span };
+        let Some(later) = names.iter().find(|n| self.used_later(fr, &probe(n))) else { return Ok(()) };
+        let kind = if matches!(to, Type::Map(..)) { "map" } else { "list" };
+        let message = match (self.sending, later == name) {
+            (true, true) => format!("'{name}' is used after it was sent to another task, which gets a copy: send {name}.clone() to send a copy, or do not use '{name}' after sending it"),
+            (true, false) => format!("'{name}' shares its {kind} with '{later}': a task cannot get a shared {kind}; send {name}.clone() to send a copy, or do not use '{later}' after sending"),
+            (false, true) => format!("'{name}' is used after it was given to a {} (which keeps a copy): write {name}.clone() to give a copy, or give it the type any", texts(to)),
+            (false, false) => format!("'{name}' shares its {kind} with '{later}', which is used after '{name}' was given to a {} (which keeps a copy): write {name}.clone() to give a copy, or give it the type any", texts(to)),
+        };
+        fail(message, e.span)
+    }
+
+    fn value_as_of(&mut self, fr: &mut Frame, e: &Expr, want: Type) -> R<TExpr> {
         use BinOp::*;
         if let Type::Fn(f) = want.inner() {
             let made = match &e.kind {
@@ -2918,7 +3074,12 @@ impl<'a> Checker<'a> {
                 }
                 SelectOp::Send { channel, value } => {
                     let (c, element) = self.channel(fr, channel)?;
-                    TOp::Send(c, self.message(fr, value, element)?)
+                    TOp::Send(c, {
+                        self.sending = true;
+                        let v = self.message(fr, value, element);
+                        self.sending = false;
+                        v?
+                    })
                 }
                 SelectOp::Timeout(d) => TOp::Timeout(self.duration(fr, d)?),
             };
@@ -4659,6 +4820,49 @@ pub(crate) fn texts(t: Type) -> String {
     }
     out + rest
 }
+/// `self.items`, `g[0].name`: the place, as the program writes it.
+fn place_text(e: &Expr) -> Option<String> {
+    Some(match &e.kind {
+        ExprKind::Var(n) => n.clone(),
+        ExprKind::Field(a, f) => format!("{}.{f}", place_text(a)?),
+        ExprKind::Index(a, i) => match &i.kind {
+            ExprKind::Int(v) => format!("{}[{v}]", place_text(a)?),
+            ExprKind::Var(n) => format!("{}[{n}]", place_text(a)?),
+            ExprKind::Str(k) => format!("{}[\"{k}\"]", place_text(a)?),
+            _ => format!("{}[...]", place_text(a)?),
+        },
+        _ => return None,
+    })
+}
+
+/// Does this statement only change the variable `name` (`l.push(x)`, `l[0] = x`, `l.k = x`), and use it in no
+/// other way?
+fn only_changes(s: &Stmt, name: &str) -> bool {
+    const CHANGES: &[&str] = &["push", "pop", "remove", "insert", "clear", "sort", "reverse", "extend", "append", "set", "delete"];
+    let is = |e: &Expr| matches!(&e.kind, ExprKind::Var(n) if n == name);
+    let free = |es: &[&Expr]| {
+        let mut used = HashSet::new();
+        for e in es {
+            names_in_expr(e, &HashSet::new(), &mut used);
+        }
+        !used.contains(name)
+    };
+    match &s.kind {
+        StmtKind::Expr(Expr { kind: ExprKind::MethodCall(o, m, args), .. }) => is(o) && CHANGES.contains(&m.as_str()) && free(&args.iter().collect::<Vec<_>>()),
+        StmtKind::AssignIndex { object, index, value, .. } => is(object) && free(&[index, value]),
+        StmtKind::AssignField { object, value, .. } => is(object) && free(&[value]),
+        _ => false,
+    }
+}
+
+/// See `Checker::later`.
+struct Later {
+    names: std::rc::Rc<Vec<(HashSet<String>, Vec<String>)>>,
+    from: usize,
+    frame: usize,
+    depth: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
