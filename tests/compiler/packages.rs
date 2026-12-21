@@ -425,12 +425,12 @@ fn links_c() {
 #[test]
 fn links_c_without_tls_that_is_not_used() {
     let w = World::new("native_tls");
-    w.write("app/fogu.toml", "name = \"app\"\n[link]\nadd = \"./c\"\n");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"add\": \"./c\" } }");
     w.write("app/src/add.fg", ADD);
     w.write("app/c/add.c", ADD_C);
     w.write("app/c/add.h", "#define EXTRA 0\n");
     let has_tls = |main: &str| {
-        w.write("app/src/main.fg", main);
+        w.write("app/main.fg", main);
         w.ok("app", &["build"]);
         let built = std::fs::read(w.dir.path(if cfg!(windows) { "app/build/app.exe" } else { "app/build/app" })).unwrap();
         let output = Command::new(w.dir.path("app/build/app")).output().unwrap();
@@ -438,7 +438,7 @@ fn links_c_without_tls_that_is_not_used() {
         // the cryptography of rustls
         built.windows(9).any(|w| w == b"ring_core")
     };
-    let plain = "import { add } from \"./add\"\nimport * as http from \"fogu:http\"\n\
+    let plain = "import { add } from \"./src/add\"\nimport * as http from \"fogu:http\"\n\
                  fn main() {\n    let c = http.plain(\"\")\n    const _, e = c.get(\"https://127.0.0.1:1/\")\n    c.close()\n    print(add(2, 3), e != nil)\n}\n";
     let secure = plain.replace("http.plain", "http.client");
     if cfg!(any(target_os = "macos", windows)) {
