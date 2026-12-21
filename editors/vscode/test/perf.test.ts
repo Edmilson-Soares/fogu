@@ -1,7 +1,13 @@
-// Completion without a dot on a big file: in a process of its own, so that the first call is a cold one.
+// Completion without a dot on a big file: in a process of its own, so that the first call is a cold one. The
+// time is that of the CPU of this process, so that a busy machine does not make it fail.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as types from '../src/types.ts'
+
+const cpu = () => {
+  const u = process.cpuUsage()
+  return (u.user + u.system) / 1000
+}
 
 test('completion without a dot is fast on a big file, also the first time', () => {
   // 10k lines, 400 locals each made from the one before
@@ -16,11 +22,11 @@ test('completion without a dot is fast on a big file, also the first time', () =
     assert.ok(text.split('\n').length > 10_000)
     const at = text.lastIndexOf('\n}\n')
     const w: types.World = { file: '/x/main.fg', text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
-    const start = performance.now()
+    const start = cpu()
     const locals = types.localsAt(w, at)
     // and the type of the first item that is shown, as resolveCompletionItem asks for it
     types.typeAt(w, locals[0]!.name, at)
-    times.push(performance.now() - start)
+    times.push(cpu() - start)
     assert.equal(locals[0]!.name, 'v399')
     assert.ok(locals.length > 0)
   }
@@ -35,10 +41,10 @@ test('completion without a dot is fast in one function of 10k lines, without typ
     const text = `fn main() {\n${body}  ${typed}\n}\n`
     const at = text.lastIndexOf('\n}\n')
     const w: types.World = { file: '/x/main.fg', text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
-    const start = performance.now()
+    const start = cpu()
     const locals = types.localsAt(w, at)
     types.typeAt(w, locals[0]!.name, at)
-    times.push(performance.now() - start)
+    times.push(cpu() - start)
     // the closest, up to the limit
     assert.equal(locals[0]!.name, 'v9999')
     assert.equal(locals.length, 500)
