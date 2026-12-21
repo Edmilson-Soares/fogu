@@ -1,0 +1,9 @@
+struct Holder {
+    p: *int = nil
+}
+fn main() {
+    mutable x = 1
+    let h = new Holder()
+    h.p = &x
+    unsafe { print(*h.p) }
+}

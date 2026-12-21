@@ -1,0 +1,8 @@
+fn poke(p: *mut int) { unsafe { *p = 99 } }
+fn main() {
+    mutable x = 1
+    mult x
+    poke(&mut x)
+    unmult x
+    print(x)
+}

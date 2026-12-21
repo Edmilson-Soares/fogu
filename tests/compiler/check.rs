@@ -358,6 +358,46 @@ fn errors_are_shown_with_their_line() {
 }
 
 #[test]
+fn mutable_errors_point_at_their_place() {
+    let show = |src: &str| fogu::frontend::compile(src, "t.fg").unwrap_err();
+    let has = |src: &str, parts: &[&str]| {
+        let e = show(src);
+        for p in parts {
+            assert!(e.contains(p), "{p:?} not in:\n{e}");
+        }
+    };
+    // a missing value or name is reported at the declaration or the keyword, not at the next line
+    has("fn main() {\n    mutable x\n}\n", &["a `mutable` variable needs a value", "t.fg:2:5", "^^^^^^^^^"]);
+    has("fn main() {\n    mutable x: int\n    print(1)\n}\n", &["a `mutable` variable needs a value", "t.fg:2:5"]);
+    has("fn main() {\n    mutable x = 1\n    mult\n}\n", &["take the name of a `mutable` variable", "t.fg:3:5", "  |     ^^^^\n"]);
+    has("fn main() {\n    mutable x = 1\n    unmult\n    x\n}\n", &["take the name of a `mutable` variable", "t.fg:3:5"]);
+    // a join that does not agree points at the `mult`/`unmult` that makes the difference
+    let src = "fn main() {\n    mutable x = 1\n    if x > 0 {\n        mult x\n    }\n    print(x)\n}\n";
+    has(src, &["inconsistent mutability of 'x'", "t.fg:3:5", "note: the `mult x` on line 4 makes the difference"]);
+    let src = "fn main() {\n    mutable x = 1\n    mult x\n    if x > 0 {\n        x = 2\n    } else {\n        unmult x\n    }\n}\n";
+    has(src, &["t.fg:4:5", "note: the `unmult x` on line 7 makes the difference"]);
+    let src = "fn main() {\n    mutable x = 1\n    for i in 0..3 {\n        if i == 1 {\n            continue\n        }\n        mult x\n    }\n}\n";
+    has(src, &["at the end of its body", "t.fg:3:5", "note: the `mult x` on line 7 makes the difference"]);
+    let src = "fn main() {\n    mutable x = 1\n    for i in 0..3 {\n        mult x\n        continue\n    }\n}\n";
+    has(src, &["at this `continue`", "t.fg:5:9", "note: the `mult x` on line 4 makes the difference"]);
+    // in an `if` / `else if` / `else` chain, the error is on the first `if`
+    let src = "fn main() {\n    mutable x = 1\n    const n = 2\n    if n == 0 {\n        print(0)\n    } else if n == 1 {\n        mult x\n    } else {\n        print(2)\n    }\n}\n";
+    has(src, &["inconsistent mutability of 'x'", "t.fg:4:5", "note: the `mult x` on line 7 makes the difference"]);
+    let src = "fn main() {\n    mutable x = 1\n    const n = 2\n    if n == 0 {\n        mult x\n    } else if n == 1 {\n        print(1)\n    } else if n == 2 {\n        print(2)\n    }\n}\n";
+    has(src, &["t.fg:4:5", "note: the `mult x` on line 5 makes the difference"]);
+    // an `if` inside a branch of the chain is not part of it
+    let src = "fn main() {\n    mutable x = 1\n    const n = 2\n    if n == 0 {\n        print(0)\n    } else {\n        print(1)\n        if n == 1 {\n            mult x\n        }\n    }\n}\n";
+    has(src, &["t.fg:8:9", "note: the `mult x` on line 9 makes the difference"]);
+    // raw pointers to a `mutable` are refused where the address is taken
+    let src = "fn main() {\n    mutable x = 1\n    const p: *int = &x\n    unsafe { print(*p) }\n}\n";
+    has(src, &["cannot take a raw pointer to the mutable 'x'", "t.fg:3:21"]);
+    // top-level `mutable`s: only `main` changes their state
+    has("mutable t = 0\nfn f() { t += 1 }\nfn main() { f() }\n", &["only `main` can make a top-level variable mutable", "t.fg:2:10"]);
+    has("mutable t = 0\nfn f() { mult t }\nfn main() { f() }\n", &["'t' is a top-level variable", "only `main` can make a top-level variable mutable"]);
+    has("export mutable t = 0\nfn main() { }\n", &["a `mutable` variable cannot be exported", "t.fg:1:8"]);
+}
+
+#[test]
 fn the_first_error_is_the_one_reported() {
     let body = "const a = 1\n    a = 2\n    let b: bool = 1\n    break\n";
     let e = fogu::frontend::compile(&format!("fn main() {{\n    {body}}}"), "t.fg").unwrap_err();

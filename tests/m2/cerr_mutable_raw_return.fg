@@ -1,0 +1,7 @@
+fn leak(): *int {
+    mutable x = 1
+    return &x
+}
+fn main() {
+    unsafe { print(*leak()) }
+}

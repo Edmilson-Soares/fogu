@@ -1,0 +1,5 @@
+fn main() {
+    mutable x = 1
+    let p: *int = &x
+    unsafe { print(*p) }
+}

@@ -99,6 +99,10 @@ impl Parser {
         }
         r
     }
+    /// Nothing more on this line: the next token is on another line, or closes the block.
+    fn missing(&self) -> bool {
+        self.nl() || self.is("}") || self.peek() == &Tok::Eof
+    }
     fn error<T>(&self, msg: impl Into<String>) -> R<T> {
         Err(Diagnostic::new(msg, self.span()))
     }
@@ -234,6 +238,9 @@ impl Parser {
                     }
                     _ => return Err(Diagnostic::new("'export default' takes a function, a struct or a name", start)),
                 }
+            } else if self.is_word("mutable") {
+                let message = "a `mutable` variable cannot be exported: declare it with `let` or `const` to export it";
+                return self.error(message);
             } else if default {
                 self.ident()?.0
             } else {
@@ -629,21 +636,31 @@ impl Parser {
         } else if self.eat_word("unsafe") {
             StmtKind::Unsafe(self.block()?)
         } else if self.eat_word("mutable") {
+            if self.missing() {
+                return Err(Diagnostic::new("expected a name after `mutable`: mutable x = ...", start));
+            }
             let (name, _) = self.ident()?;
             if self.is(",") {
                 return self.error("`mutable` declares a single variable");
             }
             let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
             if !self.is("=") {
-                return self.error("a `mutable` variable needs a value: mutable x = ...");
+                // the error is at the declaration, not at what follows it (often the next line)
+                let at = start.to(self.prev_span());
+                return Err(Diagnostic::new("a `mutable` variable needs a value: mutable x = ...", at));
             }
             self.bump();
             StmtKind::Let { name, mutable: true, controlled: true, ty, init: self.expr()? }
         } else if self.is_word("mult") || self.is_word("unmult") {
             let mutable = self.is_word("mult");
             self.bump();
+            // a bare `mult` is an error at the keyword; something else than a name, at that thing
+            let message = "`mult` and `unmult` take the name of a `mutable` variable";
+            if self.missing() {
+                return Err(Diagnostic::new(message, start));
+            }
             if !matches!(self.peek(), Tok::Ident(_)) {
-                return self.error("`mult` and `unmult` take the name of a `mutable` variable");
+                return self.error(message);
             }
             let (name, _) = self.ident()?;
             if (self.is(".") || self.is("[") || self.is("(")) && !self.nl() {

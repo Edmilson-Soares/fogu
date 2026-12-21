@@ -1,0 +1,4 @@
+export mutable total = 0
+fn main() {
+    print(total)
+}

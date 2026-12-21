@@ -1,0 +1,8 @@
+fn main() {
+    mutable x = 1
+    mult x
+    const p: *mut int = &mut x
+    unmult x
+    unsafe { *p = 99 }
+    print(x)
+}

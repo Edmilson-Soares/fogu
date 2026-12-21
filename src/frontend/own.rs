@@ -7,7 +7,8 @@
 //! - while there is a view, the source `String` neither changes nor is moved;
 //! - `&x` is shared (several, read-only); `&mut x` is exclusive (not even reads);
 //! - a borrow lasts until the last use of the variable that holds it;
-//! - `*T` pointers are not checked: they are only used in `unsafe`;
+//! - `*T` pointers are not checked: they are only used in `unsafe`; for that reason, none may point
+//!   into a `mutable` variable, whose `mult`/`unmult` they would escape;
 //! - there are no lifetime annotations: only static views can leave a function.
 //!
 //! The pass also rewrites the tree: transfers become `Move`.
@@ -97,6 +98,8 @@ struct Func<'a> {
     /// `String` globals.
     volatile: &'a HashSet<usize>,
     globals: &'a [Type],
+    /// Locals declared with `mutable`.
+    controlled: &'a HashSet<usize>,
     ret: Type,
     /// View held in each `str` variable.
     views: HashMap<usize, View>,
@@ -135,6 +138,7 @@ pub fn check(p: &mut TProgram) -> R<()> {
             .collect();
         let mut c = Func {
             locals: &f.locals,
+            controlled: &f.controlled,
             signatures: &signatures,
             volatile: &volatile,
             globals: &globals,
@@ -158,6 +162,30 @@ pub fn check(p: &mut TProgram) -> R<()> {
 impl Func<'_> {
     fn name(&self, local: usize) -> &str {
         &self.locals[local].0
+    }
+
+    /// A raw pointer to `local` (or into it) is refused if it is a `mutable`: `mult`/`unmult` do not see
+    /// what is done through the pointer.
+    fn raw(&self, local: usize, into: bool, span: Span) -> R<()> {
+        if !self.controlled.contains(&local) {
+            return Ok(());
+        }
+        let what = if into { "into" } else { "to" };
+        Err(Diagnostic::new(
+            format!(
+                "cannot take a raw pointer {what} the mutable '{}': raw pointers are not tracked by mult/unmult; copy the value or use a let",
+                self.name(local)
+            ),
+            span,
+        ))
+    }
+
+    /// The same, for a field or element of `obj` (also when it is reached through a reference).
+    fn raw_part(&self, obj: &TExpr, span: Span) -> R<()> {
+        for l in self.roots(obj)? {
+            self.raw(l, true, span)?;
+        }
+        Ok(())
     }
 
     /// Variable (view or reference) that still borrows from `local`.
@@ -650,6 +678,20 @@ impl Func<'_> {
                         span,
                     ));
                 }
+                // a reference converted to a pointer: it must not borrow a `mutable`
+                if let (Type::Ptr(..), Type::Ref(..)) = (e.ty, self.locals[l].1) {
+                    let owners = self.refs.get(&l).map(|x| x.owners.clone()).unwrap_or_default();
+                    if let Some(&x) = owners.iter().find(|x| self.controlled.contains(x)) {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "cannot convert '{}', which borrows the mutable '{}', into a raw pointer: raw pointers are not tracked by mult/unmult; copy the value or use a let",
+                                self.name(l),
+                                self.name(x)
+                            ),
+                            span,
+                        ));
+                    }
+                }
                 // passing a reference on borrows it, and what it points to
                 if let Type::Ref(mutable, _) = e.ty {
                     // whoever receives `&mut` may change the target: nothing may be viewing it through this one
@@ -728,8 +770,8 @@ impl Func<'_> {
                         }
                         self.borrowed.insert(l);
                     }
-                    // converted to a pointer: no longer checked
-                    _ => {}
+                    // converted to a pointer: no longer checked, so never to a `mutable`
+                    _ => self.raw(l, false, span)?,
                 }
             }
             TKind::AddrOf(Place::Global(_)) => unreachable!("globals are never referenced"),
@@ -773,9 +815,17 @@ impl Func<'_> {
                     self.part(&o, e.ty, consume, span)?;
                 }
             }
-            TKind::FieldAddr(o, _) => self.part_address(o, e.ty, span)?,
+            TKind::FieldAddr(o, _) => {
+                if matches!(e.ty, Type::Ptr(..)) {
+                    self.raw_part(o, span)?;
+                }
+                self.part_address(o, e.ty, span)?
+            }
             TKind::IndexAddr(o, i) => {
                 self.expr(i, Mode::Borrow)?;
+                if matches!(e.ty, Type::Ptr(..)) {
+                    self.raw_part(o, span)?;
+                }
                 self.part_address(o, e.ty, span)?;
             }
             TKind::TempRef(v) => self.expr(v, Mode::Borrow)?,

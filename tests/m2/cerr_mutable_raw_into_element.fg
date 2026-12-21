@@ -1,0 +1,8 @@
+fn main() {
+    mutable l = [1, 2, 3]
+    const p: *int = &l[0]
+    mult l
+    l[0] = 9
+    unmult l
+    unsafe { print(*p) }
+}

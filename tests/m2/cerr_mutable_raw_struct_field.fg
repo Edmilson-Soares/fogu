@@ -1,0 +1,12 @@
+struct Holder {
+    p: *int = nil
+    new(p: *int) { self.p = p }
+}
+fn main() {
+    mutable x = 1
+    const h = new Holder(&x)
+    mult x
+    x = 2
+    unmult x
+    unsafe { print(*h.p) }
+}

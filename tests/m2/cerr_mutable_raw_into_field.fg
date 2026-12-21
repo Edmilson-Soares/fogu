@@ -1,0 +1,16 @@
+struct Pair {
+    a: int = 0
+    b: int = 0
+    new(a: int, b: int) {
+        self.a = a
+        self.b = b
+    }
+}
+fn main() {
+    mutable s = new Pair(1, 2)
+    const p: *int = &s.a
+    mult s
+    s.a = 5
+    unmult s
+    unsafe { print(*p) }
+}

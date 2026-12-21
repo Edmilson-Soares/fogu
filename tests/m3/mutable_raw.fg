@@ -1,0 +1,21 @@
+// raw pointers never point into a `mutable`: a copy in a `let` is what they use
+extern fn memset(p: *mut u8, v: i32, n: usize): *mut u8
+fn main() {
+    mutable x = 1
+    mult x
+    x = 5
+    unmult x
+    let copy = x
+    const p: *mut int = &mut copy
+    unsafe { *p = 99 }
+    print(x, copy)
+    // a reference to a `mutable` is still fine: the borrow is checked against `mult`/`unmult`
+    mutable b: u8 = 7
+    mult b
+    const r = &mut b
+    *r = 8
+    unmult b
+    let raw: u8 = b
+    unsafe { memset(&mut raw, 0, 1) }
+    print(b, raw)
+}
