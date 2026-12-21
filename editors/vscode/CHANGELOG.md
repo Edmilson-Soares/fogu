@@ -4,9 +4,9 @@
 
 For Fôgu 0.9.0-beta.1. A full language server, `fogu lsp`, comes with a later compiler.
 
-- The `fogu` that is used is checked at start (`fogu --version`): its version is in the status bar, its path in the output channel *Fôgu*. A `fogu` older than 0.9, such as a 0.8 first in the `PATH`, is reported with its path and what to do (the setting `fogu.path`, or the order of the `PATH`), and a 0.9 one found elsewhere is offered. Before, such a `fogu` made the extension show nothing: no errors, types, completion or signatures.
+- The `fogu` that is used is checked at start (`fogu --version`): its version is in the status bar, its path in the output channel *Fôgu*. A `fogu` older than 0.9, such as a 0.8 first in the `PATH` (0.8 prints only its version number, `0.8.9`), is reported with its path and what to do (the setting `fogu.path`, or the order of the `PATH`), and a 0.9 one found elsewhere is offered. Before, such a `fogu` made the extension show nothing: no errors, types, completion or signatures.
 - A check without errors was read as an error report (the line `{"types": …}`), and the check failed after storing the types.
-- A check that stops at an error gives the types of what it checked before the error; only those are used, and no type of an earlier check. For the other names, the type of what is written, followed in the sources as they are now, or none.
+- A check that stops at an error gives the types of what it checked before the error; only those are used, and no type of an earlier check. While a file is edited, the types of its last check follow the lines that moved; lines that changed have none until the next check. For the other names, the type of what is written, followed in the sources as they are now, or none.
 - Ready for a later compiler (beta.1 prints none): a warning (`"severity": "warning"`) is shown as a warning; it is not taken as the error of a check, and does not make a package unresolved.
 - Checks: a new check stops the one running for the same file, and the extension stops its checks when VS Code closes it.
 - Locals written after the last check get the type of what is written (`let v: T`, `const v = json.object()`, `const a, err = f()`, `new T()`), followed in the sources; nothing is guessed.

@@ -20,7 +20,7 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 
 These come with `fogu lsp`:
 
-- Types after the first error: the compiler gives the types of what it checked before it, and the extension uses only those: it keeps no type of an earlier check, as what that type came from may have changed. For the rest it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), with the sources as they are now; where it cannot follow, it shows nothing.
+- Types after the first error: the compiler gives the types of what it checked before it, and the extension uses only those: it keeps no type of an earlier check, as what that type came from may have changed. While a file is edited, the types of its last check follow the lines that moved, and lines that changed have none until the next check. For the rest it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), with the sources as they are now; where it cannot follow, it shows nothing.
 - After a dot on a value whose type is not known, nothing is suggested.
 - One error at a time: the compiler stops at the first.
 - Find all references, rename, auto-import, code actions, semantic highlighting.
