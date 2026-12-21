@@ -20,7 +20,7 @@ For Fôgu 0.9.0-beta.1. A full language server, `fogu lsp`, comes with a later c
 - `extern fn` functions are marked as native (C ABI) in their hover.
 - After a dot on a value whose type is not known nothing is suggested, instead of every member of every struct of the file and a written list of methods.
 - `*.test.fg` files have their own icon, the fg with a ✓ badge, through the language *Fôgu Test*, which has the same grammar, snippets and features.
-- Identity v1.3: the icons of `.fg`, `fogu.json` and `fogu.lock` are the fg mark; `fogu.lock` has a padlock badge and `fogu.json` a `{}` badge.
+- Identity v1.3: the icons of `.fg`, `fogu.json` and `fogu.lock` are the fg mark; `fogu.lock` has a round badge with a closed padlock and `fogu.json` a square badge with `{}`; the badges are drawn for 16 px.
 - An untrusted workspace shows *Fôgu: restricted* in the status bar. *Use 0.9.x* writes `fogu.path` where it was set (workspace or user settings).
 - Snippets `structm`, `fori`, `while`, `ife`, `importstd`, `testfile`; `fnv` has a return type.
 - Command *Fôgu: Show Output*.
