@@ -34,9 +34,16 @@ $fogu jit "$dir/failures.test.fg" >"$tmp/out" 2>"$tmp/err"; got=$?
 [ $got = 1 ] && grep -qx "error: .*failures.test.fg:5: expected 1 to be 2" "$tmp/err" || { echo "FAIL failures alone: exit $got"; head -3 "$tmp/err"; fail=1; }
 echo "done failures"
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
-# the programs that crash/functions.test.fg starts (sleep 61 and 62) end with its runs, and so does the run:
-# well before them
-left() { pgrep -f "^sleep 6[12]\$" >/dev/null && { echo "FAIL programs of crash/functions.test.fg left ($1)"; pkill -f "^sleep 6[12]\$"; fail=1; }; }
+# the programs that crash/functions.test.fg starts (sleep 61 and 62; it writes their pids) end with its
+# runs, and so does the run: well before them
+export FOGU_TESTLIB_PIDS="$tmp/pids"
+left() {
+  [ "$(grep -c . "$tmp/pids")" = 2 ] || { echo "FAIL crash/functions.test.fg did not start its programs ($1)"; fail=1; }
+  for pid in $(cat "$tmp/pids"); do
+    case $(ps -o command= -p "$pid") in "sleep 6"[12]) echo "FAIL a program of crash/functions.test.fg is left ($1)"; kill "$pid"; fail=1 ;; esac
+  done
+  rm -f "$tmp/pids"
+}
 # the cleanup of the processes that ended, in order: crash/cleanup.test.fg writes it, and
 # crash/interrupted.test.fg the hooks that ran again
 export FOGU_TESTLIB_LOG="$tmp/log" FOGU_TESTLIB_HOOKS="$tmp/hooks"
@@ -53,6 +60,7 @@ export FOGU_TEST_NO_FORK=1
 check 1 crash.expected crash --timeout 1s
 unset FOGU_TEST_NO_FORK
 left "a new fogu jit"
+unset FOGU_TESTLIB_PIDS
 echo "done crash"
 (cd "$dir" && $fogu test --help) >"$tmp/out" 2>&1 && grep -q "^usage: fogu test" "$tmp/out" || { echo "FAIL fogu test --help"; fail=1; }
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
