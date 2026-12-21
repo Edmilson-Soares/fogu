@@ -322,6 +322,7 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
         next = freeing.1.pop();
     }
     freeing.0 = false;
+    cycles::measure();
 }
 
 /// What a `const` receives never changes again, nor what is inside; what its closures keep only for a

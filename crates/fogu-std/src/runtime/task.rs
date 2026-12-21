@@ -76,6 +76,8 @@ pub struct Core {
     pub live: i64,
     /// Bytes of values made here since the collector of cycles last ran.
     pub made: usize,
+    /// Bytes that malloc gave here minus those freed here (another core may free them).
+    pub held: isize,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
     /// Where the text begins that is being made in `line`.
@@ -141,6 +143,7 @@ fn new_core(number: usize) -> *mut Core {
         spare: Vec::new(),
         live: 0,
         made: 0,
+        held: 0,
         line: Vec::new(),
         text: 0,
         end: None,
@@ -403,6 +406,18 @@ pub unsafe fn wait_system(handle: i64, key: i64, writing: bool, ms: i64) -> i64 
     }
     remove_timer(timer);
     (*op).chosen
+}
+
+/// The bytes that the program holds, on all cores, as `memory` counts them.
+pub unsafe fn held() -> usize {
+    let mut all: isize = 0;
+    for core in CORES.iter().take(COUNT.load(Acquire).max(1)) {
+        let core = core.load(Acquire);
+        if !core.is_null() {
+            all += std::ptr::read_volatile(&raw const (*core).held);
+        }
+    }
+    all.max(0) as usize
 }
 
 /// Those who wait with this key, on any core: it was closed.

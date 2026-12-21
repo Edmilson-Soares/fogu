@@ -18,16 +18,18 @@ struct State {
     suspects: Vec<*mut Node>,
     /// With how many suspects it begins: more if there was a lot to follow, so that the cost is spread.
     limit: usize,
-    /// Bytes made since the last collection after which any suspect is enough: more if there was a lot to
-    /// follow, as `limit`.
+    /// Bytes made since the last collection after which any suspect is enough: as many as the program
+    /// holds, at least `BYTES`.
     bytes: usize,
     working: bool,
+    /// A collection ended, and what it found is being freed: `measure` sets `bytes` after it.
+    measure: bool,
     seen: Vec<*mut Any>,
     /// The objects of closures that what is being followed keeps, and the function that shows what each
     /// keeps: they are followed one by one, never by recursion.
     closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, working: false, seen: Vec::new(), closures: Vec::new() }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -44,6 +46,17 @@ pub unsafe fn suspect(n: *mut Node) {
     let many = state.suspects.len() >= state.limit || (*task::core()).made >= state.bytes;
     if many && !state.working {
         collect();
+    }
+}
+
+/// After a collection, once its garbage is freed: the next one waits for as many bytes as the program holds
+/// (at least `BYTES`). What a collection walks grows with what is alive, and so does the time until the
+/// next one: the collector takes a share of the time that does not grow with the live data.
+pub unsafe fn measure() {
+    let state = STATE.get();
+    if state.measure {
+        state.measure = false;
+        state.bytes = BYTES.max(task::held());
     }
 }
 
@@ -237,7 +250,8 @@ unsafe fn collect() {
     }
     dead.into_iter().for_each(|v| fogu_any_release(v));
     state.limit = FEW.max(survivors);
-    state.bytes = BYTES.max(survivors.saturating_mul(64));
+    // the garbage is freed when the release that called the collector is done: then `measure`
+    state.measure = true;
     state.working = false;
 }
 

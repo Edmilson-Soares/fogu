@@ -14,8 +14,26 @@ pub unsafe fn raw(size: usize) -> *mut u8 {
     if p.is_null() {
         out_of_memory();
     }
-    (*task::core()).made += size;
+    let c = task::core();
+    (*c).made += size;
+    (*c).held += usable(p) as isize;
     p
+}
+
+/// The bytes that malloc gave for `p`, so that what is freed counts as much as what was made; 0 where the
+/// system does not say.
+unsafe fn usable(p: *mut u8) -> usize {
+    if p.is_null() {
+        return 0;
+    }
+    #[cfg(target_vendor = "apple")]
+    return libc::malloc_size(p.cast());
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    return libc::malloc_usable_size(p.cast());
+    #[cfg(windows)]
+    return libc::_msize(p.cast());
+    #[allow(unreachable_code)]
+    0
 }
 
 pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
@@ -26,15 +44,19 @@ pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
 
 pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     let Some(size) = count.checked_mul(size_of::<T>()).filter(|n| *n < isize::MAX as usize) else { out_of_memory() };
+    let before = usable(p.cast());
     let moved: *mut T = libc::realloc(p.cast(), size.max(1)).cast();
     if moved.is_null() {
         out_of_memory();
     }
-    (*task::core()).made += size;
+    let c = task::core();
+    (*c).made += size;
+    (*c).held += usable(moved.cast()) as isize - before as isize;
     moved
 }
 
 pub unsafe fn raw_free<T>(p: *mut T) {
+    (*task::core()).held -= usable(p.cast()) as isize;
     libc::free(p.cast());
 }
 
