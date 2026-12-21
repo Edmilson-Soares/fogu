@@ -17,6 +17,7 @@ jobs:
     env:
       CARGO_BUILD_TARGET: x86_64-pc-windows-msvc # explicit, or llvm-sys looks for static system libraries
       FOGU_STD: --ready # build.yml makes it
+      RUSTUP_TOOLCHAIN: "1.100.0" # the same as build.yml
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -33,6 +34,8 @@ jobs:
       - name: LLVM 19
         if: steps.llvm.outputs.cache-hit != 'true'
         run: scripts/setup_llvm.sh
+
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: Cargo cache
         uses: actions/cache@v6

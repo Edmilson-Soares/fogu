@@ -182,6 +182,20 @@ def others():
         for zig in sorted(set(re.findall(r"ziglang==([0-9][\w.]*)", workflow.read_text(encoding="utf-8")))):
             for part in ("", "/musl", "/mingw", "/libunwind"):
                 need(f"zig-{zig}{part}", f"{workflow.name} installs zig {zig}")
+    # the Rust of CI (RUSTUP_TOOLCHAIN of the workflows) and of Bazel (MODULE.bazel) is the one whose notices are there
+    pinned = {}
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for version in re.findall(r'^\s*RUSTUP_TOOLCHAIN:\s*"?([0-9][\w.]*)"?', workflow.read_text(encoding="utf-8"), re.M):
+            pinned.setdefault(version, workflow.name)
+    bazel = re.search(r'rust\.toolchain\([^)]*versions\s*=\s*\["([^"]+)"', (ROOT / "MODULE.bazel").read_text(encoding="utf-8"))
+    if bazel:
+        pinned.setdefault(bazel.group(1), "MODULE.bazel")
+    for version, where in pinned.items():
+        need(f"rust-{version}", f"{where} uses Rust {version}")
+        if not any(f.startswith(f"rust-std-{version}/") for f in folders):
+            sys.exit(f"licenses: {where} uses Rust {version}, whose standard library has no notices in third_party/licenses")
+    if len(pinned) > 1:
+        sys.exit("licenses: the workflows and MODULE.bazel use different versions of Rust: " + ", ".join(f"{v} ({w})" for v, w in pinned.items()))
     if not any(f.startswith("mingw-w64-") for f in folders):
         need("mingw-w64-<version>", "the C runtime of mingw-w64 is in the executables for Windows")
     # the Rust that is installed is the one whose standard library is in the compiler and in std.pack
