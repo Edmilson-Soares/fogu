@@ -158,10 +158,13 @@ function forgetPackages(): void {
   watched.clear()
 }
 
-/** A file changed: the packages that have it are asked again. */
-function forgetPackagesOf(uri: vscode.Uri): void {
+/**
+ * A file changed: the packages that have it are asked again; with `misses`, a file of a package, also the imports
+ * that were not found, as the change may have fixed the package (a syntax error gives no modules at all).
+ */
+function forgetPackagesOf(uri: vscode.Uri, misses = false): void {
   for (const [key, file] of resolved) {
-    if (file !== null && (core.samePath(dirname(file), dirname(uri.fsPath)) || uri.fsPath.startsWith(dirname(file) + sep))) resolved.delete(key)
+    if (file === null ? misses : core.samePath(dirname(file), dirname(uri.fsPath)) || uri.fsPath.startsWith(dirname(file) + sep)) resolved.delete(key)
   }
 }
 
@@ -171,7 +174,7 @@ function watchPackage(file: string): void {
   if (watched.has(folder) || vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))) return
   const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '**/*'))
   const forget = (uri: vscode.Uri) => {
-    forgetPackagesOf(uri)
+    forgetPackagesOf(uri, true)
     packageChanged(uri)
   }
   watched.set(folder, vscode.Disposable.from(w, w.onDidChange(forget), w.onDidCreate(forget), w.onDidDelete(forget)))
@@ -241,17 +244,25 @@ function openPath(path: string): string {
 const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.fg` })
 const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.fg$/, '')
 
-/** The types of the last check, moved to the text as it is now: lines that changed since have none. */
+/**
+ * The types of the last check, for the text as it is now. While fogu.check is `type`, a check comes some 300 ms
+ * after an edit: until then the edited file has none, as a type of before the edit may be wrong (a return type,
+ * a constant, a new `let` above), and what is written is used. With `save`, the types of the last check are
+ * moved with the lines that moved, and a hover says they are of the last check.
+ */
 const moved = new Map<string, { version: number; from: types.Known; info: types.Info }>()
-function typesNow(doc: vscode.TextDocument): types.Info {
+function typesNow(doc: vscode.TextDocument): { info: types.Info; old: boolean } {
   const key = doc.uri.toString()
   const last = known.get(key)
-  if (!last) return { types: [], modules: [] }
+  if (!last) return { info: { types: [], modules: [] }, old: false }
+  const text = doc.getText()
+  if (last.text === text) return { info: last.info, old: false }
+  if (settings().get('check', 'type') === 'type') return { info: { types: [], modules: last.info.modules }, old: false }
   const kept = moved.get(key)
-  if (kept?.version === doc.version && kept.from === last) return kept.info
-  const info = types.shift(last.info, last.text, doc.getText())
+  if (kept?.version === doc.version && kept.from === last) return { info: kept.info, old: true }
+  const info = types.shift(last.info, last.text, text)
   moved.set(key, { version: doc.version, from: last, info })
-  return info
+  return { info, old: true }
 }
 
 function world(doc: vscode.TextDocument): types.World {
@@ -259,7 +270,7 @@ function world(doc: vscode.TextDocument): types.World {
   return {
     file,
     text: doc.getText(),
-    info: typesNow(doc),
+    ...typesNow(doc),
     standard,
     resolve: resolvePackage,
     read: (path) => {
@@ -604,11 +615,12 @@ export function activate(context: vscode.ExtensionContext): Api {
       checkAll()
     }, 300)
   }
-  // a change of a file: the packages that have it are asked again
+  const inPackage = (uri: vscode.Uri) => /[\\/](libs|fogu_modules)[\\/]/.test(uri.fsPath)
+  // a change of a file: the packages that have it are asked again, and, for a file of a package, the misses
   const changed = (uri: vscode.Uri) => {
     stale()
     core.forgetPaths()
-    forgetPackagesOf(uri)
+    forgetPackagesOf(uri, inPackage(uri))
   }
   // a file of a package outside the workspace: the completions, and the open files that may import it
   packageChanged = (uri) => {
@@ -616,7 +628,6 @@ export function activate(context: vscode.ExtensionContext): Api {
     core.forgetPaths()
     recheck(uri)
   }
-  const inPackage = (uri: vscode.Uri) => /[\\/](libs|fogu_modules)[\\/]/.test(uri.fsPath)
   context.subscriptions.push(
     output,
     status,
@@ -643,8 +654,9 @@ export function activate(context: vscode.ExtensionContext): Api {
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!e.contentChanges.length || !isFogu(e.document)) return
-      // a completion of another file that imports this one may have changed
+      // a completion of another file that imports this one may have changed; an edit of a package may fix it
       stale()
+      if (inPackage(e.document.uri)) forgetPackagesOf(e.document.uri, true)
       if (mode() === 'type') checker.schedule(e.document, 300)
     }),
     vscode.workspace.onDidCloseTextDocument((d) => checker.close(d)),

@@ -15,10 +15,12 @@ export type World = {
   read(path: string): string | undefined
   /** The file of `import ... from "spec"` in `from` that is a package, as the compiler resolves it. */
   resolve?(from: string, spec: string): string | undefined
+  /** The types of `info` are of the last check, of a text that was edited since: a hover says so. */
+  old?: boolean
 }
 
 /** A module, or a value whose type is written as in `module`. */
-export type Ref = { kind: 'module'; module: string } | { kind: 'value'; type: string; module: string }
+export type Ref = { kind: 'module'; module: string } | { kind: 'value'; type: string; module: string; old?: boolean }
 
 export type Member = {
   name: string
@@ -457,14 +459,39 @@ const topBindings = remember((text: string): Binding[] => {
 })
 const bound = (part: string) => part.split(':')[0]!.trim()
 
-/** `fn(n: int): int { … }` is a `fn(int): int`, as the compiler writes it; without the type of a parameter, nothing. */
+/**
+ * `fn(n: int): int { … }` is a `fn(int): int`, as the compiler writes it; without the type of a parameter,
+ * nothing. Brackets are matched: `fn(a: fn(int): int, b: map<str, int>)` has two parameters.
+ */
 function closure(right: string): string | undefined {
-  const m = /^fn\s*\(([^)]*)\)\s*(?::\s*([^{]+?))?\s*\{/.exec(right)
+  const m = /^fn\s*\(/.exec(right)
   if (!m) return undefined
-  const params = split(m[1]!)
+  const open = m[0].length - 1
+  let depth = 0
+  let close = -1
+  for (let i = open; i < right.length && close < 0; i++) {
+    const c = right[i]!
+    if ('(<['.includes(c)) depth++
+    else if (')>]'.includes(c) && --depth === 0) close = i
+  }
+  if (close < 0) return undefined
+  // the return type: up to the `{` of the body, outside brackets
+  const rest = right.slice(close + 1)
+  depth = 0
+  let body = -1
+  for (let i = 0; i < rest.length && body < 0; i++) {
+    const c = rest[i]!
+    if ('(<['.includes(c)) depth++
+    else if (')>]'.includes(c)) depth--
+    else if (c === '{' && depth === 0) body = i
+  }
+  if (body < 0) return undefined
+  const returns = /^\s*(?::\s*(.+?))?\s*$/s.exec(rest.slice(0, body))
+  if (!returns) return undefined
+  const params = split(right.slice(open + 1, close))
   if (params.some((p) => !p.includes(':'))) return undefined
   const types = params.map((p) => p.slice(p.indexOf(':') + 1).trim())
-  return `fn(${types.join(', ')})${m[2] ? `: ${m[2].trim()}` : ''}`
+  return `fn(${types.join(', ')})${returns[1] ? `: ${returns[1].trim()}` : ''}`
 }
 
 /** The literal types: what a number, a text or a bool is. */
@@ -491,10 +518,11 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   const has = (b: Binding) => b.names.some((n) => bound(n) === name)
   const found = near(bindingsBefore(w.text, at, Infinity, (piece) => piece.some(has)).found) ?? near(topBindings(w.text))
   if (!found) {
-    // a parameter of the function, with its written type: `req: &http.Request` is an `http.Request`
+    // a parameter of the function, with its written type: `req: &http.Request` is a `&http.Request`
     const inside = enclosing(w.text, at)
     const param = (inside && signature(inside.detail)?.params.find((p) => bound(p.replace(/^(?:&|mut\s)+/, '')) === name)) || undefined
-    const type = param?.includes(':') ? param.slice(param.indexOf(':') + 1).trim().replace(/^&\s*(?:mut\s+)?/, '') : undefined
+    // with its `&` or `&mut`, as the compiler shows it
+    const type = param?.includes(':') ? param.slice(param.indexOf(':') + 1).trim() : undefined
     return type ? { kind: 'value', type, module: w.file } : undefined
   }
   const position = found.names.findIndex((n) => bound(n) === name)
@@ -521,7 +549,7 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
 /** The type of a name used at `at`: what the compiler said, or else what is written above it. */
 function refOfName(w: World, name: string, at: number, depth = 0): Ref | undefined {
   const type = typeOf(w, name, at)
-  if (type) return { kind: 'value', type, module: w.file }
+  if (type) return { kind: 'value', type, module: w.file, old: w.old }
   return NAME.test(name) ? written(w, name, at, depth) : undefined
 }
 
@@ -597,7 +625,7 @@ export function describe(w: World, at: number): Member | undefined {
   const declared = topLevel(w).find((m) => m.name === name)
   // a call of a function of the file or an import; or of a local that is a function: `const double = fn(…)`
   const ref = before || (called && declared) ? undefined : refOfName(w, name, start)
-  if (ref?.kind === 'value') return { name, kind: 'variable', detail: `${name}: ${ref.type.replace(/\$m\d+/g, '')}`, doc: '', module: '', start: 0, type: ref.type }
+  if (ref?.kind === 'value') return { name, kind: 'variable', detail: `${name}: ${ref.type.replace(/\$m\d+/g, '')}`, doc: ref.old ? '(from the last check)' : '', module: '', start: 0, type: ref.type }
   return declared
 }
 

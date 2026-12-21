@@ -20,7 +20,7 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 
 These come with `fogu lsp`:
 
-- Types after the first error: the compiler gives the types of what it checked before it, and the extension uses only those: it keeps no type of an earlier check, as what that type came from may have changed. While a file is edited, the types of its last check follow the lines that moved, and lines that changed have none until the next check. For the rest it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), with the sources as they are now; where it cannot follow, it shows nothing.
+- Types after the first error: the compiler gives the types of what it checked before it, and the extension uses only those: it keeps no type of an earlier check, as what that type came from may have changed. After an edit, with `fogu.check` set to `type`, the edited file has no types of the compiler until its next check comes back (some 300 ms), as a type of before the edit may be wrong; with `save`, the types of the last check are kept for the lines that did not change, moved with them, and a hover on such a type says *(from the last check)*: it may be wrong until the file is saved. For the rest it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), with the sources as they are now; where it cannot follow, it shows nothing.
 - After a dot on a value whose type is not known, nothing is suggested.
 - One error at a time: the compiler stops at the first.
 - Find all references, rename, auto-import, code actions, semantic highlighting.
@@ -42,6 +42,8 @@ What the extension writes itself, because no Fôgu source or compiler output has
 It uses `fogu` from the setting `fogu.path`, or else from the `PATH`, or else `~/.fogu/bin/fogu`. At start it runs `fogu --version`: the status bar shows the version, and the output channel *Fôgu* the path. A `fogu` older than 0.9 (for example a 0.8 that comes first in the `PATH`) cannot check files while they are typed: the extension says so, with the path it found and what to do, and offers a 0.9 one if it finds one. By hand: set `fogu.path` to the 0.9 executable (`~/.fogu/bin/fogu`; on Windows `%USERPROFILE%\.fogu\bin\fogu.exe`), or put its folder before the other one in the `PATH` and restart VS Code.
 
 `fogu.check` chooses when to look for errors: `type`, `save` or `off`.
+
+Completion without a dot reads the locals up from the cursor within 50 ms, and then gives the names it has without their types. The budget covers that reading only: the passes over the whole file (comments and strings, declarations) are not in it, and are done once for each version of a file.
 
 `*.test.fg` files open as the language *Fôgu Test* only so that they have their own icon: they have the same grammar, snippets and features as `.fg`. `fogu.json` and `fogu.lock` open as the languages *Fôgu Project* and *Fôgu Lock*, which give them their icons. They are still JSON: the same colours, and VS Code's JSON support checks, formats and folds them; the extension starts that support itself, because VS Code only starts it for a `json` or `jsonc` file. Settings under `[json]` and extensions that only look at the language `json` do not apply to them; `"files.associations": { "fogu.json": "json", "fogu.lock": "json" }` gives back plain JSON, without the icons. The icons show with the default icon theme (Seti); an icon theme that has its own icon for these names, or for `.json` and `.lock` files, shows its own.
 

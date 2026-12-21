@@ -200,6 +200,38 @@ test('without any type of the compiler: parameters with a written type, and clos
   assert.match(types.callAt(w, text.lastIndexOf('double(') + 7)?.member.detail ?? '', /int/)
 })
 
+test('after an edit, before the next check: no type of before it (check on type), or one that says so (on save)', { skip }, () => {
+  const cases: [string, string, string, string][] = [
+    // the return type of f changed
+    ['fn f(): int { return 1 }\nfn main() {\n    let x = f()\n    print(x)\n}\n', 'fn f(): str { return "a" }\nfn main() {\n    let x = f()\n    print(x)\n}\n', 'x)', 'x: str'],
+    // a constant changed
+    ['const K = 1\nfn main() {\n    let x = K\n    print(x)\n}\n', 'const K = "a"\nfn main() {\n    let x = K\n    print(x)\n}\n', 'x)', 'x: str'],
+    // a new `let x` above a use that did not change
+    ['fn main() {\n    let x = 1\n    print(x)\n}\n', 'fn main() {\n    let x = 1\n    let x = "s"\n    print(x)\n}\n', 'x)', 'x: str'],
+  ]
+  for (const [v1, v2, word, right] of cases) {
+    const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: v1, encoding: 'utf8' })
+    const info = types.parseInfo(r.stdout)!
+    const at = v2.lastIndexOf(word) + 1
+    // fogu.check = type: the edited file has no types until its check comes back
+    const now = types.describe({ file, text: v2, info: { types: [], modules: info.modules }, standard: {}, read: () => undefined }, at)
+    assert.ok(now?.detail === right || now?.detail === undefined || now?.detail === 'x', `${JSON.stringify(v2)}: ${now?.detail}`)
+    // fogu.check = save: the types of the last check, moved, and said to be so
+    const saved = types.describe({ file, text: v2, info: types.shift(info, v1, v2), standard: {}, read: () => undefined, old: true }, at)
+    assert.ok(saved?.detail === right || saved?.doc === '(from the last check)', `${JSON.stringify(v2)}: ${saved?.detail} ${saved?.doc}`)
+  }
+})
+
+test('closures and parameters from what is written: brackets matched, references kept', { skip }, () => {
+  const text = 'struct P { n: int = 0 }\nfn g(p: &P, q: &mut P) {\n    print(p, q)\n}\nfn main() {\n    const h = fn(a: fn(int): int, b: map<str, int>): bool { return true }\n    const k = fn(xs: list<(int, str)>) { }\n    print(h, k)\n}\n'
+  const w: types.World = { file, text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
+  const hover = (word: string) => types.describe(w, text.lastIndexOf(word) + 1)?.detail
+  assert.equal(hover('h, k'), 'h: fn(fn(int): int, map<str, int>): bool')
+  assert.equal(hover('k)'), 'k: fn(list<(int, str)>)')
+  assert.equal(hover('p, q'), 'p: &P')
+  assert.equal(hover('q)'), 'q: &mut P')
+})
+
 test('a name of the top level is not typed by a local of the same name in another function', { skip }, () => {
   // main does not use n: its only uses after line 1 are those of the local of f
   const good = 'const n = [1, 2]\nfn f() {\n  let n = "s"\n  print(n)\n}\nfn main() {\n  print(1)\n}\n'

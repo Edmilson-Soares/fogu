@@ -392,6 +392,19 @@ async function test() {
     assert.match(uri.fsPath, /greet\.fg$/)
     assert.match(line, /fn greet/)
   })
+  await scenario('package: a package with a syntax error, fixed on disk, is found again (definition of g.Person)', async () => {
+    const lib = path.join(folder, 'libs/greet/greet.fg')
+    const good = fs.readFileSync(lib, 'utf8')
+    const defs = async () => (await vscode.commands.executeCommand('vscode.executeDefinitionProvider', app.uri, at(app, 'new g.Per|son'))) ?? []
+    try {
+      fs.writeFileSync(lib, good + '\nexport fn syn( {\n')
+      await until('not found while broken', defs, (d) => d.length === 0, 20000)
+      fs.writeFileSync(lib, good)
+      await until('found again', defs, (d) => d.length === 1, 20000)
+    } finally {
+      fs.writeFileSync(lib, good)
+    }
+  })
   await scenario('imports: an import that cannot be resolved is an error on its line', async () => {
     await typed(app, 'import { greet, Person }', 'import * as nope from "nope"', async () => {
       const errors = await until('an error about nope', () => vscode.languages.getDiagnostics(app.uri), (e) => e.some((d) => /nope/.test(d.message)))
