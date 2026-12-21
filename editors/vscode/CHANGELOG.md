@@ -6,17 +6,21 @@ For Fôgu 0.9.0-beta.1. A full language server, `fogu lsp`, comes with a later c
 
 - The `fogu` that is used is checked at start (`fogu --version`): its version is in the status bar, its path in the output channel *Fôgu*. A `fogu` older than 0.9, such as a 0.8 first in the `PATH`, is reported with its path and what to do (the setting `fogu.path`, or the order of the `PATH`), and a 0.9 one found elsewhere is offered. Before, such a `fogu` made the extension show nothing: no errors, types, completion or signatures.
 - A check without errors was read as an error report (the line `{"types": …}`), and the check failed after storing the types.
-- A check that stops at an error keeps the types of the last check for the names it did not reach.
+- A check that stops at an error keeps a type of the last check only for a name declared before the error, whose declaration lines are the same text as then (moved lines are followed); otherwise the name has the type of what is written, or none. A stale type is never shown.
+- Warnings of the compiler (`"severity": "warning"`) are shown as warnings; they are not taken as the error of a check, and do not make a package unresolved.
+- Checks: a new check stops the one running for the same file, and the extension stops its checks when VS Code closes it.
 - Locals written after the last check get the type of what is written (`let v: T`, `const v = json.object()`, `const a, err = f()`, `new T()`), followed in the sources; nothing is guessed.
-- Completion without a dot has the locals and parameters of the function, with their types.
+- Completion without a dot has the locals and parameters of the function, closest first, with the types of the compiler; the type of a local the compiler has not seen is worked out only for the items that are shown. It reads only the function being written, and stays fast in a file of 10,000 lines. Word-based suggestions are off for Fôgu files (`editor.wordBasedSuggestions`), so after a dot there are only members.
+- Members of lists include `clone()` and `sort(f)`; arrays (`[T; n]`) have no `push` or `pop`; maps have `clone()`.
 - Signature help for constructors (`new Task(`) and closures.
-- Packages: imports by name are resolved by asking `fogu`, so hover, completion, signatures and definitions work across packages of `fogu_modules/`, `fogu.lock` and `libs/`; relative imports follow the compiler's rule. An import that cannot be resolved is an error on its line.
+- Packages: imports by name are resolved by asking `fogu`, so hover, completion, signatures and definitions work across packages of `fogu_modules/`, `fogu.lock` and `libs/`; relative imports follow the compiler's rule. A package with an error in it is still found. A package that was not found is asked for again after the next change, and a change of a file of a package, also outside the workspace, resolves it again.
 - Imported files changed on disk check the open files again; changes of `fogu.json` and `fogu.lock` resolve the packages again.
 - The paths of the compiler (real paths, `C:\` on Windows) are matched to those of VS Code (`c:\`, links).
 - `extern fn` functions are marked as native (C ABI) in their hover.
 - After a dot on a value whose type is not known nothing is suggested, instead of every member of every struct of the file and a written list of methods.
 - `*.test.fg` files have their own icon, the fg with a ✓ badge, through the language *Fôgu Test*, which has the same grammar, snippets and features.
-- Identity v1.3: the icons of `.fg` and `fogu.lock` are the fg mark; `fogu.lock` has a padlock badge.
+- Identity v1.3: the icons of `.fg`, `fogu.json` and `fogu.lock` are the fg mark; `fogu.lock` has a padlock badge and `fogu.json` a `{}` badge.
+- An untrusted workspace shows *Fôgu: restricted* in the status bar. *Use 0.9.x* writes `fogu.path` where it was set (workspace or user settings).
 - Snippets `structm`, `fori`, `while`, `ife`, `importstd`, `testfile`; `fnv` has a return type.
 - Command *Fôgu: Show Output*.
 

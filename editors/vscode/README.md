@@ -8,25 +8,33 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 - Errors while typing, before saving, from `fogu check`: also in a file that does not compile yet, and in an imported file (the error is shown in that file). An `import` that cannot be resolved is an error on its line.
 - Hover: the type of locals, parameters, fields and closures (`double: fn(int): int`); the declaration and doc comment of the functions, methods, structs and constants of this file, of other files, of packages and of every standard module. `extern fn` functions are marked as native (C ABI).
 - Completion after a dot: modules (`fs.`, `http.`, `std.io.fs.`); structs of this file, of other files, of packages and of the standard modules; values returned by functions (`http.server()` gives a `Server`, so `app.` lists `get`, `listen`, …); text, lists, maps and errors; chains (`f()?.`, `text.split(",")[0].`).
-- Completion without a dot: the locals and parameters of the function, with their types; the names of the file and of its imports; keywords and built-ins.
+- Completion without a dot: the locals and parameters of the function, closest first, with their types; the names of the file and of its imports; keywords and built-ins. Word-based suggestions are off for Fôgu files (`editor.wordBasedSuggestions`), so a list has only names that the extension knows.
 - Signature help for functions, methods, constructors (`new Task(`) and closures, with the parameter being written.
 - Go to definition into other files, packages (found as the compiler finds them: `fogu_modules/`, `fogu.lock`, `libs/`, the global packages) and the standard modules.
 - **Run** above `fn main`, in the title of the editor and in the command palette; **Run Test** above each `test_` function of a `*.test.fg` file; also *Run All Tests*, *Build Executable*, *Build Executable and Run*, *New Project*, *Add Package*, *Install Packages* and *Show Output*.
 - Outline, and snippets: `main`, `fn`, `fnv` (closure), `fne` (with an error), `struct`, `structm` (with a method), `for`, `fori`, `while`, `if`, `ife`, `err`, `import`, `importstd`, `test`, `testfile`, `select`.
 - When an imported file changes, in the editor or on disk, the open files that import it are checked again; when `fogu.json` or `fogu.lock` change, packages are resolved again.
-- Icons, all with the fg mark: `.fg`; `*.test.fg`, with a ✓ badge; `fogu.json`; `fogu.lock`, with a padlock badge.
+- Errors and warnings of the compiler: a warning (`"severity": "warning"`) is shown as a warning.
+- Icons, all with the fg mark: `.fg`; `*.test.fg`, with a ✓ badge; `fogu.json`, with a `{}` badge; `fogu.lock`, with a padlock badge.
 
 ## What compiler 0.9.0-beta.1 does not give, so the extension does not show it
 
 These come with `fogu lsp`:
 
-- Types after the first error: the compiler gives the types of what it checked before it. Until the file compiles again, the extension keeps the types of the last check for the other names, and follows what is written for new locals (`let v: T`, `const v = json.object()`); where it cannot follow, it shows nothing rather than guess.
+- Types after the first error: the compiler gives the types of what it checked before it. Until the file compiles again, the extension keeps a type of the last check only for a name declared before the error whose declaration is the same text as then; for the others it follows what is written (`let v: T`, `let n = 1`, `const v = json.object()`, `new T()`), and where it cannot follow it shows nothing rather than guess or show an old type.
 - After a dot on a value whose type is not known, nothing is suggested.
 - One error at a time: the compiler stops at the first.
 - Find all references, rename, auto-import, code actions, semantic highlighting.
 - Enums, generics and `match`: they are not in the language yet.
 
-The only descriptions written in the extension itself are those of the built-ins that have no Fôgu source: `print`, `len`, the conversions, and the `push`, `pop`, `has`, `get`, `keys`, … of lists and maps.
+What the extension writes itself, because no Fôgu source or compiler output has it:
+
+- the descriptions of the built-ins: `print`, `len`, `typeof`, `error`, `close`, `timeout`, `int`, `float`, `str`, `String`, `char`, `fg`;
+- the methods that the compiler implements itself: `push`, `pop`, `len`, `contains` and `clone` of lists (arrays have no `push` or `pop`), `has`, `get`, `remove`, `keys`, `values`, `len` and `clone` of maps;
+- the list of keywords and of the names of the built-in types;
+- the sentence that marks an `extern fn` as native: "Native function (C ABI): declared in Fôgu, defined in a linked library.";
+- forms derived from the sources: the methods of text and lists come from the functions of the prelude (`text_upper(s: str): String` is shown as `upper(): String`, `list_slice_to` as `slice(from, to)`, `list_sort_by` as `sort(f)`); a constructor is shown as `new Name(…)`, from the `new` method of the struct; an imported module as `module "path"`, with the first comment of its file;
+- the types of literals, for a local the compiler has not seen yet: `int`, `float`, `str`, `bool`.
 
 ## It needs fogu 0.9
 
@@ -58,6 +66,9 @@ code --install-extension fogu-lang.vsix
 
 - `json`: `fogu.json` and `fogu.lock` get JSON errors, outline and formatting;
 - `features`: on `test/e2e/project` (two files, a test file, and a package in `libs/`): hover, completion, signatures, definitions, errors, lenses, `*.test.fg`, snippets, packages, changes on disk, and every export of every standard module (completion, whole signature, doc comment, named import, definition). With `AUDIT=1` it prints the table of what works instead of failing;
-- `version`: a `fogu` that says it is 0.8.12 is reported, and not used.
+- `version`: a `fogu` that says it is 0.8.12 is reported, and not used;
+- `warning`: a `fogu` 0.9 whose checks also print a warning: it is shown as a warning, and a package is still found.
+
+Each test writes its result to a file; VS Code is stopped by its pid if it has not quit 20 seconds later (`QUIT`), or after 900 seconds (`LIMIT`), and `run.sh` goes on to the next test. The e2e settings turn off updates, telemetry and the welcome page.
 
 They are not part of `npm test`, which needs no VS Code; there too `FOGU` gives the compiler for the tests that need one.
