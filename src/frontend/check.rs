@@ -617,6 +617,9 @@ struct Frame {
     controlled: HashSet<usize>,
     /// Set while the `else if` of a chain is checked: the `if` that starts the chain, where its errors go.
     chain: Option<Span>,
+    /// The ends of the branches of an `else if`, handed to the `if` that starts the chain, which joins them
+    /// all at once.
+    handoff: Option<Vec<(Modes, Option<Span>)>>,
 }
 
 /// A function that is also a value: its first parameters are what it keeps.
@@ -1182,19 +1185,48 @@ fn cause(d: Diagnostic, fr: &Frame, i: usize, start: &[Mode], ends: &[&[Mode]]) 
     }
 }
 
+/// Where a branch is: its first statement (`None` if it is empty, as the missing `else` of an `if`).
+fn branch(stmts: &[Stmt]) -> Option<Span> {
+    stmts.first().map(|s| s.span)
+}
+
 /// What the paths that continue after a choice (`if`, `select`) leave: each one is the end of a path
-/// that reaches the join; all have to agree on the variables that existed at the start.
-fn join_modes(fr: &mut Frame, start: &[Mode], ends: &[Modes], span: Span) -> R<()> {
-    match ends.split_first() {
-        None => set_modes(fr, start),
-        Some((first, rest)) => {
-            if let Some((i, e)) = rest.iter().find_map(|e| differ(first, e, start.len()).map(|i| (i, e))) {
-                return Err(cause(inconsistent(&fr.slots[i].name, span), fr, i, start, &[first.as_slice(), e.as_slice()]));
+/// that reaches the join (with where its branch is); all have to agree on the variables that existed at the
+/// start.
+fn join_modes(fr: &mut Frame, start: &[Mode], ends: &[(Modes, Option<Span>)], span: Span) -> R<()> {
+    let Some((first, rest)) = ends.split_first() else {
+        set_modes(fr, start);
+        return Ok(());
+    };
+    let Some(i) = rest.iter().find_map(|e| differ(&first.0, &e.0, start.len())) else {
+        set_modes(fr, &first.0[..start.len()]);
+        return Ok(());
+    };
+    let name = &fr.slots[i].name;
+    let d = inconsistent(name, span);
+    // with three or more branches, the note goes to the one that differs from all the others
+    let (on, off): (Vec<&(Modes, Option<Span>)>, Vec<_>) = ends.iter().partition(|e| e.0[i].mutable);
+    let alone = match (on.len(), off.len()) {
+        (1, n) if n > 1 => Some(on[0]),
+        (n, 1) if n > 1 => Some(off[0]),
+        _ => None,
+    };
+    Err(match alone {
+        Some((modes, at)) => match modes[i].at.filter(|_| modes[i].mutable != start[i].mutable) {
+            Some(_) => cause(d, fr, i, start, &[modes.as_slice()]),
+            None => {
+                let mode = mode_name(modes[i].mutable);
+                match at {
+                    Some(at) => d.with_note_at(format!("the branch on line {{line}} leaves '{name}' {mode}, unlike the others"), *at),
+                    None => d.with_note(format!("the path through the missing (or empty) `else` leaves '{name}' {mode}, unlike the others")),
+                }
             }
-            set_modes(fr, &first[..start.len()]);
+        },
+        None => {
+            let all: Vec<&[Mode]> = ends.iter().map(|e| e.0.as_slice()).collect();
+            cause(d, fr, i, start, &all)
         }
-    }
-    Ok(())
+    })
 }
 
 /// No path continues after these statements.
@@ -2315,8 +2347,10 @@ impl<'a> Checker<'a> {
                 }
             },
             StmtKind::If { cond, then, els } => {
-                // in an `if` / `else if` / `else` chain, the errors of the join go to the first `if`
-                let join_at = fr.chain.take().unwrap_or(s.span);
+                // in an `if` / `else if` / `else` chain, the first `if` joins the ends of all the branches,
+                // and its errors go there
+                let member = fr.chain.take();
+                let join_at = member.unwrap_or(s.span);
                 let c = self.condition(fr, cond)?;
                 let (mut yes, mut no) = (Vec::new(), Vec::new());
                 known_nil(cond, true, &mut yes);
@@ -2333,22 +2367,29 @@ impl<'a> Checker<'a> {
                 let after_then = std::mem::replace(&mut fr.narrowed, narrowed);
                 let mut ends = Vec::new();
                 if !always_exits(then) {
-                    ends.push(all_modes(fr));
+                    ends.push((all_modes(fr), Some(branch(then).unwrap_or(s.span))));
                 }
                 set_modes(fr, &start);
                 fr.unchecked = before.clone();
                 self.checked(fr, &no);
                 self.narrow(fr, &some_no);
-                if let [Stmt { kind: StmtKind::If { .. }, .. }] = els.as_slice() {
+                let chained = matches!(els.as_slice(), [Stmt { kind: StmtKind::If { .. }, .. }]);
+                if chained {
                     fr.chain = Some(join_at);
                 }
                 let b = self.block(fr, els);
                 fr.chain = None;
                 let b = b?;
-                if !always_exits(els) {
-                    ends.push(all_modes(fr));
+                if chained {
+                    ends.extend(fr.handoff.take().unwrap_or_default());
+                } else if !always_exits(els) {
+                    ends.push((all_modes(fr), branch(els)));
                 }
-                join_modes(fr, &start, &ends, join_at)?;
+                if member.is_some() {
+                    fr.handoff = Some(ends);
+                } else {
+                    join_modes(fr, &start, &ends, join_at)?;
+                }
                 fr.unchecked = before;
                 // what is known after the `if` is what the branches that continue guarantee
                 if always_exits(els) {
@@ -2822,7 +2863,7 @@ impl<'a> Checker<'a> {
             });
             fr.scopes.pop();
             if !always_exits(&case.body) {
-                ends.push(all_modes(fr));
+                ends.push((all_modes(fr), Some(branch(&case.body).unwrap_or(case.span))));
             }
             typed.push(TCase { op, body: body?.0 });
             fr.narrowed = narrowed.clone();
@@ -2830,8 +2871,8 @@ impl<'a> Checker<'a> {
         }
         set_modes(fr, &start);
         let typed_default = default.map(|b| self.block(fr, b)).transpose()?;
-        if default.is_some_and(|b| !always_exits(b)) {
-            ends.push(all_modes(fr));
+        if let Some(b) = default.filter(|b| !always_exits(b)) {
+            ends.push((all_modes(fr), Some(branch(b).unwrap_or(span))));
         }
         join_modes(fr, &start, &ends, span)?;
         let default = typed_default;

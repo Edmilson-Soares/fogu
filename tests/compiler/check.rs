@@ -385,6 +385,11 @@ fn mutable_errors_point_at_their_place() {
     has(src, &["inconsistent mutability of 'x'", "t.fg:4:5", "note: the `mult x` on line 7 makes the difference"]);
     let src = "fn main() {\n    mutable x = 1\n    const n = 2\n    if n == 0 {\n        mult x\n    } else if n == 1 {\n        print(1)\n    } else if n == 2 {\n        print(2)\n    }\n}\n";
     has(src, &["t.fg:4:5", "note: the `mult x` on line 5 makes the difference"]);
+    // the note goes to the branch that differs from the others, not to a `mult` that agrees with them
+    let src = "fn main() {\n    mutable n = 0\n    const a = 3\n    if a == 1 {\n        mult n\n    } else if a == 2 {\n        mult n\n    } else {\n        print(\"none\")\n    }\n    print(n)\n}\n";
+    has(src, &["t.fg:4:5", "note: the branch on line 9 leaves 'n' not mutable, unlike the others"]);
+    let src = "fn main() {\n    mutable n = 0\n    const a = 3\n    if a == 1 {\n        mult n\n    } else if a == 2 {\n        mult n\n    }\n    print(n)\n}\n";
+    has(src, &["t.fg:4:5", "note: the path through the missing (or empty) `else` leaves 'n' not mutable, unlike the others"]);
     // an `if` inside a branch of the chain is not part of it
     let src = "fn main() {\n    mutable x = 1\n    const n = 2\n    if n == 0 {\n        print(0)\n    } else {\n        print(1)\n        if n == 1 {\n            mult x\n        }\n    }\n}\n";
     has(src, &["t.fg:8:9", "note: the `mult x` on line 9 makes the difference"]);

@@ -1,0 +1,15 @@
+// Documented `unsafe` exception: the implicit `self` of a method is a reference parameter, so a raw
+// pointer made from it is not tracked by `mult`/`unmult`. The write after `unmult` goes through: if this
+// output changes, the rule in SPECIFICATION.md ("Controlled mutability", known limitations) changes too.
+struct C {
+    v: int = 0
+    fn addr(): *mut int { return &mut self.v }
+}
+fn main() {
+    mutable c = new C()
+    mult c
+    const p = c.addr()
+    unmult c
+    unsafe { *p = 99 }
+    print(c.v)
+}

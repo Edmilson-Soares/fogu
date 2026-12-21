@@ -470,6 +470,13 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let (mut roots, mut inner) = (HashSet::new(), HashMap::<String, HashSet<String>>::new());
     // dependencies are always resolved before whoever imports them
     for m in 0..modules.len() {
+        // only the `main` of the program's main file can `mult` a top-level variable
+        if m != entry {
+            if let Some(s) = modules[m].program.main.iter().find(|s| matches!(s.kind, StmtKind::Let { controlled: true, .. })) {
+                let message = "a top-level mutable in a module can never be made mutable: only the main file's main can mult it; use let, or a function that changes it";
+                return fail(message, s.span);
+            }
+        }
         let own = declared(&modules[m].program, m)?;
         let mut imports: HashMap<String, Binding> = HashMap::new();
         for import in &modules[m].program.imports {

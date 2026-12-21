@@ -1,0 +1,5 @@
+import lib from "./lib"
+
+fn main() {
+    print(lib.get(), lib.shared)
+}
