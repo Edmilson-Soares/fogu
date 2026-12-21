@@ -26,3 +26,22 @@ test('completion without a dot is fast on a big file, also the first time', () =
   }
   assert.ok(Math.max(...times) < 100, times.map((t) => t.toFixed(1)).join(', ') + ' ms')
 })
+
+test('completion without a dot is fast in one function of 10k lines, without types', () => {
+  let body = ''
+  for (let i = 0; i < 10_000; i++) body += `  let v${i} = v${Math.max(0, i - 1)}.next()\n`
+  const times: number[] = []
+  for (const typed of ['v', 'va', 'val', 'valu']) {
+    const text = `fn main() {\n${body}  ${typed}\n}\n`
+    const at = text.lastIndexOf('\n}\n')
+    const w: types.World = { file: '/x/main.fg', text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
+    const start = performance.now()
+    const locals = types.localsAt(w, at)
+    types.typeAt(w, locals[0]!.name, at)
+    times.push(performance.now() - start)
+    // the closest, up to the limit
+    assert.equal(locals[0]!.name, 'v9999')
+    assert.equal(locals.length, 500)
+  }
+  assert.ok(Math.max(...times) < 100, times.map((t) => t.toFixed(1)).join(', ') + ' ms')
+})

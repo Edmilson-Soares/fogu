@@ -65,7 +65,9 @@ export type Version = { major: number; minor: number; patch: number; text: strin
 
 /** `fogu 0.9.0-beta.1` -> 0.9.0-beta.1, also `fogu 0.9`: the version after the word fogu, not any number. */
 export function parseVersion(output: string): Version | undefined {
-  const m = /(?:^|\s)fogu\s+v?(\d+)\.(\d+)(?:\.(\d+))?([-+][\w.+-]*)?(?=\s|$)/im.exec(output)
+  // `fogu 0.9.0-beta.1`; a 0.8 prints the bare `0.8.9`, alone on its first line
+  const m = /(?:^|\s)fogu\s+v?(\d+)\.(\d+)(?:\.(\d+))?([-+][\w.+-]*)?(?=\s|$)/im.exec(output) ??
+    /^\s*v?(\d+)\.(\d+)(?:\.(\d+))?([-+][\w.+-]*)?\s*$/m.exec(output.trimStart().split('\n')[0] ?? '')
   if (!m) return undefined
   const text = `${m[1]}.${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}${m[4] ?? ''}`
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3] ?? 0), text }

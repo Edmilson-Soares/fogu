@@ -72,7 +72,7 @@ for t in ${1:-json features version warning}; do
     version)
       # a fogu that is not 0.9: it is reported, with its path, and not used
       mkdir -p "$tmp/old"
-      printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "fogu 0.8.12"; exit 0; fi\necho "unknown command $1" >&2\nexit 1\n' > "$tmp/old/fogu"
+      printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "0.8.12"; exit 0; fi\necho "unknown command $1" >&2\nexit 1\n' > "$tmp/old/fogu"
       chmod +x "$tmp/old/fogu"
       vscode version "$here/project" "\"fogu.path\": \"$tmp/old/fogu\"" && echo "e2e: an old fogu is reported" || failed="$failed version" ;;
     warning)

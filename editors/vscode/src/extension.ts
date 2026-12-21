@@ -109,14 +109,19 @@ async function warnOld(fogu: string, why: string, broken: boolean): Promise<void
   }
   // never the same fogu again: the usual place is named only if this one is not there
   const usual = join(homedir(), '.fogu', 'bin', process.platform === 'win32' ? 'fogu.exe' : 'fogu')
-  const another = other
-    ? `, such as ${other.path}`
-    : core.samePath(fogu, usual)
-      ? ' installed elsewhere; or install Fôgu 0.9 with install.sh, which replaces this one'
-      : ` (install.sh puts it in ${usual})`
-  const fix = settings().get('path', '')
-    ? `It is the one of the setting fogu.path: set it to another fogu 0.9${another}.`
-    : `It was found first in the PATH. Set fogu.path to another fogu 0.9${another}, or put the folder of that one before ${dirname(fogu)} in the PATH and restart VS Code.`
+  const setting = !!settings().get('path', '')
+  const restart = 'in the PATH and restart VS Code'
+  const fix = setting
+    ? other
+      ? `It is the one of the setting fogu.path: set it to another fogu 0.9, such as ${other.path}.`
+      : core.samePath(fogu, usual)
+        ? 'It is the one of the setting fogu.path. Install Fôgu 0.9 with install.sh, which replaces it, or set fogu.path to a fogu 0.9 elsewhere.'
+        : `It is the one of the setting fogu.path: set it to another fogu 0.9, or install Fôgu 0.9 (install.sh puts it in ${usual}) and set it to that one.`
+    : other
+      ? `It was found first in the PATH. Set fogu.path to another fogu 0.9, such as ${other.path}, or put ${dirname(other.path)} before ${dirname(fogu)} ${restart}.`
+      : core.samePath(fogu, usual)
+        ? 'It was found first in the PATH. Install Fôgu 0.9 with install.sh, which replaces it, or set fogu.path to a fogu 0.9 elsewhere.'
+        : `It was found first in the PATH. Install Fôgu 0.9 (install.sh puts it in ${usual}) and set fogu.path to it, or put ${dirname(usual)} before ${dirname(fogu)} ${restart}.`
   const message = broken
     ? `Fôgu: ${fogu} could not describe its standard modules (${why}): install it again. ${fix}`
     : `Fôgu: ${fogu} cannot be used (${why}). Errors while typing, types, completion and signatures need Fôgu 0.9. ${fix}`
@@ -236,12 +241,25 @@ function openPath(path: string): string {
 const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.fg` })
 const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.fg$/, '')
 
+/** The types of the last check, moved to the text as it is now: lines that changed since have none. */
+const moved = new Map<string, { version: number; from: types.Known; info: types.Info }>()
+function typesNow(doc: vscode.TextDocument): types.Info {
+  const key = doc.uri.toString()
+  const last = known.get(key)
+  if (!last) return { types: [], modules: [] }
+  const kept = moved.get(key)
+  if (kept?.version === doc.version && kept.from === last) return kept.info
+  const info = types.shift(last.info, last.text, doc.getText())
+  moved.set(key, { version: doc.version, from: last, info })
+  return info
+}
+
 function world(doc: vscode.TextDocument): types.World {
   const file = doc.uri.scheme === STANDARD ? standardName(doc.uri) : doc.uri.fsPath
   return {
     file,
     text: doc.getText(),
-    info: known.get(doc.uri.toString())?.info ?? { types: [], modules: [] },
+    info: typesNow(doc),
     standard,
     resolve: resolvePackage,
     read: (path) => {
@@ -363,6 +381,7 @@ class Checker implements vscode.Disposable {
     this.running.get(key)?.stop()
     this.newest.delete(key)
     known.delete(key)
+    moved.delete(key)
     this.clear(doc)
   }
 
@@ -542,8 +561,9 @@ function completeNow(doc: vscode.TextDocument, at: vscode.Position): vscode.Comp
   const all = core.imports(text)
   const offset = doc.offsetAt(at)
   return [
-    ...types.localsAt(w, offset).map((l) => {
-      const local = Object.assign(item(l.name, K.Variable, l.type && `${l.name}: ${l.type}`), { sortText: `0${l.name}` })
+    // the locals first, the closest first
+    ...types.localsAt(w, offset).map((l, i) => {
+      const local = Object.assign(item(l.name, K.Variable, l.type && `${l.name}: ${l.type}`), { sortText: `0${String(i).padStart(4, '0')}` })
       if (!l.type) later.set(local, () => types.typeAt(w, l.name, offset))
       return local
     }),

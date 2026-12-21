@@ -19,8 +19,8 @@ async function test() {
   assert.equal(found.ok, false)
   assert.match(api.log(), /0\.8\.12/)
   // the warning, with what to do, once the other fogus have been asked
-  for (let i = 0; i < 50 && !/fogu\.path/.test(api.log()); i++) await sleep(200)
-  assert.match(api.log(), /cannot be used .*(Set fogu\.path to another fogu 0\.9|set it to another fogu 0\.9)/)
+  for (let i = 0; i < 50 && !/need Fôgu 0\.9/.test(api.log()); i++) await sleep(200)
+  assert.match(api.log(), /cannot be used .*need Fôgu 0\.9.*(Set fogu\.path to another fogu 0\.9|set it to another fogu 0\.9|set fogu\.path to (it|a fogu 0\.9))/)
   // the advice never names the fogu that was found as the one to use
   assert.ok(!api.log().includes(`such as ${found.path}`) && !api.log().includes(`puts it in ${found.path}`), api.log())
   await sleep(1500)

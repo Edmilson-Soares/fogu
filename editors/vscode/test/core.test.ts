@@ -59,6 +59,11 @@ test('the version of fogu', () => {
   assert.equal(core.supported(core.parseVersion('fogu 0.9.0-beta.1')), true)
   assert.equal(core.supported(core.parseVersion('fogu 1.0.0')), true)
   assert.equal(core.supported(undefined), false)
+  // what 0.8.9 prints: the bare version
+  assert.equal(core.parseVersion('0.8.9\n')?.text, '0.8.9')
+  assert.equal(core.supported(core.parseVersion('0.8.9\n')), false)
+  assert.equal(core.parseVersion('fogu 0.9')?.text, '0.9')
+  assert.equal(core.parseVersion('error: unknown flag --version\n'), undefined)
 })
 
 test('imports of packages and of files', () => {

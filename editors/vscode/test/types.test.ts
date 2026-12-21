@@ -169,6 +169,26 @@ test('no stale type after a check that stopped at an error (the cases of the rev
   assert.ok(now === 'x: str' || now === undefined || now === 'x', `the imported file changed: ${now}`)
 })
 
+test('the types of the last check follow the lines that moved, and lines that changed have none', { skip }, () => {
+  const v1 = 'fn f() {\n    let x = 1\n    print(x)\n}\n\nfn main() {\n    let x = "s"\n    print(x)\n    f()\n}\n'
+  const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: v1, encoding: 'utf8' })
+  const info = types.parseInfo(r.stdout)!
+  const hover = (text: string, nth: number) => {
+    let at = -1
+    for (let i = 0; i <= nth; i++) at = text.indexOf('print(x)', at + 1)
+    return types.describe({ file, text, info: types.shift(info, v1, text), standard: {}, read: () => undefined }, at + 6)?.detail
+  }
+  // five lines above, before any check
+  const moved = '// a\n// b\n// c\n// d\n// e\n' + v1
+  assert.equal(hover(moved, 0), 'x: int')
+  assert.equal(hover(moved, 1), 'x: str')
+  // main above f: what the check said is not used, what is written is
+  const swapped = '// a\nfn main() {\n    let x = "s"\n    print(x)\n    f()\n}\n\nfn f() {\n    let x = 1\n    print(x)\n}\n'
+  assert.equal(hover(swapped, 0), 'x: str')
+  assert.equal(hover(swapped, 1), 'x: int')
+  assert.deepEqual(types.shift(info, v1, swapped).types.filter((t) => t[0] === 'x'), [])
+})
+
 test('a name of the top level is not typed by a local of the same name in another function', { skip }, () => {
   // main does not use n: its only uses after line 1 are those of the local of f
   const good = 'const n = [1, 2]\nfn f() {\n  let n = "s"\n  print(n)\n}\nfn main() {\n  print(1)\n}\n'

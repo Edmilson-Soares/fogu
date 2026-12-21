@@ -38,6 +38,28 @@ export type Member = {
 export const parseInfo = (stdout: string): Info | undefined =>
   jsonLines(stdout).find((o) => Array.isArray(o.types) && Array.isArray(o.modules)) as Info | undefined
 
+/**
+ * The types of a check of `then`, for the text `now` that was edited since: the lines that are the same at the
+ * start keep theirs, those that are the same at the end are moved with them, and the lines between, which
+ * changed, have none until the next check.
+ */
+export function shift(info: Info, then: string, now: string): Info {
+  if (then === now) return info
+  const [a, b] = [then.split('\n'), now.split('\n')]
+  let head = 0
+  while (head < a.length && head < b.length && a[head] === b[head]) head++
+  let tail = 0
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+  const delta = b.length - a.length
+  const types: Info['types'] = []
+  for (const t of info.types) {
+    const line = t[1] - 1
+    if (line < head) types.push(t)
+    else if (line >= a.length - tail) types.push([t[0], t[1] + delta, t[2], t[3]])
+  }
+  return { types, modules: info.modules }
+}
+
 /** Types, with the text they were given for. */
 export type Known = { info: Info; text: string }
 
@@ -397,26 +419,30 @@ function scan(clean: string, from: number, to: number): Binding[] {
   return out
 }
 
-/** The bindings of the function that `at` is in, before `at`; outside a function, none. The last one is kept. */
+/**
+ * The bindings of the function that `at` is in, before `at`; outside a function, none. They are read up from
+ * `at`, a piece at a time, and the reading stops past `until` (a time) or once `enough` says so, so that the
+ * closest are there; `from` is where the reading stopped. A whole reading is kept for the next call.
+ */
 let scanned: { text: string; from: number; at: number; found: Binding[] } | undefined
-function bindingsBefore(text: string, at: number, until = Infinity): Binding[] {
+function bindingsBefore(text: string, at: number, until = Infinity, enough?: (found: Binding[]) => boolean): { found: Binding[]; from: number } {
   const inside = enclosing(text, at)
-  if (!inside) return []
+  if (!inside) return { found: [], from: at }
   const clean = code(text)
   const from = clean.lastIndexOf('\n', inside.start) + 1
-  if (scanned?.text === text && scanned.from === from && scanned.at >= at) return scanned.found.filter((b) => b.at < at)
-  // up from `at`, a piece at a time, so that past `until` (a time) the closest are there
+  if (scanned?.text === text && scanned.from === from && scanned.at >= at) return { found: scanned.found.filter((b) => b.at < at), from }
   const pieces: Binding[][] = []
   let hi = at
   while (hi > from) {
-    const lo = Math.max(from, clean.lastIndexOf('\n', hi - 32_768) + 1)
-    pieces.unshift(scan(clean, lo, hi))
+    const lo = Math.max(from, clean.lastIndexOf('\n', hi - 16_384) + 1)
+    const piece = scan(clean, lo, hi)
+    pieces.unshift(piece)
     hi = lo
-    if (hi > from && performance.now() > until) break
+    if (hi > from && (performance.now() > until || enough?.(piece))) break
   }
   const found = pieces.flat()
   if (hi <= from) scanned = { text, from, at, found }
-  return found
+  return { found, from: hi }
 }
 
 /** The bindings of the top level. */
@@ -452,7 +478,8 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
     for (let i = all.length - 1; i >= 0; i--) if (all[i]!.at < at && all[i]!.names.some((n) => bound(n) === name)) return all[i]
     return undefined
   }
-  const found = near(bindingsBefore(w.text, at)) ?? near(topBindings(w.text))
+  const has = (b: Binding) => b.names.some((n) => bound(n) === name)
+  const found = near(bindingsBefore(w.text, at, Infinity, (piece) => piece.some(has)).found) ?? near(topBindings(w.text))
   if (!found) return undefined
   const position = found.names.findIndex((n) => bound(n) === name)
   const part = found.names[position]!
@@ -572,8 +599,11 @@ export function localsAt(w: World, at: number, limit = 500, budget = 50): { name
   const names: string[] = []
   const add = (name: string) => NAME.test(name) && names.push(name)
   for (const p of (inside && signature(inside.detail)?.params) ?? []) add(bound(p.replace(/^(?:&|mut\s)+/, '')))
-  for (const b of inside ? bindingsBefore(w.text, at, until) : topBindings(w.text).filter((b) => b.at < at)) for (const n of b.names) add(bound(n))
-  const body = clean.slice(from, at)
+  // up from `at`, until there are `limit` of them
+  let count = 0
+  const read = inside ? bindingsBefore(w.text, at, until, (piece) => (count += piece.length) >= limit) : { found: topBindings(w.text).filter((b) => b.at < at), from }
+  for (const b of read.found) for (const n of b.names) add(bound(n))
+  const body = clean.slice(Math.max(from, read.from), at)
   for (const m of body.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) add(n.trim())
   for (const m of body.matchAll(/\bfn\s*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) add(bound(p))
   // the word being written is not a local yet
