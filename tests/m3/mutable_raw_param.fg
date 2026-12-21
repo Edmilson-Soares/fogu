@@ -1,0 +1,12 @@
+// Documented `unsafe` exception: a raw pointer made from a reference parameter is not tracked by
+// `mult`/`unmult` (as for a `let` once the borrow ends). The write after `unmult` goes through: if this
+// output changes, the rule in SPECIFICATION.md ("Controlled mutability", known limitations) changes too.
+fn leak(r: &mut int): *mut int { return r }
+fn main() {
+    mutable x = 1
+    mult x
+    const p = leak(&mut x)
+    unmult x
+    unsafe { *p = 99 }
+    print(x)
+}

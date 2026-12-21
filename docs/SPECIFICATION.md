@@ -68,7 +68,7 @@ Known limitations (documented, not checked further):
 
 - **Borrow liveness is path-insensitive**, as for `let`: a borrow is live until its last use in the text, whatever the path. `mult x` (or `unmult x`) may be refused because of a use on a path that cannot follow it, for example a use in the other branch of an `if` that appears later in the text.
 - **`always_exits` does not see through `select` or an infinite loop.** A branch that ends in a `select` whose cases all return, or in a `loop` without `break`, is treated as continuing, so it must also leave the same state at the join.
-- **References received as parameters.** A function that receives `&mut T` does not know that the target is a `mutable`; converting that parameter to a raw pointer inside the function is not refused. The pointer is only usable in `unsafe`.
+- **`unsafe` exception: a raw pointer made from a reference parameter.** A function that receives `&T` or `&mut T` does not know that the target is a `mutable`, so converting that parameter to a raw pointer (`fn leak(r: &mut int): *mut int { return r }`) is not refused, and `mult`/`unmult` do not track the pointer it returns: after `unmult x`, a write through it still changes `x`. This is the same as for a `let`, whose raw pointers are not tracked once the borrow ends. Writing through such a pointer is the programmer's responsibility inside `unsafe`. The test `tests/m3/mutable_raw_param.fg` pins this behaviour.
 
 ## Errors
 
