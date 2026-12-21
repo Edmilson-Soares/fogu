@@ -432,6 +432,8 @@ fn chain(g: int): any {
 fn runAfterEach(id: int, from: int, p: str, cleaning: bool): String {
     const groupsOf = chain(tests[id].group)
     let out = String(p)
+    // the tasks of the cleanup are those of the test
+    if cleaning { unsafe { fogu_test_owner(id) } }
     let i = 0
     for j in 0..len(groupsOf) {
         for f in groups[groupsOf[len(groupsOf) - 1 - j]].afterEach {
@@ -444,6 +446,7 @@ fn runAfterEach(id: int, from: int, p: str, cleaning: bool): String {
             i = i + 1
         }
     }
+    if cleaning { unsafe { fogu_test_owner(-1) } }
     return out
 }
 
@@ -451,6 +454,8 @@ fn runAfterEach(id: int, from: int, p: str, cleaning: bool): String {
 fn runAfterAll(g: int, from: int) {
     const name = g == 0 ? "afterAll" : `${groups[g].name} > afterAll`
     const hooks = groups[g].afterAll
+    // its tasks are its own (see OWNER in fogu-std)
+    unsafe { fogu_test_owner(-3 - 2 * g) }
     let k = from
     while k < len(hooks) {
         event(`call afterAll ${g} ${k}`)
@@ -462,6 +467,7 @@ fn runAfterAll(g: int, from: int) {
         }
         k = k + 1
     }
+    unsafe { fogu_test_owner(-1) }
     event(`leave ${g}`)
 }
 
@@ -498,6 +504,7 @@ fn walk(g: int, setup: str) {
     let failure = String(setup)
     if works {
         event(`enter ${g} ${workOf(g)}`)
+        unsafe { fogu_test_owner(-2 - 2 * g) }
         for f in groups[g].beforeAll {
             if failure == "" {
                 event(`call beforeAll ${g}`)
@@ -505,6 +512,7 @@ fn walk(g: int, setup: str) {
                 if p != "" { failure = `beforeAll failed: ${p}` }
             }
         }
+        unsafe { fogu_test_owner(-1) }
     }
     for item in groups[g].items {
         if item < 0 {

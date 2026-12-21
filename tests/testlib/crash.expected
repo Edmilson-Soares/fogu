@@ -65,6 +65,17 @@ crash/functions.test.fg
         the test ended the program with exit code 3
   FAIL  test_task_fails
         error: crash/functions.test.fg:8: expected 1 to be 2
+crash/hooktasks.test.fg
+  ok    g > g1
+  FAIL  g > beforeAll
+        error: crash/hooktasks.test.fg:8: expected 1 to be -1
+        in a task (fg) that the beforeAll started, which failed after the beforeAll had ended
+  ok    innocent
+  ok    h > h1
+  FAIL  h > afterAll
+        error: crash/hooktasks.test.fg:8: expected 2 to be -1
+        in a task (fg) that the afterAll started, which failed after the afterAll had ended
+  ok    innocent too
 crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
@@ -81,4 +92,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-22 passed, 24 failed
+26 passed, 26 failed

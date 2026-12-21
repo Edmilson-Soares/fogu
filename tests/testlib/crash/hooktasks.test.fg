@@ -1,0 +1,19 @@
+// A task that a beforeAll or an afterAll starts, which fails after the hook has ended: the hook fails, and
+// not the test that was running then, which runs again.
+import { test, describe, expect, beforeAll, afterAll } from "fogu:test"
+import { sleep } from "fogu:time"
+
+fn failLater(n: int) {
+    sleep(150)
+    expect(n).toBe(-1)
+}
+describe("g", () => {
+    beforeAll(() => { fg failLater(1) })
+    test("g1", () => {})
+})
+test("innocent", () => sleep(500))
+describe("h", () => {
+    afterAll(() => { fg failLater(2) })
+    test("h1", () => {})
+})
+test("innocent too", () => sleep(500))
