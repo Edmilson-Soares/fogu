@@ -161,6 +161,8 @@ fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
 /// `fogu test`: whether everything passed.
 pub fn run(args: &[String]) -> Result<bool, String> {
     let mut options = parse(args)?;
+    #[cfg(unix)]
+    fogu_std::base::test::end_groups_on_signals();
     if options.paths.is_empty() {
         let here = std::env::current_dir().map_err(|e| e.to_string())?;
         let root = project::find(&here)?.map_or(here.clone(), |p| p.root);
@@ -791,6 +793,8 @@ fn end_group(pid: u32) {
 /// its events, and says whether it was an event: each one starts the time limit again. Until the first,
 /// the program is compiled.
 fn follow(child: &mut std::process::Child, items: &mpsc::Receiver<Item>, timeout: Duration, item: &mut dyn FnMut(Item, Instant) -> bool) -> Ended {
+    #[cfg(unix)]
+    fogu_std::base::test::follow_group(child.id() as i32);
     let mut since = Instant::now();
     let mut limit = timeout.max(COMPILING);
     let mut status = None;
@@ -934,6 +938,7 @@ impl Runs<'_> {
                     match control {
                         Some(("pid", n)) => {
                             pid = n;
+                            fogu_std::base::test::follow_group(pid as i32);
                             since = now;
                         }
                         Some(("status", status)) => {

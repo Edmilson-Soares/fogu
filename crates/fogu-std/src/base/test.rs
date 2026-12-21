@@ -5,6 +5,8 @@ use crate::per_thread;
 use crate::runtime::output::{die, Stream};
 use crate::runtime::text::{bytes, Str};
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -58,12 +60,19 @@ fn event(text: &[u8]) {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         write_all(fd, &[text, b"\n"].concat());
         let mut answer = 0u8;
-        while unsafe { libc::read(fd + 1, (&raw mut answer).cast(), 1) } < 0 {
-            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                break;
+        loop {
+            match unsafe { libc::read(fd + 1, (&raw mut answer).cast(), 1) } {
+                // `fogu test` is gone: nobody follows the tests, nor ends them
+                0 => unsafe {
+                    if libc::getpgrp() == libc::getpid() {
+                        libc::kill(0, libc::SIGKILL);
+                    }
+                    libc::_exit(1)
+                },
+                n if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+                _ => return,
             }
         }
-        return;
     }
     // in the output, where it may come after the beginning of a line: it starts with the mark
     Stream::Out.write([b"\x01fogu-test ", way.as_bytes(), b" ", text, b"\n"].concat());
@@ -210,12 +219,49 @@ pub fn serve() {
     }
 }
 
+/// The groups of the runs of the tests that `fogu test` follows now (0: a free place).
+#[cfg(unix)]
+static GROUPS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
+
+/// A run of the tests has begun, in the group `pid`: `end_groups_on_signals` ends it, until `kill_group`.
+#[cfg(unix)]
+pub fn follow_group(pid: i32) {
+    let _ = GROUPS.iter().any(|g| g.compare_exchange(0, pid, SeqCst, SeqCst).is_ok());
+}
+
 /// Ends the process `pid` and the programs of its group: a run of the tests that takes too long, or what
 /// is left of one that ended.
 #[cfg(unix)]
 pub fn kill_group(pid: i32) {
     if pid > 0 {
         unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let _ = GROUPS.iter().any(|g| g.compare_exchange(pid, 0, SeqCst, SeqCst).is_ok());
+    }
+}
+
+/// For `fogu test`: the tests are in groups of their own, so Ctrl-C and the end of the terminal only reach
+/// `fogu test`, which ends them first and then itself, by the same signal.
+#[cfg(unix)]
+pub fn end_groups_on_signals() {
+    extern "C" fn end(signal: libc::c_int) {
+        for group in &GROUPS {
+            let pid = group.load(SeqCst);
+            if pid > 0 {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        }
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
+        unsafe {
+            // one that was ignored (nohup) stays so
+            if libc::signal(signal, end as *const () as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
     }
 }
 

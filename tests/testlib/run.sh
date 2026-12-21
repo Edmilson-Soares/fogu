@@ -62,6 +62,23 @@ unset FOGU_TEST_NO_FORK
 left "a new fogu jit"
 unset FOGU_TESTLIB_PIDS
 echo "done crash"
+# a signal to `fogu test` (Ctrl-C) ends the tests that are running, which are in groups of their own, and
+# what they started; if it is killed, they end at their next event
+for mode in fork fresh; do for name in "a test" test_function; do for signal in INT TERM; do
+  rm -f "$tmp/pids"
+  [ $mode = fresh ] && export FOGU_TEST_NO_FORK=1
+  FOGU_TESTLIB_PIDS="$tmp/pids" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' $fogu test "$dir/once/endless.test.fg" -t "$name" >/dev/null 2>&1 &
+  runner=$!
+  unset FOGU_TEST_NO_FORK
+  n=0; until grep -q "^end" "$tmp/pids" 2>/dev/null || [ $n = 600 ]; do sleep 0.1; n=$((n + 1)); done
+  kill -$signal $runner; wait $runner 2>/dev/null
+  sleep 0.5
+  [ "$(grep -c . "$tmp/pids")" = 3 ] || { echo "FAIL once/endless.test.fg -t '$name' ($mode) did not start"; fail=1; }
+  for pid in $(grep -v end "$tmp/pids"); do
+    ps -p "$pid" >/dev/null && { echo "FAIL $signal to fogu test left a process of '$name' ($mode)"; kill -9 "$pid"; fail=1; }
+  done
+done; done; done
+echo "done signals"
 (cd "$dir" && $fogu test --help) >"$tmp/out" 2>&1 && grep -q "^usage: fogu test" "$tmp/out" || { echo "FAIL fogu test --help"; fail=1; }
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
 t0=$(ms); (cd "$dir" && $fogu jit once/many.test.fg) >/dev/null 2>&1; t1=$(ms)
