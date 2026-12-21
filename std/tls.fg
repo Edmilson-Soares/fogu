@@ -16,6 +16,7 @@ extern fn fogu_tls_peer(): u64
 extern fn fogu_tls_problem(): *u8
 extern fn fogu_tls_describe(data: u64): int
 extern fn fogu_tls_self_signed(names: str, days: int): int
+extern fn fogu_tls_warm()
 
 // For `fogu_tls_connect`.
 const ONLY_CA = 0
@@ -149,6 +150,8 @@ export fn start(conn: tcp.Stream, address: str, options: &Options, alsoSystem: b
 // "host:port". The certificate has to be valid, of that host, and signed by an authority of the system.
 export fn connect(address: str): (Stream, error) { return connectWith(address, &new Options())?, nil }
 export fn connectWith(address: str, options: &Options): (Stream, error) {
+    // the authorities of the system are read while the connection is made
+    if !options.insecure && options.ca == "" { unsafe { fogu_tls_warm() } }
     const conn = tcp.connectWithin(address, options.timeout)?
     const s, err = start(conn, address, options, false)
     if err { return nil, error(`${address}: ${err.message}`) }

@@ -22,6 +22,7 @@ use socket2::Socket;
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 pub(super) type Done<T> = Result<T, String>;
 
@@ -113,10 +114,59 @@ fn authorities(pem: &str) -> Done<RootCertStore> {
     Ok(store)
 }
 
-/// The authorities that this system trusts, which are read once.
-fn system_authorities() -> Done<&'static RootCertStore> {
-    static SYSTEM: OnceLock<Done<RootCertStore>> = OnceLock::new();
-    SYSTEM.get_or_init(read_system_authorities).as_ref().map_err(String::clone)
+/// The authorities that this system trusts. They are read by a thread of their own (the keychain of macOS takes
+/// from 0.5 to 2 s), which `fogu_tls_warm` starts before the connection is made, and once they are there they are
+/// kept. A failure is not kept: the next connection tries again.
+enum Load {
+    Idle,
+    Busy,
+    Ready(Arc<RootCertStore>),
+    Failed(String),
+}
+static LOAD: Mutex<Load> = Mutex::new(Load::Idle);
+
+fn load() -> MutexGuard<'static, Load> {
+    LOAD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts to read them, if nobody is reading them and they are not there.
+fn start_system_authorities() {
+    let mut state = load();
+    if matches!(*state, Load::Idle | Load::Failed(_)) {
+        *state = Load::Busy;
+        let started = std::thread::Builder::new().name("fogu-tls-authorities".into()).spawn(|| {
+            let read = read_system_authorities();
+            *load() = match read {
+                Ok(store) => Load::Ready(Arc::new(store)),
+                Err(why) => Load::Failed(why),
+            };
+        });
+        if let Err(e) = started {
+            *state = Load::Failed(format!("could not start to read the authorities of the system: {e}"));
+        }
+    }
+}
+
+/// The program will need them soon: a client of https is about to connect.
+#[no_mangle]
+pub extern "C" fn fogu_tls_warm() {
+    start_system_authorities();
+}
+
+/// Waits for them until `deadline`, giving the turn to the other tasks.
+fn system_authorities(deadline: Option<Instant>) -> Done<Arc<RootCertStore>> {
+    start_system_authorities();
+    loop {
+        match &*load() {
+            Load::Ready(store) => return Ok(store.clone()),
+            Load::Failed(why) => return Err(why.clone()),
+            Load::Idle | Load::Busy => {}
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err("timed out while reading the authorities of the system".into());
+        }
+        unsafe { crate::runtime::task::sleep(5) };
+    }
 }
 
 fn read_system_authorities() -> Done<RootCertStore> {
@@ -129,7 +179,7 @@ fn read_system_authorities() -> Done<RootCertStore> {
         return Ok(store);
     }
     // the ones that are too old to be understood do not take the others with them
-    store.add_parsable_certificates(roots::installed());
+    store.add_parsable_certificates(roots::installed()?);
     if store.is_empty() {
         return Err("this system has no certificates of authorities: install them (`ca-certificates` on Linux), or say in SSL_CERT_FILE which file has them".into());
     }
@@ -175,34 +225,45 @@ fn protocols(alpn: &str) -> Vec<Vec<u8>> {
 }
 
 /// The same one for the same options: it has the sessions that the servers let resume.
-fn client_config(c: Client) -> Done<Arc<ClientConfig>> {
+fn client_config(c: Client, deadline: Option<Instant>) -> Done<Arc<ClientConfig>> {
     const MOST: usize = 8;
     static LAST: Mutex<Vec<(Client, Arc<ClientConfig>)>> = Mutex::new(Vec::new());
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(n) = last.iter().position(|(made, _)| *made == c) {
-        let found = last.remove(n);
-        last.push(found);
-    } else {
-        let config = Arc::new(new_client_config(&c)?);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = last.iter().position(|(made, _)| *made == c) {
+            let found = last.remove(n);
+            let config = found.1.clone();
+            last.push(found);
+            return Ok(config);
+        }
+    }
+    // not with the lock: it can wait for the authorities of the system
+    let (config, whole) = new_client_config(&c, deadline)?;
+    let config = Arc::new(config);
+    // one without the authorities of the system, which failed, is not kept: the next one tries again
+    if whole {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if last.len() == MOST {
             last.remove(0);
         }
-        last.push((c, config));
+        last.push((c, config.clone()));
     }
-    Ok(last[last.len() - 1].1.clone())
+    Ok(config)
 }
 
-fn new_client_config(c: &Client) -> Done<ClientConfig> {
+/// And whether it has all the authorities that it asked for.
+fn new_client_config(c: &Client, deadline: Option<Instant>) -> Done<(ClientConfig, bool)> {
+    let mut whole = true;
     let builder = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().map_err(|e| explain(&e))?;
     let builder = if c.insecure {
         builder.dangerous().with_custom_certificate_verifier(Arc::new(Anyone))
     } else {
         let mut roots = if c.ca.is_empty() { RootCertStore::empty() } else { authorities(&c.ca)? };
         if c.ca.is_empty() || c.also_system {
-            match system_authorities() {
+            match system_authorities(deadline) {
                 Ok(system) => roots.roots.extend_from_slice(&system.roots),
                 Err(why) if roots.is_empty() => return Err(why),
-                Err(_) => {}
+                Err(_) => whole = false,
             }
         }
         builder.with_root_certificates(roots)
@@ -214,7 +275,7 @@ fn new_client_config(c: &Client) -> Done<ClientConfig> {
         builder.with_client_auth_cert(cert, key).map_err(|e| explain(&e))?
     };
     config.alpn_protocols = protocols(&c.alpn);
-    Ok(config)
+    Ok((config, whole))
 }
 
 /// `optional`: who has no certificate also enters.
@@ -509,6 +570,8 @@ pub unsafe extern "C" fn fogu_tls_connect(id: i64, name: Str, ca: Str, cert: Str
         let given = text(given);
         if given.is_empty() { Ok(given) } else { pem(&given, what) }
     };
+    let started = Instant::now();
+    let deadline = (ms > 0).then(|| started + Duration::from_millis(ms as u64));
     let connect = || {
         let name = text(name);
         let inside = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(&name);
@@ -517,8 +580,10 @@ pub unsafe extern "C" fn fogu_tls_connect(id: i64, name: Str, ca: Str, cert: Str
         let insecure = trust == 2;
         let ca = if insecure { String::new() } else { read(ca, "ca")? };
         let options = Client { ca, also_system: trust == 1, cert: read(cert, "cert")?, key: read(key, "key")?, alpn: text(alpn), insecure };
-        let tls = ClientConnection::new(client_config(options)?, server).map_err(|e| explain(&e))?;
-        begin(id, tls.into(), known, ms)
+        let tls = ClientConnection::new(client_config(options, deadline)?, server).map_err(|e| explain(&e))?;
+        // the time to read the authorities of the system is part of `ms`
+        let left = if ms > 0 { (ms - started.elapsed().as_millis() as i64).max(1) } else { 0 };
+        begin(id, tls.into(), known, left)
     };
     tell(connect())
 }

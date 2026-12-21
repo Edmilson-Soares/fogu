@@ -27,6 +27,7 @@ extern fn fogu_http_server(): int
 extern fn fogu_http_close(server: int, closed: int)
 extern fn fogu_http_is_closed(server: int): int
 extern fn fogu_http_busy(server: int, by: int): int
+extern fn fogu_tls_warm()
 
 // For `fogu_http_read`.
 const REQUEST = 0
@@ -559,6 +560,8 @@ export struct Client {
     idle: list<Idle> = []
     // What starts TLS. It is a value so that the code of TLS is only in the programs with a client that has it.
     secure: (fn(tcp.Stream, str, &tls.Options): (tcp.Stream, error))? = nil
+    // Starts to read the authorities of the system, while the connection is made.
+    warm: (fn())? = nil
 
     get(url: str): (Response, error) { return self.send(request("GET", url))?, nil }
     head(url: str): (Response, error) { return self.send(request("HEAD", url))?, nil }
@@ -652,6 +655,8 @@ fn placeOptions(c: &Client): tls.Options {
     return o
 }
 
+fn warmTls() { unsafe { fogu_tls_warm() } }
+
 fn startTls(conn: tcp.Stream, address: str, options: &tls.Options): (tcp.Stream, error) {
     return tls.start(conn, address, options, true)?.stream(), nil
 }
@@ -661,6 +666,8 @@ fn connect(c: &Client, host: str, address: str, withTls: bool, options: &tls.Opt
     if !withTls { return tcp.connectWithin(address, c.timeout)?, nil }
     const start = c.secure
     if start == nil { return nil, error(`https://${host}: this client only has http: http.client() has both`) }
+    const warm = c.warm
+    if warm != nil && !options.insecure { warm() }
     const conn, err = start(tcp.connectWithin(address, c.timeout)?, address, options)
     if err { return nil, error(`https://${host}: ${err.message}`) }
     return conn, nil
@@ -740,6 +747,7 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
 export fn client(base: str): Client {
     let c = plain(base)
     c.secure = startTls
+    c.warm = warmTls
     return c
 }
 // A client that refuses https. A program with no other one does not have the code of TLS, which is most of its size.

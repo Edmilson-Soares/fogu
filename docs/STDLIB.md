@@ -472,10 +472,17 @@ Those of the system are read once, the first time a program checks a server, fro
 | | |
 |---|---|
 | Linux | the first of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`, `/etc/pki/tls/cacert.pem` and `/usr/local/share/certs/ca-root-nss.crt` that has certificates that can be used; if none has, the files of the folder `/etc/ssl/certs` |
-| macOS | the keychains, through Security.framework, which is part of the system: the roots of the system, and what the administrator and the user set for TLS in Keychain Access (an authority that a company added is trusted, and one that the user refused is not). The framework is only loaded when a program first checks a server |
-| Windows | the store `ROOT` of the user and the machine, those that are for servers. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
+| macOS | the keychains, through Security.framework, which is part of the system: the roots of the system, and what the administrator and the user set for TLS in Keychain Access (an authority that a company added is trusted, and one that the user refused is not). The framework is only loaded when a program first checks a server. Not everything that Keychain Access can say is applied: see below |
+| Windows | the store `ROOT` of the user and the machine, those that are for servers, without those of the store `Disallowed`. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
 
 With `SSL_CERT_FILE` (a file in PEM) or `SSL_CERT_DIR` (folders with files in PEM, separated by `:`, `;` on Windows) in the environment, the authorities are the ones there, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variables.
+
+They are read by a thread of their own, which a client of https starts when it begins to connect (`http.client`, `tls.connect`), so that the connection and the reading go at the same time; the keychain of macOS takes from 0.5 to 2 s. That time counts in the `timeout` of the connection, and a task that waits for them lets the others run. If the system does not give them (the keychain does not answer, for example), the error says so and the next connection tries again; once they are read, they are kept.
+
+What the authorities of macOS and Windows do not have here, because rustls checks the certificates and not the system:
+
+- macOS: of the trust settings of Keychain Access, only "trust as a root" and "never trust" for SSL, of a certificate as a whole, are applied. A setting only for some host names (the policy string), only for some key usages, or that allows some errors, is not; nor is "never trust" on an intermediate certificate, which the server sends; nor the limits that Apple puts on some roots (for example to the certificates issued before a date), which are not in the keychain.
+- Windows: the store `Disallowed` takes roots out, but an intermediate certificate in it is still accepted, and the other rules of Windows (the date limits of its program of roots, the authorities that it would download) are not applied.
 
 ### Licences of the code that goes in the programs
 
