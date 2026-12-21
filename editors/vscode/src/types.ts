@@ -399,14 +399,23 @@ function scan(clean: string, from: number, to: number): Binding[] {
 
 /** The bindings of the function that `at` is in, before `at`; outside a function, none. The last one is kept. */
 let scanned: { text: string; from: number; at: number; found: Binding[] } | undefined
-function bindingsBefore(text: string, at: number): Binding[] {
+function bindingsBefore(text: string, at: number, until = Infinity): Binding[] {
   const inside = enclosing(text, at)
   if (!inside) return []
   const clean = code(text)
   const from = clean.lastIndexOf('\n', inside.start) + 1
   if (scanned?.text === text && scanned.from === from && scanned.at >= at) return scanned.found.filter((b) => b.at < at)
-  const found = scan(clean, from, at)
-  scanned = { text, from, at, found }
+  // up from `at`, a piece at a time, so that past `until` (a time) the closest are there
+  const pieces: Binding[][] = []
+  let hi = at
+  while (hi > from) {
+    const lo = Math.max(from, clean.lastIndexOf('\n', hi - 32_768) + 1)
+    pieces.unshift(scan(clean, lo, hi))
+    hi = lo
+    if (hi > from && performance.now() > until) break
+  }
+  const found = pieces.flat()
+  if (hi <= from) scanned = { text, from, at, found }
   return found
 }
 
@@ -555,13 +564,15 @@ export function describe(w: World, at: number): Member | undefined {
  * shown). At most `limit` of them, the closest first.
  */
 export function localsAt(w: World, at: number, limit = 500, budget = 50): { name: string; type?: string }[] {
+  // past the budget, in ms, what was found so far: the names closest to `at`, and then without their types
+  const until = performance.now() + budget
   const clean = code(w.text)
   const inside = enclosing(w.text, at)
   const from = inside ? clean.lastIndexOf('\n', inside.start) + 1 : 0
   const names: string[] = []
   const add = (name: string) => NAME.test(name) && names.push(name)
   for (const p of (inside && signature(inside.detail)?.params) ?? []) add(bound(p.replace(/^(?:&|mut\s)+/, '')))
-  for (const b of inside ? bindingsBefore(w.text, at) : topBindings(w.text).filter((b) => b.at < at)) for (const n of b.names) add(bound(n))
+  for (const b of inside ? bindingsBefore(w.text, at, until) : topBindings(w.text).filter((b) => b.at < at)) for (const n of b.names) add(bound(n))
   const body = clean.slice(from, at)
   for (const m of body.matchAll(/\bfor\s+([^{\n]+?)\s+in\b/gu)) for (const n of m[1]!.split(',')) add(n.trim())
   for (const m of body.matchAll(/\bfn\s*\(([^)]*)\)/gu)) for (const p of split(m[1]!)) add(bound(p))
@@ -570,8 +581,6 @@ export function localsAt(w: World, at: number, limit = 500, budget = 50): { name
   while (word > 0 && WORD.test(clean[word - 1]!)) word--
   const typing = clean.slice(word, at)
   const out = new Map<string, string | undefined>()
-  // past the budget, in ms, the names without their types
-  const until = performance.now() + budget
   let late = false
   for (const name of names.reverse()) {
     if (out.size >= limit) break

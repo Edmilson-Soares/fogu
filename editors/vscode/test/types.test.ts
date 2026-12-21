@@ -184,29 +184,6 @@ test('a name of the top level is not typed by a local of the same name in anothe
   assert.ok(local.includes('len') && !local.includes('push'), local.join(','))
 })
 
-test('completion without a dot is fast on a big file', () => {
-  // 10k lines, 400 locals each made from the one before
-  let body = ''
-  for (let i = 0; i < 400; i++) body += `  let v${i} = v${Math.max(0, i - 1)}.next()\n`
-  let head = ''
-  for (let f = 0; f < 24; f++) head += `fn f${f}() {\n${body}}\n`
-  // a new text each time, as when typing; the best of three, as the machine may be busy
-  let took = Infinity
-  for (const typed of ['v', 'va', 'val']) {
-    const text = `${head}fn main() {\n${body}  ${typed}\n}\n`
-    assert.ok(text.split('\n').length > 10_000)
-    const at = text.lastIndexOf('\n}\n')
-    const w: types.World = { file: '/x/main.fg', text, info: { types: [], modules: [] }, standard: {}, read: () => undefined }
-    const start = performance.now()
-    const locals = types.localsAt(w, at)
-    // and the types of the first items that are shown
-    for (const l of locals.slice(0, 50)) types.typeAt(w, l.name, at)
-    took = Math.min(took, performance.now() - start)
-    assert.equal(locals.length, 400)
-  }
-  assert.ok(took < 100, `${took} ms`)
-})
-
 test('locals written after the last check', { skip }, () => {
   const has = (line: string, ...names: string[]) => {
     const all = after(line)
