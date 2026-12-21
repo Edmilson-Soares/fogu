@@ -62,6 +62,27 @@ use_zig() {
     case $1 in *-apple-darwin) export SDKROOT="$here" ;; esac
     export "CC_$v=$here/target/fogu-std/cc-$1" "AR_$v=$here/target/fogu-std/ar-$1"
 }
+# `fogu build` has to give the linker every library of Windows that the runtime asks for, as rustc says them in $2
+# (`-lws2_32` or `ws2_32.lib`). Some linkers add a few by themselves, so a missing one only fails with the others.
+check_libraries() {
+    given=$(sed -n 's/^const WINDOWS_LIBRARIES.*= &\[\(.*\)\];$/\1/p' src/driver/toolchain.rs | tr -d '",')
+    needed=$(sed -n 's/.*native-static-libs: *//p' "$2")
+    [ -n "$given" ] && [ -n "$needed" ] || { echo "std.sh: $1: the libraries of Windows are not known" >&2; return 1; }
+    for l in $needed; do
+        l=${l#-l}
+        l=${l%.lib}
+        case $l in
+          # the C library of Microsoft (the second one has `printf` for old objects, which the runtime does not call)
+          /defaultlib:libcmt|legacy_stdio_definitions) continue ;;
+          # the library of Rust has these imports inside (raw-dylib), and zig has no such file
+          synchronization) continue ;;
+        esac
+        case " $given " in
+          *" -l$l "*) ;;
+          *) echo "std.sh: the runtime for $1 needs the library $l: add it to WINDOWS_LIBRARIES in src/driver/toolchain.rs" >&2; return 1 ;;
+        esac
+    done
+}
 if [ "${1:-}" = --ready ]; then
     ls -l prebuilt/std.pack
     exit 0
@@ -94,6 +115,14 @@ for t in $targets; do
     esac
     compiles_c "$t" || use_zig "$t"
     library() { cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std "$@"; }
+    case $t in *-windows-*)
+        library() {
+            said=target/fogu-std/$t/native-static-libs
+            cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std "$@" --print native-static-libs 2> "$said" || { cat "$said" >&2; return 1; }
+            grep -v "native-static-libs:\|link against the following native artifacts" "$said" >&2 || true
+            check_libraries "$t" "$said"
+        } ;;
+    esac
     # there the linker does not take TLS out of the programs that do not use it
     case $t in *-apple-darwin|*-windows-*)
         library --no-default-features -- $flags
