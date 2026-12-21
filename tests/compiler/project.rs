@@ -376,6 +376,18 @@ fn implicit_variables_in_projects() {
     assert!(stderr(&o).starts_with("warning: 'x' is a new variable\n --> main.fg:4:5"), "{}", stderr(&o));
     assert!(!stderr(&o).contains("value") && !stderr(&o).contains("spare"), "{}", stderr(&o));
 
+    // a package without fogu.json has the defaults, not the options of the project around it: `y = 2` declares nothing
+    let bare = dir.path("fogu_modules/depnone");
+    std::fs::create_dir_all(&bare).unwrap();
+    std::fs::write(bare.join("main.fg"), "export fn g(): int {\n    y = 2\n    return y\n}\n").unwrap();
+    dir.write("main.fg", "import { g } from \"depnone\"\n\nfn main() {\n    print(g())\n}\n");
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!(code(&o), 1, "{}", stderr(&o));
+    assert!(stderr(&o).starts_with("error: undefined variable 'y'\n"), "{}", stderr(&o));
+    std::fs::write(bare.join("main.fg"), "export fn g(): int {\n    let y = 2\n    return y\n}\n").unwrap();
+    let o = at(&root, &["jit", "main.fg"]);
+    assert_eq!((code(&o), stdout(&o).as_str(), stderr(&o).as_str()), (0, "2\n", ""));
+
     // `x: int` without `=`: at the annotation, also when the next line is something else
     dir.write("main.fg", "fn main() {\n    count: int\n    count = 1\n}\n");
     let o = at(&root, &["jit", "main.fg"]);

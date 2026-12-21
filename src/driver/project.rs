@@ -64,13 +64,19 @@ impl Compiler {
 
     /// The options of the project that has `file`: those of the closest `fogu.json`, going up. The file need not
     /// exist (`fogu check --stdin` of a file not saved yet). Code given on the command line (`<code>`) and a file
-    /// outside projects have none. A `fogu.json` that cannot be read is an error: its options are not known.
+    /// outside projects have none, and so does a package without its own `fogu.json`. A `fogu.json` that cannot be
+    /// read is an error: its options are not known.
     pub fn of_file(file: &Path) -> Result<Compiler, String> {
         if file.to_string_lossy().starts_with('<') {
             return Ok(Compiler::default());
         }
         let Ok(file) = std::path::absolute(file) else { return Ok(Compiler::default()) };
-        let Some(root) = file.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file()) else { return Ok(Compiler::default()) };
+        // a package without fogu.json (a folder of fogu_modules) does not take the options of the project around it
+        let package = |d: &Path| d.parent().and_then(|p| p.file_name()).is_some_and(|n| n == super::packages::MODULES);
+        let Some(root) = file.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file() || package(d)) else { return Ok(Compiler::default()) };
+        if !root.join(MANIFEST).is_file() {
+            return Ok(Compiler::default());
+        }
         let root = crate::driver::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let manifest = root.join(MANIFEST).display().to_string();
         match read_manifest(&root) {

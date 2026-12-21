@@ -384,10 +384,15 @@ impl Pass {
         let StmtKind::Assign { name, op, ty, value } = &mut s.kind else { unreachable!() };
         self.expr(value)?;
         let at = Span::new(s.span.start, s.span.start + name.len());
-        if ty.is_some() && !self.settings.enabled {
-            // what the parser said before `x: T = v` existed
-            return Err(Diagnostic::new("this expression does nothing: its value is not used", at)
-                .with_note("an operator at the start of a line does not continue the line above"));
+        if let (Some((t, _)), false) = (ty.as_ref(), self.settings.enabled) {
+            // `x: T = v` only exists with the option; without it, say how to write what it means
+            let mut error = Diagnostic::new(format!("to declare '{name}' with a type write `let {name}: {t} = ...`"), at);
+            if self.visible(name) {
+                error = error.with_note(format!("'{name}' already exists: to assign to it write `{name} = ...`"));
+            } else if !self.settings.configured {
+                error = error.with_note("`x: T = v` declares a variable only with \"implicit_variables\": true in the \"compiler\" object of fogu.json");
+            }
+            return Err(error);
         }
         if op.is_some() {
             // `x += v` reads `x`

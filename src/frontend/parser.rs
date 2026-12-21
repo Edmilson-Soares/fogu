@@ -741,6 +741,13 @@ impl Parser {
                 },
                 None => {
                     use ExprKind::*;
+                    if let (Var(first), true, Tok::Ident(second)) = (&e.kind, self.is(","), self.peek_at(1)) {
+                        // `v, err = f()`: only `let` and `const` take two names
+                        return Err(Diagnostic::new(
+                            format!("an assignment has one name: to declare '{first}' and '{second}' write `let {first}, {second} = ...`"),
+                            e.span,
+                        ));
+                    }
                     if !matches!(e.kind, Call(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
                         return Err(Diagnostic::new("this expression does nothing: its value is not used", e.span)
                             .with_note("an operator at the start of a line does not continue the line above"));

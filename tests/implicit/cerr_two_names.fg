@@ -1,0 +1,7 @@
+fn pair() {
+    return 1, nil
+}
+fn main() {
+    v, err = pair()
+    print(v, err)
+}

@@ -1,1 +1,1 @@
-this expression does nothing: its value is not used
+to declare 'x' with a type write `let x: int = ...`

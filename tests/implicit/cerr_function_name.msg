@@ -1,1 +1,1 @@
-'helper' is a function of the language: it cannot be a value
+'helper' is a function, not a variable: it cannot be a value or be assigned to

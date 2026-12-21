@@ -1761,7 +1761,10 @@ impl<'a> Checker<'a> {
                 return Ok(*v);
             }
         }
-        if self.prog.functions.iter().any(|f| f.name == name) || is_builtin(name) {
+        if self.prog.functions.iter().any(|f| f.name == name) {
+            return fail(format!("'{name}' is a function, not a variable: it cannot be a value or be assigned to"), span);
+        }
+        if is_builtin(name) {
             return fail(format!("'{name}' is a function of the language: it cannot be a value"), span);
         }
         let error = Diagnostic::new(format!("undefined variable '{name}'"), span);

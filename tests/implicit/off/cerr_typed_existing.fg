@@ -1,0 +1,6 @@
+// with the option off, `x: T = v` to a variable that exists says how to write it
+fn main() {
+    let x = 3
+    x: int = 4
+    print(x)
+}
