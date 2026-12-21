@@ -23,12 +23,15 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 
 `any` holds a value whose type is known only when the program runs: `nil`, `bool`, `int`, `float`, text, `bytes`, an error, a list, a map, a function, a struct or a channel. It behaves as every value of Fogu 0.8 did, and it is shared: `let b = a` gives the same list or map a second name. `DYNAMIC.md` says how it works.
 
+The rule: where Fogu 0.8 would share a value between two places, 0.9 shares it too, or refuses the program when it compiles, saying what to write; it never copies it without saying so. A copy is made only where the place it comes from or goes to has a written type (a field annotation, a parameter type, `let x: T`); a type inferred from a literal is not written.
+
 A type that is written is always what it says. Without one, a value is inferred, and it is `any` when it is:
 
 - a literal of a map with text keys: `{ name: "x", n: 1 }`, also when all the values have one type. `map<str, int>` is written;
 - a list literal whose elements are of different types, or `any`: `[1, "a"]`. `[1, 2]` is a `list<int>`;
 - `[]`, `{}`, `nil` and `chan()`, when nothing else gives them a type;
-- a list or a struct that gets a second name (`let b = a`), goes into an `any`, or is changed by a function whose parameter has no type;
+- a list or a struct that gets a second name (`let b = a`, when `a` is used after it; if not, it is a move), goes into an `any`, or is changed by a function whose parameter has no type;
+- a list or map whose type was inferred, when a part of it is given where 0.8 would share it (`let r = g[0]`);
 - `c ? a : b`, or the results of a function, with different types. A function that returns a value on some paths gives `nil` on the others;
 - a parameter without a type, when the function examines it (`typeof`, `== nil`, `??`, `?.`), when its body has no meaning for the type of the argument, or when the function is itself a value. Otherwise the function is compiled for each type that it is called with, as always. Arguments that are missing at the end are `nil`;
 - a field of a struct without a type nor a default that shows it;
@@ -49,7 +52,8 @@ With an `any`:
 ## Memory
 
 - Each value with resources has an owner; moving invalidates the previous one.
-- A field or element of an owned type (`String`, `bytes`, a list, map, struct, or an optional of one) read where it would be moved, `return self.items` or `let x = self.items`, is a copy, deep as `clone()` gives: the field keeps its value. It costs what `clone()` costs, proportional to everything inside. References cannot be returned today (`references cannot be returned`), so there is no zero-copy return of a field; a method that only reads can work on `self.items` in place.
+- A field or element of an owned type (`String`, `bytes`, a list, map, struct, or an optional of one) with a written type, read where it would be moved, `return self.items`, `let x = self.items` or `let t = a.name`, is a copy, deep as `clone()` gives: the field keeps its value. It costs what `clone()` costs, proportional to everything inside. A copy that is only changed and never read, returned or stored is refused, as a change that would be lost. References cannot be returned today (`references cannot be returned`), so there is no zero-copy return of a field; a method that only reads can work on `self.items` in place (`len(self.items)`, a loop).
+- A list without a written type that is given to a place of a written type (a parameter, field or element), which keeps a copy, may not be used after it, nor its other names: refused, as is sending a list with a second name to another task while the other name is used after it.
 - `&T` (immutable) and `&mut T` (exclusive), with no references that outlive the owner.
 - `*T` and `*mut T`; dereferencing, arithmetic and unverifiable FFI only in `unsafe`.
 - Deterministic destruction at end of scope; `Box<T>` and `list<T>` for dynamic memory; no general-purpose `free()`.

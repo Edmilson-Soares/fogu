@@ -75,3 +75,26 @@ shallow. So the clone of a `const` map can get new keys, but the lists and maps 
 of the `const`, and changing them stops the program with `cannot change a value held by a const`
 (0.8.9 does the same); `deep_clone()` copies them. A typed `map<K, V>` keeps the beta.1 behaviour, in
 which `clone()` copies everything.
+
+## The rule: share, refuse, or a written type
+
+- Where 0.8.9 shares a value between two places, 0.9 shares it or refuses the program when it compiles;
+  it copies only where a type is written. New refusals:
+  - an untyped list used after it was given to a place of a written type: `'a' is used after it was given
+    to a list<int> (which keeps a copy): write a.clone() to give a copy, or give it the type any`;
+  - a list with a second name sent to another task while the other name is used after it: `'b' shares its
+    list with 'a': a task cannot get a shared list; send b.clone() to send a copy, or do not use 'a' after
+    sending`;
+  - a copy of a field or element that is only changed and then ends: `'l' is a copy of self.items, so this
+    change is lost: change self.items directly, or write self.items.clone() if you want a copy`.
+- A part of a list or map whose type was inferred, `let r = g[0]`, is shared, as in 0.8.9. Before: a copy.
+- `let b = a` is a second name only if `a` (that variable, not another of the same name) is used after it.
+- `let t = a.name` of a `String` field is a copy, a `String` (`typeof` says `String`). Before: a view, `str`,
+  that kept `a` borrowed, so `a.set(t)` and `a.set(a.name)` were refused; they are allowed.
+- A list global moved out (`let b = a` of a top-level `let`) says to copy it with `clone()`. Before: with
+  `String(...)`.
+- A method that reads a struct which another task is changing may not start a task with `fg` either (it
+  runs at once, and the other task could go on): `cannot wait, nor start a task`. Before, `fg` went past the
+  check, and the other task could free what the method was reading.
+- The collector of cycles waits for as many bytes made as the program holds before it collects again
+  (at least 8 MB), so a big live structure is not walked again and again.
