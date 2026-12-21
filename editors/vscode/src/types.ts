@@ -3,7 +3,12 @@
 import { code, declarations, imports, jsonLines, lineAt, moduleFile, remember, type Declaration, type Kind } from './core.ts'
 
 /** Each name where it is used: name, line, column (from 1, in UTF-16) and type; `T$m2` is from `modules[2]`. */
-export type Info = { types: [string, number, number, string][]; modules: string[] }
+export type Info = {
+  types: [string, number, number, string][]
+  modules: string[]
+  /** For types of an earlier text: the first line, from 1, that changed since, from which on there are none. */
+  cut?: number
+}
 
 export type World = {
   /** The file being edited. */
@@ -60,11 +65,33 @@ export function shift(info: Info, then: string, now: string, below = true): Info
     if (line < head) types.push(t)
     else if (below && line >= a.length - tail) types.push([t[0], t[1] + delta, t[2], t[3]])
   }
-  return { types, modules: info.modules }
+  return below ? { types, modules: info.modules } : { types, modules: info.modules, cut: head + 1 }
 }
 
 /** Types, with the text they were given for. */
 export type Known = { info: Info; text: string }
+
+/**
+ * The types to use for `text`, from the last check (of `last.text`), with fogu.check set to `mode`. While it is
+ * `type`, a check comes some 300 ms after an edit: until then the lines above the first change keep their types,
+ * and the others have none, as a type of before the edit may be wrong there (a return type, a constant, a new
+ * `let` above); what is written is used for them. With `save` or `off`, the types of the lines that did not
+ * change are kept, moved with them, and `old` says that they are of the last check.
+ */
+export function typesFor(last: Known | undefined, text: string, mode: string): { info: Info; old: boolean } {
+  if (!last) return { info: { types: [], modules: [] }, old: false }
+  if (last.text === text) return { info: last.info, old: false }
+  const onType = mode === 'type'
+  return { info: shift(last.info, last.text, text, !onType), old: !onType }
+}
+
+/**
+ * Is a check of `text` still to come, so that a completion may have more after it? Only while fogu.check is
+ * `type`, with a fogu that can check, for a file on disk (`file`) that the last check was not of.
+ */
+export function checkPending(mode: string, usable: boolean, file: boolean, last: Known | undefined, text: string): boolean {
+  return mode === 'type' && usable && file && last?.text !== text
+}
 
 const source = (w: World, module: string) => (module === w.file ? w.text : (w.standard[module] ?? w.read(module)))
 
@@ -572,6 +599,13 @@ function forOf(w: World, name: string, at: number, depth: number): Ref | undefin
 
 /** The type of a name used at `at`: what the compiler said, or else what is written above it. */
 function refOfName(w: World, name: string, at: number, depth = 0): Ref | undefined {
+  // past the first changed line, a name declared again there is not the one the compiler saw above it
+  const cut = w.info.cut
+  if (cut !== undefined && lineAt(w.text, at) >= cut && NAME.test(name)) {
+    const from = lineOffset(w.text, cut)
+    const again = bindingsBefore(w.text, at).found.some((b) => b.at >= from && b.names.some((n) => bound(n) === name))
+    if (again) return written(w, name, at, depth)
+  }
   const type = typeOf(w, name, at)
   if (type) return { kind: 'value', type, module: w.file, old: w.old }
   return NAME.test(name) ? written(w, name, at, depth) : undefined

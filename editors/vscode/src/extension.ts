@@ -244,29 +244,22 @@ function openPath(path: string): string {
 const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.fg` })
 const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.fg$/, '')
 
-/**
- * The types of the last check, for the text as it is now. While fogu.check is `type`, a check comes some 300 ms
- * after an edit: until then the lines above the first change keep their types, and the others have none, as a
- * type of before the edit may be wrong there (a return type, a constant, a new `let` above); what is written is
- * used for them. With `save`, the types of the lines that did not change are kept, moved with them, and a hover
- * says they are of the last check.
- */
-const moved = new Map<string, { version: number; from: types.Known; info: types.Info }>()
+/** The types of the last check, for the text as it is now (see types.typesFor); kept for one version. */
+const moved = new Map<string, { version: number; mode: string; from: types.Known | undefined; now: { info: types.Info; old: boolean } }>()
 function typesNow(doc: vscode.TextDocument): { info: types.Info; old: boolean } {
   const key = doc.uri.toString()
   const last = known.get(key)
-  if (!last) return { info: { types: [], modules: [] }, old: false }
-  const text = doc.getText()
-  if (last.text === text) return { info: last.info, old: false }
-  const onType = settings().get('check', 'type') === 'type'
+  const mode = settings().get('check', 'type')
   const kept = moved.get(key)
-  const info = kept?.version === doc.version && kept.from === last ? kept.info : types.shift(last.info, last.text, text, !onType)
-  moved.set(key, { version: doc.version, from: last, info })
-  return { info, old: !onType }
+  if (kept?.version === doc.version && kept.mode === mode && kept.from === last) return kept.now
+  const now = types.typesFor(last, doc.getText(), mode)
+  moved.set(key, { version: doc.version, mode, from: last, now })
+  return now
 }
 
-/** Is a check of this text on its way, or still to come? Then a completion may have more after it. */
-const pending = (doc: vscode.TextDocument) => settings().get('check', 'type') === 'type' && known.get(doc.uri.toString())?.text !== doc.getText()
+/** Is a check of this text on its way? Then VS Code is to ask for the completion again. */
+const pending = (doc: vscode.TextDocument) =>
+  types.checkPending(settings().get('check', 'type'), !!compiler?.ok && vscode.workspace.isTrusted, doc.uri.scheme === 'file' && !doc.isUntitled, known.get(doc.uri.toString()), doc.getText())
 
 function world(doc: vscode.TextDocument): types.World {
   const file = doc.uri.scheme === STANDARD ? standardName(doc.uri) : doc.uri.fsPath

@@ -213,11 +213,12 @@ test('after an edit, before the next check: no type of before it (check on type)
     const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: v1, encoding: 'utf8' })
     const info = types.parseInfo(r.stdout)!
     const at = v2.lastIndexOf(word) + 1
-    // fogu.check = type: the edited file has no types until its check comes back
-    const now = types.describe({ file, text: v2, info: { types: [], modules: info.modules }, standard: {}, read: () => undefined }, at)
+    const last: types.Known = { info, text: v1 }
+    // fogu.check = type: no types from the first changed line on, until the check comes back
+    const now = types.describe({ file, text: v2, ...types.typesFor(last, v2, 'type'), standard: {}, read: () => undefined }, at)
     assert.ok(now?.detail === right || now?.detail === undefined || now?.detail === 'x', `${JSON.stringify(v2)}: ${now?.detail}`)
     // fogu.check = save: the types of the last check, moved, and said to be so
-    const saved = types.describe({ file, text: v2, info: types.shift(info, v1, v2), standard: {}, read: () => undefined, old: true }, at)
+    const saved = types.describe({ file, text: v2, ...types.typesFor(last, v2, 'save'), standard: {}, read: () => undefined }, at)
     assert.ok(saved?.detail === right || saved?.doc === '(from the last check)', `${JSON.stringify(v2)}: ${saved?.detail} ${saved?.doc}`)
   }
 })
@@ -232,7 +233,7 @@ test('closures and parameters from what is written: brackets matched, references
   assert.equal(hover('q)'), 'q: &mut P')
 })
 
-test('completion right after typing a dot, before the next check, in both modes', { skip }, () => {
+test('completion right after typing a dot, before the next check, in both modes (typesFor, as the extension)', { skip }, () => {
   const standard = JSON.parse(execFileSync(fogu, ['modules'], { encoding: 'utf8', maxBuffer: 1 << 24 })) as Record<string, string>
   const cases: [string, string, string, string, string][] = [
     ['an index', 'fn main() {\n  let ts = ["a", "b"]\n  let t = ts[0]\n  print(t)\n}\n', '  t.\n', '  print(t)', 'upper'],
@@ -245,12 +246,19 @@ test('completion right after typing a dot, before the next check, in both modes'
     const info = types.parseInfo(r.stdout)!
     const v2 = v1.replace(before, typed + before)
     const at = v2.indexOf(typed) + typed.length - 1
-    for (const below of [false, true]) {
-      // fogu.check type (below: false) and save (true)
-      const w: types.World = { file, text: v2, info: types.shift(info, v1, v2, below), standard, read: () => undefined, old: below }
+    const last: types.Known = { info, text: v1 }
+    for (const mode of ['type', 'save']) {
+      // what the extension uses, right after the edit, before the check of v2
+      const w: types.World = { file, text: v2, ...types.typesFor(last, v2, mode), standard, read: () => undefined }
       const names = types.completions(w, at)?.map((m) => m.name) ?? []
-      assert.ok(names.includes(expected), `${name}, ${below ? 'save' : 'type'}: ${names.join(',')}`)
+      assert.ok(names.includes(expected), `${name}, ${mode}: ${names.join(',')}`)
     }
+    // and VS Code is told to ask again while the check is on its way, and only then
+    assert.equal(types.checkPending('type', true, true, last, v2), true)
+    assert.equal(types.checkPending('type', true, true, { info, text: v2 }, v2), false)
+    assert.equal(types.checkPending('save', true, true, last, v2), false)
+    assert.equal(types.checkPending('type', false, true, last, v2), false, 'no fogu that can check')
+    assert.equal(types.checkPending('type', true, false, undefined, v2), false, 'an untitled file')
   }
 })
 
