@@ -2173,12 +2173,9 @@ impl<'a> Checker<'a> {
                 };
                 let mut v = v;
                 if want.is_none() && v.ty == Type::String && matches!(v.kind, TKind::Index(..) | TKind::Field(..)) {
-                    // a global may be replaced by a call: copy it instead of viewing it
-                    if global_root(&v) {
-                        v = owned(v);
-                    } else {
-                        v.ty = Type::Str;
-                    }
+                    // `let t = a.name` of a `String` field or element is a copy, as the specification says: `t`
+                    // does not change with `a.name`, and does not keep `a` borrowed
+                    v = owned(v);
                 }
                 if let (TKind::TempRef(made), ExprKind::Ref(..)) = (&v.kind, &init.kind) {
                     // `&make()`: no variable holds what it points to

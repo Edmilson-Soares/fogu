@@ -283,7 +283,10 @@ impl Func<'_> {
     /// A field or element that would be moved (`return self.items`, `let x = self.items`): it is a copy of it,
     /// deep, as `clone()` gives, and the field keeps its value.
     fn copy_part(&mut self, obj: &TExpr, e: &mut TExpr, span: Span) -> R<()> {
+        // the copy is made at once: it does not keep what it copies borrowed for the rest of the statement
+        let borrowed = self.borrowed.clone();
         self.part(obj, e.ty, false, span)?;
+        self.borrowed = borrowed;
         let ty = e.ty;
         let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
         e.kind = if ty == Type::String { TKind::Convert(Box::new(part)) } else { TKind::Copy(Box::new(part)) };
@@ -937,7 +940,10 @@ impl Func<'_> {
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
-                for (a, p) in args.iter_mut().zip(params) {
+                // the references last (`a.set(a.name)`: the copy of the field is made before the call, and
+                // only then is `a` lent to it); a view or a move of what a reference takes is still refused
+                let (refs, values): (Vec<_>, Vec<_>) = args.iter_mut().zip(params).partition(|(_, p)| matches!(p, Type::Ref(..)));
+                for (a, p) in values.into_iter().chain(refs) {
                     self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
                 }
             }

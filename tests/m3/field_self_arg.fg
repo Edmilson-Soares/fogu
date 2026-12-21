@@ -1,3 +1,5 @@
+// a.set(a.name): the argument is a copy of the field, made before the call; nothing is borrowed while
+// set runs
 struct P { name = "x"; n = 0
  fn set(v: String) { self.name = v }
  fn read() { return self.n } }
@@ -5,4 +7,5 @@ struct P { name = "x"; n = 0
 fn main() {
     let a = new P()
     a.set(a.name)
+    print(a.name, a.read())
 }
