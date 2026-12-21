@@ -1,8 +1,10 @@
 //! A program may have another Rust library (`link` in fogu.json), with its own copy of the standard
 //! library of Rust: the linker would find the same names twice. So, of the runtime, only the functions
 //! `fogu_*` are for others. In ELF the other names become weak, which give way to those of the program. In
-//! COFF they become local, or get another name if a second object of the archive uses them. In Mach-O
-//! nothing changes: its linker takes the first one.
+//! COFF they become local, or get another name if a second object of the archive uses them; those of a COMDAT
+//! section stay as they are, as the linker keeps one copy of them anyway, and the copy that it keeps may be
+//! another object's (the `.refptr.*` of MinGW, which C and Rust both make). In Mach-O nothing changes: its
+//! linker takes the first one.
 
 use std::collections::HashSet;
 
@@ -54,6 +56,12 @@ fn elf(b: &[u8]) -> Option<Vec<Symbol>> {
 
 fn coff(b: &[u8]) -> Option<Vec<Symbol>> {
     let (start, count) = (u32_at(b, 8)?, u32_at(b, 12)?);
+    const COMDAT: usize = 0x1000;
+    let sections = 20 + u16_at(b, 16)? as usize;
+    let comdat = |section: u16| -> Option<bool> {
+        let at = sections + (section as usize).checked_sub(1)? * 40;
+        Some(u32_at(b, at + 36)? & COMDAT != 0)
+    };
     let names = start + count * 18;
     let mut out = Vec::new();
     let mut i = 0;
@@ -67,9 +75,13 @@ fn coff(b: &[u8]) -> Option<Vec<Symbol>> {
                 &short[..short.iter().position(|c| *c == 0).unwrap_or(8)]
             }
         };
-        // external, and local
-        if *b.get(at + 16)? == 2 {
-            out.push(Symbol { name: name.to_vec(), defined: u16_at(b, at + 12)? != 0, place: at + 16, quiet: 3, name_at });
+        // external, and local; one of a COMDAT section stays external
+        let section = u16_at(b, at + 12)?;
+        let defined = section != 0;
+        // (above 0xFFF0 are absolute and debug symbols, which are in no section)
+        let shared = defined && section < 0xFFF0 && comdat(section).unwrap_or(false);
+        if *b.get(at + 16)? == 2 && !shared {
+            out.push(Symbol { name: name.to_vec(), defined, place: at + 16, quiet: 3, name_at });
         }
         i += 1 + *b.get(at + 17)? as usize;
     }
@@ -121,4 +133,75 @@ pub fn keep_exports(archive: &mut [u8]) -> Result<usize, String> {
         }
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A COFF object for x86-64 with two sections (the second one COMDAT) and these symbols:
+    /// (name, section, storage class).
+    fn coff(symbols: &[(&str, u16)]) -> Vec<u8> {
+        let mut o = Vec::new();
+        let start = 20 + 2 * 40;
+        o.extend_from_slice(&0x8664u16.to_le_bytes());
+        o.extend_from_slice(&2u16.to_le_bytes());
+        o.extend_from_slice(&0u32.to_le_bytes());
+        o.extend_from_slice(&(start as u32).to_le_bytes());
+        o.extend_from_slice(&(symbols.len() as u32).to_le_bytes());
+        o.extend_from_slice(&[0; 4]);
+        for (name, flags) in [(".text", 0x60000020u32), (".rdata$r", 0x40001040)] {
+            let mut header = [0u8; 40];
+            header[..name.len()].copy_from_slice(name.as_bytes());
+            header[36..].copy_from_slice(&flags.to_le_bytes());
+            o.extend_from_slice(&header);
+        }
+        let mut names = Vec::new();
+        for (name, section) in symbols {
+            let mut entry = [0u8; 18];
+            entry[4..8].copy_from_slice(&(4 + names.len() as u32).to_le_bytes());
+            names.extend_from_slice(name.as_bytes());
+            names.push(0);
+            entry[12..14].copy_from_slice(&section.to_le_bytes());
+            entry[16] = 2;
+            o.extend_from_slice(&entry);
+        }
+        o.extend_from_slice(&(4 + names.len() as u32).to_le_bytes());
+        o.extend_from_slice(&names);
+        o
+    }
+
+    fn archive(objects: &[Vec<u8>]) -> Vec<u8> {
+        let mut a = b"!<arch>\n".to_vec();
+        for (i, o) in objects.iter().enumerate() {
+            a.extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", format!("{i}.o/"), 0, 0, 0, 644, o.len()).as_bytes());
+            a.extend_from_slice(o);
+            if o.len() % 2 == 1 {
+                a.push(b'\n');
+            }
+        }
+        a
+    }
+
+    fn class(a: &[u8], objects: &[Vec<u8>], object: usize, symbol: usize) -> u8 {
+        let base = 8 + objects[..object].iter().map(|o| 60 + o.len() + o.len() % 2).sum::<usize>() + 60;
+        a[base + 20 + 2 * 40 + symbol * 18 + 16]
+    }
+
+    #[test]
+    fn the_names_of_a_comdat_stay_for_others() {
+        // the runtime, with a .refptr of MinGW in a COMDAT, a function of its own, and one that the C uses;
+        // the C of ring, with its own .refptr in a COMDAT
+        let objects = [
+            coff(&[("fogu_print", 1), ("helper_of_rust", 1), (".refptr.ring_flag", 2), ("used_by_c", 1)]),
+            coff(&[(".refptr.ring_flag", 2), ("used_by_c", 0)]),
+        ];
+        let mut a = archive(&objects);
+        super::keep_exports(&mut a).unwrap();
+        assert_eq!(class(&a, &objects, 0, 0), 2, "fogu_* is for others");
+        assert_eq!(class(&a, &objects, 0, 1), 3, "the rest of the runtime is not");
+        assert_eq!(class(&a, &objects, 0, 2), 2, "the COMDAT stays external: the linker may keep the copy of the C");
+        assert_eq!(class(&a, &objects, 1, 0), 2);
+        // used by another object: it keeps being external, with another name in both
+        assert_eq!(class(&a, &objects, 0, 3), 2);
+        assert!(a.windows(9).any(|w| w == b"Bsed_by_c") && !a.windows(9).any(|w| w == b"used_by_c"));
+    }
 }
