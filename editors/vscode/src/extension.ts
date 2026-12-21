@@ -2,7 +2,7 @@ import * as vscode from 'vscode'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import * as core from './core.ts'
 import * as types from './types.ts'
 
@@ -129,8 +129,9 @@ async function warnOld(fogu: string, why: string, broken: boolean): Promise<void
 }
 
 /**
- * `folder\0spec` -> the file of a package import that the compiler resolved, or null if it did not. A failure
- * is kept only until the next change in the workspace; a package is forgotten when one of its files changes.
+ * `folder\0spec` -> the file of a package import that the compiler resolved, or null if it did not. All are
+ * forgotten when what decides them changes (fogu.json, fogu.lock, a file under libs/ or fogu_modules/, the
+ * settings); a package also when one of its files changes.
  */
 const resolved = new Map<string, string | null>()
 const asking = new Map<string, Promise<void>>()
@@ -138,17 +139,24 @@ const packageKey = (from: string, spec: string) => `${dirname(from)}\0${spec}`
 /** The folders of resolved packages outside the workspace, which are watched. */
 const watched = new Map<string, vscode.Disposable>()
 
+/** Counts the times all were forgotten: an answer to an older question is not kept. */
+let packagesAsked = 0
+/** Set by activate: a file of a package outside the workspace changed. */
+let packageChanged: (uri: vscode.Uri) => void = () => {}
+
 function forgetPackages(): void {
   stale()
+  packagesAsked++
   resolved.clear()
+  asking.clear()
   watched.forEach((w) => w.dispose())
   watched.clear()
 }
 
-/** A file changed: the packages that have it, and every failure, are asked again. */
-function forgetPackagesOf(uri: vscode.Uri | undefined): void {
+/** A file changed: the packages that have it are asked again. */
+function forgetPackagesOf(uri: vscode.Uri): void {
   for (const [key, file] of resolved) {
-    if (file === null || (uri && core.samePath(dirname(file), dirname(uri.fsPath))) || (uri && uri.fsPath.startsWith(dirname(file)))) resolved.delete(key)
+    if (file !== null && (core.samePath(dirname(file), dirname(uri.fsPath)) || uri.fsPath.startsWith(dirname(file) + sep))) resolved.delete(key)
   }
 }
 
@@ -157,7 +165,10 @@ function watchPackage(file: string): void {
   const folder = dirname(file)
   if (watched.has(folder) || vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))) return
   const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '**/*'))
-  const forget = (uri: vscode.Uri) => forgetPackagesOf(uri)
+  const forget = (uri: vscode.Uri) => {
+    forgetPackagesOf(uri)
+    packageChanged(uri)
+  }
   watched.set(folder, vscode.Disposable.from(w, w.onDidChange(forget), w.onDidCreate(forget), w.onDidDelete(forget)))
 }
 
@@ -171,6 +182,7 @@ function resolvePackage(from: string, spec: string): string | undefined {
   if (resolved.has(key)) return resolved.get(key) ?? undefined
   if (!asking.has(key) && core.isPackageImport(spec) && compiler?.ok) {
     const fogu = compiler.path
+    const asked = packagesAsked
     asking.set(key, (async () => {
       try {
         const r = await run(fogu, ['check', '--json', '--types', '--stdin', '--lib', from], dirname(from), `import * as m from "${spec}"\n`)
@@ -178,14 +190,16 @@ function resolvePackage(from: string, spec: string): string | undefined {
         const self = modules.findIndex((m) => core.samePath(m, from))
         const found = self > 0 ? modules[self - 1] : undefined
         const file = found && !found.startsWith('fogu:') ? openPath(found) : null
+        // forgotten meanwhile: this answer may be an old one
+        if (asked !== packagesAsked) return
         resolved.set(key, file)
         stale()
         if (file) watchPackage(file)
       } catch (e) {
         log(`fogu: the package "${spec}" of ${from}: ${e}`)
-        resolved.set(key, null)
+        if (asked === packagesAsked) resolved.set(key, null)
       } finally {
-        asking.delete(key)
+        if (asked === packagesAsked) asking.delete(key)
       }
     })())
   }
@@ -570,11 +584,17 @@ export function activate(context: vscode.ExtensionContext): Api {
       checkAll()
     }, 300)
   }
-  // a change of a file: its packages, and the packages that could not be resolved, are asked again
+  // a change of a file: the packages that have it are asked again
   const changed = (uri: vscode.Uri) => {
     stale()
     core.forgetPaths()
     forgetPackagesOf(uri)
+  }
+  // a file of a package outside the workspace: the completions, and the open files that may import it
+  packageChanged = (uri) => {
+    stale()
+    core.forgetPaths()
+    recheck(uri)
   }
   const inPackage = (uri: vscode.Uri) => /[\\/](libs|fogu_modules)[\\/]/.test(uri.fsPath)
   context.subscriptions.push(
@@ -603,8 +623,8 @@ export function activate(context: vscode.ExtensionContext): Api {
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!e.contentChanges.length || !isFogu(e.document)) return
-      // a failure to resolve a package lasts until the next change
-      forgetPackagesOf(undefined)
+      // a completion of another file that imports this one may have changed
+      stale()
       if (mode() === 'type') checker.schedule(e.document, 300)
     }),
     vscode.workspace.onDidCloseTextDocument((d) => checker.close(d)),
