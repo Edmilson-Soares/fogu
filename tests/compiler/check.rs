@@ -67,11 +67,14 @@ fn what_has_no_type_of_its_own_is_any() {
         const ints = [1, 2] const mixed = [1, \"a\"] const empty = [] const none = nil const map: map<str, int> = {a: 1}
         const object = {a: 1} const part = object.a const either = true ? 1 : \"b\" const r = f(true) const s = g(true)
         let one = [1] let two = one const text = `${object}` const n: int = object.a
+        let three = [1] let four = three print(three)
     }";
+    // `let two = one` with `one` not used after it is a move, and the list keeps its type; `three` is used
+    // after `let four = three`, so it has a second name and is shared, an `any`
     assert_eq!(
         types(src),
         "ints:list<int> mixed:any empty:any none:any map:map<str, int> object:any part:any either:any r:any s:int? \
-         one:any two:any text:String n:int"
+         one:list<int> two:list<int> text:String n:int three:any four:any"
     );
 }
 

@@ -4680,11 +4680,16 @@ mod tests {
         p.insert(b, Type::String);
         p.insert(b, Type::String);
         assert_eq!(p.len(), 3);
-        // a written type goes before `any`, and `any` before `String`
+        // `any` goes before a type that a `&mut` parameter asked for, and that before `String`: a variable
+        // with a second name stays shared, and is never a copy that the other name does not see
         assert_eq!(p.of(a), Some(Type::Any));
         p.insert(a, Type::List(&Type::Int));
-        assert_eq!(p.of(a), Some(Type::List(&Type::Int)));
-        assert_eq!(p.of(b), Some(Type::String));
+        assert_eq!(p.of(a), Some(Type::Any));
+        p.insert(b, Type::List(&Type::Int));
+        assert_eq!(p.of(b), Some(Type::List(&Type::Int)));
+        let c = Span::new(6, 7);
+        p.insert(c, Type::String);
+        assert_eq!(p.of(c), Some(Type::String));
         assert_eq!(p.of(Span::new(4, 5)), None);
     }
 
@@ -4694,8 +4699,9 @@ mod tests {
         assert_eq!(untyped_lets(&program(src)), 6);
     }
 
-    /// Each pass that fails finds one more variable that is an `any`: the passes are many more than 16, and
-    /// fewer than the limit, which grows with the program.
+    /// A failed pass goes on past an error that a promotion cures, so one pass finds the promotions of all
+    /// the lists: the passes do not grow with the program (a few, not one for each list), and stay within
+    /// the limit, which grows with it.
     #[test]
     fn a_failed_pass_is_repeated_only_while_it_promotes() {
         let n = 60;
@@ -4706,7 +4712,7 @@ mod tests {
         src += "}\n";
         let prog = program(&src);
         let (_, passes) = checked(&prog, &Default::default()).expect("the program is correct");
-        assert!(passes > n, "{passes} passes");
+        assert!(passes <= 4, "{passes} passes: one for each list would be quadratic");
         assert!(passes <= 16 + PROMOTIONS * untyped_lets(&prog), "{passes} passes");
     }
 }
