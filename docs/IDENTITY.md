@@ -1,6 +1,6 @@
 # Fogu: identity
 
-Visual identity v1.2.
+Visual identity v1.3.
 
 | | |
 |---|---|
@@ -20,7 +20,9 @@ Everything in the project is written in English. What is published only says wha
 
 ## The principle
 
-The conóbia represents the language; fg identifies the tools. Programs built by Fôgu use the conóbia by default and may set their own icon.
+The conóbia represents the language; fg identifies the tools and the files. Programs built by Fôgu use the conóbia by default and may set their own icon.
+
+**File icons = the fg mark (+ a badge); the conóbia = executables and the application icon only.**
 
 ## Elements
 
@@ -34,13 +36,18 @@ All the drawings follow the owner's proposal of v1.2 (the image of the bird with
 | Extension icon | fg on a night rounded square, no outline, no text | the VS Code extension | `extension/fogu-extension.svg`, `.png` (256 px; `editors/vscode/images/icon.png` is a copy) |
 | Toolchain icon | The same fg with a thin orange rim inside the edge of the square | the `fogu` executable, installers, official distributions | `toolchain/fogu-toolchain.svg`, `.png`, `.ico`, `.icns` |
 | Application icon | The bird alone on a night rounded square; at 16 to 32 px, its head (`fogu-app-small.svg`) | programs built by Fôgu whose project sets no icon | `application/fogu-app.svg`, `fogu-app-small.svg`, `.png`, `.ico`, `.icns` |
-| File icon of `.fg` | The head of the bird, no background | `.fg` files in VS Code | `file-icons/fogu-fg.svg` (`editors/vscode/images/file.svg` is a copy) |
-| File icon of `fogu.json` | fg on its night tile, with a faint lighter edge so the tile shows on dark themes | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
-| File icon of `fogu.lock` | The head of the bird with an orange padlock, never fg | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
+| File icon of `.fg` | fg on its night rounded square, as in the extension icon | `.fg` files in VS Code | `file-icons/fogu-fg.svg` (`editors/vscode/images/file.svg` is a copy) |
+| File icon of `.test.fg` | The fg, smaller in the top left, and the round badge with a bold cream ✓ | `*.test.fg` files in VS Code | `file-icons/fogu-test.svg` (`editors/vscode/images/fogu-test.svg` is a copy) |
+| File icon of `fogu.json` | The fg, smaller in the top left, and a square badge with cream braces `{}` | `fogu.json` in VS Code | `file-icons/fogu-json.svg` |
+| File icon of `fogu.lock` | The fg, smaller in the top left, and the round badge with a closed cream padlock | `fogu.lock` in VS Code | `file-icons/fogu-lock.svg` |
+
+The badges are drawn for 16 px first, the size at which VS Code shows file icons; one pixel there is 32 units of the 512 px canvas. The round badge of `.test.fg` and `fogu.lock` is an orange disc (Orange to Orange-red, top to bottom) of radius 136 centred at (344, 344), cut out of the tile by a Night ring 16 wide that stays inside the tile; `fogu.json` has instead an orange rounded square of 224 from (244, 244), with the same ring, so that it is told apart by its shape too. The fg beside them is at 0.46 of its size in the extension icon, centred at (160, 160). Each badge has one heavy cream sign without inner detail: a ✓ of strokes 60 wide; a closed padlock, a body of 176 × 112 with no keyhole under a shackle of strokes 36 wide around a hole of 60; braces `{ }` of strokes 36 wide, 120 apart. At 16 px (rendered and looked at, at 1x and at 8x): the disc is about 8.5 px across; the ✓ is a cream V; the padlock is a cream block with its shackle and a one-pixel hole above it; the square badge has two cream vertical strokes, the braces, which at that size read as bars rather than as `{}` — the shape of the badge tells it apart. No file icon has a word: "TEST" would not be legible at 16 px.
 
 The files are in `assets/branding/fogu/`. The logos, the mark, the extension, application and toolchain icons have a PNG of the same name; the file icons and `fogu-app-small.svg` (used only inside the ICO and ICNS) have none.
 
-The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The `fogu.json` icon is the monogram too, because the manifest is what the tools read; `fogu.lock` has the bird, with a padlock, so the two files are told apart at a glance in a file list. The edge of the `fogu.json` tile is a muted blue, not orange, so it is not the toolchain icon.
+v1.3 (2026-12-20) changed only the file icons: in v1.2 `.fg` and `fogu.lock` had the head of the bird; `.test.fg` is new.
+
+The extension icon and the toolchain icon are the same monogram: the orange rim is what tells the tools that build and run programs from the editor extension. The file icons are the monogram too; `.test.fg`, `fogu.lock` and `fogu.json` add the badge, so the files are told apart at a glance in a file list.
 
 The application and toolchain icons are assets here. Putting them into executables (the `fogu` binary, and programs built without an icon of their own) is work of the compiler, in another branch.
 
@@ -65,9 +72,9 @@ These are the colours of the proposal, measured on it: its background is about `
 ## Rules
 
 - No icon depends on text to be recognised: the monogram is two letters drawn as shapes, and the logos are the only elements with the name in them.
-- Every icon is checked at 16, 32 and 256 px, on dark and light. At 16 px the monogram is still a cream and orange f and a cream g; the toolchain rim is a faint orange frame; the application icon and the file icons use the head of the bird, which keeps the orange crest, the eye, the cream throat and the slate bill. In those small drawings the bill is thicker and the eye is a cream dot, so they survive 16 px.
+- Every icon is checked at 16, 32 and 256 px, on dark and light. At 16 px the monogram is still a cream and orange f and a cream g; the toolchain rim is a faint orange frame; the application icon uses the head of the bird, which keeps the orange crest, the eye, the cream throat and the slate bill. In those small drawings the bill is thicker and the eye is a cream dot, so they survive 16 px.
 - The word "Fôgu" is drawn as paths, not set in a font, so it needs no font installed. Where the name is typeset, it uses Space Grotesk.
-- fg is never used for `fogu.lock` or for programs built by Fôgu.
+- File icons have only the fg mark, with the badge where one is needed; the conóbia is never a file icon. fg is never the icon of a program built by Fôgu.
 - On macOS the icons keep the margin of the system's icon grid: the square is 824 of 1024 px in the ICNS. The PNG and ICO keep the fuller square (480 of 512), as Windows and Linux icons do.
 
 ## Files

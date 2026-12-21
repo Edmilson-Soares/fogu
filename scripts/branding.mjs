@@ -148,5 +148,5 @@ for (const [name, base] of [['application', 'fogu-app'], ['toolchain', 'fogu-too
 }
 
 copyFileSync(join(brand, 'extension/fogu-extension.png'), join(vscode, 'icon.png'))
-for (const name of ['fogu-fg', 'fogu-json', 'fogu-lock']) copyFileSync(join(brand, `file-icons/${name}.svg`), join(vscode, `${name === 'fogu-fg' ? 'file' : name}.svg`))
-console.log(`editors/vscode/images: icon.png, file.svg, fogu-json.svg, fogu-lock.svg\nmade with ${software}`)
+for (const name of ['fogu-fg', 'fogu-test', 'fogu-json', 'fogu-lock']) copyFileSync(join(brand, `file-icons/${name}.svg`), join(vscode, `${name === 'fogu-fg' ? 'file' : name}.svg`))
+console.log(`editors/vscode/images: icon.png, file.svg, fogu-test.svg, fogu-json.svg, fogu-lock.svg\nmade with ${software}`)

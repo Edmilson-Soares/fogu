@@ -1,45 +1,276 @@
 import * as vscode from 'vscode'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import * as core from './core.ts'
 import * as types from './types.ts'
 
 const LANGUAGE = 'fogu'
+/** `*.test.fg`: the same language, with an id of its own only so that it has the test icon. */
+const TEST_LANGUAGE = 'fogu-test'
+const isFogu = (doc: vscode.TextDocument) => doc.languageId === LANGUAGE || doc.languageId === TEST_LANGUAGE
 const settings = () => vscode.workspace.getConfiguration('fogu')
 let output: vscode.OutputChannel
+let status: vscode.StatusBarItem
 let warned = false
-/** The last types that the compiler gave for each file: the text being written may not be a program. */
-const known = new Map<string, types.Info>()
+/** The fogu that was found, and what it is; `undefined` while it has not been asked, or if there is none. */
+let compiler: { path: string; version?: core.Version; ok: boolean } | undefined
+let loading: Promise<void> = Promise.resolve()
+/** The last lines written to the output channel, for the e2e tests (run.sh sets FOGU_E2E). */
+let logged = ''
+const log = (line: string) => {
+  if (process.env.FOGU_E2E) logged = `${logged}${line}\n`.slice(-20_000)
+  output.appendLine(line)
+}
+/** The last types that the compiler gave for each file, with the text they are of: what is being written may not be a program. */
+const known = new Map<string, types.Known>()
 /** `fogu:fs` -> its source, of the installed compiler. */
 let standard: Record<string, string> = {}
 const STANDARD = 'fogu-std'
+/** The processes of fogu that are running, to stop them when the extension stops. */
+const children = new Set<ReturnType<typeof spawn>>()
 
+/** Asks the fogu that was found what it is, and for its standard modules; says so if it cannot be used. */
 async function loadStandard(): Promise<void> {
+  standard = {}
+  compiler = undefined
+  forgetPackages()
   const fogu = vscode.workspace.isTrusted ? executable() : undefined
-  if (!fogu) return
-  try {
-    const r = await run(fogu, ['modules'], process.cwd())
-    if (r.status === 0) standard = JSON.parse(r.stdout) as Record<string, string>
-    else output.appendLine('This version of fogu does not describe its modules: install the latest one.')
-  } catch (e) {
-    output.appendLine(`fogu modules: ${e}`)
+  if (!fogu) {
+    showStatus()
+    return
   }
+  let version: core.Version | undefined
+  let why = ''
+  let broken = false
+  try {
+    const r = await run(fogu, ['--version'], process.cwd())
+    version = core.parseVersion(`${r.stdout}\n${r.stderr}`)
+    if (r.status === null) why = '`fogu --version` did not answer in 30 s'
+    else if (!version) why = `\`fogu --version\` printed: ${(r.stdout + r.stderr).trim().slice(0, 200)}`
+  } catch (e) {
+    why = String(e)
+  }
+  if (core.supported(version)) {
+    try {
+      const r = await run(fogu, ['modules'], process.cwd())
+      if (r.status === 0) standard = JSON.parse(r.stdout) as Record<string, string>
+      else why = `\`fogu modules\` failed: ${r.stderr.trim().slice(0, 200)}`
+    } catch (e) {
+      why = `\`fogu modules\` failed: ${e}`
+    }
+    broken = !!why
+  } else if (version) why = `it is ${version.text}; the extension needs 0.9 or later, for \`fogu check --json --types\` and \`fogu modules\``
+  compiler = { path: fogu, version, ok: !why }
+  log(`fogu: ${fogu}${version ? ` (${version.text})` : ''}${why ? ` cannot be used: ${why}` : ''}`)
+  showStatus()
+  if (why) void warnOld(fogu, why, broken)
+}
+
+function showStatus(): void {
+  status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
+  if (!vscode.workspace.isTrusted) {
+    status.text = '$(shield) Fôgu: restricted'
+    status.tooltip = 'This workspace is not trusted: fogu is not run, so there are no errors, types or completion. Trust the workspace to use them.'
+  } else if (!compiler) {
+    status.text = '$(warning) Fôgu: no fogu'
+    status.tooltip = 'The fogu executable was not found: install it, or set fogu.path. Click for the output.'
+  } else {
+    status.text = `${compiler.ok ? '$(flame)' : '$(warning)'} Fôgu ${compiler.version?.text ?? '?'}`
+    status.tooltip = `${compiler.path}${compiler.ok ? '' : '\nThis fogu cannot check files while you type: click for what to do.'}`
+    if (compiler.ok) status.backgroundColor = undefined
+  }
+  status.show()
+}
+
+/** Where fogu.path is set: the new value goes to the same place. */
+function pathTarget(): vscode.ConfigurationTarget {
+  const set = settings().inspect<string>('path')
+  if (set?.workspaceFolderValue !== undefined) return vscode.ConfigurationTarget.WorkspaceFolder
+  if (set?.workspaceValue !== undefined) return vscode.ConfigurationTarget.Workspace
+  return vscode.ConfigurationTarget.Global
+}
+
+/** A fogu that cannot be used, such as a 0.8 first in the PATH: say which one it is, and how to use another. */
+async function warnOld(fogu: string, why: string, broken: boolean): Promise<void> {
+  let other: { path: string; version: core.Version } | undefined
+  for (const path of core.allFogus('').filter((p) => !core.samePath(p, fogu))) {
+    try {
+      const r = await run(path, ['--version'], process.cwd())
+      const v = core.parseVersion(`${r.stdout}\n${r.stderr}`)
+      if (v && core.supported(v)) {
+        other = { path, version: v }
+        break
+      }
+    } catch {
+      // not one that runs
+    }
+  }
+  // never the same fogu again: the usual place is named only if this one is not there
+  const usual = join(homedir(), '.fogu', 'bin', process.platform === 'win32' ? 'fogu.exe' : 'fogu')
+  const setting = !!settings().get('path', '')
+  const restart = 'in the PATH and restart VS Code'
+  const fix = setting
+    ? other
+      ? `It is the one of the setting fogu.path: set it to another fogu 0.9, such as ${other.path}.`
+      : core.samePath(fogu, usual)
+        ? 'It is the one of the setting fogu.path. Install Fôgu 0.9 with install.sh, which replaces it, or set fogu.path to a fogu 0.9 elsewhere.'
+        : `It is the one of the setting fogu.path: set it to another fogu 0.9, or install Fôgu 0.9 (install.sh puts it in ${usual}) and set it to that one.`
+    : other
+      ? `It was found first in the PATH. Set fogu.path to another fogu 0.9, such as ${other.path}, or put ${dirname(other.path)} before ${dirname(fogu)} ${restart}.`
+      : core.samePath(fogu, usual)
+        ? 'It was found first in the PATH. Install Fôgu 0.9 with install.sh, which replaces it, or set fogu.path to a fogu 0.9 elsewhere.'
+        : `It was found first in the PATH. Install Fôgu 0.9 (install.sh puts it in ${usual}) and set fogu.path to it, or put ${dirname(usual)} before ${dirname(fogu)} ${restart}.`
+  const message = broken
+    ? `Fôgu: ${fogu} could not describe its standard modules (${why}): install it again. ${fix}`
+    : `Fôgu: ${fogu} cannot be used (${why}). Errors while typing, types, completion and signatures need Fôgu 0.9. ${fix}`
+  log(message)
+  const use = other && `Use ${other.version.text}`
+  const choice = await vscode.window.showWarningMessage(message, ...[use, 'Open Settings', 'Show Output'].filter((c): c is string => !!c))
+  if (choice === use && other) await settings().update('path', other.path, pathTarget())
+  else if (choice === 'Open Settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'fogu.path')
+  else if (choice === 'Show Output') output.show()
+}
+
+/**
+ * `folder\0spec` -> the file of a package import that the compiler resolved, or null if it did not. All are
+ * forgotten when what decides them changes (fogu.json, fogu.lock, a file under libs/ or fogu_modules/, the
+ * settings); a package also when one of its files changes.
+ */
+const resolved = new Map<string, string | null>()
+const asking = new Map<string, Promise<void>>()
+const packageKey = (from: string, spec: string) => `${dirname(from)}\0${spec}`
+/** The folders of resolved packages outside the workspace, which are watched. */
+const watched = new Map<string, vscode.Disposable>()
+
+/** Counts the times all were forgotten: an answer to an older question is not kept. */
+let packagesAsked = 0
+/** Set by activate: a file of a package outside the workspace changed. */
+let packageChanged: (uri: vscode.Uri) => void = () => {}
+
+function forgetPackages(): void {
+  stale()
+  packagesAsked++
+  resolved.clear()
+  asking.clear()
+  watched.forEach((w) => w.dispose())
+  watched.clear()
+}
+
+/**
+ * A file changed: the packages that have it are asked again; with `misses`, a file of a package, also the imports
+ * that were not found, as the change may have fixed the package (a syntax error gives no modules at all).
+ */
+function forgetPackagesOf(uri: vscode.Uri, misses = false): void {
+  for (const [key, file] of resolved) {
+    if (file === null ? misses : core.samePath(dirname(file), dirname(uri.fsPath)) || uri.fsPath.startsWith(dirname(file) + sep)) resolved.delete(key)
+  }
+}
+
+/** Files outside the workspace are not seen by its watchers: those of a global package are watched by themselves. */
+function watchPackage(file: string): void {
+  const folder = dirname(file)
+  if (watched.has(folder) || vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file))) return
+  const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '**/*'))
+  const forget = (uri: vscode.Uri) => {
+    forgetPackagesOf(uri, true)
+    packageChanged(uri)
+  }
+  watched.set(folder, vscode.Disposable.from(w, w.onDidChange(forget), w.onDidCreate(forget), w.onDidDelete(forget)))
+}
+
+/**
+ * The file of a package import, as `fogu` resolves it (fogu_modules/, fogu.lock, libs/, the global packages):
+ * a check of `import * as m from "spec"` from the same file lists the modules it loaded, the imported one right
+ * before the file itself, also when the package has an error. Until it answers, there is none.
+ */
+function resolvePackage(from: string, spec: string): string | undefined {
+  const key = packageKey(from, spec)
+  if (resolved.has(key)) return resolved.get(key) ?? undefined
+  if (!asking.has(key) && core.isPackageImport(spec) && compiler?.ok) {
+    const fogu = compiler.path
+    const asked = packagesAsked
+    asking.set(key, (async () => {
+      try {
+        const r = await run(fogu, ['check', '--json', '--types', '--stdin', '--lib', from], dirname(from), `import * as m from "${spec}"\n`)
+        const modules = types.parseInfo(r.stdout)?.modules ?? []
+        const self = modules.findIndex((m) => core.samePath(m, from))
+        const found = self > 0 ? modules[self - 1] : undefined
+        const file = found && !found.startsWith('fogu:') ? openPath(found) : null
+        // forgotten meanwhile: this answer may be an old one
+        if (asked !== packagesAsked) return
+        resolved.set(key, file)
+        stale()
+        if (file) watchPackage(file)
+      } catch (e) {
+        log(`fogu: the package "${spec}" of ${from}: ${e}`)
+        if (asked === packagesAsked) resolved.set(key, null)
+      } finally {
+        if (asked === packagesAsked) asking.delete(key)
+      }
+    })())
+  }
+  return undefined
+}
+
+/** The packages that `text` imports, and those of its local modules and packages, resolved before they are needed. */
+async function resolveImports(file: string, text: string, depth = 0): Promise<void> {
+  if (depth > 3) return
+  for (const i of core.imports(text)) {
+    const local = core.moduleFile(file, i.path)
+    if (!local && !core.isPackageImport(i.path)) continue
+    if (!local) {
+      resolvePackage(file, i.path)
+      await asking.get(packageKey(file, i.path))
+    }
+    const next = local ?? resolved.get(packageKey(file, i.path))
+    if (!next) continue
+    try {
+      await resolveImports(next, readFileSync(next, 'utf8'), depth + 1)
+    } catch {
+      // gone meanwhile
+    }
+  }
+}
+
+/** The path of the open document that is this file, if one is: the compiler gives real paths. */
+function openPath(path: string): string {
+  if (path.startsWith('fogu:')) return path
+  return vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && core.samePath(d.uri.fsPath, path))?.uri.fsPath ?? path
 }
 
 /** `fogu:net/tcp` <-> fogu-std:/fogu/net/tcp.fg */
 const standardUri = (module: string) => vscode.Uri.from({ scheme: STANDARD, path: `/${module.replace(':', '/')}.fg` })
 const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').replace(/\.fg$/, '')
 
+/** The types of the last check, for the text as it is now (see types.typesFor); kept for one version. */
+const moved = new Map<string, { version: number; mode: string; from: types.Known | undefined; now: { info: types.Info; old: boolean } }>()
+function typesNow(doc: vscode.TextDocument): { info: types.Info; old: boolean } {
+  const key = doc.uri.toString()
+  const last = known.get(key)
+  const mode = settings().get('check', 'type')
+  const kept = moved.get(key)
+  if (kept?.version === doc.version && kept.mode === mode && kept.from === last) return kept.now
+  const now = types.typesFor(last, doc.getText(), mode)
+  moved.set(key, { version: doc.version, mode, from: last, now })
+  return now
+}
+
+/** Is a check of this text on its way? Then VS Code is to ask for the completion again. */
+const pending = (doc: vscode.TextDocument) =>
+  types.checkPending(settings().get('check', 'type'), !!compiler?.ok && vscode.workspace.isTrusted, doc.uri.scheme === 'file' && !doc.isUntitled, known.get(doc.uri.toString()), doc.getText())
+
 function world(doc: vscode.TextDocument): types.World {
   const file = doc.uri.scheme === STANDARD ? standardName(doc.uri) : doc.uri.fsPath
   return {
     file,
     text: doc.getText(),
-    info: known.get(doc.uri.toString()) ?? { types: [], modules: [] },
+    ...typesNow(doc),
     standard,
+    resolve: resolvePackage,
     read: (path) => {
-      const open = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === path)
+      const open = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && core.samePath(d.uri.fsPath, path))
       if (open) return open.getText()
       try {
         return readFileSync(path, 'utf8')
@@ -67,83 +298,125 @@ function executable(): string | undefined {
   return fogu
 }
 
-/** Shows the first error of each file, also before it is saved. */
+/** Shows the first error of each file, also before it is saved, and its warnings. */
 class Checker implements vscode.Disposable {
   private errors = vscode.languages.createDiagnosticCollection(LANGUAGE)
   private timers = new Map<string, NodeJS.Timeout>()
-  /** Checked file -> file that has its error: it may be an imported one. */
-  private shown = new Map<string, vscode.Uri>()
+  /** Checked file -> files that have its error and warnings: they may be imported ones. */
+  private shown = new Map<string, vscode.Uri[]>()
+  /** The check that is running for each file: a newer one stops it, and only the newest one is shown. */
+  private running = new Map<string, { seq: number; stop(): void }>()
+  /** The number of the newest check of each file. */
+  private newest = new Map<string, number>()
+  private seq = 0
 
   schedule(doc: vscode.TextDocument, delay: number): void {
-    if (doc.languageId !== LANGUAGE || doc.uri.scheme !== 'file' || !vscode.workspace.isTrusted) return
+    if (!isFogu(doc) || doc.uri.scheme !== 'file' || !vscode.workspace.isTrusted) return
     const key = doc.uri.toString()
     clearTimeout(this.timers.get(key))
     this.timers.set(key, setTimeout(() => void this.check(doc), delay))
   }
 
   private async check(doc: vscode.TextDocument): Promise<void> {
-    const fogu = executable()
+    // a fogu that cannot answer `check --json --types` is not asked: loadStandard has said why
+    const fogu = compiler?.ok ? compiler.path : undefined
     if (!fogu || doc.isClosed) return
+    const key = doc.uri.toString()
+    this.running.get(key)?.stop()
+    const seq = ++this.seq
+    this.newest.set(key, seq)
     const { version } = doc
     const typed = Object.keys(standard).length > 0
     const text = doc.getText()
     const file = doc.uri.fsPath
     const args = ['check', '--json', ...(typed ? ['--types'] : []), '--stdin', ...(core.hasMain(text) ? [] : ['--lib']), file]
-    let report: core.Report | undefined
-    let info: types.Info | undefined
+    core.forgetPaths()
+    let r: Awaited<ReturnType<typeof run>>
     try {
-      const r = await run(fogu, args, dirname(file), text)
-      report = core.parseReport(r.stdout)
-      info = types.parseInfo(r.stdout)
-      if (!report && r.status !== 0) output.appendLine(`fogu ${args.join(' ')}: exit ${r.status}\n${r.stderr}`)
+      r = await run(fogu, args, dirname(file), text, (stop) => this.running.set(key, { seq, stop }))
     } catch (e) {
-      output.appendLine(`fogu check: ${e}`)
+      if (this.running.get(key)?.seq === seq) log(`fogu check: ${e}`)
       return
+    } finally {
+      if (this.running.get(key)?.seq === seq) this.running.delete(key)
     }
-    // the text changed meanwhile: another check is on its way
-    if (doc.isClosed || doc.version !== version) return
+    // a newer check started, or the text changed meanwhile: another check is on its way
+    if (this.newest.get(key) !== seq) return
+    if (doc.isClosed || doc.version !== version || r.status === null) return
+    const report = core.parseReport(r.stdout)
+    const warnings = core.parseWarnings(r.stdout)
+    const info = types.parseInfo(r.stdout)
+    if (!report && r.status !== 0) log(`fogu ${args.join(' ')}: exit ${r.status}\n${r.stderr}`)
     this.clear(doc)
-    // with an error in the syntax there are no types: the old ones are better than none
-    if (info && (info.types.length || !report)) known.set(doc.uri.toString(), info)
-    if (!report) return
-    const where = vscode.Uri.file(isAbsolute(report.file) ? report.file : resolve(dirname(file), report.file))
-    const range = new vscode.Range(report.line - 1, report.column - 1, report.endLine - 1, report.endColumn - 1)
-    const error = new vscode.Diagnostic(range, report.note ? `${report.message}\n${report.note}` : report.message)
-    error.source = 'fogu'
-    this.errors.set(where, [error])
-    this.shown.set(doc.uri.toString(), where)
+    if (info) {
+      // the compiler gives real paths; the open files are known by the paths that VS Code gives them
+      info.modules = info.modules.map((m) => (core.samePath(m, file) ? file : openPath(m)))
+      // a check that stopped at an error has the types of what it saw before it, and only those: an old type
+      // could be stale, as what it came from may have changed
+      known.set(key, { info, text })
+      stale()
+    }
+    void resolveImports(file, text)
+    const byFile = new Map<string, vscode.Diagnostic[]>()
+    for (const [one, severity] of [...(report ? [[report, vscode.DiagnosticSeverity.Error] as const] : []), ...warnings.map((w) => [w, vscode.DiagnosticSeverity.Warning] as const)]) {
+      const where = vscode.Uri.file(isAbsolute(one.file) ? one.file : resolve(dirname(file), one.file))
+      const range = new vscode.Range(one.line - 1, one.column - 1, one.endLine - 1, one.endColumn - 1)
+      const d = new vscode.Diagnostic(range, one.note ? `${one.message}\n${one.note}` : one.message, severity)
+      d.source = 'fogu'
+      byFile.set(where.toString(), [...(byFile.get(where.toString()) ?? []), d])
+    }
+    const uris: vscode.Uri[] = []
+    for (const [where, list] of byFile) {
+      const uri = vscode.Uri.parse(where)
+      this.errors.set(uri, list)
+      uris.push(uri)
+    }
+    this.shown.set(key, uris)
   }
 
   clear(doc: vscode.TextDocument): void {
     const key = doc.uri.toString()
     this.errors.delete(doc.uri)
-    const other = this.shown.get(key)
-    if (other) this.errors.delete(other)
+    for (const other of this.shown.get(key) ?? []) this.errors.delete(other)
     this.shown.delete(key)
   }
 
   close(doc: vscode.TextDocument): void {
-    clearTimeout(this.timers.get(doc.uri.toString()))
-    this.timers.delete(doc.uri.toString())
-    known.delete(doc.uri.toString())
+    const key = doc.uri.toString()
+    clearTimeout(this.timers.get(key))
+    this.timers.delete(key)
+    this.running.get(key)?.stop()
+    this.newest.delete(key)
+    known.delete(key)
+    moved.delete(key)
     this.clear(doc)
   }
 
   dispose(): void {
     this.timers.forEach((t) => clearTimeout(t))
+    this.running.forEach((r) => r.stop())
     this.errors.dispose()
   }
 }
 
-function run(fogu: string, args: string[], cwd: string, input = ''): Promise<{ status: number | null; stdout: string; stderr: string }> {
+/** Runs fogu; `started` gets what stops it. A stopped run ends with the status null. */
+function run(fogu: string, args: string[], cwd: string, input = '', started?: (stop: () => void) => void): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((done, fail) => {
     const child = spawn(fogu, args, { cwd, timeout: 30_000 })
+    children.add(child)
+    started?.(() => child.kill())
     let stdout = ''
     let stderr = ''
     child.stdout.setEncoding('utf8').on('data', (d: string) => (stdout += d))
     child.stderr.setEncoding('utf8').on('data', (d: string) => (stderr += d))
-    child.on('error', fail)
-    child.on('close', (status) => done({ status, stdout, stderr }))
+    child.on('error', (e) => {
+      children.delete(child)
+      fail(e)
+    })
+    child.on('close', (status) => {
+      children.delete(child)
+      done({ status, stdout, stderr })
+    })
     child.stdin.on('error', () => {})
     child.stdin.end(input)
   })
@@ -246,16 +519,32 @@ async function find(doc: vscode.TextDocument, at: vscode.Position): Promise<Foun
   const owner = /([\p{L}_][\p{L}\p{N}_]*)\s*\.\s*$/u.exec(doc.lineAt(range.start.line).text.slice(0, range.start.character))?.[1]
   for (const i of core.imports(text)) {
     const name = owner ? (i.modules.includes(owner) ? word : undefined) : i.names.get(word)
-    const file = name && core.moduleFile(doc.uri.fsPath, i.path)
+    const file = name && (core.moduleFile(doc.uri.fsPath, i.path) ?? resolvePackage(doc.uri.fsPath, i.path))
     if (!file) continue
     const module = await vscode.workspace.openTextDocument(file)
     return core.declarations(module.getText()).filter((d) => d.name === name && !d.parent).map((declaration) => ({ doc: module, declaration }))
   }
-  // without types, `x.name` may be the member of any struct of the file
-  return core.declarations(text).filter((d) => d.name === word && !!d.parent === !!owner).map((declaration) => ({ doc, declaration }))
+  // without the type of `x`, `x.name` is not looked for: it could be a member of any struct
+  return owner ? [] : core.declarations(text).filter((d) => d.name === word && !d.parent).map((declaration) => ({ doc, declaration }))
 }
 
-async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<vscode.CompletionItem[]> {
+/** The type of a local, worked out only for the items that VS Code shows (resolveCompletionItem). */
+const later = new WeakMap<vscode.CompletionItem, () => string | undefined>()
+/** The last completion without a dot, for one version of one file: VS Code asks again while a word is typed. */
+let last: { key: string; items: vscode.CompletionItem[] } | undefined
+/** Counts what changes a completion without a change of the file: a check, a file on disk, a package found. */
+let generation = 0
+const stale = () => void generation++
+
+function complete(doc: vscode.TextDocument, at: vscode.Position): vscode.CompletionList {
+  const key = `${doc.uri.toString()}\0${doc.version}\0${doc.offsetAt(at)}\0${generation}`
+  const items = last?.key === key ? last.items : completeNow(doc, at)
+  last = { key, items }
+  // before the check of this text, the types of the compiler are not all there: VS Code is to ask again
+  return new vscode.CompletionList(items, pending(doc))
+}
+
+function completeNow(doc: vscode.TextDocument, at: vscode.Position): vscode.CompletionItem[] {
   const text = doc.getText()
   const item = (name: string, kind: vscode.CompletionItemKind, detail?: string) => Object.assign(new vscode.CompletionItem(name, kind), { detail })
   const of = (d: core.Declaration) => item(d.name, KINDS[d.kind][1], d.detail)
@@ -267,26 +556,24 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
     return Object.keys(standard).filter((m) => m !== 'fogu:prelude').map((m) =>
       Object.assign(item(m, K.Module), { range: new vscode.Range(start, at), filterText: m }))
   }
-  const members = types.completions(world(doc), doc.offsetAt(at))
-  if (members?.length) {
+  const w = world(doc)
+  const members = types.completions(w, doc.offsetAt(at))
+  // after a dot: what the type has, from the compiler and the sources; nothing if the type is not known
+  if (members) {
     return members.map((m) => {
-      const kind = m.kind === 'module' ? K.Module : m.detail.startsWith('fn') ? K.Function : KINDS[m.kind][1]
+      const kind = m.kind === 'module' ? K.Module : /^(extern\s+)?fn\b/.test(m.detail) ? K.Function : KINDS[m.kind][1]
       return Object.assign(item(m.name, kind, m.detail), { documentation: show(m) })
     })
   }
-  const owner = /([\p{L}_][\p{L}\p{N}_]*)\s*\.\s*[\p{L}\p{N}_]*$/u.exec(line)?.[1]
   const all = core.imports(text)
-  if (owner) {
-    const path = all.find((i) => i.modules.includes(owner))?.path
-    const file = path && core.moduleFile(doc.uri.fsPath, path)
-    if (file) {
-      const module = (await vscode.workspace.openTextDocument(file)).getText()
-      return core.declarations(module).filter((d) => !d.parent && /\bexport\b/.test(module.slice(module.lastIndexOf('\n', d.start) + 1, d.start))).map(of)
-    }
-    const members = core.declarations(text).filter((d) => d.parent && d.name !== 'new').map(of)
-    return [...members, ...Object.entries(core.methods).map(([name, detail]) => item(name, name === 'message' ? K.Field : K.Method, detail))]
-  }
+  const offset = doc.offsetAt(at)
   return [
+    // the locals first, the closest first
+    ...types.localsAt(w, offset).map((l, i) => {
+      const local = Object.assign(item(l.name, K.Variable, l.type && `${l.name}: ${l.type}`), { sortText: `0${String(i).padStart(4, '0')}` })
+      if (!l.type) later.set(local, () => types.typeAt(w, l.name, offset))
+      return local
+    }),
     ...core.declarations(text).filter((d) => !d.parent && d.name !== 'main').map(of),
     ...all.flatMap((i) => [...[...i.names.keys()].map((n) => item(n, K.Reference, i.path)), ...i.modules.map((n) => item(n, K.Module, i.path))]),
     ...Object.entries(core.builtins).filter(([n]) => n !== 'fg').map(([n, detail]) => item(n, K.Function, detail)),
@@ -295,29 +582,90 @@ async function complete(doc: vscode.TextDocument, at: vscode.Position): Promise<
   ]
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+/** What the tests can ask the extension. */
+export type Api = { compiler(): typeof compiler; ready(): Promise<void>; log(): string }
+
+export function activate(context: vscode.ExtensionContext): Api {
   // fogu.json and fogu.lock are the languages fogu-json and fogu-lock, for their icons; the JSON
   // extension serves them (jsonLanguageParticipants) but only starts on a json or jsonc file.
   vscode.extensions.getExtension('vscode.json-language-features')?.activate().then(undefined, () => undefined)
   output = vscode.window.createOutputChannel('Fôgu')
+  status = vscode.window.createStatusBarItem('fogu.version', vscode.StatusBarAlignment.Right, 100)
+  status.name = 'Fôgu'
+  status.command = 'fogu.showOutput'
   const checker = new Checker()
   const mode = () => settings().get('check', 'type')
   const checkAll = () => vscode.workspace.textDocuments.forEach((d) => mode() !== 'off' && checker.schedule(d, 0))
-  const inFiles: vscode.DocumentSelector = { language: LANGUAGE }
+  const reload = () => void (loading = loadStandard().then(checkAll))
+  const inFiles: vscode.DocumentSelector = [{ language: LANGUAGE }, { language: TEST_LANGUAGE }]
+  // a module that changes outside the editor changes what the open files that import it are
+  const modules = vscode.workspace.createFileSystemWatcher('**/*.fg')
+  const recheck = (uri: vscode.Uri) => vscode.workspace.textDocuments.forEach((d) => d.uri.toString() !== uri.toString() && mode() !== 'off' && checker.schedule(d, 500))
+  // and so do fogu.json, fogu.lock and the packages of libs/ and fogu_modules/
+  const manifests = vscode.workspace.createFileSystemWatcher('**/{fogu.json,fogu.lock}')
+  let repackaging: NodeJS.Timeout | undefined
+  const repackage = () => {
+    clearTimeout(repackaging)
+    repackaging = setTimeout(() => {
+      forgetPackages()
+      checkAll()
+    }, 300)
+  }
+  const inPackage = (uri: vscode.Uri) => /[\\/](libs|fogu_modules)[\\/]/.test(uri.fsPath)
+  // a change of a file: the packages that have it are asked again, and, for a file of a package, the misses
+  const changed = (uri: vscode.Uri) => {
+    stale()
+    core.forgetPaths()
+    forgetPackagesOf(uri, inPackage(uri))
+  }
+  // a file of a package outside the workspace: the completions, and the open files that may import it
+  packageChanged = (uri) => {
+    stale()
+    core.forgetPaths()
+    recheck(uri)
+  }
   context.subscriptions.push(
     output,
+    status,
     checker,
+    modules,
+    manifests,
+    { dispose: () => clearTimeout(repackaging) },
+    modules.onDidChange((uri) => {
+      changed(uri)
+      recheck(uri)
+    }),
+    modules.onDidCreate((uri) => (inPackage(uri) ? repackage() : (changed(uri), recheck(uri)))),
+    modules.onDidDelete((uri) => (inPackage(uri) ? repackage() : (changed(uri), recheck(uri)))),
+    manifests.onDidChange(repackage),
+    manifests.onDidCreate(repackage),
+    manifests.onDidDelete(repackage),
+    vscode.commands.registerCommand('fogu.showOutput', () => output.show()),
     vscode.workspace.onDidOpenTextDocument((d) => mode() !== 'off' && checker.schedule(d, 0)),
     // saving a module may correct, or break, the open files that import it
-    vscode.workspace.onDidSaveTextDocument((d) => d.languageId === LANGUAGE && checkAll()),
-    vscode.workspace.onDidChangeTextDocument((e) => e.contentChanges.length && mode() === 'type' && checker.schedule(e.document, 300)),
+    vscode.workspace.onDidSaveTextDocument((d) => {
+      if (!isFogu(d)) return
+      changed(d.uri)
+      checkAll()
+    }),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (!e.contentChanges.length || !isFogu(e.document)) return
+      // a completion of another file that imports this one may have changed; an edit of a package may fix it
+      stale()
+      if (inPackage(e.document.uri)) forgetPackagesOf(e.document.uri, true)
+      if (mode() === 'type') checker.schedule(e.document, 300)
+    }),
     vscode.workspace.onDidCloseTextDocument((d) => checker.close(d)),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => void loadStandard().then(checkAll)),
+    vscode.workspace.onDidGrantWorkspaceTrust(reload),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('fogu')) return
-      warned = false
-      if (mode() === 'off') vscode.workspace.textDocuments.forEach((d) => checker.close(d))
-      void loadStandard().then(checkAll)
+      if (e.affectsConfiguration('fogu.path')) {
+        // another fogu: asked again, and warned about again
+        warned = false
+        reload()
+      } else if (e.affectsConfiguration('fogu.check')) {
+        if (mode() === 'off') vscode.workspace.textDocuments.forEach((d) => checker.close(d))
+        else checkAll()
+      }
     }),
     vscode.commands.registerCommand('fogu.run', (uri?: vscode.Uri) => program('run', uri)),
     vscode.commands.registerCommand('fogu.buildRun', (uri?: vscode.Uri) => program('build run', uri)),
@@ -347,7 +695,14 @@ export function activate(context: vscode.ExtensionContext): void {
         return known ? new vscode.Hover(core.builtins[word]!, range) : undefined
       },
     }),
-    vscode.languages.registerCompletionItemProvider(inFiles, { provideCompletionItems: complete }, '.'),
+    vscode.languages.registerCompletionItemProvider(inFiles, {
+      provideCompletionItems: complete,
+      resolveCompletionItem: (item) => {
+        const type = later.get(item)?.()
+        if (type) item.detail = `${typeof item.label === 'string' ? item.label : item.label.label}: ${type}`
+        return item
+      },
+    }, '.'),
     vscode.languages.registerSignatureHelpProvider(inFiles, {
       provideSignatureHelp: (doc, at) => {
         const call = types.callAt(world(doc), doc.offsetAt(at))
@@ -373,5 +728,13 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
     }),
   )
-  void loadStandard().then(checkAll)
+  showStatus()
+  reload()
+  return { compiler: () => compiler, ready: () => loading, log: () => logged }
+}
+
+export function deactivate(): void {
+  forgetPackages()
+  for (const child of children) child.kill()
+  children.clear()
 }
