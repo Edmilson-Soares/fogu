@@ -54,6 +54,7 @@ check 1 crash.expected crash --timeout 1s
 unset FOGU_TEST_NO_FORK
 left "a new fogu jit"
 echo "done crash"
+(cd "$dir" && $fogu test --help) >"$tmp/out" 2>&1 && grep -q "^usage: fogu test" "$tmp/out" || { echo "FAIL fogu test --help"; fail=1; }
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
 t0=$(ms); (cd "$dir" && $fogu jit once/many.test.fg) >/dev/null 2>&1; t1=$(ms)
 (cd "$dir" && $fogu test once/many.test.fg) >"$tmp/out" 2>&1; got=$?; t2=$(ms)

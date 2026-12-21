@@ -92,6 +92,13 @@ crash/late.test.fg
   FAIL  shows only its own output
         its own
         error: crash/late.test.fg:19: expected 1 to be 3
+crash/signal.test.fg
+  ok    a hook > before it
+  FAIL  a hook > afterAll
+        the hook was ended by the system: signal: 15 (SIGTERM)
+  FAIL  overflows
+        error: stack overflow
+  ok    after them
 crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
@@ -108,4 +115,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-29 passed, 30 failed
+31 passed, 32 failed
