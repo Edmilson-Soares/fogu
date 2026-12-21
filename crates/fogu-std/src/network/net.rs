@@ -119,7 +119,8 @@ pub fn use_poller() {
 }
 
 /// What turns the bytes of a connection into others on the way: TLS. Only `fogu:tls` puts one there, so a
-/// program that does not use it does not have its code. Nothing here waits: `WouldBlock` says that it has to.
+/// program that does not use it does not have its code. Nothing here waits (`WouldBlock` says that it has to),
+/// except `close` after a failed handshake, which gives the alert up to about 100 ms to arrive.
 pub(super) trait Layer: Send + Sync {
     /// What has to happen before the first byte. `Some(writing)`: what it waits for; `None`: it is done.
     fn start(&self, socket: &Socket) -> io::Result<Option<bool>>;

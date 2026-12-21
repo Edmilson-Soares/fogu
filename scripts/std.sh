@@ -118,6 +118,7 @@ for t in $targets; do
     case $t in *-windows-*)
         library() {
             said=target/fogu-std/$t/native-static-libs
+            mkdir -p "target/fogu-std/$t"
             cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std "$@" --print native-static-libs 2> "$said" || { cat "$said" >&2; return 1; }
             grep -v "native-static-libs:\|link against the following native artifacts" "$said" >&2 || true
             check_libraries "$t" "$said"
