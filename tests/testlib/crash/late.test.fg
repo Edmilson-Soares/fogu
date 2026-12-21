@@ -1,0 +1,20 @@
+// A program that a test starts ends with the process of the tests: what it would write later does not go
+// to the output of another test. The program waits until the last test, in the next process, has begun.
+import { test, expect } from "fogu:test"
+import { fs, process } from "fogu:io"
+import { sleep } from "fogu:time"
+
+const flag = "crash/late.flag"
+test("starts a program that writes later", () => {
+    const _, _ = fs.remove(flag)
+    const _, e = process.spawn("sh", ["-c", `while [ ! -e ${flag} ]; do sleep 0.05; done; echo LATE`])
+    expect(e).toBeNil()
+})
+test("ends the process", () => expect(1).toBe(2))
+test("shows only its own output", () => {
+    print("its own")
+    const _, _ = fs.writeText(flag, "")
+    sleep(400)
+    const _, _ = fs.remove(flag)
+    expect(1).toBe(3)
+})

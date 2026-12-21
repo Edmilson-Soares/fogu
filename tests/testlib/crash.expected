@@ -85,6 +85,13 @@ crash/interrupted.test.fg
         error: crash/interrupted.test.fg:13: expected 2 to be -1
         in a task (fg) that the test started, which failed after the test had ended
   ok    h > h1
+crash/late.test.fg
+  ok    starts a program that writes later
+  FAIL  ends the process
+        error: crash/late.test.fg:13: expected 1 to be 2
+  FAIL  shows only its own output
+        its own
+        error: crash/late.test.fg:19: expected 1 to be 3
 crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
@@ -101,4 +108,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-28 passed, 28 failed
+29 passed, 30 failed
