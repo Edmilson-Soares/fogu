@@ -34,7 +34,7 @@
 #   nogmalloc        not under libgmalloc (programs that allocate millions of blocks)
 #   cores N R        also run the -O2 executable R times with FOGU_CORES=N (one line for each N)
 #   rss A B X [M]    run the -O2 executable with the argument A and then B (no memcheck) under
-#                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A), or > M megabytes.
+#                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A) (X may be a decimal), or > M megabytes.
 #                    Both runs must exit 0.
 #   rsscmp X M A B [C] max RSS of the -O2 executable run with the arguments A must be at most
 #                    X * (RSS with B + RSS with C) + M megabytes; A, B, C are argument lists with
@@ -158,7 +158,7 @@ for name in $names; do
       [ $got = 0 ] || { why="exit $got with $a"; note "rss"; }
     done
     set -- $rss
-    if [ -n "$2" ] && [ "$2" -gt $(( $1 * ratio )) ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss"; fi
+    if [ -n "$2" ] && [ "$(echo "$2 > $1 * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss"; fi
     if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss"; fi
     echo "  rss $name: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
   fi
