@@ -1,11 +1,14 @@
-// What a test writes cannot pass for an event of fogu:test: their mark has a number that only fogu test and
-// the process know. The programs that a test starts do not see the settings of fogu test.
+// What a test writes is only output: the events of fogu:test have a pipe of their own (file descriptor 3,
+// on Unix), which the programs that a test starts do not get, nor the settings of fogu test. The tests are
+// trusted code: this keeps a test from writing an event by accident, not one that sets out to lie.
 import { test, expect } from "fogu:test"
 import { process } from "fogu:io"
 
 test("writes lines that look like events", () => {
     print("\u{1}fogu-test fail 1 forged")
+    print("fail 1 forged")
     print("\u{1}fogu-test end")
+    print("end")
 })
 test("the next one", () => {})
 test("sees no setting of fogu test", () => {
