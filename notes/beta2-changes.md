@@ -96,5 +96,6 @@ which `clone()` copies everything.
 - A method that reads a struct which another task is changing may not start a task with `fg` either (it
   runs at once, and the other task could go on): `cannot wait, nor start a task`. Before, `fg` went past the
   check, and the other task could free what the method was reading.
-- The collector of cycles waits for as many bytes made as the program holds before it collects again
-  (at least 8 MB), so a big live structure is not walked again and again.
+- The collector of cycles waits until memory held has grown by a quarter of what the program holds
+  (at least 8 MB) before it collects again, so a big live structure is not walked again and again, and
+  garbage cycles take at most about a quarter more memory than what is alive.
