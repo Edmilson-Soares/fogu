@@ -141,6 +141,14 @@ fn main() {
     blindTwin.insecure = true
     const _, e11 = wary.send(blindTwin)
     print(problem(e11.message, twin.addr()))
+    // a host in capitals is the same place: what proves who the client is goes on
+    let named = http.client("https://localhost:" + address.split(":")[1])
+    named.ca = String(certs.root)
+    named.headers["Authorization"] = "Bearer y"
+    app.get("/upper", fn(req) { return http.redirect("https://LOCALHOST:" + (req.header("host") ?? "").split(":")[1] + "/who"), nil })
+    print(named.get("/upper")?.body)
+    named.close()
+
     // what the client trusts goes on
     let trusts = http.client(otherBase)
     trusts.ca = String(pair.cert)

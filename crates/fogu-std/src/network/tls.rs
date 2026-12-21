@@ -323,8 +323,10 @@ fn explain(e: &Error) -> String {
             }
             AlertDescription::CertificateExpired => "the other side says that the certificate of this one expired".into(),
             AlertDescription::CertificateRequired => "the server asks for a certificate of the client".into(),
-            AlertDescription::HandshakeFailure => "the other side refused the connection: it may need another cipher, or a certificate of the client".into(),
-            AlertDescription::ProtocolVersion => "there is no version of TLS that both sides have: it has to be 1.2 or 1.3".into(),
+            AlertDescription::HandshakeFailure => {
+                "the other side refused the connection: it may only have TLS 1.0 or 1.1 (here there are only 1.2 and 1.3), need another cipher, or ask for a certificate of the client".into()
+            }
+            AlertDescription::ProtocolVersion => "there is no version of TLS that both sides have: the other side may only have TLS 1.0 or 1.1, and here there are only 1.2 and 1.3".into(),
             AlertDescription::NoApplicationProtocol => "there is no protocol (ALPN) that both sides have".into(),
             AlertDescription::UnrecognisedName => "the server does not have that name".into(),
             other => format!("the other side refused the connection ({other:?})"),

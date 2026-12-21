@@ -583,6 +583,7 @@ export struct Client {
         let data = call.data.clone()
         let options = optionsOf(self, &call)
         let followed = 0
+        let left = false                        // the trust of the call stayed behind
         while true {
             let valid = 0
             unsafe { valid = fogu_http_url(url) }
@@ -591,7 +592,13 @@ export struct Client {
             const address = item(1)
             const target = item(2)
             const withTls = item(3) != ""
-            const r = exchange(self, method, host, address, target, &headers, body, &data, withTls, &options)?
+            const r, err = exchange(self, method, host, address, target, &headers, body, &data, withTls, &options)
+            if err {
+                if left && err.message.contains("not signed by an authority that is trusted") {
+                    return nil, error(err.message + " (the `ca` and `insecure` of the call are not used after a redirect to another place: only the `ca` of the client)")
+                }
+                return nil, err
+            }
             const to = r.headers.get("location", "")
             const moved = r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308
             if !moved || to == "" || self.redirects == 0 { return r, nil }
@@ -612,13 +619,15 @@ export struct Client {
             if withTls && item(3) == "" && !self.allowDowngrade && !call.allowDowngrade {
                 return nil, error(`${from}: refused the redirect to ${url}, which is not https (allowDowngrade allows it)`)
             }
-            if item(1) != address || (item(3) != "") != withTls {
+            // a host is the same in capitals
+            if item(1).lower() != address.lower() || (item(3) != "") != withTls {
                 // another place: what proves who the client is, and what was said only for the first one, stay there
                 headers.remove("authorization")
                 headers.remove("cookie")
                 headers.remove("proxy-authorization")
                 headers.remove("host")
                 options = placeOptions(self)
+                left = left || call.ca != "" || call.insecure
             }
         }
     }

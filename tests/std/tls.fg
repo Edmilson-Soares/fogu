@@ -234,6 +234,14 @@ fn accidents() {
     print(problem(other.addr(), &trusting(certs.root)))
     other.close()
 
+    // a server of TLS 1.0 or 1.1 answers the first message with an alert: handshake_failure, protocol_version
+    for code in [40, 70] {
+        const old = tcp.server("127.0.0.1:0")?
+        fg sayAlert(old.share(), code)
+        print(problem(old.addr(), &trusting(certs.root)))
+        old.close()
+    }
+
     // nobody answers, and somebody who leaves
     const silent = tcp.server("127.0.0.1:0")?
     let o = trusting(certs.root)
@@ -290,6 +298,18 @@ fn accidents() {
     const _, stopped = server.accept()
     print(stopped)
     return nil, nil
+}
+
+fn sayAlert(server: tcp.Server, code: int) {
+    const conn, err = server.accept()
+    if err { return }
+    const _, e1 = conn.receive()
+    const _, e2 = conn.write(&bytes([21, 3, 1, 0, 2, 2, code]))
+    if e1 || e2 { print("not written") }
+    conn.finish()
+    const _, rest = conn.receiveAll()
+    if rest { print("cut") }
+    conn.close()
 }
 
 fn sayPlain(server: tcp.Server) {
