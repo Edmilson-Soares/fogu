@@ -42,10 +42,11 @@ export const parseInfo = (stdout: string): Info | undefined =>
 
 /**
  * The types of a check of `then`, for the text `now` that was edited since: the lines that are the same at the
- * start keep theirs, those that are the same at the end are moved with them, and the lines between, which
- * changed, have none until the next check.
+ * start keep theirs; with `below`, those that are the same at the end are moved with them. The lines between,
+ * which changed, have none until the next check; without `below`, nor have the lines after the first change, as
+ * their types may depend on it (a return type, a constant, a new `let` above).
  */
-export function shift(info: Info, then: string, now: string): Info {
+export function shift(info: Info, then: string, now: string, below = true): Info {
   if (then === now) return info
   const [a, b] = [then.split('\n'), now.split('\n')]
   let head = 0
@@ -57,7 +58,7 @@ export function shift(info: Info, then: string, now: string): Info {
   for (const t of info.types) {
     const line = t[1] - 1
     if (line < head) types.push(t)
-    else if (line >= a.length - tail) types.push([t[0], t[1] + delta, t[2], t[3]])
+    else if (below && line >= a.length - tail) types.push([t[0], t[1] + delta, t[2], t[3]])
   }
   return { types, modules: info.modules }
 }
@@ -518,6 +519,9 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   const has = (b: Binding) => b.names.some((n) => bound(n) === name)
   const found = near(bindingsBefore(w.text, at, Infinity, (piece) => piece.some(has)).found) ?? near(topBindings(w.text))
   if (!found) {
+    // `for t in ts`: an element of what `ts` is, when that is a list or an array
+    const loop = forOf(w, name, at, depth)
+    if (loop) return loop
     // a parameter of the function, with its written type: `req: &http.Request` is a `&http.Request`
     const inside = enclosing(w.text, at)
     const param = (inside && signature(inside.detail)?.params.find((p) => bound(p.replace(/^(?:&|mut\s)+/, '')) === name)) || undefined
@@ -544,6 +548,26 @@ function written(w: World, name: string, at: number, depth: number): Ref | undef
   const parts = /^\((.*)\)$/.exec(ref.type.trim())
   const type = parts && split(parts[1]!)[position]
   return type ? { ...ref, type } : undefined
+}
+
+/** The variable of the closest `for name in expr {` above `at`, in its function: an element of a list or array. */
+function forOf(w: World, name: string, at: number, depth: number): Ref | undefined {
+  const clean = code(w.text)
+  const inside = enclosing(w.text, at)
+  const from = inside ? clean.lastIndexOf('\n', inside.start) + 1 : 0
+  let found: RegExpExecArray | undefined
+  const FOR = /\bfor\s+([\p{L}_][\p{L}\p{N}_]*)\s+in\s+([^{\n]+?)\s*\{/gu
+  FOR.lastIndex = from
+  for (let m = FOR.exec(clean); m && m.index < at; m = FOR.exec(clean)) if (m[1] === name) found = m
+  if (!found) return undefined
+  const end = found.index + found[0].length - 1
+  const exprEnd = clean.lastIndexOf(found[2]!, end) + found[2]!.length
+  const chain = chainBefore(w.text, clean, exprEnd)
+  if (!chain) return undefined
+  const ref = follow(w, chain, lineAt(w.text, found.index), found.index, depth + 1)
+  if (ref?.kind !== 'value') return undefined
+  const element = after(ref.type, { name: '', call: false, index: true, tries: false })
+  return element && !/^map</.test(bare(ref.type)) ? { kind: 'value', type: element, module: ref.module } : undefined
 }
 
 /** The type of a name used at `at`: what the compiler said, or else what is written above it. */

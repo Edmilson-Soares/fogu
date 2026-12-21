@@ -184,6 +184,24 @@ async function test() {
     })
   })
 
+  await scenario('completion: right after typing "." on an edited file, before its check (tx. after let tx = tsx[0])', async () => {
+    await typed(main, '    print(double', '    let tsx = ["a", "b"]\n    let tx = tsx[0]\n    print(tx)', async () => {
+      // the check of these lines has come back
+      await until('tx: str', () => hover(main, 'print(t|x)'), (h) => /tx: str/.test(h))
+      const line = at(main, '    print(tx)').line
+      const e = new vscode.WorkspaceEdit()
+      e.insert(main.uri, new vscode.Position(line, 0), '    tx.\n')
+      assert.ok(await vscode.workspace.applyEdit(e))
+      // at once, as VS Code asks when "." is typed
+      const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', main.uri, new vscode.Position(line, 7), '.')
+      const got = labels(list)
+      assert.ok(got.includes('upper') && got.includes('split'), `[${got.join(', ')}]`)
+      const undo = new vscode.WorkspaceEdit()
+      undo.delete(main.uri, new vscode.Range(line, 0, line + 1, 0))
+      assert.ok(await vscode.workspace.applyEdit(undo))
+    })
+  })
+
   // ---- completion without a dot
   const word = async (name, line, expected, before = '    print(double') => {
     await scenario(name, async () => {

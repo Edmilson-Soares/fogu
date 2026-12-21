@@ -232,6 +232,28 @@ test('closures and parameters from what is written: brackets matched, references
   assert.equal(hover('q)'), 'q: &mut P')
 })
 
+test('completion right after typing a dot, before the next check, in both modes', { skip }, () => {
+  const standard = JSON.parse(execFileSync(fogu, ['modules'], { encoding: 'utf8', maxBuffer: 1 << 24 })) as Record<string, string>
+  const cases: [string, string, string, string, string][] = [
+    ['an index', 'fn main() {\n  let ts = ["a", "b"]\n  let t = ts[0]\n  print(t)\n}\n', '  t.\n', '  print(t)', 'upper'],
+    ['a for variable', 'fn main() {\n  let ts = ["a", "b"]\n  for t in ts {\n    print(t)\n  }\n}\n', '    t.\n', '    print(t)', 'upper'],
+    ['a closure parameter without a type', 'fn main() {\n  let ts = ["a", "b"]\n  ts.each(fn(t) {\n    print(t)\n  })\n}\n', '    t.\n', '    print(t)', 'upper'],
+    ['the keys of a map', 'fn main() {\n  let m = {"a": 1}\n  let t = m.keys()\n  print(t)\n}\n', '  t.\n', '  print(t)', 'push'],
+  ]
+  for (const [name, v1, typed, before, expected] of cases) {
+    const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: v1, encoding: 'utf8' })
+    const info = types.parseInfo(r.stdout)!
+    const v2 = v1.replace(before, typed + before)
+    const at = v2.indexOf(typed) + typed.length - 1
+    for (const below of [false, true]) {
+      // fogu.check type (below: false) and save (true)
+      const w: types.World = { file, text: v2, info: types.shift(info, v1, v2, below), standard, read: () => undefined, old: below }
+      const names = types.completions(w, at)?.map((m) => m.name) ?? []
+      assert.ok(names.includes(expected), `${name}, ${below ? 'save' : 'type'}: ${names.join(',')}`)
+    }
+  }
+})
+
 test('a name of the top level is not typed by a local of the same name in another function', { skip }, () => {
   // main does not use n: its only uses after line 1 are those of the local of f
   const good = 'const n = [1, 2]\nfn f() {\n  let n = "s"\n  print(n)\n}\nfn main() {\n  print(1)\n}\n'

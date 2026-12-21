@@ -246,9 +246,10 @@ const standardName = (uri: vscode.Uri) => uri.path.slice(1).replace('/', ':').re
 
 /**
  * The types of the last check, for the text as it is now. While fogu.check is `type`, a check comes some 300 ms
- * after an edit: until then the edited file has none, as a type of before the edit may be wrong (a return type,
- * a constant, a new `let` above), and what is written is used. With `save`, the types of the last check are
- * moved with the lines that moved, and a hover says they are of the last check.
+ * after an edit: until then the lines above the first change keep their types, and the others have none, as a
+ * type of before the edit may be wrong there (a return type, a constant, a new `let` above); what is written is
+ * used for them. With `save`, the types of the lines that did not change are kept, moved with them, and a hover
+ * says they are of the last check.
  */
 const moved = new Map<string, { version: number; from: types.Known; info: types.Info }>()
 function typesNow(doc: vscode.TextDocument): { info: types.Info; old: boolean } {
@@ -257,13 +258,15 @@ function typesNow(doc: vscode.TextDocument): { info: types.Info; old: boolean } 
   if (!last) return { info: { types: [], modules: [] }, old: false }
   const text = doc.getText()
   if (last.text === text) return { info: last.info, old: false }
-  if (settings().get('check', 'type') === 'type') return { info: { types: [], modules: last.info.modules }, old: false }
+  const onType = settings().get('check', 'type') === 'type'
   const kept = moved.get(key)
-  if (kept?.version === doc.version && kept.from === last) return { info: kept.info, old: true }
-  const info = types.shift(last.info, last.text, text)
+  const info = kept?.version === doc.version && kept.from === last ? kept.info : types.shift(last.info, last.text, text, !onType)
   moved.set(key, { version: doc.version, from: last, info })
-  return { info, old: true }
+  return { info, old: !onType }
 }
+
+/** Is a check of this text on its way, or still to come? Then a completion may have more after it. */
+const pending = (doc: vscode.TextDocument) => settings().get('check', 'type') === 'type' && known.get(doc.uri.toString())?.text !== doc.getText()
 
 function world(doc: vscode.TextDocument): types.World {
   const file = doc.uri.scheme === STANDARD ? standardName(doc.uri) : doc.uri.fsPath
@@ -540,12 +543,12 @@ let last: { key: string; items: vscode.CompletionItem[] } | undefined
 let generation = 0
 const stale = () => void generation++
 
-function complete(doc: vscode.TextDocument, at: vscode.Position): vscode.CompletionItem[] {
+function complete(doc: vscode.TextDocument, at: vscode.Position): vscode.CompletionList {
   const key = `${doc.uri.toString()}\0${doc.version}\0${doc.offsetAt(at)}\0${generation}`
-  if (last?.key === key) return last.items
-  const items = completeNow(doc, at)
+  const items = last?.key === key ? last.items : completeNow(doc, at)
   last = { key, items }
-  return items
+  // before the check of this text, the types of the compiler are not all there: VS Code is to ask again
+  return new vscode.CompletionList(items, pending(doc))
 }
 
 function completeNow(doc: vscode.TextDocument, at: vscode.Position): vscode.CompletionItem[] {
