@@ -1,0 +1,26 @@
+// Functions test_*, each one a program of its own. The run ends when that program ends, even if a program
+// that it started goes on; the time limit ends it, with the programs that it started (run.sh checks that
+// none is left). A program that ends with exit(code), or a task that fails, fails the function.
+import { process } from "fogu:io"
+import { expect } from "fogu:test"
+import { sleep } from "fogu:time"
+
+fn fails() { expect(1).toBe(2) }
+
+fn test_starts_a_program_that_goes_on() {
+    const _, e = process.spawn("sleep", ["61"])
+    if e != nil { return }
+}
+fn test_waits_with_a_program() {
+    const _, e = process.spawn("sleep", ["62"])
+    if e != nil { return }
+    while true { sleep(50) }
+}
+fn test_exits() {
+    print("written before")
+    process.exit(3)
+}
+fn test_task_fails() {
+    fg fails()
+    sleep(500)
+}

@@ -56,6 +56,15 @@ crash/forged.test.fg
   ok    writes lines that look like events
   ok    the next one
   ok    sees no setting of fogu test
+crash/functions.test.fg
+  ok    test_starts_a_program_that_goes_on
+  FAIL  test_waits_with_a_program
+        the test did not end in 1s
+  FAIL  test_exits
+        written before
+        the test ended the program with exit code 3
+  FAIL  test_task_fails
+        error: crash/functions.test.fg:8: expected 1 to be 2
 crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
@@ -72,4 +81,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-21 passed, 21 failed
+22 passed, 24 failed

@@ -33,18 +33,26 @@ check 1 failures.expected failures.test.fg
 $fogu jit "$dir/failures.test.fg" >"$tmp/out" 2>"$tmp/err"; got=$?
 [ $got = 1 ] && grep -qx "error: .*failures.test.fg:5: expected 1 to be 2" "$tmp/err" || { echo "FAIL failures alone: exit $got"; head -3 "$tmp/err"; fail=1; }
 echo "done failures"
+ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+# the programs that crash/functions.test.fg starts (sleep 61 and 62) end with its runs, and so does the run:
+# well before them
+left() { pgrep -f "^sleep 6[12]\$" >/dev/null && { echo "FAIL programs of crash/functions.test.fg left ($1)"; pkill -f "^sleep 6[12]\$"; fail=1; }; }
 # the cleanup of the processes that ended, in order: crash/cleanup.test.fg writes it
 export FOGU_TESTLIB_LOG="$tmp/log"
+t0=$(ms)
 check 1 crash.expected crash --timeout 1s
+t1=$(ms)
 unset FOGU_TESTLIB_LOG
 cmp -s "$tmp/log" "$dir/cleanup.log" || { echo "FAIL the cleanup of crash/cleanup.test.fg"; diff "$dir/cleanup.log" "$tmp/log" | head -20; fail=1; }
+[ $((t1 - t0)) -lt 50000 ] || { echo "FAIL crash/ took $((t1 - t0)) ms"; fail=1; }
+left fork
 # the same with a new `fogu jit` for each process, as on Windows
 export FOGU_TEST_NO_FORK=1
 check 1 crash.expected crash --timeout 1s
 unset FOGU_TEST_NO_FORK
+left "a new fogu jit"
 echo "done crash"
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
-ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 t0=$(ms); (cd "$dir" && $fogu jit once/many.test.fg) >/dev/null 2>&1; t1=$(ms)
 (cd "$dir" && $fogu test once/many.test.fg) >"$tmp/out" 2>&1; got=$?; t2=$(ms)
 if [ $got != 1 ] || ! grep -q "^0 passed, 20 failed" "$tmp/out" || [ $((t2 - t1)) -gt $((10 * (t1 - t0))) ]; then
