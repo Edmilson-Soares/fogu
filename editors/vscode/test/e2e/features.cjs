@@ -60,7 +60,7 @@ async function test() {
     // without a |, the start of the piece
     return doc.positionAt(i + Math.max(0, marked.indexOf('|')))
   }
-  const hover = async (doc, marked) => text(await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, at(doc, marked)))
+  const hover = async (doc, marked, nth = 0) => text(await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, at(doc, marked, nth)))
   const complete = async (doc, pos, trigger) => labels(await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, pos, trigger))
   const replaceAll = async (doc, content) => {
     const edit = new vscode.WorkspaceEdit()
@@ -409,6 +409,69 @@ async function test() {
     } finally {
       fs.writeFileSync(file, original)
     }
+  })
+  // ---- no old type, after a check that stops at an error: the right type, or nothing
+  const rightOrNothing = (h, name, right) => assert.ok(h === '' || new RegExp(`${name}: ${right}\\b`).test(h) || !new RegExp(`${name}: `).test(h), `${name}: ${h}`)
+  await scenario('stale: a function the check does not reach changed its return type (count: str or nothing, never int)', async () => {
+    const file = path.join(folder, 'stale1.fg')
+    fs.writeFileSync(file, 'fn compute(): int {\n    return 1\n}\n\nfn helper() {\n    let count = compute()\n    print(count)\n}\n\nfn main() {\n    let total: int = compute()\n    helper()\n    print(total)\n}\n')
+    try {
+      const d = await open('stale1.fg')
+      await until('count: int', () => hover(d, 'print(cou|nt)'), (h) => /count: int/.test(h))
+      const e = new vscode.WorkspaceEdit()
+      e.replace(d.uri, new vscode.Range(0, 0, 1, 12), 'fn compute(): str {\n    return "a"')
+      assert.ok(await vscode.workspace.applyEdit(e))
+      await until('an error', () => vscode.languages.getDiagnostics(d.uri), (x) => x.length > 0)
+      rightOrNothing(await hover(d, 'print(cou|nt)'), 'count', 'str')
+      assert.ok(!/count: int/.test(await hover(d, 'print(cou|nt)')))
+      await vscode.commands.executeCommand('workbench.action.files.revert')
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      fs.rmSync(file, { force: true })
+    }
+  })
+  await scenario('stale: lines added above, before the next check (x in f: int, x in main: str)', async () => {
+    const file = path.join(folder, 'stale2.fg')
+    fs.writeFileSync(file, 'fn f() {\n    let x = 1\n    print(x)\n}\n\nfn main() {\n    let x = "s"\n    print(x)\n    f()\n}\n')
+    try {
+      const d = await open('stale2.fg')
+      await until('x: str', () => hover(d, 'print(|x)', 1), (h) => /x: str/.test(h))
+      const e = new vscode.WorkspaceEdit()
+      e.insert(d.uri, new vscode.Position(0, 0), '// a\n// b\n// c\n// d\n// e\n')
+      assert.ok(await vscode.workspace.applyEdit(e))
+      // at once, before any check
+      rightOrNothing(await hover(d, 'print(|x)', 0), 'x', 'int')
+      rightOrNothing(await hover(d, 'print(|x)', 1), 'x', 'str')
+      await vscode.commands.executeCommand('workbench.action.files.revert')
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      fs.rmSync(file, { force: true })
+    }
+  })
+  await scenario('stale: an imported module changed a return type and has an error now (g: int or nothing, never String)', async () => {
+    const [dep, use] = [path.join(folder, 'stale3dep.fg'), path.join(folder, 'stale3.fg')]
+    fs.writeFileSync(dep, 'export fn greet(): String {\n    return String("hi")\n}\n')
+    fs.writeFileSync(use, 'import { greet } from "./stale3dep"\n\nfn main() {\n    const g = greet()\n    print(g)\n}\n')
+    try {
+      const d = await open('stale3.fg')
+      await until('g: String', () => hover(d, 'const |g'), (h) => /g: String/.test(h))
+      fs.writeFileSync(dep, 'export fn greet(): int {\n    return 1\n}\nfn bad() {\n    let b: int = "x"\n}\n')
+      await until('the error of the import', () => vscode.languages.getDiagnostics(vscode.Uri.file(dep)), (x) => x.length > 0)
+      const h = await until('not String', () => hover(d, 'const |g'), (h) => !/g: String/.test(h))
+      rightOrNothing(h, 'g', 'int')
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      fs.rmSync(dep, { force: true })
+      fs.rmSync(use, { force: true })
+    }
+  })
+  await scenario('completion without a dot: the locals closest first', async () => {
+    await typed(main, '    print(double', '    ', async (end) => {
+      const list = (await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', main.uri, end))?.items ?? []
+      const locals = list.filter((i) => i.kind === vscode.CompletionItemKind.Variable).sort((a, b) => (a.sortText ?? '').localeCompare(b.sortText ?? '')).map((i) => i.label.label ?? i.label)
+      // double is declared after store in main
+      assert.ok(locals.indexOf('double') >= 0 && locals.indexOf('double') < locals.indexOf('store'), locals.join(', '))
+    })
   })
   await scenario('imports: the type of a local follows a change of the imported module on disk (open(): Task)', async () => {
     const file = path.join(folder, 'store.fg')
