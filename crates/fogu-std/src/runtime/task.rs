@@ -337,6 +337,8 @@ unsafe fn poll_system(c: *mut Core, time: Option<Duration>, bell: Option<&Bell>)
     if let Some(bell) = bell {
         match bell.handle() {
             Some(handle) => items.push(Poll { handle, writing: false, ready: false }),
+            // a bell that the system could not give (Windows without sockets for it): only short waits
+            // let another core in, and on Windows each one may last a timer tick
             None => time = Some(time.map_or(Duration::from_millis(1), |t| t.min(Duration::from_millis(1)))),
         }
     }

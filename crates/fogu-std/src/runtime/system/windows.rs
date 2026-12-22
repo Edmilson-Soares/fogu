@@ -4,6 +4,9 @@ use super::{OVERFLOW, STACK_BYTES};
 use crate::runtime::output::die;
 use crate::runtime::task::{self, Task};
 use std::ffi::{c_int, c_void};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::windows::io::AsRawSocket;
 use std::ptr::{null, null_mut};
 
 type Fiber = *mut c_void;
@@ -118,16 +121,55 @@ extern "C" fn prepare_output() {
 #[link_section = ".CRT$XCU"]
 static PREPARE: extern "C" fn() = prepare_output;
 
-/// `WSAPoll` only waits for sockets: while other cores run, the wait is cut into short ones.
-pub struct Bell;
+/// Wakes a thread that is waiting for the system in `WSAPoll`, which only waits for sockets: two connected
+/// sockets of this machine, which `poll` waits for together with those of the program.
+pub struct Bell {
+    ends: Option<(TcpStream, TcpStream)>,
+}
 
 impl Bell {
+    /// If the system gives no sockets, there is still a bell, without a handle: then the wait for the system is
+    /// cut into short ones (`task::poll_system`), and a core may wake up to a timer tick late, as before.
     pub fn new() -> Option<Bell> {
-        Some(Bell)
+        Some(Bell { ends: pair().ok() })
     }
+
+    /// What `poll` can wait for.
     pub fn handle(&self) -> Option<i64> {
-        None
+        self.ends.as_ref().map(|(read, _)| read.as_raw_socket() as i64)
     }
-    pub fn ring(&self) {}
-    pub fn quiet(&self) {}
+
+    /// The byte stays in the socket until `quiet`: a ring before the wait ends it at once.
+    pub fn ring(&self) {
+        if let Some((_, write)) = &self.ends {
+            let _ = (&*write).write(&[1]); // when the system has no room, there are bytes already
+        }
+    }
+
+    /// Reads every byte, without waiting: one wake is enough for several rings.
+    pub fn quiet(&self) {
+        if let Some((read, _)) = &self.ends {
+            let mut bytes = [0u8; 64];
+            while matches!((&*read).read(&mut bytes), Ok(n) if n > 0) {}
+        }
+    }
+}
+
+/// The read end and the write end, connected through 127.0.0.1, which only this machine reaches; the end that
+/// is accepted is ours, and not of another program that connected first.
+fn pair() -> io::Result<(TcpStream, TcpStream)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let write = TcpStream::connect(listener.local_addr()?)?;
+    let ours = write.local_addr()?;
+    for _ in 0..16 {
+        let (read, from) = listener.accept()?;
+        if from == ours {
+            for end in [&read, &write] {
+                end.set_nonblocking(true)?;
+                end.set_nodelay(true)?; // each ring goes at once, and not after the last is acknowledged
+            }
+            return Ok((read, write));
+        }
+    }
+    Err(io::ErrorKind::ConnectionRefused.into())
 }
