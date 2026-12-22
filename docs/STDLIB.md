@@ -63,6 +63,25 @@ print(adults.map((p) => p.name).join(", "))
 
 A method, a field or an index can be taken from a value that has no variable: `f()?.name.trim()`, `"a,b".split(",")[1]`. What is inside such a value (a list, a struct) needs a variable for the whole.
 
+### Numbers from text
+
+`parseInt(text)` and `parseFloat(text)` are built in, with no import, and give the number and an error. They are for text from outside the program: a query, a form, a file, a line of input.
+
+```
+const id, err = parseInt(req.query.get("id", ""))
+if err { return nil, http.problem(400, err.message) }   // cannot convert 'abc' to int
+const total = parseInt(a)? + parseInt(b)?
+```
+
+| | |
+|---|---|
+| `parseInt(text)` | `(int, error)`. Decimal digits with an optional `+` or `-`: `"42"`, `"-7"`, `"+3"`, `"007"`. A number that does not fit in 64 bits is an error (`out of range`) |
+| `parseFloat(text)` | `(float, error)`. Also `"1.5"`, `".5"`, `"5."`, `"2.5e-3"`. Only finite numbers: `"inf"`, `"NaN"` and `"1e999"` are errors |
+
+The whole text is the number: `""`, `"12x"`, `"1_000"`, `"0x10"` and spaces before or after it (`" 7"`, `"7\n"`) are errors. To accept spaces, `parseInt(s.trim())`.
+
+`int(text)` and `float(text)` are not like these: a text that is not a number **ends the program**, with `cannot convert 'abc' to int`. They are for text that the program itself made; one HTTP request with `?id=abc` would end a whole server. They also take spaces around the number.
+
 ## Bytes
 
 `bytes` is for what is not text: images, compressed files, protocols. It takes one byte of memory for each one, has one owner, like a list, and is lent with `&bytes`. `buffer`, its name in Fogu 0.8, is the same type.

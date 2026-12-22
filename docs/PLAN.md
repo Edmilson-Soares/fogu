@@ -29,7 +29,7 @@ A professional compiler with Fogu 0.8's syntax (`../fogulang/lang/docs/grammar.m
 
 ## Standard library
 
-Nothing is global beyond the built-in functions (`print`, `len`, `typeof` and the conversions). Each module is imported, with Fogu 0.8's syntax:
+Nothing is global beyond the built-in functions (`print`, `len`, `typeof`, `error`, `parseInt`, `parseFloat` and the conversions). Each module is imported, with Fogu 0.8's syntax:
 
 ```
 import std from "fogu:std"

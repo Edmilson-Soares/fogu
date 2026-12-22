@@ -6,6 +6,10 @@ use crate::runtime::text::{bytes, Str};
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
 per_thread! { static ITEMS: Vec<Buffer> = Vec::new(); }
+per_thread! {
+    /// Did the last `fogu_text_parse_*` fail? Its message is then in `OUT`.
+    static FAILED: bool = false;
+}
 
 /// The text of a program comes from outside too, and may not be UTF-8.
 fn text<'a>(s: Str) -> std::borrow::Cow<'a, str> {
@@ -111,4 +115,62 @@ pub unsafe extern "C" fn fogu_text_begin() {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_text_add(s: Str) {
     OUT.get().add(bytes(s));
+}
+
+// `parseInt` and `parseFloat`: the whole text is the number, as Rust reads it, with no spaces around it.
+
+/// For a message: at most 180 bytes, without cutting a character.
+fn shown(s: &[u8]) -> &[u8] {
+    let mut n = s.len().min(180);
+    while n > 0 && n < s.len() && s[n] & 0xC0 == 0x80 {
+        n -= 1;
+    }
+    &s[..n]
+}
+
+fn refuse(s: &[u8], to: &str, why: &str) {
+    out([b"cannot convert '", shown(s), b"' to ", to.as_bytes(), why.as_bytes()].concat());
+    unsafe { *FAILED.get() = true };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_failed() -> i64 {
+    std::mem::take(FAILED.get()).into()
+}
+/// The number, or 0 and the problem.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_parse_int(s: Str) -> i64 {
+    use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+    let s = bytes(s);
+    *FAILED.get() = false;
+    match std::str::from_utf8(s).map(str::parse::<i64>) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) if matches!(e.kind(), PosOverflow | NegOverflow) => {
+            refuse(s, "int", ": out of range");
+            0
+        }
+        _ => {
+            refuse(s, "int", "");
+            0
+        }
+    }
+}
+/// Only finite numbers: "inf", "NaN" and "1e999" are not a value that came from a form.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_parse_float(s: Str) -> f64 {
+    let s = bytes(s);
+    *FAILED.get() = false;
+    let digits = s.strip_prefix(b"-").or_else(|| s.strip_prefix(b"+")).unwrap_or(s);
+    let named = digits.first().is_some_and(|c| c.is_ascii_alphabetic());
+    match std::str::from_utf8(s).map(str::parse::<f64>) {
+        Ok(Ok(v)) if !named && v.is_finite() => v,
+        Ok(Ok(_)) if !named => {
+            refuse(s, "float", ": out of range");
+            0.0
+        }
+        _ => {
+            refuse(s, "float", "");
+            0.0
+        }
+    }
 }

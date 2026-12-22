@@ -1,0 +1,29 @@
+import * as http from "fogu:http"
+
+// A number in a query is text from the client: a bad one is a 400, and the server goes on.
+fn routes(app: &http.Server) {
+    app.get("/n", fn(req) {
+        const n, err = parseInt(req.query.get("id", ""))
+        if err { return nil, http.problem(400, err.message) }
+        return http.text(str(n * 2)), nil
+    })
+    app.get("/f", fn(req) {
+        const f, err = parseFloat(req.query.get("x", ""))
+        if err { return nil, http.problem(400, err.message) }
+        return http.text(str(f / 2.0)), nil
+    })
+    app.get("/q", fn(req) { return http.text(str(parseInt(req.query.get("id", ""))? + 1)), nil })
+}
+
+fn main() {
+    let app = http.server()
+    routes(&app)
+    app.listen("127.0.0.1:0")?
+    let api = http.client("http://" + app.addr())
+    for path in ["/n?id=21", "/n?id=abc", "/n?id=", "/n?id=99999999999999999999", "/n?id=%207", "/n", "/f?x=3", "/f?x=nan", "/f?x=1e999", "/q?id=1", "/q?id=x", "/n?id=4"] {
+        const r = api.get(path)?
+        print(path, r.status, r.body)
+    }
+    api.close()
+    app.close()
+}
