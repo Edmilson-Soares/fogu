@@ -31,6 +31,13 @@ for name in net http tls https signal json bytes binary; do
       || { echo "FAIL $name (FOGU_CORES=$n): exit $got"; diff "$dir/$name.out" "$tmp/out" | head -10; head -5 "$tmp/err"; fail=1; }
   done
 done
+# a core that waits for a socket wakes at once when another core has something for it: no timer tick
+$fogu build "$dir/wake.fg" -o "$tmp/wake" >/dev/null || fail=1
+for i in 1 2 3; do
+  FOGU_CORES=4 "$tmp/wake" </dev/null >"$tmp/out" 2>"$tmp/err"; got=$?
+  [ $got = 0 ] && cmp -s "$tmp/out" "$dir/wake.out" \
+    || { echo "FAIL wake (FOGU_CORES=4): exit $got"; diff "$dir/wake.out" "$tmp/out" | head -5; head -5 "$tmp/err"; fail=1; }
+done
 echo "done cores"
 rm -rf "$tmp"
 exit $fail
