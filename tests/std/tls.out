@@ -49,7 +49,7 @@ error: it is not a valid certificate error: selfSigned: a name has letters witho
 error: a server needs `cert` and `key`
 error: the key is not the one of the certificate
 error: key: it has no private key in PEM
-true
+cert: not PEM text, and no such file
 error: to ask for the certificate of a client, `ca` says who signs it
 error: key: it is not a private key that can be read: it has to be RSA, ECDSA (P-256 or P-384) or Ed25519
 error: the certificate is damaged: its content is not valid DER

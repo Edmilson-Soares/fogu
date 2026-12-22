@@ -81,8 +81,8 @@ fn provider() -> Arc<CryptoProvider> {
 /// The longest text that can be the name of a file.
 const LONGEST_PATH: usize = 4096;
 
-/// The text itself, or what the file has. It can be a key: an error only shows it if it looks like the name of
-/// a file, and a text with lines, or a long one, is never taken for one.
+/// The text itself, or what the file has. It can be a key, also one that looks like the name of a file (base64
+/// has `/`): an error never shows it. A text with lines, or a long one, is never taken for the name of a file.
 fn pem(given: &str, what: &str) -> Done<String> {
     if given.contains("-----BEGIN") {
         return Ok(given.to_string());
@@ -90,17 +90,10 @@ fn pem(given: &str, what: &str) -> Done<String> {
     if given.contains(['\n', '\r']) || given.len() > LONGEST_PATH {
         return Err(format!("{what}: not PEM text (no -----BEGIN line) and not a file"));
     }
-    std::fs::read_to_string(given).map_err(|e| match (looks_like_path(given), e.kind()) {
-        (true, _) => format!("{what}: {given}: {}", reason(&e)),
-        (false, ErrorKind::NotFound) => format!("{what}: not PEM text and no such file"),
-        (false, _) => format!("{what}: not PEM text, and it could not be read as a file: {}", reason(&e)),
+    std::fs::read_to_string(given).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("{what}: not PEM text, and no such file"),
+        _ => format!("{what}: not PEM text, and it could not be read as a file: {}", reason(&e)),
     })
-}
-
-/// With a folder in it, or the extension of a certificate or a key.
-fn looks_like_path(given: &str) -> bool {
-    let lower = given.to_ascii_lowercase();
-    given.contains(['/', '\\']) || [".pem", ".crt", ".key", ".cer"].iter().any(|end| lower.ends_with(end))
 }
 
 fn certificates(pem: &str, what: &str) -> Done<Vec<CertificateDer<'static>>> {
@@ -346,9 +339,11 @@ fn explain(e: &Error) -> String {
             AlertDescription::ProtocolVersion => "there is no version of TLS that both sides have: the other side may only have TLS 1.0 or 1.1, and here there are only 1.2 and 1.3".into(),
             AlertDescription::NoApplicationProtocol => "there is no protocol (ALPN) that both sides have".into(),
             AlertDescription::UnrecognisedName => "the server does not have that name".into(),
+            AlertDescription::Unknown(n) => format!("the other side refused the connection (unknown alert {n})"),
             other => format!("the other side refused the connection ({})", words(&format!("{other:?}"))),
         },
-        Error::InvalidMessage(InvalidMessage::HandshakePayloadTooLarge | InvalidMessage::CertificatePayloadTooLarge | InvalidMessage::MessageTooLarge) => {
+        Error::InvalidMessage(InvalidMessage::MessageTooLarge) => "the other side sent a TLS record that is too large".into(),
+        Error::InvalidMessage(InvalidMessage::HandshakePayloadTooLarge | InvalidMessage::CertificatePayloadTooLarge) => {
             "the other side sent a handshake message that is too large (its certificates may have more than 64 KiB): it was refused".into()
         }
         Error::InvalidMessage(other) => format!("the other side sent a TLS message that is not valid ({})", words(&format!("{other:?}"))),
@@ -708,10 +703,12 @@ mod tests {
             let why = pem(&given, "key").unwrap_err();
             assert!(why.starts_with("key: not PEM text") && !why.contains("SECRET"), "{why}");
         }
-        assert_eq!(pem(secret, "ca").unwrap_err(), "ca: not PEM text and no such file");
+        assert_eq!(pem(secret, "ca").unwrap_err(), "ca: not PEM text, and no such file");
         assert_eq!(pem("a\nb", "cert").unwrap_err(), "cert: not PEM text (no -----BEGIN line) and not a file");
-        for path in ["no/such", "no\\such", "nothing.pem", "nothing.CRT", "nothing.key", "nothing.cer"] {
-            assert!(pem(path, "cert").unwrap_err().starts_with(&format!("cert: {path}: ")), "{path}");
+        // base64 has `/`, `+` and `=`: also what looks like the name of a file is never shown
+        for given in ["MIGHAgEAMBMG/ByqGSM49SECRET", "MIGHAgEAMBMGSECRETKEY/abc+def==", "SECRET/no/such.pem", "SECRET\\no.key", &format!("SECRET/{}", "a".repeat(4090))] {
+            let why = pem(given, "cert").unwrap_err();
+            assert!(why.starts_with("cert: not PEM text") && !why.contains("SECRET"), "{why}");
         }
     }
 
@@ -719,6 +716,8 @@ mod tests {
     fn large_certificates() {
         let why = explain(&Error::InvalidMessage(InvalidMessage::HandshakePayloadTooLarge));
         assert!(!why.contains("TLS:") && why.contains("too large"), "{why}");
+        assert_eq!(explain(&Error::InvalidMessage(InvalidMessage::MessageTooLarge)), "the other side sent a TLS record that is too large");
         assert_eq!(explain(&Error::AlertReceived(AlertDescription::DecodeError)), "the other side refused the connection (decode error)");
+        assert_eq!(explain(&Error::AlertReceived(AlertDescription::Unknown(123))), "the other side refused the connection (unknown alert 123)");
     }
 }
