@@ -98,6 +98,6 @@ which `clone()` copies everything.
   check, and the other task could free what the method was reading. With `FOGU_CORES` above 1 a free
   task starts on another core and this one does not give its turn, so the same program runs there (and is
   right): refused at 1 core and accepted at 4 or 8 is expected, not a hole.
-- The collector of cycles waits until what the whole program holds, on all cores, has grown by a quarter
+- The collector of cycles waits until what the whole program holds, on all cores, has grown by an eighth
   (at least 4 MB) before it collects again, so a big live structure is not walked again and again, and
-  garbage cycles take at most about a quarter more memory than what is alive.
+  garbage cycles take at most about an eighth more memory than what is alive.
