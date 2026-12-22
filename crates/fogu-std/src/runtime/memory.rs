@@ -16,18 +16,53 @@ pub unsafe fn raw(size: usize) -> *mut u8 {
     }
     let c = task::core();
     (*c).made += size;
-    (*c).held += usable(p) as isize;
+    count_held(usable(p) as isize);
     p
 }
 
+/// The bytes that the program holds, on all cores (what one core made may be freed by another, so only the
+/// whole tells what stays). On Apple systems malloc keeps the count itself, for all threads, and nothing is
+/// counted block by block (`malloc_size` looks the block up: about a tenth of the time of a program that makes
+/// and frees millions of small values). Elsewhere each core counts the usable size of what it makes and frees.
+pub unsafe fn held() -> isize {
+    #[cfg(target_vendor = "apple")]
+    {
+        #[repr(C)]
+        struct Statistics {
+            blocks_in_use: libc::c_uint,
+            size_in_use: libc::size_t,
+            max_size_in_use: libc::size_t,
+            size_allocated: libc::size_t,
+        }
+        extern "C" {
+            fn malloc_zone_statistics(zone: *mut libc::c_void, stats: *mut Statistics);
+        }
+        let mut s = Statistics { blocks_in_use: 0, size_in_use: 0, max_size_in_use: 0, size_allocated: 0 };
+        malloc_zone_statistics(std::ptr::null_mut(), &mut s);
+        s.size_in_use as isize
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    task::held()
+}
+
+/// Malloc gave `bytes` here (or took them back, below 0), where malloc does not count them itself.
+#[inline(always)]
+unsafe fn count_held(bytes: isize) {
+    #[cfg(not(target_vendor = "apple"))]
+    task::count_held(bytes);
+    #[cfg(target_vendor = "apple")]
+    let _ = bytes;
+}
+
 /// The bytes that malloc gave for `p`, so that what is freed counts as much as what was made; 0 where the
-/// system does not say.
+/// system does not say, or where `held` does not need it.
+#[inline(always)]
 unsafe fn usable(p: *mut u8) -> usize {
     if p.is_null() {
         return 0;
     }
     #[cfg(target_vendor = "apple")]
-    return libc::malloc_size(p.cast());
+    return 0;
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     return libc::malloc_usable_size(p.cast());
     #[cfg(windows)]
@@ -51,12 +86,12 @@ pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     }
     let c = task::core();
     (*c).made += size;
-    (*c).held += usable(moved.cast()) as isize - before as isize;
+    count_held(usable(moved.cast()) as isize - before as isize);
     moved
 }
 
 pub unsafe fn raw_free<T>(p: *mut T) {
-    (*task::core()).held -= usable(p.cast()) as isize;
+    count_held(-(usable(p.cast()) as isize));
     libc::free(p.cast());
 }
 

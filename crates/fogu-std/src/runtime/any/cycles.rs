@@ -4,29 +4,32 @@
 
 use super::*;
 use crate::per_thread;
-use crate::runtime::task;
+use crate::runtime::{memory, task};
 use std::collections::HashMap;
 
 /// The fewest suspects that are worth the work.
 const FEW: usize = 10_000;
-/// Bytes that this core holds more than after the last collection (values, text, bytes, the items of lists
-/// and maps) after which one
-/// suspect is enough: garbage that holds much memory does not wait for as many suspects as there are values
-/// alive.
-const BYTES: usize = 8 << 20;
-/// After a collection, this core may hold `1 / SHARE` more than the whole program held before the next one
-/// (at least `BYTES`): garbage cycles take at most a quarter more memory than what is alive.
+/// The fewest bytes that the program, on all cores, holds more than after the last collection (values, text,
+/// bytes, the items of lists and maps) after which one suspect is enough: garbage that holds much memory does
+/// not wait for as many suspects as there are values alive.
+const BYTES: usize = 4 << 20;
+/// After a collection, the program may hold `1 / SHARE` more than it held then before the next one (at least
+/// `BYTES`): garbage cycles take at most about a quarter more memory than what is alive.
 const SHARE: usize = 4;
+/// Bytes made here between two reads of what all cores hold.
+const STEP: usize = 1 << 20;
 
 struct State {
     suspects: Vec<*mut Node>,
     /// With how many suspects it begins: more if there was a lot to follow, so that the cost is spread.
     limit: usize,
-    /// Bytes held more than `base` after which any suspect is enough: a quarter of what the program
+    /// Bytes held by all cores more than `base` after which any suspect is enough: a quarter of what the program
     /// holds, at least `BYTES`. What is freed as soon as it is dropped does not count: only what stays.
     bytes: usize,
-    /// What this core held when `bytes` was set.
+    /// What the program held when `bytes` was set.
     base: isize,
+    /// `made` of this core after which `grown` reads the sum of all cores again.
+    check: usize,
     working: bool,
     /// A collection ended, and what it found is being freed: `measure` sets `bytes` after it.
     measure: bool,
@@ -35,7 +38,7 @@ struct State {
     /// keeps: they are followed one by one, never by recursion.
     closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, check: 0, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -49,21 +52,34 @@ pub unsafe fn suspect(n: *mut Node) {
     // also while it collects: what loses a reference then is looked at the next time
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
-    let many = state.suspects.len() >= state.limit || (*task::core()).held - state.base >= state.bytes as isize;
+    let many = state.suspects.len() >= state.limit || grown(state);
     if many && !state.working {
         collect();
     }
 }
 
-/// After a collection, once its garbage is freed: the next one waits until this core holds a quarter more
-/// than the program holds now (at least `BYTES` more). What a collection walks grows with what is alive, and so does the time until the
-/// next one: the collector takes a share of the time that does not grow with the live data.
+/// Whether the program holds `bytes` more than after the last collection. The sum of all cores is read
+/// after each `STEP` bytes made here and every 64 suspects, not at each suspect: a garbage cycle may hold what
+/// another core made (a text received from a channel), and what this core makes may be freed by another.
+unsafe fn grown(state: &mut State) -> bool {
+    let made = (*task::core()).made;
+    if made < state.check && state.suspects.len() % 64 != 0 {
+        return false;
+    }
+    state.check = made + STEP;
+    memory::held() - state.base >= state.bytes as isize
+}
+
+/// After a collection, once its garbage is freed: the next one waits until the program holds a quarter more
+/// than it holds now (at least `BYTES` more). What a collection walks grows with what is alive, and so does
+/// the time until the next one: the collector takes a share of the time that does not grow with the live data.
 pub unsafe fn measure() {
     let state = STATE.get();
     if state.measure {
         state.measure = false;
-        state.base = (*task::core()).held;
-        state.bytes = BYTES.max(task::held() / SHARE);
+        let held = memory::held();
+        state.base = held;
+        state.bytes = BYTES.max(held.max(0) as usize / SHARE);
     }
 }
 
@@ -204,6 +220,7 @@ unsafe fn collect() {
     let state = STATE.get();
     state.working = true;
     (*task::core()).made = 0;
+    state.check = 0;
     let mut pending: Vec<Vertex> = std::mem::take(&mut state.suspects).into_iter().map(Vertex::Node).collect();
     // the references that each one has from the others
     let mut found: HashMap<Vertex, i64> = HashMap::new();

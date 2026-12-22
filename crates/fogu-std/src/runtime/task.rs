@@ -11,7 +11,7 @@ use super::system::{self, Bell, Stack};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ptr::{null_mut, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicUsize, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -76,8 +76,10 @@ pub struct Core {
     pub live: i64,
     /// Bytes of values made here since the collector of cycles last ran.
     pub made: usize,
-    /// Bytes that malloc gave here minus those freed here (another core may free them).
-    pub held: isize,
+    /// Bytes that malloc gave here minus those freed here (another core may free them, so one core's count
+    /// may even be below 0: only the sum of all means something). Only this core writes it, other cores read
+    /// it (`held`), so it is atomic, but needs no read-modify-write.
+    pub held: AtomicIsize,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
     /// Where the text begins that is being made in `line`.
@@ -143,7 +145,7 @@ fn new_core(number: usize) -> *mut Core {
         spare: Vec::new(),
         live: 0,
         made: 0,
-        held: 0,
+        held: AtomicIsize::new(0),
         line: Vec::new(),
         text: 0,
         end: None,
@@ -408,16 +410,26 @@ pub unsafe fn wait_system(handle: i64, key: i64, writing: bool, ms: i64) -> i64 
     (*op).chosen
 }
 
-/// The bytes that the program holds, on all cores, as `memory` counts them.
-pub unsafe fn held() -> usize {
+/// Malloc gave (or, below 0, took back) `bytes` on this core.
+#[inline]
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+pub unsafe fn count_held(bytes: isize) {
+    let held = &(*core()).held;
+    held.store(held.load(Relaxed) + bytes, Relaxed);
+}
+
+/// The bytes that the program holds, on all cores, as `memory` counts them: what one core made may be freed
+/// by another, so only the sum tells what stays.
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+pub unsafe fn held() -> isize {
     let mut all: isize = 0;
     for core in CORES.iter().take(COUNT.load(Acquire).max(1)) {
         let core = core.load(Acquire);
         if !core.is_null() {
-            all += std::ptr::read_volatile(&raw const (*core).held);
+            all += (*core).held.load(Relaxed);
         }
     }
-    all.max(0) as usize
+    all
 }
 
 /// Those who wait with this key, on any core: it was closed.
