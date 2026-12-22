@@ -103,6 +103,19 @@ crash/slow.test.fg
   ok    test_slow_function
   ok    each call has its own time > one
   ok    each call has its own time > two
+crash/taskends.test.fg
+  FAIL  a task that overflows its stack
+        error: stack overflow in a task
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    innocent 1
+  FAIL  a task with a runtime error
+        error: index 3 out of bounds (length 1)
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    innocent 2
+  FAIL  a task that exits
+        the task (fg) ended the program with exit code 5
+        in a task (fg) that the test started, which failed after the test had ended
+  ok    innocent 3
 crash/tasks.test.fg
   FAIL  a task that fails while the test waits
         error: crash/tasks.test.fg:10: expected 1 to be 99
@@ -115,4 +128,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-31 passed, 32 failed
+34 passed, 35 failed
