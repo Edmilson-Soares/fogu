@@ -26,8 +26,8 @@ type R<T> = Result<T, Diagnostic>;
 pub enum Share {
     /// A parameter without a type: (the function of the program, its position).
     Parameter(usize, usize),
-    /// A `let` without a type: its name, and a place after its declaration.
-    Let(String, Span),
+    /// A `let` without a type: its name, a place after its declaration, and how the program writes the part.
+    Let(String, Span, String),
 }
 
 pub enum Error {
@@ -36,9 +36,9 @@ pub enum Error {
 }
 
 /// The message when what a part belongs to cannot be made an `any`.
-pub fn unshared(name: &str, at: Span) -> Diagnostic {
+pub fn unshared(name: &str, at: Span, part: &str) -> Diagnostic {
     Diagnostic::new(
-        format!("a part of '{name}' would be copied, but '{name}' has no written type and Fogu 0.8 shares it: write a type for '{name}', or .clone() to copy the part"),
+        format!("'{part}' would be copied, but Fogu 0.8 shares it, and '{name}' cannot be shared here: use {part} where it is (change {part} itself, not a variable that has it), or write {part}.clone() to copy it"),
         at,
     )
 }
@@ -152,8 +152,10 @@ struct Func<'a> {
     written_ret: bool,
     origin: Option<usize>,
     params: usize,
-    /// The place that what is moved now goes to has a type that the program wrote.
-    dest: bool,
+    /// Whether the place that what is moved now goes to has a type that the program wrote. Each statement
+    /// starts with `None`, and each place that a value goes to (`into`, `send`) says it: a part that would be
+    /// copied where nothing said it is not copied.
+    dest: Option<bool>,
     /// Why the function was not accepted, when the checker can make it so.
     share: Option<Share>,
 }
@@ -207,7 +209,7 @@ pub fn check(p: &mut TProgram) -> Result<(), Error> {
             written_ret: f.written_ret,
             origin: f.origin,
             params: f.params.len(),
-            dest: true,
+            dest: None,
             share: None,
         };
         if let Err(e) = c.stmts(&mut f.body) {
@@ -348,7 +350,8 @@ impl Func<'_> {
     /// goes to (a parameter `l: list<int>`, `let x: T`, a written return type). Elsewhere Fogu 0.8 shares it, and
     /// it is shared (`Share`) or refused, never copied without a word.
     fn copy_part(&mut self, obj: &TExpr, e: &mut TExpr, span: Span) -> R<()> {
-        if matches!(e.ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) && !self.written_part(e) && (self.sending || !self.dest) {
+        // a part that goes to another task is never copied, written or not: Fogu 0.8 shares it with the task
+        if matches!(e.ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) && (self.sending || (!self.written_part(e) && self.dest != Some(true))) {
             return Err(self.unshared_part(e, span));
         }
         // the copy is made at once: it does not keep what it copies borrowed for the rest of the statement
@@ -393,7 +396,8 @@ impl Func<'_> {
     fn root_of(x: &TExpr) -> Option<Place> {
         match &x.kind {
             TKind::Load(p) | TKind::AddrOf(p) | TKind::Move(p) => Some(*p),
-            TKind::Deref(o) | TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Index(o, _) | TKind::IndexAddr(o, _) | TKind::TempRef(o) => Self::root_of(o),
+            TKind::Deref(o) | TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Index(o, _) | TKind::IndexAddr(o, _) | TKind::TempRef(o) | TKind::CloneOpt(o) => Self::root_of(o),
+            TKind::AnyCall("index" | "field", args) if !args.is_empty() => Self::root_of(&args[0]),
             _ => None,
         }
     }
@@ -416,6 +420,24 @@ impl Func<'_> {
                 };
                 format!("{}[{at}]", self.text(o))
             }
+            TKind::CloneOpt(o) => self.text(o),
+            TKind::AnyCall("field", args) if args.len() == 2 => match &args[1].kind {
+                TKind::Str(k) => format!("{}.{k}", self.text(&args[0])),
+                _ => self.text(&args[0]),
+            },
+            TKind::AnyCall("index", args) if args.len() == 2 => {
+                let at = match &args[1].kind {
+                    TKind::ToAny(i) => match &i.kind {
+                        TKind::Int(n) => n.to_string(),
+                        TKind::Str(t) => format!("{t:?}"),
+                        TKind::Load(Place::Local(l)) => self.name(*l).to_string(),
+                        _ => "...".to_string(),
+                    },
+                    TKind::Str(t) => format!("{t:?}"),
+                    _ => "...".to_string(),
+                };
+                format!("{}[{at}]", self.text(&args[0]))
+            }
             _ => "the value".to_string(),
         }
     }
@@ -430,7 +452,7 @@ impl Func<'_> {
         };
         if self.sending {
             return Diagnostic::new(
-                format!("'{text}' is a part of '{name}', whose type was not written: Fogu 0.8 shares it with the other task, which would get a copy here; send {text}.clone() to send a copy, or write the type of '{name}'"),
+                format!("another task cannot get a part of '{name}': Fogu 0.8 shares '{text}' with it, and it would get a copy here; send {text}.clone() to send a copy (what the other task changes in it is not seen here), or send what the task needs to find it"),
                 span,
             );
         }
@@ -439,21 +461,30 @@ impl Func<'_> {
                 self.share = Some(Share::Parameter(self.origin.unwrap(), l));
             }
             Some(Place::Local(l)) if self.inferred.contains(&l) => {
-                self.share = Some(Share::Let(name.clone(), span));
+                self.share = Some(Share::Let(name.clone(), span, text.clone()));
             }
             _ => {}
         }
         Diagnostic::new(
-            format!("'{text}' would be copied, but neither its place nor where it goes has a type that the program wrote, and Fogu 0.8 shares it: write {text}.clone() to copy it, or write the type of where it goes"),
+            format!("'{text}' would be copied, but neither its place nor where it goes has a type that the program wrote, and Fogu 0.8 shares it: use {text} where it is (change {text} itself, not a variable that has it), or write {text}.clone() to copy it"),
             span,
         )
     }
 
     /// `expr`, for a value that goes to a place whose type the program wrote, or not.
     fn into(&mut self, written: bool, e: &mut TExpr, mode: Mode) -> R<()> {
-        let outer = std::mem::replace(&mut self.dest, written);
+        let outer = std::mem::replace(&mut self.dest, Some(written));
         let r = self.expr(e, mode);
         self.dest = outer;
+        r
+    }
+
+    /// What goes to another task: the value of `<-` and of a `case c <- v` of `select`, and the call that `fg`
+    /// starts. The one way into another task: a part of a list, map or struct is refused there (`copy_part`).
+    fn send(&mut self, e: &mut TExpr, mode: Mode) -> R<()> {
+        let outer = (std::mem::replace(&mut self.sending, true), std::mem::replace(&mut self.dest, Some(false)));
+        let r = self.expr(e, mode);
+        (self.sending, self.dest) = outer;
         r
     }
 
@@ -525,7 +556,7 @@ impl Func<'_> {
     fn stmt(&mut self, s: &mut TStmt) -> R<()> {
         self.borrowed.clear();
         self.borrowed_mut.clear();
-        self.dest = true;
+        self.dest = None;
         match s {
             TStmt::Store(place, e) => {
                 if let (Type::Ref(mutable, _), Place::Local(l)) = (e.ty, *place) {
@@ -695,18 +726,10 @@ impl Func<'_> {
                 self.expr(error, Mode::Consume)?;
                 self.state = dead();
             }
-            TStmt::Spawn(call) => {
-                self.sending = true;
-                let r = self.expr(call, Mode::Borrow);
-                self.sending = false;
-                r?
-            }
+            TStmt::Spawn(call) => self.send(call, Mode::Borrow)?,
             TStmt::Send(channel, value) => {
                 self.expr(channel, Mode::Borrow)?;
-                self.sending = true;
-                let r = self.expr(value, Mode::Consume);
-                self.sending = false;
-                r?;
+                self.send(value, Mode::Consume)?;
             }
             TStmt::Select { cases, default } => {
                 // the channels and the values to send are evaluated before waiting
@@ -715,7 +738,7 @@ impl Func<'_> {
                         TOp::Receive(c, _) => self.expr(c, Mode::Borrow)?,
                         TOp::Send(c, v) => {
                             self.expr(c, Mode::Borrow)?;
-                            self.expr(v, Mode::Consume)?;
+                            self.send(v, Mode::Consume)?;
                         }
                         TOp::Timeout(d) => self.expr(d, Mode::Borrow)?,
                     }
@@ -1015,6 +1038,18 @@ impl Func<'_> {
             TKind::ToAny(a) => {
                 let moves = a.ty.inner().is_compound();
                 self.expr(a, if moves { mode } else { Mode::Borrow })?;
+            }
+            // what comes out of an `any` as a typed list, map or struct is a copy: another task cannot get it
+            TKind::FromAny(a, ..) if self.sending && matches!(e.ty.inner(), Type::List(_) | Type::Map(..) | Type::Struct(..)) => {
+                let text = self.text(a);
+                let name = match Self::root_of(a) {
+                    Some(Place::Local(l)) => self.name(l).to_string(),
+                    _ => text.clone(),
+                };
+                return Err(Diagnostic::new(
+                    format!("another task cannot get a part of '{name}': Fogu 0.8 shares '{text}' with it, and it would get a copy here; send {text}.clone() to send a copy (what the other task changes in it is not seen here), or send what the task needs to find it"),
+                    span,
+                ));
             }
             TKind::FromAny(a, ..) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
             TKind::AnyCall(name, args) => {

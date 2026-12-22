@@ -1,0 +1,12 @@
+struct In {
+    x = 0
+}
+struct Out {
+    inner = new In()
+}
+fn main() {
+    let o = new Out()
+    let i = o.inner
+    i.x = 5
+    print(o.inner.x)
+}

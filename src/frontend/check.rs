@@ -874,7 +874,7 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                     reruns += 1;
                     continue;
                 }
-                Err(super::own::Error::Shared(Share::Let(name, at))) => {
+                Err(super::own::Error::Shared(Share::Let(name, at, part))) => {
                     // the same of a `let` without a type: it is an `any`
                     let decl = untyped.iter().filter(|(n, d)| *n == name && d.start <= at.start).max_by_key(|(_, d)| d.start);
                     match decl {
@@ -884,7 +884,7 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                             reruns += 1;
                             continue;
                         }
-                        _ => return Err(super::own::unshared(&name, at)),
+                        _ => return Err(super::own::unshared(&name, at, &part)),
                     }
                 }
                 Err(super::own::Error::Shared(Share::Parameter(..))) => {

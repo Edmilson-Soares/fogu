@@ -1,0 +1,14 @@
+struct S {
+    rows = [[1], [2]]
+}
+fn main() {
+    let s = new S()
+    let c = chan<list<int>>(1)
+    select {
+        case c <- s.rows[0]: print("sent")
+        default: print("no")
+    }
+    let r = <-c ?? []
+    r.push(5)
+    print(s.rows, r)
+}

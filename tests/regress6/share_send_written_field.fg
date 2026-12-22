@@ -1,0 +1,11 @@
+struct Bag {
+    items: list<int> = [1]
+}
+fn main() {
+    let b = new Bag()
+    let c = chan<list<int>>(1)
+    c <- b.items
+    let r = <-c ?? []
+    r.push(5)
+    print(b.items, r)
+}
