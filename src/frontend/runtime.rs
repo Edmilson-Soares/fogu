@@ -47,7 +47,7 @@ symbols!(
     fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
-    fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
+    fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_windows_name, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
     fogu_io_move, fogu_io_normalize, fogu_io_os, fogu_io_pid, fogu_io_print, fogu_io_problem, fogu_io_read, fogu_io_stdin_take, fogu_io_is_terminal,
     fogu_io_real, fogu_io_remove, fogu_io_remove_all, fogu_io_set_env, fogu_io_size, fogu_io_split_lines, fogu_io_stem,
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,

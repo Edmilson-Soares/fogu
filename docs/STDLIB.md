@@ -175,7 +175,9 @@ A file with a zero byte is not text, and `readText` refuses it: `readBytes` take
 |---|---|
 | `join(a, b)` `normalize(p)` `isAbsolute(p)` `dirname(p)` `basename(p)` `stem(p)` `extname(p)` `sep` | only text: the file may not exist |
 | `absolute(p)` `real(p)` | from the working folder; `real` resolves links and gives an error if the file does not exist |
-| `isInside(base, p)` `safeJoin(base, name)` | for names that come from outside: `safeJoin` is an error if the result is not inside `base`. `join("data", "../x")` is `x` |
+| `isInside(base, p)` `safeJoin(base, name)` | for names that come from outside: `safeJoin` is an error if the result is not inside `base` (`..`, an absolute path, `C:`, `//server/share`). `join("data", "../x")` is `x` |
+
+On Windows `safeJoin` also refuses the names that do not open a file of that name: a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, also with `¹²³`, `CONIN$`, `CONOUT$`), with an extension or not and in any case (`con.txt`, `Aux.tar.gz`), a part with a `:` (`a:b`, a stream of the file), and a part that ends in a dot or a space (`a.`, `a `), which Windows drops. On the other systems these are names like any other.
 
 ### `io.process`
 

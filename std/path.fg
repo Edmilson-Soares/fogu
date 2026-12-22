@@ -11,6 +11,7 @@ extern fn fogu_io_basename(path: str)
 extern fn fogu_io_extname(path: str)
 extern fn fogu_io_stem(path: str)
 extern fn fogu_io_is_inside(base: str, path: str): int
+extern fn fogu_io_windows_name(name: str): int
 
 fn text(): String { unsafe { return String(fogu_io_text()) } }
 
@@ -77,9 +78,16 @@ export fn extname(path: str): String {
 // Is `path` the folder `base` or inside it, with '..' and the links resolved? It may not exist.
 export fn isInside(base: str, path: str): bool { unsafe { return fogu_io_is_inside(base, path) != 0 } }
 
-// A name from outside the program, under `base`: an error if it leaves the folder.
+// A name from outside the program, under `base`: an error if it leaves the folder. On Windows, also a device
+// (`CON`, `NUL`, `COM1`, `LPT1`..., with an extension or not, in any case), a ':' or a part that ends in a
+// dot or a space: those open something else than the file of that name. Elsewhere they are names like others.
 export fn safeJoin(base: str, name: str): (String, error) {
     const full = base + "/" + name
     if isAbsolute(name) || !isInside(base, full) { return nil, error(name + ": is outside the folder") }
+    unsafe {
+        if fogu_io_windows_name(name) != 0 {
+            return nil, error(name + ": is not a safe name on Windows (a device such as CON or NUL, a ':', or a part that ends in a dot or a space)")
+        }
+    }
     return normalize(full), nil
 }
