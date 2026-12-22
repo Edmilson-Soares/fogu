@@ -1,0 +1,557 @@
+// fogu:cli - the arguments of a program: flags, options with a value, arguments by position and commands.
+// A program says what it accepts in a Command, and `parse` reads a list of text into a Matches, or gives
+// an error. Nothing here prints or ends the program, except `run`, which does both for the usual case.
+// What needs the system is in Rust (`base/cli.rs`): the numbers, read without ending the program.
+
+import * as process from "fogu:process"
+
+extern fn fogu_cli_int(text: str): int
+extern fn fogu_cli_integer(): int
+extern fn fogu_cli_float(text: str): int
+extern fn fogu_cli_number(): float
+extern fn fogu_cli_stop(message: str)
+
+// The kinds of value.
+export const TEXT = 0
+export const INT = 1
+export const FLOAT = 2
+export const BOOL = 3
+// It has no value: it is there or not.
+const FLAG = 4
+
+// Where it is given: by name, or by position.
+const OPTION = 0
+const NEEDED = 1
+const OPTIONAL = 2
+const REST = 3
+
+fn kindName(kind: int): String {
+    if kind == TEXT { return String("text") }
+    if kind == INT { return String("int") }
+    if kind == FLOAT { return String("float") }
+    return kind == BOOL ? String("bool") : String("flag")
+}
+
+// 1 if it is an int, 2 if it is one that does not fit, 0 if it is not one.
+fn isInt(text: str): int { unsafe { return fogu_cli_int(text) } }
+fn isFloat(text: str): int { unsafe { return fogu_cli_float(text) } }
+fn lastInt(): int { unsafe { return fogu_cli_integer() } }
+fn lastFloat(): float { unsafe { return fogu_cli_number() } }
+
+// The program ends: it is a mistake in it, not in its arguments.
+fn stop(message: str) { unsafe { fogu_cli_stop(message) } }
+
+// 1 or 0, or -1 if it is not a bool.
+fn asBool(text: str): int {
+    const word = text.lower()
+    if word == "true" || word == "yes" || word == "on" || word == "1" { return 1 }
+    if word == "false" || word == "no" || word == "off" || word == "0" { return 0 }
+    return -1
+}
+
+// What is wrong with a value of that kind, or "".
+fn wrongValue(kind: int, text: str): String {
+    if kind == INT {
+        const read = isInt(text)
+        if read == 0 { return String("not a whole number") }
+        if read == 2 { return String("too large for an int") }
+    }
+    if kind == FLOAT {
+        const read = isFloat(text)
+        if read == 0 { return String("not a number") }
+        if read == 2 { return String("too large for a float") }
+    }
+    if kind == BOOL && asBool(text) < 0 { return String("not true or false") }
+    return String("")
+}
+
+struct Arg {
+    name: String = ""
+    short: String = ""
+    kind: int = 0
+    place: int = 0
+    fallback: String = ""
+    help: String = ""
+    required: bool = false
+}
+
+fn made(name: str, short: str, kind: int, place: int, fallback: str, help: str): Arg {
+    let a = new Arg()
+    a.name = String(name)
+    a.short = String(short)
+    a.kind = kind
+    a.place = place
+    a.fallback = String(fallback)
+    a.help = String(help)
+    a.required = place == NEEDED
+    return a
+}
+
+// One value of a Matches: the last one that was given, or the default, and all that were given.
+struct Found {
+    kind: int = 0
+    count: int = 0
+    text: String = ""
+    whole: int = 0
+    number: float = 0.0
+    on: bool = false
+    texts: list<String> = []
+    wholes: list<int> = []
+    numbers: list<float> = []
+}
+
+// Its text is valid for its kind.
+fn keep(f: &mut Found, text: str, given: bool) {
+    f.text = String(text)
+    if f.kind == INT {
+        isInt(text)
+        f.whole = lastInt()
+        f.number = float(f.whole)
+    }
+    if f.kind == FLOAT {
+        isFloat(text)
+        f.number = lastFloat()
+    }
+    if f.kind == BOOL { f.on = asBool(text) == 1 }
+    if !given { return }
+    f.count += 1
+    f.texts.push(String(text))
+    if f.kind == INT { f.wholes.push(f.whole) }
+    if f.kind == INT || f.kind == FLOAT { f.numbers.push(f.number) }
+}
+
+// What `parse` found. A name that the command does not have, or of another kind, ends the program.
+export struct Matches {
+    // "help" or "version" if that was asked for: `output` is the text to show, and there are no values.
+    asked: String = ""
+    output: String = ""
+    // The command that was chosen, "" if none; "remote add" for a command inside another.
+    command: String = ""
+    values: map<String, Found> = {}
+
+    // Any value, as it was written.
+    text(name: str): String {
+        need(self, name, TEXT)
+        return String(self.values[name].text)
+    }
+    int(name: str): int {
+        need(self, name, INT)
+        return self.values[name].whole
+    }
+    // Also of an int.
+    float(name: str): float {
+        need(self, name, FLOAT)
+        return self.values[name].number
+    }
+    // A flag, or an option with true or false.
+    bool(name: str): bool {
+        need(self, name, BOOL)
+        const found = &self.values[name]
+        return found.kind == FLAG ? found.count > 0 : found.on
+    }
+    // How many times it was given: 3 for `-vvv`.
+    count(name: str): int {
+        need(self, name, TEXT)
+        return self.values[name].count
+    }
+    // Was it given, or is the value the default?
+    has(name: str): bool { return self.count(name) > 0 }
+    // All the values that were given, in order: of an option that is repeated, or of the rest.
+    texts(name: str): list<String> {
+        need(self, name, TEXT)
+        let all: list<String> = []
+        for x in self.values[name].texts { all.push(String(x)) }
+        return all
+    }
+    ints(name: str): list<int> {
+        need(self, name, INT)
+        let all: list<int> = []
+        for x in self.values[name].wholes { all.push(x) }
+        return all
+    }
+    floats(name: str): list<float> {
+        need(self, name, FLOAT)
+        let all: list<float> = []
+        for x in self.values[name].numbers { all.push(x) }
+        return all
+    }
+}
+
+// The program ends if the command has no such name, or if it is of another kind.
+fn need(m: &Matches, name: str, wanted: int) {
+    if !m.values.has(name) { stop(`cli: there is no option or argument '${name}'`) }
+    const kind = m.values[name].kind
+    const ok = wanted == TEXT || kind == wanted || (wanted == FLOAT && kind == INT) || (wanted == BOOL && kind == FLAG)
+    if !ok { stop(`cli: '${name}' is ${kindName(kind)}, not ${kindName(wanted)}`) }
+}
+
+export struct Command {
+    name: String = ""
+    about: String = ""
+    // With it, there is `--version`.
+    version: String = ""
+    args: list<Arg> = []
+    commands: list<Command> = []
+    // The first mistake in what was declared.
+    mistake: String = ""
+
+    // ---- options: `name` is the long one (`--name`); `short` is one character, or ""
+
+    flag(name: str, short: str, help: str) { self.args.push(made(name, short, FLAG, OPTION, "", help)) }
+    text(name: str, short: str, fallback: str, help: str) { self.args.push(made(name, short, TEXT, OPTION, fallback, help)) }
+    int(name: str, short: str, fallback: int, help: str) { self.args.push(made(name, short, INT, OPTION, str(fallback), help)) }
+    float(name: str, short: str, fallback: float, help: str) { self.args.push(made(name, short, FLOAT, OPTION, str(fallback), help)) }
+    bool(name: str, short: str, fallback: bool, help: str) { self.args.push(made(name, short, BOOL, OPTION, str(fallback), help)) }
+    // An option that must be given: its default is not used.
+    require(name: str) {
+        for i in 0..len(self.args) {
+            if self.args[i].name == name && self.args[i].place == OPTION && self.args[i].kind != FLAG {
+                self.args[i].required = true
+                return
+            }
+        }
+        if self.mistake == "" { self.mistake = `only an option with a value can be required, and '${name}' is not one` }
+    }
+
+    // ---- arguments by position, in order: `kind` is cli.TEXT, cli.INT, cli.FLOAT or cli.BOOL
+
+    argument(name: str, kind: int, help: str) { self.args.push(made(name, "", kind, NEEDED, "", help)) }
+    // It may be left out: all of these come after the others.
+    optional(name: str, kind: int, fallback: str, help: str) { self.args.push(made(name, "", kind, OPTIONAL, fallback, help)) }
+    // All the arguments that are left, none or more: it is the last one.
+    rest(name: str, kind: int, help: str) { self.args.push(made(name, "", kind, REST, "", help)) }
+
+    // A command with its own options and arguments: `app logs --lines 5`.
+    command(sub: Command) { self.commands.push(sub) }
+
+    // "Usage: app [options] <file>"
+    usage(): String { return usageOf(self, self.name) }
+    // What `--help` shows.
+    help(): String { return helpOf(self, self.name) }
+
+    // `args` are the words after the name of the program: `process.args`.
+    parse(args: list<String>): (Matches, error) {
+        let taken: list<String> = []
+        const wrong = mistakeIn(self, &mut taken)
+        if wrong != "" { return nil, error("cli: " + wrong) }
+        let m = new Matches()
+        scan(self, self.name, args, 0, &mut m)?
+        return m, nil
+    }
+
+    // `parse` of the arguments of this program. With `--help` or `--version` it prints the text and the
+    // program ends with 0; with an error it prints it to the errors and the program ends with 2.
+    run(): Matches {
+        const m, err = self.parse(args())
+        if err {
+            process.stderr.writeLine(`error: ${err.message}\n\nFor more information, try '--help'.`)
+            process.exit(2)
+            return new Matches()
+        }
+        if m.asked != "" {
+            print(m.output)
+            process.exit(0)
+        }
+        return m
+    }
+}
+
+// The words after the name of the program, as `process.args`: a new list each time.
+export fn args(): list<String> {
+    let all: list<String> = []
+    for word in process.args { all.push(String(word)) }
+    return all
+}
+
+export fn command(name: str, about: str): Command {
+    let c = new Command()
+    c.name = String(name)
+    c.about = String(about)
+    return c
+}
+
+// ---- what was declared
+
+fn hasSpace(text: str): bool {
+    return text.contains(" ") || text.contains("\t") || text.contains("\n") || text.contains("\r")
+}
+
+fn badName(name: str): bool { return name == "" || name.starts_with("-") || name.contains("=") || hasSpace(name) }
+
+// The first mistake in a command and in those inside it, or "". `taken` has the names of those around it.
+fn mistakeIn(c: &Command, taken: &mut list<String>): String {
+    if badName(c.name) { return `'${c.name}' is not a name for a command` }
+    if c.mistake != "" { return String(c.mistake) }
+    const before = len(taken)
+    let shorts: list<String> = []
+    let last = NEEDED
+    for a in c.args {
+        if badName(a.name) { return `'${a.name}' is not a name for an option or argument` }
+        if taken.contains(a.name) { return `'${a.name}' is declared twice` }
+        taken.push(String(a.name))
+        if a.place == OPTION {
+            if a.short != "" {
+                if len(a.short) != 1 || badName(a.short) { return `the short name of '${a.name}' is one character, not '${a.short}'` }
+                if shorts.contains(a.short) { return `the short name '-${a.short}' is declared twice` }
+                shorts.push(String(a.short))
+            }
+        } else {
+            if a.kind < TEXT || a.kind > BOOL { return `the kind of '${a.name}' is cli.TEXT, cli.INT, cli.FLOAT or cli.BOOL` }
+            if len(c.commands) > 0 { return `'${c.name}' has commands, so it has no arguments by position: '${a.name}'` }
+            if a.place < last || last == REST { return `the argument '${a.name}' comes after one that may be left out or repeated` }
+            last = a.place
+        }
+        if !a.required && a.place != REST && a.kind != FLAG && !(a.place == OPTIONAL && a.fallback == "") {
+            const wrong = wrongValue(a.kind, a.fallback)
+            if wrong != "" { return `the default of '${a.name}', '${a.fallback}', is ${wrong}` }
+        }
+    }
+    let names: list<String> = []
+    for sub in c.commands {
+        if names.contains(sub.name) { return `the command '${sub.name}' is declared twice` }
+        names.push(String(sub.name))
+        const wrong = mistakeIn(sub, taken)
+        if wrong != "" { return wrong }
+    }
+    while len(taken) > before { taken.pop() }
+    return String("")
+}
+
+fn hasName(c: &Command, name: str): bool {
+    for a in c.args { if a.name == name { return true } }
+    return false
+}
+
+fn hasShort(c: &Command, short: str): bool {
+    for a in c.args { if a.place == OPTION && a.short == short { return true } }
+    return false
+}
+
+// ---- the help
+
+// "<name>", "[name]" or "[name...]".
+fn shown(a: &Arg): String {
+    if a.place == NEEDED { return `<${a.name}>` }
+    return a.place == REST ? `[${a.name}...]` : `[${a.name}]`
+}
+
+fn usageOf(c: &Command, path: str): String {
+    let line = `Usage: ${path} [options]`
+    for a in c.args { if a.place != OPTION { line = line + " " + shown(a) } }
+    if len(c.commands) > 0 { line = line + " [command]" }
+    return line
+}
+
+// The lines of a part of the help: the second column starts at the same place in all of them.
+fn rows(title: str, left, right): String {
+    let width = 0
+    for l in left { if len(l) > width { width = len(l) } }
+    let all = "\n\n" + title + ":"
+    for i, l in left {
+        const row: String = "  " + l.pad_end(width, " ") + "  " + right[i]
+        all = all + "\n" + row.trim_end()
+    }
+    return all
+}
+
+fn helpOf(c: &Command, path: str): String {
+    let all = c.about == "" ? String("") : c.about + "\n\n"
+    all = all + usageOf(c, path)
+    let left: list<String> = []
+    let right: list<String> = []
+    for a in c.args {
+        if a.place == OPTION { continue }
+        left.push(shown(a))
+        right.push(a.place == OPTIONAL && a.fallback != "" ? `${a.help} [default: ${a.fallback}]` : String(a.help))
+    }
+    if len(left) > 0 { all = all + rows("Arguments", left, right) }
+    let names: list<String> = []
+    let notes: list<String> = []
+    for a in c.args {
+        if a.place != OPTION { continue }
+        const short = a.short == "" ? String("    ") : `-${a.short}, `
+        names.push(a.kind == FLAG ? `${short}--${a.name}` : `${short}--${a.name} <${kindName(a.kind)}>`)
+        if a.required {
+            notes.push(a.help + " (required)")
+        } else {
+            notes.push(a.kind != FLAG && a.fallback != "" ? `${a.help} [default: ${a.fallback}]` : String(a.help))
+        }
+    }
+    if !hasName(c, "help") {
+        names.push(hasShort(c, "h") ? String("    --help") : String("-h, --help"))
+        notes.push(String("Show this help"))
+    }
+    if c.version != "" && !hasName(c, "version") {
+        names.push(hasShort(c, "V") ? String("    --version") : String("-V, --version"))
+        notes.push(String("Show the version"))
+    }
+    if len(names) > 0 { all = all + rows("Options", names, notes) }
+    let subs: list<String> = []
+    let abouts: list<String> = []
+    for sub in c.commands {
+        subs.push(String(sub.name))
+        abouts.push(String(sub.about))
+    }
+    if len(subs) > 0 { all = all + rows("Commands", subs, abouts) }
+    return all
+}
+
+// ---- reading the arguments
+
+fn option(c: &Command, name: str): int {
+    for i, a in c.args { if a.place == OPTION && a.name == name { return i } }
+    return -1
+}
+
+fn shortOption(c: &Command, short: str): int {
+    for i, a in c.args { if a.place == OPTION && a.short == short { return i } }
+    return -1
+}
+
+// The argument for the next word that has no name: -1 if there is no place for it.
+fn position(c: &Command, placed: int): int {
+    let seen = 0
+    for i, a in c.args {
+        if a.place == OPTION { continue }
+        if seen == placed || a.place == REST { return i }
+        seen += 1
+    }
+    return -1
+}
+
+// `-5` and `-.5` are values, unless the command has an option with that character.
+fn isNegative(c: &Command, word: str): bool {
+    return isFloat(word) != 0 && !hasShort(c, word.slice(1, 2))
+}
+
+fn asksHelp(c: &Command, path: str, m: &mut Matches) {
+    m.asked = "help"
+    m.output = helpOf(c, path)
+}
+
+fn asksVersion(c: &Command, path: str, m: &mut Matches) {
+    m.asked = "version"
+    m.output = `${path} ${c.version}`
+}
+
+// Checks the value and keeps it. `shown` is how the error names what it is for.
+fn give(m: &mut Matches, a: &Arg, value: str, shown: str) {
+    const wrong = wrongValue(a.kind, value)
+    if wrong != "" { return nil, error(`invalid value '${value}' for ${shown}: ${wrong}`) }
+    keep(&mut m.values[a.name], value, true)
+    return nil, nil
+}
+
+// What must be there and is not.
+fn missing(c: &Command, m: &Matches) {
+    for a in c.args {
+        if !a.required || m.values[a.name].count > 0 { continue }
+        if a.place == OPTION { return nil, error(`the option '--${a.name}' is required`) }
+        return nil, error(`the argument <${a.name}> is missing`)
+    }
+    return nil, nil
+}
+
+// The words from `start` are for the command `c`, which `path` names: "app logs".
+fn scan(c: &Command, path: str, args, start: int, m: &mut Matches) {
+    for a in c.args {
+        let found = new Found()
+        found.kind = a.kind
+        if !a.required && a.place != REST && a.kind != FLAG && wrongValue(a.kind, a.fallback) == "" { keep(&mut found, a.fallback, false) }
+        m.values[a.name] = found
+    }
+    const count = len(args)
+    let i = start
+    let open = true
+    let placed = 0
+    while i < count {
+        const word: str = args[i]
+        i += 1
+        if open && word == "--" {
+            open = false
+            continue
+        }
+        if open && word.starts_with("--") {
+            const equals = word.index_of("=")
+            const name = equals < 0 ? word.slice(2) : word.slice(2, equals)
+            const at = option(c, name)
+            if at < 0 {
+                if name == "help" && equals < 0 {
+                    asksHelp(c, path, m)
+                    return nil, nil
+                }
+                if name == "version" && equals < 0 && c.version != "" {
+                    asksVersion(c, path, m)
+                    return nil, nil
+                }
+                return nil, error(`unknown option '--${name}'`)
+            }
+            const a = &c.args[at]
+            if a.kind == FLAG {
+                if equals >= 0 { return nil, error(`the option '--${name}' takes no value`) }
+                m.values[a.name].count += 1
+                continue
+            }
+            if equals >= 0 {
+                give(m, a, word.slice(equals + 1), `'--${name}'`)?
+                continue
+            }
+            if i >= count { return nil, error(`the option '--${name}' needs a value`) }
+            give(m, a, args[i], `'--${name}'`)?
+            i += 1
+            continue
+        }
+        if open && word.starts_with("-") && word != "-" && !isNegative(c, word) {
+            const letters = word.chars()
+            let j = 1
+            while j < len(letters) {
+                const letter: str = letters[j]
+                j += 1
+                const at = shortOption(c, letter)
+                if at < 0 {
+                    if letter == "h" && !hasName(c, "help") {
+                        asksHelp(c, path, m)
+                        return nil, nil
+                    }
+                    if letter == "V" && c.version != "" && !hasName(c, "version") {
+                        asksVersion(c, path, m)
+                        return nil, nil
+                    }
+                    if len(letters) > 2 { return nil, error(`unknown option '-${letter}' in '${word}'`) }
+                    return nil, error(`unknown option '-${letter}'`)
+                }
+                const a = &c.args[at]
+                if a.kind == FLAG {
+                    m.values[a.name].count += 1
+                    continue
+                }
+                // the value is the rest of the word, or the next one
+                if j < len(letters) {
+                    give(m, a, word.slice(letters[j] == "=" ? j + 1 : j), `'-${letter}'`)?
+                } else {
+                    if i >= count { return nil, error(`the option '-${letter}' needs a value`) }
+                    give(m, a, args[i], `'-${letter}'`)?
+                    i += 1
+                }
+                break
+            }
+            continue
+        }
+        if len(c.commands) > 0 {
+            for sub in c.commands {
+                if sub.name != word { continue }
+                missing(c, m)?
+                m.command = m.command == "" ? String(word) : m.command + " " + word
+                scan(sub, path + " " + word, args, i, m)?
+                return nil, nil
+            }
+            return nil, error(`unknown command '${word}'`)
+        }
+        const at = position(c, placed)
+        if at < 0 { return nil, error(`unexpected argument '${word}'`) }
+        give(m, &c.args[at], word, `<${c.args[at].name}>`)?
+        placed += 1
+    }
+    missing(c, m)?
+    return nil, nil
+}

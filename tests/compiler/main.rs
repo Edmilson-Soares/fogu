@@ -3,6 +3,7 @@
 
 mod fogu_test;
 mod check;
+mod cli;
 mod dev;
 mod gen;
 mod integration;

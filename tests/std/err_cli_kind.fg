@@ -1,0 +1,7 @@
+import * as cli from "fogu:cli"
+fn main() {
+    let app = cli.command("app", "")
+    app.text("host", "", "localhost", "")
+    const m = app.parse([])?
+    print(m.int("host"))
+}

@@ -1,5 +1,6 @@
 //! What every program may use, without network or files.
 
+pub mod cli;
 pub mod json;
 pub mod math;
 pub mod test;
