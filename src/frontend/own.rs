@@ -18,6 +18,40 @@ use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
 
+/// A part of a list, map or struct (`g[0]`, `p.items`, `g[0][1]`) that would be copied where neither the place
+/// it comes from nor the one it goes to has a type that the program wrote. Fogu 0.8 shares it there, so this
+/// pass never copies it: the checker makes what it belongs to an `any`, whose parts are shared, and checks the
+/// program again.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Share {
+    /// A parameter without a type: (the function of the program, its position).
+    Parameter(usize, usize),
+    /// A `let` without a type: its name, and a place after its declaration.
+    Let(String, Span),
+}
+
+pub enum Error {
+    Refused(Diagnostic),
+    Shared(Share),
+}
+
+/// The message when what a part belongs to cannot be made an `any`.
+pub fn unshared(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("a part of '{name}' would be copied, but '{name}' has no written type and Fogu 0.8 shares it: write a type for '{name}', or .clone() to copy the part"),
+        at,
+    )
+}
+
+/// The program, as `copy_part` needs it.
+struct Written<'a> {
+    /// For each function: the locals whose type the program did not write.
+    inferred: Vec<&'a HashSet<usize>>,
+    field_names: &'a [Vec<String>],
+    inferred_fields: &'a HashSet<(usize, usize)>,
+    inferred_globals: &'a HashSet<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     /// Only reads the text.
@@ -112,10 +146,23 @@ struct Func<'a> {
     sending: bool,
     /// Where values were moved to another task: they cannot be shared with it.
     sent: HashSet<Span>,
+    written: &'a Written<'a>,
+    /// The locals of this function whose type the program did not write.
+    inferred: &'a HashSet<usize>,
+    written_ret: bool,
+    origin: Option<usize>,
+    params: usize,
+    /// The place that what is moved now goes to has a type that the program wrote.
+    dest: bool,
+    /// Why the function was not accepted, when the checker can make it so.
+    share: Option<Share>,
 }
 
-pub fn check(p: &mut TProgram) -> R<()> {
+pub fn check(p: &mut TProgram) -> Result<(), Error> {
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
+    let inferred: Vec<HashSet<usize>> = p.functions.iter().map(|f| f.inferred.clone()).collect();
+    let (field_names, inferred_fields, inferred_globals) = (p.field_names.clone(), p.inferred_fields.clone(), p.inferred_globals.clone());
+    let written = Written { inferred: inferred.iter().collect(), field_names: &field_names, inferred_fields: &inferred_fields, inferred_globals: &inferred_globals };
     // reading a global `String` always gives a copy: it is never borrowed
     let volatile: HashSet<usize> = (0..p.globals.len()).filter(|&g| p.globals[g] == Type::String).collect();
     let globals = p.globals.clone();
@@ -155,8 +202,20 @@ pub fn check(p: &mut TProgram) -> R<()> {
             loops: Vec::new(),
             sending: false,
             sent: HashSet::new(),
+            written: &written,
+            inferred: &f.inferred,
+            written_ret: f.written_ret,
+            origin: f.origin,
+            params: f.params.len(),
+            dest: true,
+            share: None,
         };
-        c.stmts(&mut f.body)?;
+        if let Err(e) = c.stmts(&mut f.body) {
+            return Err(match c.share {
+                Some(s) => Error::Shared(s),
+                None => Error::Refused(e),
+            });
+        }
     }
     Ok(())
 }
@@ -282,15 +341,126 @@ impl Func<'_> {
 
     /// A field or element that would be moved (`return self.items`, `let x = self.items`): it is a copy of it,
     /// deep, as `clone()` gives, and the field keeps its value.
+    ///
+    /// The one place where a part is copied without `clone()`, and only where the program wrote a type: that of
+    /// the place it comes from (a field `items: list<int>`, an element of a `list<list<int>>`) or the one it
+    /// goes to (a parameter `l: list<int>`, `let x: T`, a written return type). Elsewhere Fogu 0.8 shares it, and
+    /// it is shared (`Share`) or refused, never copied without a word.
     fn copy_part(&mut self, obj: &TExpr, e: &mut TExpr, span: Span) -> R<()> {
+        if matches!(e.ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) && !self.written_part(e) && (self.sending || !self.dest) {
+            return Err(self.unshared_part(e, span));
+        }
         // the copy is made at once: it does not keep what it copies borrowed for the rest of the statement
         let borrowed = self.borrowed.clone();
         self.part(obj, e.ty, false, span)?;
         self.borrowed = borrowed;
         let ty = e.ty;
         let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
-        e.kind = if ty == Type::String { TKind::Convert(Box::new(part)) } else { TKind::Copy(Box::new(part)) };
+        e.kind = if ty == Type::String { TKind::Convert(Box::new(part)) } else { TKind::Copy(Box::new(part), Copied::Part) };
         Ok(())
+    }
+
+    /// Whether the program wrote the type of the place of this field or element.
+    fn written_part(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => self.written_field(o.ty, *k),
+            TKind::Index(o, _) | TKind::IndexAddr(o, _) => self.written_place(o),
+            _ => true,
+        }
+    }
+
+    fn written_field(&self, ty: Type, k: usize) -> bool {
+        match ty.inner() {
+            Type::Struct(i, _) => !self.written.inferred_fields.contains(&(i as usize, k)),
+            _ => true,
+        }
+    }
+
+    /// Whether the program wrote the type of what `x` is (a variable, a field, an element of those).
+    fn written_place(&self, x: &TExpr) -> bool {
+        match &x.kind {
+            TKind::Load(Place::Local(l)) | TKind::AddrOf(Place::Local(l)) | TKind::Move(Place::Local(l)) => !self.inferred.contains(l),
+            TKind::Load(Place::Global(g)) | TKind::AddrOf(Place::Global(g)) | TKind::Move(Place::Global(g)) => !self.written.inferred_globals.contains(g),
+            TKind::Deref(p) => self.written_place(p),
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => self.written_field(o.ty, *k),
+            TKind::Index(o, _) | TKind::IndexAddr(o, _) => self.written_place(o),
+            _ => true,
+        }
+    }
+
+    /// The variable that a part belongs to.
+    fn root_of(x: &TExpr) -> Option<Place> {
+        match &x.kind {
+            TKind::Load(p) | TKind::AddrOf(p) | TKind::Move(p) => Some(*p),
+            TKind::Deref(o) | TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Index(o, _) | TKind::IndexAddr(o, _) | TKind::TempRef(o) => Self::root_of(o),
+            _ => None,
+        }
+    }
+
+    /// How the program writes this place, for messages.
+    fn text(&self, x: &TExpr) -> String {
+        match &x.kind {
+            TKind::Load(Place::Local(l)) | TKind::AddrOf(Place::Local(l)) | TKind::Move(Place::Local(l)) => self.name(*l).to_string(),
+            TKind::Deref(o) | TKind::TempRef(o) => self.text(o),
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => match o.ty.inner() {
+                Type::Struct(i, _) => format!("{}.{}", self.text(o), self.written.field_names[i as usize][*k]),
+                _ => self.text(o),
+            },
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) => {
+                let at = match &i.kind {
+                    TKind::Int(n) => n.to_string(),
+                    TKind::Str(t) => format!("{t:?}"),
+                    TKind::Load(Place::Local(l)) => self.name(*l).to_string(),
+                    _ => "...".to_string(),
+                };
+                format!("{}[{at}]", self.text(o))
+            }
+            _ => "the value".to_string(),
+        }
+    }
+
+    /// A part that `copy_part` may not copy: shared, if what it belongs to can be an `any`, or refused.
+    fn unshared_part(&mut self, e: &TExpr, span: Span) -> Diagnostic {
+        let text = self.text(e);
+        let root = Self::root_of(e);
+        let name = match root {
+            Some(Place::Local(l)) => self.name(l).to_string(),
+            _ => "the top-level variable".to_string(),
+        };
+        if self.sending {
+            return Diagnostic::new(
+                format!("'{text}' is a part of '{name}', whose type was not written: Fogu 0.8 shares it with the other task, which would get a copy here; send {text}.clone() to send a copy, or write the type of '{name}'"),
+                span,
+            );
+        }
+        match root {
+            Some(Place::Local(l)) if self.inferred.contains(&l) && l < self.params && self.origin.is_some() => {
+                self.share = Some(Share::Parameter(self.origin.unwrap(), l));
+            }
+            Some(Place::Local(l)) if self.inferred.contains(&l) => {
+                self.share = Some(Share::Let(name.clone(), span));
+            }
+            _ => {}
+        }
+        Diagnostic::new(
+            format!("'{text}' would be copied, but neither its place nor where it goes has a type that the program wrote, and Fogu 0.8 shares it: write {text}.clone() to copy it, or write the type of where it goes"),
+            span,
+        )
+    }
+
+    /// `expr`, for a value that goes to a place whose type the program wrote, or not.
+    fn into(&mut self, written: bool, e: &mut TExpr, mode: Mode) -> R<()> {
+        let outer = std::mem::replace(&mut self.dest, written);
+        let r = self.expr(e, mode);
+        self.dest = outer;
+        r
+    }
+
+    fn written_local(&self, p: Place) -> bool {
+        match p {
+            Place::Local(l) => !self.inferred.contains(&l),
+            Place::Global(g) => !self.written.inferred_globals.contains(&g),
+        }
     }
 
     /// Address of a field or element of `obj`.
@@ -354,6 +524,7 @@ impl Func<'_> {
     fn stmt(&mut self, s: &mut TStmt) -> R<()> {
         self.borrowed.clear();
         self.borrowed_mut.clear();
+        self.dest = true;
         match s {
             TStmt::Store(place, e) => {
                 if let (Type::Ref(mutable, _), Place::Local(l)) = (e.ty, *place) {
@@ -372,7 +543,8 @@ impl Func<'_> {
                         _ => None,
                     };
                     if self.declared(*place).is_owned() {
-                        self.expr(e, Mode::Consume)?;
+                        let written = self.written_local(*place);
+                        self.into(written, e, Mode::Consume)?;
                         if let Place::Local(l) = place {
                             self.state.moved.remove(l);
                         }
@@ -406,7 +578,8 @@ impl Func<'_> {
                     }
                 }
                 if target.is_owned() {
-                    self.expr(e, Mode::Consume)?;
+                    let written = self.written_local(*place);
+                    self.into(written, e, Mode::Consume)?;
                     if let Place::Local(l) = *place {
                         if let Some(v) = self.viewer(l) {
                             return Err(Diagnostic::new(
@@ -433,7 +606,8 @@ impl Func<'_> {
             }
             TStmt::Poke(ptr, value) => {
                 let to_string = matches!(ptr.ty, Type::Ref(_, t) if t.is_owned());
-                self.expr(value, if to_string { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(ptr);
+                self.into(written, value, if to_string { Mode::Consume } else { Mode::Borrow })?;
                 if let TKind::Load(Place::Local(r)) = ptr.kind {
                     if let Some(v) = self.viewer(r) {
                         return Err(Diagnostic::new(
@@ -444,18 +618,20 @@ impl Func<'_> {
                 }
                 self.through(ptr)?;
             }
-            TStmt::SetField(obj, _, value) => {
+            TStmt::SetField(obj, k, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
                 self.change(obj, value.span)?;
                 let owned = value.ty.is_owned();
-                self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_field(obj.ty, *k);
+                self.into(written, value, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TStmt::SetIndex(obj, index, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
                 self.change(obj, value.span)?;
                 self.expr(index, Mode::Borrow)?;
                 let owned = value.ty.is_owned();
-                self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(obj);
+                self.into(written, value, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TStmt::Print(args) => {
                 for a in args {
@@ -585,7 +761,7 @@ impl Func<'_> {
     /// The value that leaves the function.
     fn result(&mut self, e: &mut TExpr) -> R<()> {
         if self.ret.is_owned() {
-            return self.expr(e, Mode::Consume);
+            return self.into(self.written_ret, e, Mode::Consume);
         }
         if self.ret == Type::Str && !matches!(self.view(e), View::Static) {
             return Err(Diagnostic::new("cannot return a borrowed 'str'", e.span)
@@ -849,7 +1025,7 @@ impl Func<'_> {
             }
             TKind::Some(a) => self.expr(a, mode)?,
             TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
+            TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a, _) => self.expr(a, Mode::Borrow)?,
             TKind::Coalesce(a, b) => {
                 // the result keeps whichever it chooses: both sides are moved
                 let mode = if e.ty.is_compound() { Mode::Consume } else { mode };
@@ -869,7 +1045,8 @@ impl Func<'_> {
             TKind::Push(o, v) => {
                 self.change(o, span)?;
                 let owned = v.ty.is_owned() && o.ty != Type::Bytes;
-                self.expr(v, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(o);
+                self.into(written, v, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TKind::Pop(o) => {
                 self.replaceable(o, e.ty, span)?;
@@ -906,13 +1083,15 @@ impl Func<'_> {
                 self.expr(v, Mode::Borrow)?;
             }
             TKind::New(inits, ctor) => {
-                for v in inits {
-                    self.expr(v, Mode::Consume)?;
+                for (k, v) in inits.iter_mut().enumerate() {
+                    let written = self.written_field(e.ty, k);
+                    self.into(written, v, Mode::Consume)?;
                 }
                 if let Some((f, args)) = ctor {
                     let params = self.signatures[*f].clone();
-                    for (a, p) in args.iter_mut().zip(params.into_iter().skip(1)) {
-                        self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    let inferred = self.written.inferred[*f];
+                    for (k, (a, p)) in args.iter_mut().zip(params.into_iter().skip(1)).enumerate() {
+                        self.into(!inferred.contains(&(k + 1)), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
                     }
                 }
             }
@@ -940,11 +1119,12 @@ impl Func<'_> {
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
+                let inferred = self.written.inferred[*id];
                 // the references last (`a.set(a.name)`: the copy of the field is made before the call, and
                 // only then is `a` lent to it); a view or a move of what a reference takes is still refused
-                let (refs, values): (Vec<_>, Vec<_>) = args.iter_mut().zip(params).partition(|(_, p)| matches!(p, Type::Ref(..)));
-                for (a, p) in values.into_iter().chain(refs) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                let (refs, values): (Vec<_>, Vec<_>) = args.iter_mut().zip(params).enumerate().partition(|(_, (_, p))| matches!(p, Type::Ref(..)));
+                for (k, (a, p)) in values.into_iter().chain(refs) {
+                    self.into(!inferred.contains(&k), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
                 }
             }
             TKind::Ternary(c, a, b) => {
@@ -1072,7 +1252,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
         TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
         TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
-        TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
+        TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a, _) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),

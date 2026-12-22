@@ -1,0 +1,9 @@
+// CRITICAL 1: an element of an inferred list given to a task (fg): 0.8.9 shares it, a task cannot, so refused
+fn work(l, done: chan<int>) { l.push(9) done <- len(l) }
+fn main() {
+    let g = [[1], [2]]
+    let done = chan<int>(1)
+    fg work(g[0], done)
+    print(<-done ?? -1)
+    print(g)
+}

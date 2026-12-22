@@ -1,0 +1,9 @@
+// CRITICAL 1: a struct element returned through a parameter without a type is the same struct
+struct P { n = 0 }
+fn firstp(ps) { return ps[0] }
+fn main() {
+    let ps = [new P()]
+    let p = firstp(ps)
+    p.n = 7
+    print(ps[0].n)
+}

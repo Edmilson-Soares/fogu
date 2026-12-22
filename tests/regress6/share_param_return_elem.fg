@@ -1,0 +1,8 @@
+// CRITICAL 1 (round 5): an element of an inferred list returned through a parameter without a type is shared, as in 0.8.9 (no silent copy)
+fn first(g) { return g[0] }
+fn main() {
+    let g = [[1], [2]]
+    let r = first(g)
+    r.push(9)
+    print(g)
+}

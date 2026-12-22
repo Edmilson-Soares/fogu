@@ -1741,7 +1741,7 @@ impl FnLower<'_> {
                     self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v])
                 }
             }
-            TKind::Copy(a) => {
+            TKind::Copy(a, _) => {
                 let v = self.expr(a);
                 self.copy(e.ty, v)
             }

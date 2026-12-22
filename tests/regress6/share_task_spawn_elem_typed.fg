@@ -1,0 +1,9 @@
+// CRITICAL 1: the same with a parameter of written type in the task: still refused, the list it is part of was inferred
+fn work(l: list<int>, done: chan<int>) { l.push(9) done <- len(l) }
+fn main() {
+    let g = [[1], [2]]
+    let done = chan<int>(1)
+    fg work(g[0], done)
+    print(<-done ?? -1)
+    print(g)
+}

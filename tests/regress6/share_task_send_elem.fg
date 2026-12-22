@@ -1,0 +1,9 @@
+// CRITICAL 1: the same sent on a channel whose type is written: the rule of c12 (a shared list never goes to another task), refused
+fn main() {
+    let g = [[1], [2]]
+    let c = chan<list<int>>(1)
+    c <- g[0]
+    let r = <-c ?? []
+    r.push(5)
+    print(g, r)
+}

@@ -7,6 +7,7 @@
 mod any;
 
 use super::ast::*;
+use super::own::Share;
 use crate::diag::{Diagnostic, Span};
 use std::collections::{HashMap, HashSet};
 
@@ -415,8 +416,8 @@ pub enum TKind {
     /// Value of the key, or the second argument if it does not exist.
     MapGet(Box<TExpr>, Box<TExpr>, Box<TExpr>),
     Remove(Box<TExpr>, Box<TExpr>),
-    /// A copy with everything inside it.
-    Copy(Box<TExpr>),
+    /// A copy with everything inside it, and why it is made.
+    Copy(Box<TExpr>, Copied),
     Keys(Box<TExpr>),
     Values(Box<TExpr>),
     /// Key at the given position (for `for`).
@@ -456,6 +457,16 @@ pub enum TKind {
     AnyCall(&'static str, Vec<TExpr>),
     /// An `any` as the two results `(any, error)`.
     Split(Box<TExpr>),
+}
+
+/// Why a list, map or struct is copied.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Copied {
+    /// The program asked for it: `clone()`.
+    Clone,
+    /// A field or element that goes somewhere else, where the program wrote the type of one of the two places
+    /// (`own::copy_part` makes it only there).
+    Part,
 }
 
 #[derive(Debug, Clone)]
@@ -514,6 +525,12 @@ pub struct TFunction {
     /// Locals whose address is used: they live in their own cell.
     pub boxed: HashSet<usize>,
     pub body: Vec<TStmt>,
+    /// Locals whose type the program did not write: parameters and `let`s without a type.
+    pub inferred: HashSet<usize>,
+    /// The program wrote the type of what it returns.
+    pub written_ret: bool,
+    /// The function of the program that this is an instance of (not for `main` and functions without a name).
+    pub origin: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -537,6 +554,12 @@ pub struct TProgram {
     pub structs: Vec<Vec<Type>>,
     /// The structs that are in an `any` somewhere.
     pub classes: HashMap<u32, Class>,
+    /// The names of the fields of each struct.
+    pub field_names: Vec<Vec<String>>,
+    /// The fields (struct, field) of a struct type that the program did not write (`p = new P()`).
+    pub inferred_fields: HashSet<(usize, usize)>,
+    /// The top-level variables declared with a `let` without a type.
+    pub inferred_globals: HashSet<usize>,
 }
 
 /// What can be done with a struct that is in an `any`.
@@ -599,6 +622,8 @@ struct Frame {
     tried: Vec<(Span, TExpr)>,
     /// What was known at each `break` and `continue` of the loop being checked.
     exits: Vec<HashSet<usize>>,
+    /// Locals whose type the program did not write.
+    inferred: HashSet<usize>,
 }
 
 /// A function that is also a value: its first parameters are what it keeps.
@@ -656,8 +681,13 @@ struct Checker<'a> {
     /// has a second name, and is an `any`, as in 0.8.9.
     untyped: Vec<(String, Span)>,
     /// Parameters without a type, (function, position), that are `any`: their function looks at what they are,
-    /// and it is not correct with the type of the argument.
+    /// and it is not correct with the type of the argument, or it gives a part of the argument somewhere else,
+    /// which Fogu 0.8 shares (`own` says so: `Shared`).
     dynamic: HashSet<(usize, usize)>,
+    /// The top-level variables declared with a `let` without a type.
+    inferred_globals: HashSet<usize>,
+    /// Inside the value of a `let` with a written type, which is a variable: `let b: list<int> = a` copies it.
+    written_let: bool,
     externs: Vec<TExtern>,
     structs: Vec<StructInfo>,
     names: Vec<&'static str>,
@@ -673,6 +703,8 @@ struct StructInfo {
     /// The fields of text whose type the program did not write as `String` (`name = ""`, `name: str`): they
     /// take a `str` too, of which they keep a copy, as a `let` does.
     texts: Vec<String>,
+    /// The fields whose type the program did not write.
+    inferred: HashSet<usize>,
 }
 
 const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
@@ -755,6 +787,8 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
     shared.extend(prog.inner_names.iter().cloned());
     let mut hints = HashMap::new();
     let mut promoted = any::Promoted::default();
+    // parameters without a type that `own` found to be shared: `any` in every pass after
+    let mut shared_params: HashSet<(usize, usize)> = HashSet::new();
     // passes that settle the return types (at most 16); a pass that fails is repeated only if it found
     // a new (declaration, type), and there are at most `PROMOTIONS` for each `let` without a type
     let mut passes = 0;
@@ -791,7 +825,9 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
             sending: false,
             second: HashMap::new(),
             untyped: Vec::new(),
-            dynamic: HashSet::new(),
+            dynamic: shared_params.clone(),
+            inferred_globals: HashSet::new(),
+            written_let: false,
             externs: externs.clone(),
             structs: structs.clone(),
             names: names.clone(),
@@ -813,11 +849,49 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                 return fail(format!("cannot infer the return type of '{}': annotate it", f.name), f.span);
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
+            let field_names = c.structs.iter().map(|s| s.fields.iter().map(|f| f.0.clone()).collect()).collect();
+            let inferred_fields = c.structs.iter().enumerate().flat_map(|(i, s)| s.inferred.iter().map(move |&k| (i, k))).collect();
             let (mut more, untyped) = (c.promoted.clone(), std::mem::take(&mut c.untyped));
-            let mut p = TProgram { closures: c.closures.into_values().collect(), classes, functions: c.functions, main, globals: c.globals, constants: c.constants, fixed: c.fixed, externs: c.externs, structs };
+            let mut p = TProgram {
+                closures: c.closures.into_values().collect(),
+                classes,
+                functions: c.functions,
+                main,
+                globals: c.globals,
+                constants: c.constants,
+                fixed: c.fixed,
+                externs: c.externs,
+                structs,
+                field_names,
+                inferred_fields,
+                inferred_globals: c.inferred_globals,
+            };
             match super::own::check(&mut p) {
                 Ok(()) => return Ok((p, reruns)),
-                Err(e) => {
+                Err(super::own::Error::Shared(Share::Parameter(function, k))) if shared_params.insert((function, k)) => {
+                    // a part of a parameter without a type goes somewhere else: Fogu 0.8 shares it, so the
+                    // parameter is an `any` (`own::copy_part`)
+                    reruns += 1;
+                    continue;
+                }
+                Err(super::own::Error::Shared(Share::Let(name, at))) => {
+                    // the same of a `let` without a type: it is an `any`
+                    let decl = untyped.iter().filter(|(n, d)| *n == name && d.start <= at.start).max_by_key(|(_, d)| d.start);
+                    match decl {
+                        Some((_, decl)) if !more.made_any(*decl) => {
+                            more.insert(*decl, Type::Any);
+                            promoted = more;
+                            reruns += 1;
+                            continue;
+                        }
+                        _ => return Err(super::own::unshared(&name, at)),
+                    }
+                }
+                Err(super::own::Error::Shared(Share::Parameter(..))) => {
+                    return Err(Diagnostic::new("internal error: a part of a parameter without a type would be copied", Span::default())
+                        .with_note("please report it, with the program"));
+                }
+                Err(super::own::Error::Refused(e)) => {
                     // a list or map without a type used after it went somewhere else (`let outer = [a]`, a
                     // closure): it has a second name, and is an `any`
                     // but not one that went to another task (`fg f(a)`, `c <- a`): it cannot be shared with it
@@ -922,6 +996,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
     for (i, st) in source.structs.iter().enumerate() {
         let mut fields: Vec<(String, Type, Option<Expr>)> = Vec::new();
         let mut texts = Vec::new();
+        let mut inferred = HashSet::new();
         for f in &st.fields {
             if fields.iter().any(|x| x.0 == f.name) {
                 return fail(format!("duplicate field '{}'", f.name), f.span);
@@ -964,6 +1039,9 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
             if ty == Type::String && !written_string {
                 texts.push(f.name.clone());
             }
+            if f.ty.is_none() {
+                inferred.insert(fields.len());
+            }
             fields.push((f.name.clone(), ty, f.default.clone()));
         }
         let mut add = |f: &Function, mutable: bool| {
@@ -982,7 +1060,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 return fail(format!("'{}' is already declared in '{}'", m.name, st.name), m.span);
             }
         }
-        infos.push(StructInfo { name: names[i], fields, ctor, methods: table, texts });
+        infos.push(StructInfo { name: names[i], fields, ctor, methods: table, texts, inferred });
     }
     Ok((prog, infos))
 }
@@ -1615,7 +1693,7 @@ fn copy_of(e: TExpr) -> TExpr {
         Type::Str => owned(e),
         _ if !is_place(&e) || !ty.is_owned() => e,
         Type::String => owned(e),
-        _ => TExpr { kind: TKind::Copy(Box::new(e)), ty, span },
+        _ => TExpr { kind: TKind::Copy(Box::new(e), Copied::Clone), ty, span },
     }
 }
 
@@ -1687,8 +1765,8 @@ impl<'a> Checker<'a> {
                 self.instantiate(i, types, f.span)?;
             }
         }
-        let (locals, boxed) = (fr.locals, fr.boxed);
-        Ok(TFunction { name: "main".into(), params: Vec::new(), ret: Type::Unit, locals, boxed, body })
+        let (locals, boxed, inferred) = (fr.locals, fr.boxed, fr.inferred);
+        Ok(TFunction { name: "main".into(), params: Vec::new(), ret: Type::Unit, locals, boxed, body, inferred, written_ret: false, origin: None })
     }
 
     fn instantiate(&mut self, idx: usize, args: Vec<Type>, span: Span) -> R<(usize, Type)> {
@@ -1736,6 +1814,9 @@ impl<'a> Checker<'a> {
             locals: Vec::new(),
             boxed: HashSet::new(),
             body: Vec::new(),
+            inferred: HashSet::new(),
+            written_ret: declared.is_some(),
+            origin: lambda.is_none().then_some(idx),
         });
 
         let mut fr = Frame {
@@ -1753,6 +1834,9 @@ impl<'a> Checker<'a> {
         for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate() {
             let place = Place::Local(fr.locals.len());
             fr.locals.push((p.name.clone(), *ty));
+            if p.ty.is_none() {
+                fr.inferred.insert(fr.locals.len() - 1);
+            }
             self.note(&p.name, p.span, *ty);
             // what it keeps is a copy: to change it would do nothing outside
             fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false, inferred: p.ty.is_none() });
@@ -1802,6 +1886,7 @@ impl<'a> Checker<'a> {
         t.locals = fr.locals;
         t.boxed = fr.boxed;
         t.body = body;
+        t.inferred = fr.inferred;
         self.depth -= 1;
         Ok((id, ret))
     }
@@ -2241,6 +2326,14 @@ impl<'a> Checker<'a> {
                     return fail("a reference cannot be a variable that functions use", s.span);
                 }
                 if want.is_none() {
+                    match place {
+                        Place::Local(l) => {
+                            fr.inferred.insert(l);
+                        }
+                        Place::Global(g) => {
+                            self.inferred_globals.insert(g);
+                        }
+                    }
                     let var = fr.scopes.last_mut().unwrap().get_mut(name).unwrap();
                     var.decl = Some(s.span);
                     if let Some(g) = self.global_names.get_mut(name) {
@@ -4809,6 +4902,7 @@ fn convert_returns(stmts: &mut [TStmt], ret: Type, span: Span) -> R<()> {
     Ok(())
 }
 
+
 /// The name of a list or map type with `str` for its text, as the program writes it.
 pub(crate) fn texts(t: Type) -> String {
     let name = t.name();
@@ -4824,6 +4918,7 @@ pub(crate) fn texts(t: Type) -> String {
     }
     out + rest
 }
+
 /// `self.items`, `g[0].name`: the place, as the program writes it.
 fn place_text(e: &Expr) -> Option<String> {
     Some(match &e.kind {

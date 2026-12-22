@@ -1,0 +1,11 @@
+// CRITICAL 1: the element goes through a let without a type inside the function, then is returned: shared
+fn row(g, i) {
+    let r = g[i]
+    return r
+}
+fn main() {
+    let g = [[1], [2]]
+    let r = row(g, 1)
+    r.push(9)
+    print(g)
+}
