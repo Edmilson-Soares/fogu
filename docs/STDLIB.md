@@ -598,6 +598,7 @@ The compiler adds the place of the call as a last argument: these functions and 
 - The files and the functions run at the same time, so two of them must not write the same file.
 - The output shows each file, and in it `ok`, `FAIL`, `skip` or `todo`, the full name of each test and its time. What a test writes is only shown if it fails, before the message. A summary ends it: `3 passed, 1 failed, 2 skipped, 1 to do [250 ms]`. An error at the top level of a file is one failure, `(the top level of the file)`; a file that does not compile is shown with its error.
 - The exit code is 0 if everything passed, 1 if something failed or does not compile, 2 if there was nothing to run (no test files, or no test with the text of `-t`).
+- Known limits. A process of the tests that ends with no event between two tests (a task that the system ends, with SIGKILL, after its test has ended) cannot be told apart from the test that comes next: that test, or `(the top level of the file)` if it comes at the end, is blamed, and the tests after it in the file do not run. And a program that a test starts which makes a process group of its own (`setsid`, or a `fogu test` inside a test) is not in the group of the test: the time limit and Ctrl-C do not reach it.
 - `fogu run a.test.fg` (or `fogu jit`, or an executable of `fogu build`) runs the registered tests of one file in one process, and prints `ok`, `FAIL`, `skip` and `todo` and the summary; the first test that ends the program ends it, with exit code 1. `fogu check a.test.fg` checks it.
 
 ### Differences from Fogu 0.8
