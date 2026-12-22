@@ -7,16 +7,17 @@
 #
 # usage: scripts/diff089.sh [folder...]     FOGU=0.9 binary (default bin/fogu), FOGU89=0.8.9 binary
 #                                           (default ~/.fogu/bin/fogu), DIFF089_TIMEOUT=seconds (default 60)
-# Prints one line per program: SAME, REFUSED, ALLOWED (a difference that THE RULE of docs/DYNAMIC.md asks for, listed
-# below with its reason), NO089 (0.8.9 cannot compile its twin), or DIFF (and why), then a summary; exits 1 if any
-# DIFF.
+# Prints one line per program: SAME, REFUSED (refused with one of the messages of THE RULE of docs/DYNAMIC.md,
+# listed below), ALLOWED (a difference that THE RULE asks for, listed below with its reason), NO089 (0.8.9 cannot
+# compile its twin), FAIL (refused for another reason: a gap of the parser or of the checker), or DIFF (and why),
+# then a summary; exits 1 if any DIFF or FAIL.
 here=$(cd "$(dirname "$0")/.." && pwd)
 fogu=${FOGU:-$here/bin/fogu}
 fogu89=${FOGU89:-$HOME/.fogu/bin/fogu}
 t=${DIFF089_TIMEOUT:-60}
 if [ $# -eq 0 ]; then
   wt=$(cd "$here/.." && pwd)
-  set -- "$wt/rev6c-tests" "$wt/rev6e-tests" "$wt/rev6f-tests"
+  set -- "$wt/rev6c-tests" "$wt/rev6e-tests" "$wt/rev6f-tests" "$wt/rev6g-tests"
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -31,11 +32,16 @@ args() {
 allowed() {
   case $1 in
     rev6e-tests/n02_method_returns_field_push) echo "all() has the written return type list<int>: it returns a copy of the field" ;;
-    rev6e-tests/q15_any_into_typed) echo "f has the written parameter type l: list<int>: it gets a copy" ;;
+    rev6c-tests/d05_elem_copy) echo "grid: list<list<int>> has a written type: row = grid[0] is a copy, and the copy is read after its change" ;;
+    rev6c-tests/d06_map_of_lists_typed) echo "m: map<str, list<int>> has a written type: l = m[\"a\"] is a copy, and the copy is read after its change" ;;
     rev6e-tests/n14_typed_let_alias) echo "let b: list<int> = a has a written type: b is a copy (the review asks for it)" ;;
   esac
 }
-same=0; refused=0; diff=0; allow=0; no89=0
+# the messages with which THE RULE refuses a program (the first line of the error); any other refusal is a FAIL
+rule() {
+  grep -qE "so this change is lost|is used after it was given to|shares its (list|map) with|whose type was not written|a task cannot get|is used after it was sent to another task|use of moved value '[^']*': |would be copied, but|through a read-only reference|references cannot be returned|changes its parameter|is a copy that is changed|cannot get a part of|is only borrowed here, and an any keeps what it has: write|cannot move out of a variable that functions use" "$1"
+}
+same=0; refused=0; diff=0; allow=0; no89=0; failed=0
 for d in "$@"; do
   for f in "$d"/*.fg; do
     name=$(basename "$f" .fg)
@@ -45,9 +51,18 @@ for d in "$@"; do
     else continue; fi
     (cd "$(dirname "$twin")" && run "$fogu89" run "$twin" >"$tmp/o89" 2>"$tmp/e89"); s89=$?
     label="$(basename "$d")/$name"
+    # a twin that 0.8.9 cannot compile says nothing about 0.9
+    if [ $s89 != 0 ] && grep -qE '^error(\[E[0-9]+\])?:' "$tmp/e89" && grep -q -- '-->' "$tmp/e89" && [ ! -s "$tmp/o89" ]; then
+      echo "NO089   $label: 0.8.9 cannot compile its twin: $(grep -m1 '^error' "$tmp/e89" | cut -c1-100)"; no89=$((no89 + 1)); continue
+    fi
     run "$fogu" check "$f" >"$tmp/o" 2>"$tmp/e"; c=$?
     if [ $c = 1 ]; then
-      echo "REFUSED $label: $(grep -m1 error "$tmp/e" | cut -c1-150)"; refused=$((refused + 1)); continue
+      if grep -m1 '^error' "$tmp/e" > "$tmp/first" && rule "$tmp/first"; then
+        echo "REFUSED $label: $(cut -c1-150 "$tmp/first")"; refused=$((refused + 1))
+      else
+        echo "FAIL    $label: refused, but not by a rule: $(grep -m1 error "$tmp/e" | cut -c1-150)"; failed=$((failed + 1))
+      fi
+      continue
     elif [ $c != 0 ]; then
       echo "DIFF    $label: fogu check exit $c: $(head -1 "$tmp/e" | cut -c1-120)"; diff=$((diff + 1)); continue
     fi
@@ -66,5 +81,5 @@ for d in "$@"; do
     fi
   done
 done
-echo "diff089: $same same, $refused refused, $allow allowed, $no89 not compiled by 0.8.9, $diff different"
-[ $diff = 0 ]
+echo "diff089: $same same, $refused refused, $allow allowed, $no89 not compiled by 0.8.9, $failed failed, $diff different"
+[ $diff = 0 ] && [ $failed = 0 ]
