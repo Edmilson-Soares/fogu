@@ -118,6 +118,8 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
     while !t.is_null() {
         let guard = (*t).stack.base as usize;
         if (guard..guard + GUARD_BYTES).contains(&at) {
+            // `fogu test`: whose task it was, first
+            crate::base::test::dying_by_signal((*t).owner);
             libc::write(2, OVERFLOW.as_ptr().cast(), OVERFLOW.len());
             libc::_exit(1);
         }
@@ -131,6 +133,7 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
         libc::_exit(1);
     }
     // another fault: it happens again, and ends the program as before
+    crate::base::test::dying_by_signal(crate::base::test::owner_now());
     libc::signal(signal, libc::SIG_DFL);
 }
 

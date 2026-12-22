@@ -28,6 +28,7 @@ fn settings<R>(f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
         }
         #[cfg(unix)]
         if let Some(fd) = map.get("EVENTS").and_then(|w| w.strip_prefix("fd:")).and_then(|n| n.parse::<i32>().ok()) {
+            EVENTS_FD.store(fd, SeqCst);
             unsafe {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                 libc::fcntl(fd + 1, libc::F_SETFD, libc::FD_CLOEXEC);
@@ -36,6 +37,11 @@ fn settings<R>(f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
         map
     });
     f(map)
+}
+
+/// Does `fogu test` follow this program (its events)?
+pub fn followed() -> bool {
+    !setting("EVENTS").is_empty()
 }
 
 /// A setting of `fogu test`, or "".
@@ -58,11 +64,69 @@ fn event(text: &[u8]) {
         // one event at a time, of all the cores
         static ONE: Mutex<()> = Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        write_all(fd, &[text, b"\n"].concat());
-        let mut answer = 0u8;
+        let mut token = Token::new();
+        write_all(fd, &[token.text(), b" ", text, b"\n"].concat());
+        token.wait(fd + 1);
+        return;
+    }
+    // in the output, where it may come after the beginning of a line: it starts with the mark
+    Stream::Out.write([b"\x01fogu-test ", way.as_bytes(), b" ", text, b"\n"].concat());
+    Stream::Out.flush();
+}
+
+/// The file descriptor of the events (FOGU_TEST_EVENTS=fd:3), or -1: for the handlers of signals, which
+/// cannot read the settings.
+#[cfg(unix)]
+static EVENTS_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// What marks an event and its answer, `pid.n`: an answer that is not for this event (one that a copy which
+/// was ended did not read) is left aside. Written without allocating, for the handlers of signals.
+#[cfg(unix)]
+struct Token {
+    bytes: [u8; 48],
+    len: usize,
+}
+
+#[cfg(unix)]
+impl Token {
+    fn new() -> Token {
+        static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut token = Token { bytes: [0; 48], len: 0 };
+        token.number(unsafe { libc::getpid() } as u64);
+        token.bytes[token.len] = b'.';
+        token.len += 1;
+        token.number(SENT.fetch_add(1, SeqCst));
+        token
+    }
+
+    fn number(&mut self, n: u64) {
+        let mut digits = [0u8; 20];
+        let (mut n, mut count) = (n, 0);
         loop {
-            match unsafe { libc::read(fd + 1, (&raw mut answer).cast(), 1) } {
-                // `fogu test` is gone: nobody follows the tests, nor ends them
+            digits[count] = b'0' + (n % 10) as u8;
+            count += 1;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        for i in (0..count).rev() {
+            self.bytes[self.len] = digits[i];
+            self.len += 1;
+        }
+    }
+
+    fn text(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Until the answer to this event comes; if `fogu test` is gone, nobody follows the tests, nor ends them.
+    fn wait(&mut self, answers: i32) {
+        let mut line = [0u8; 48];
+        let mut len = 0;
+        loop {
+            let mut byte = 0u8;
+            match unsafe { libc::read(answers, (&raw mut byte).cast(), 1) } {
                 0 => unsafe {
                     if libc::getpgrp() == libc::getpid() {
                         libc::kill(0, libc::SIGKILL);
@@ -70,13 +134,55 @@ fn event(text: &[u8]) {
                     libc::_exit(1)
                 },
                 n if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
-                _ => return,
+                n if n < 0 => return,
+                _ if byte == b'\n' => {
+                    if &line[..len] == self.text() {
+                        return;
+                    }
+                    len = 0;
+                }
+                _ => {
+                    if len < line.len() {
+                        line[len] = byte;
+                    }
+                    len += 1;
+                }
             }
         }
     }
-    // in the output, where it may come after the beginning of a line: it starts with the mark
-    Stream::Out.write([b"\x01fogu-test ", way.as_bytes(), b" ", text, b"\n"].concat());
-    Stream::Out.flush();
+}
+
+/// In a handler of a signal that ends the program, in a task: `fogu test` is told whose task it was, as
+/// `dying` does, without locks or allocating.
+#[cfg(unix)]
+pub unsafe fn dying_by_signal(owner: i64) {
+    let fd = EVENTS_FD.load(SeqCst);
+    if fd < 0 || owner == -1 {
+        return;
+    }
+    let mut token = Token::new();
+    let mut line = Token { bytes: [0; 48], len: 0 };
+    line.bytes[..token.len].copy_from_slice(token.text());
+    line.len = token.len;
+    for &b in b" task " {
+        line.bytes[line.len] = b;
+        line.len += 1;
+    }
+    if owner < 0 {
+        line.bytes[line.len] = b'-';
+        line.len += 1;
+    }
+    line.number(owner.unsigned_abs());
+    line.bytes[line.len] = b'\n';
+    line.len += 1;
+    write_all(fd, line.text());
+    token.wait(fd + 1);
+}
+
+/// The owner of the task that runs now on this core, in a handler of a signal (-1: the main one).
+#[cfg(unix)]
+pub unsafe fn owner_now() -> i64 {
+    crate::runtime::task::spawned_owner().unwrap_or(-1)
 }
 
 #[cfg(unix)]
@@ -142,6 +248,8 @@ pub unsafe extern "C" fn fogu_test_event(text: Str) {
 /// The program ends itself, with `exit(code)`: under `fogu test`, a test or a hook that does it fails, and
 /// it says so.
 pub fn exiting(code: i64) {
+    // `exit` in a task: whose it was first
+    dying();
     event(format!("exit {}", code & 255).as_bytes());
 }
 
@@ -162,9 +270,11 @@ pub fn serve() {
         // a process of its own: an overflow of the main stack is shown as in a copy
         if !setting("EVENTS").is_empty() {
             unsafe { crate::runtime::system::watch_main_stack() };
+            watch_endings();
         }
         return;
     }
+    watch_endings();
     let say = |text: String| event(text.as_bytes());
     say("ready".into());
     let mut input = Vec::new();
@@ -209,6 +319,14 @@ pub fn serve() {
             say(format!("status {}", 1 << 8));
             continue;
         }
+        // the copy has ended, and is not yet taken away: its group is ended while its number is still its own
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            while libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {}
+            libc::kill(-pid, libc::SIGKILL);
+        }
         let mut status = 0;
         while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 {
             if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
@@ -216,6 +334,29 @@ pub fn serve() {
             }
         }
         say(format!("status {status}"));
+    }
+}
+
+/// Under `fogu test`, how the program can end besides `die` and `exit`: a panic of the runtime, and the
+/// signals of a crash. In a task, whose task it was is said first; then it ends as it would have.
+fn watch_endings() {
+    let shown = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        dying();
+        shown(info)
+    }));
+    #[cfg(unix)]
+    unsafe {
+        extern "C" fn crash(signal: libc::c_int) {
+            unsafe {
+                dying_by_signal(owner_now());
+                libc::signal(signal, libc::SIG_DFL);
+                libc::raise(signal);
+            }
+        }
+        for signal in [libc::SIGILL, libc::SIGFPE, libc::SIGABRT] {
+            libc::signal(signal, crash as *const () as libc::sighandler_t);
+        }
     }
 }
 
@@ -230,12 +371,44 @@ pub fn follow_group(pid: i32) {
 }
 
 /// Ends the process `pid` and the programs of its group: a run of the tests that takes too long, or what
-/// is left of one that ended.
+/// is left of one that ended. Only while `pid`, the leader, is not yet taken away (`waitpid`): until then
+/// the number is still its own.
 #[cfg(unix)]
 pub fn kill_group(pid: i32) {
     if pid > 0 {
         unsafe { libc::kill(-pid, libc::SIGKILL) };
-        let _ = GROUPS.iter().any(|g| g.compare_exchange(pid, 0, SeqCst, SeqCst).is_ok());
+        forget_group(pid);
+    }
+}
+
+/// Ends the copy `pid` of a process of the tests (`serve`), which ends its group before it takes it away.
+#[cfg(unix)]
+pub fn kill_copy(pid: i32) {
+    if pid > 0 {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+/// A group that `fogu test` no longer follows (`follow_group`).
+#[cfg(unix)]
+pub fn forget_group(pid: i32) {
+    let _ = GROUPS.iter().any(|g| g.compare_exchange(pid, 0, SeqCst, SeqCst).is_ok());
+}
+
+/// Has the child `pid` ended? It is not taken away (`WNOWAIT`), so that its group can still be ended.
+/// Waits for it if `wait`.
+#[cfg(unix)]
+pub fn ended(pid: i32, wait: bool) -> bool {
+    let options = libc::WEXITED | libc::WNOWAIT | if wait { 0 } else { libc::WNOHANG };
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, options) } == 0 {
+            return unsafe { info.si_pid() } == pid;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            // not a child that can be waited for: as if it had ended
+            return true;
+        }
     }
 }
 
@@ -336,10 +509,16 @@ pub fn follow(out: std::os::fd::OwnedFd, events: std::os::fd::OwnedFd, answers: 
             open[1] = read(1, &mut kept);
             while let Some(end) = kept[1].iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = kept[1].drain(..=end).collect();
-                if !give(true, String::from_utf8_lossy(&line[..end]).into_owned()) {
+                // `token event`: the event, and the token is the answer
+                let line = &line[..end];
+                let (token, event) = match line.iter().position(|&b| b == b' ') {
+                    Some(at) => (&line[..at], &line[at + 1..]),
+                    None => (&line[..0], line),
+                };
+                if !give(true, String::from_utf8_lossy(event).into_owned()) {
                     return;
                 }
-                write_all(answers.as_raw_fd(), b"\n");
+                write_all(answers.as_raw_fd(), &[token, b"\n"].concat());
             }
         } else if ready(0) {
             open[0] = read(0, &mut kept);

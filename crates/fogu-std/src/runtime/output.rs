@@ -19,6 +19,15 @@ extern "C" {
     static mut stderr: *mut FILE;
 }
 
+/// Did what the program wrote last, to either stream, end a line? (What the C functions write is not seen.)
+static AT_LINE_START: AtomicBool = AtomicBool::new(true);
+
+fn wrote(text: &[u8]) {
+    if let Some(&last) = text.last() {
+        AT_LINE_START.store(last == b'\n', Relaxed);
+    }
+}
+
 /// What is printed goes to the line of the core, also if there is only one.
 static TO_TEXT: AtomicBool = AtomicBool::new(false);
 
@@ -63,6 +72,7 @@ impl Stream {
             return unsafe { (*task::core()).line.extend_from_slice(text) };
         }
         unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), self.file()) };
+        wrote(text);
     }
 
     /// What this core wrote goes to the stream of the process.
@@ -70,6 +80,7 @@ impl Stream {
         if task::several() {
             let line = unsafe { &mut (*task::core()).line };
             unsafe { libc::fwrite(line.as_ptr().cast(), 1, line.len(), Stream::Out.file()) };
+            wrote(line);
             line.clear();
         }
     }
@@ -91,7 +102,9 @@ pub extern "C" fn fogu_flush() {
 pub fn die(message: impl AsRef<[u8]>) -> ! {
     fogu_flush();
     crate::base::test::dying();
-    let line = [b"error: ", message.as_ref(), b"\n"].concat();
+    // under `fogu test`, the message has a line of its own after what the test wrote
+    let apart: &[u8] = if crate::base::test::followed() && !AT_LINE_START.load(Relaxed) { b"\n" } else { b"" };
+    let line = [apart, b"error: ", message.as_ref(), b"\n"].concat();
     Stream::Error.write(line);
     if task::several() {
         // the other cores are still running: nothing is torn down under them

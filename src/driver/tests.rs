@@ -525,7 +525,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     }
                 }
                 "pass" | "fail" => {
-                    let outcome = if kind == "pass" { Outcome::Passed } else { Outcome::Failed(std::mem::take(&mut output) + &message(rest)) };
+                    let outcome = if kind == "pass" { Outcome::Passed } else { Outcome::Failed(whole_lines(std::mem::take(&mut output)) + &message(rest)) };
                     // without `start`: its beforeAll failed
                     let time = if matches!(place, Place::Test(..)) { now - started } else { Duration::ZERO };
                     state.report(number, outcome, time);
@@ -550,7 +550,7 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     place = Place::Top;
                 }
                 "hookfail" => {
-                    let text = std::mem::take(&mut output) + &message(rest);
+                    let text = whole_lines(std::mem::take(&mut output)) + &message(rest);
                     let name = state.hook(number, "afterAll");
                     state.reports.push(Report { name, outcome: Outcome::Failed(text), time: now - started });
                 }
@@ -797,43 +797,56 @@ fn follow(child: &mut std::process::Child, items: &mpsc::Receiver<Item>, timeout
     fogu_std::base::test::follow_group(child.id() as i32);
     let mut since = Instant::now();
     let mut limit = timeout.max(COMPILING);
-    let mut status = None;
-    let ended = loop {
+    let mut exited = false;
+    let mut timed_out = false;
+    loop {
         // after the end, what it wrote is already in the pipes
-        let left = if status.is_some() { Duration::from_millis(100) } else { limit.saturating_sub(since.elapsed()).min(Duration::from_millis(10)) };
+        let left = if exited { Duration::from_millis(100) } else { limit.saturating_sub(since.elapsed()).min(Duration::from_millis(10)) };
         match items.recv_timeout(left) {
             Ok(next) => {
                 let now = Instant::now();
-                if item(next, now) && status.is_none() {
+                if item(next, now) && !exited {
                     since = now;
                     limit = timeout;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break match status.map_or_else(|| child.wait(), Ok) {
-                    Ok(status) => Ended::Status(status),
-                    Err(e) => Ended::NotStarted(e.to_string()),
-                };
+                has_ended(child, true);
+                break;
             }
+            Err(mpsc::RecvTimeoutError::Timeout) if exited => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Some(status) = status {
-                    break Ended::Status(status);
-                }
-                match child.try_wait() {
-                    Ok(Some(ended)) => status = Some(ended),
-                    Ok(None) if since.elapsed() < limit => {}
-                    _ => {
-                        end_group(child.id());
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break Ended::TimedOut;
-                    }
+                if has_ended(child, false) {
+                    exited = true;
+                } else if since.elapsed() >= limit {
+                    timed_out = true;
+                    break;
                 }
             }
         }
-    };
+    }
+    // the process has ended or is ended, and is not yet taken away: its group is ended with it
     end_group(child.id());
-    ended
+    let _ = child.kill();
+    match child.wait() {
+        _ if timed_out => Ended::TimedOut,
+        Ok(status) => Ended::Status(status),
+        Err(e) => Ended::NotStarted(e.to_string()),
+    }
+}
+
+/// Has the process ended? On Unix it is not taken away (`waitpid`), so that its group can still be ended.
+fn has_ended(child: &mut std::process::Child, wait: bool) -> bool {
+    #[cfg(unix)]
+    return fogu_std::base::test::ended(child.id() as i32, wait);
+    #[cfg(not(unix))]
+    {
+        if wait {
+            let _ = child.wait();
+            return true;
+        }
+        child.try_wait().map_or(true, |status| status.is_some())
+    }
 }
 
 /// The processes that run the registered tests of a file. On Unix, `fogu jit` compiles the file once and
@@ -936,13 +949,16 @@ impl Runs<'_> {
                         Item::Output(_) => None,
                     };
                     match control {
+                        // only the first: a test could say another
+                        Some(("pid", _)) if pid > 0 => {}
                         Some(("pid", n)) => {
                             pid = n;
                             fogu_std::base::test::follow_group(pid as i32);
                             since = now;
                         }
                         Some(("status", status)) => {
-                            end_group(pid as u32);
+                            // the process that copies has ended its group already, before taking it away
+                            fogu_std::base::test::forget_group(pid as i32);
                             return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32)));
                         }
                         _ => {
@@ -953,12 +969,15 @@ impl Runs<'_> {
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if killed.is_none() && pid > 0 => {
-                    end_group(pid as u32);
+                    // the process that copies ends its group, when it ends
+                    fogu_std::base::test::kill_copy(pid as i32);
                     killed = Some(Ended::TimedOut);
                     since = Instant::now();
                 }
                 Err(_) => {
-                    end_group(pid as u32);
+                    // the process that copies is gone: the copy is no longer its child, and may have been taken away
+                    fogu_std::base::test::kill_copy(pid as i32);
+                    fogu_std::base::test::forget_group(pid as i32);
                     self.server = None;
                     return killed.unwrap_or(Ended::NotStarted("the process of the tests ended".into()));
                 }
@@ -978,6 +997,14 @@ impl Runs<'_> {
         };
         follow(&mut child, &items, self.timeout, item)
     }
+}
+
+/// What a test wrote, ended by a newline if it has none, before a message.
+fn whole_lines(mut text: String) -> String {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 fn print_indented(text: &str) {

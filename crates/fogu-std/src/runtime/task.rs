@@ -25,7 +25,7 @@ pub struct Task {
     prior: *mut Task,
     pub later: *mut Task,
     /// For `fogu test`: the test that started it, or -1.
-    owner: i64,
+    pub(crate) owner: i64,
 }
 
 impl Task {
