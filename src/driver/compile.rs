@@ -82,7 +82,8 @@ fn program(input: Option<&Path>) -> Result<(PathBuf, Option<Project>), String> {
 
 /// Is there what it takes to link for this target?
 fn can_link(target: &'static Target) -> Result<(), String> {
-    prebuilt::files(toolchain::find_for(Some(target))?.prebuilt()).map(drop)
+    // the library with TLS is there for every target
+    prebuilt::files(toolchain::find_for(Some(target))?.prebuilt(), true).map(drop)
 }
 
 pub fn run(args: &[String]) -> Result<u8, String> {

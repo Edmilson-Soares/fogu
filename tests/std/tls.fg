@@ -1,0 +1,446 @@
+import * as certs from "./tls/certs"
+import * as tcp from "fogu:net/tcp"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+// An echo server: one task per connection.
+fn echo(server: tls.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        fg answer(conn)
+    }
+}
+
+fn answer(conn: tls.Stream) {
+    while true {
+        const line, err = conn.readLine()
+        if err { break }
+        if line == nil { break }
+        const _, failed = conn.writeLine("echo " + line)
+        if failed { break }
+    }
+    conn.close()
+}
+
+fn serving(cert: str, key: str): (tls.Server, error) {
+    const server = tls.listen("127.0.0.1:0", &new tls.ServerOptions(cert, key))?
+    fg echo(server.share())
+    return server, nil
+}
+
+fn trusting(ca: str): tls.Options {
+    let o = new tls.Options()
+    o.ca = String(ca)
+    return o
+}
+
+// What goes wrong, without the address, which changes.
+fn problem(address: str, o: &tls.Options): String {
+    const s, err = tls.connectWith(address, o)
+    if err { return err.message.replace(address, "server") }
+    s.close()
+    return "nothing"
+}
+
+// The server may notice after the client does.
+fn failures(server: &tls.Server, count: int): String {
+    for i in 0..1000 { if server.failedHandshakes() < count { time.sleep(5) } }
+    return `${server.failedHandshakes()} ${server.lastError() ?? "none"}`
+}
+
+fn ask(s: &tls.Stream, text: str): (String, error) {
+    s.writeLine(text)?
+    return s.readLine()? ?? "end", nil
+}
+
+fn basics() {
+    const server = serving(certs.server, certs.key)?
+    const c = tls.connectWith(server.addr(), &trusting(certs.root))?
+    print(ask(&c, "hello")?, c.protocol, c.cipher != "", c.alpn == nil, c.serverName == nil, c.peer() == server.addr())
+    const cert = c.peerCert()?
+    if cert != nil { print(cert.subject, "|", cert.issuer, "|", cert.names) }
+    c.close()
+    print(c.isOpen())
+
+    // the name can be another one than the address, also one that `*` allows
+    for name in ["localhost", "a.test.example"] {
+        let o = trusting(certs.root)
+        o.serverName = String(name)
+        const s = tls.connectWith(server.addr(), &o)?
+        print(ask(&s, name)?, s.serverName ?? "none")
+        s.close()
+    }
+
+    // an RSA certificate, and any bytes, many of them, while the other side also writes
+    const rsa = serving(certs.rsa, certs.rsaKey)?
+    const big = tls.connectWith(rsa.addr(), &trusting(certs.root))?
+    const size = 300000
+    fg writeLines(big.share(), size)
+    let total = 0
+    while total < size * 2 {
+        const part = big.receive()?
+        if part == nil { break }
+        total += len(part)
+    }
+    print(total >= size * 2)
+    big.close()
+
+    // what is wrong with each certificate
+    print(problem(server.addr(), &new tls.Options()))
+    const expired = serving(certs.expired, certs.key)?
+    print(problem(expired.addr(), &trusting(certs.root)))
+    const other = serving(certs.other, certs.key)?
+    print(problem(other.addr(), &trusting(certs.root)))
+    let wrongName = trusting(certs.root)
+    wrongName.serverName = "b.a.test.example"
+    print(problem(server.addr(), &wrongName))
+    let anyone = new tls.Options()
+    anyone.insecure = true
+    print(problem(expired.addr(), &anyone), problem(other.addr(), &anyone))
+    print(failures(&server, 2))
+    server.close()
+    rsa.close()
+    expired.close()
+    other.close()
+    return nil, nil
+}
+
+fn writeLines(s: tls.Stream, size: int) {
+    const line = "x".repeat(99)
+    for i in 0..size / 50 { const _, err = s.writeLine(line) if err { return } }
+}
+
+// A certificate of the client, with an authority that only the server knows.
+fn clients() {
+    let options = new tls.ServerOptions(certs.server, certs.key)
+    options.ca = String(certs.root)
+    const server = tls.listen("127.0.0.1:0", &options)?
+    fg greet(server.share())
+    let o = trusting(certs.root)
+    const none, e1 = tls.connectWith(server.addr(), &o)
+    // the server only looks at it after the client has finished its part
+    if e1 { print("early") } else {
+        const _, refused = none.readLine()
+        print(refused)
+        none.close()
+    }
+    o.cert = String(certs.client)
+    o.key = String(certs.key)
+    const ana = tls.connectWith(server.addr(), &o)?
+    print(ana.readLine()? ?? "end")
+    ana.close()
+    print(failures(&server, 1))
+    server.close()
+
+    options.optionalClient = true
+    const open = tls.listen("127.0.0.1:0", &options)?
+    fg greet(open.share())
+    const anyone = tls.connectWith(open.addr(), &trusting(certs.root))?
+    print(anyone.readLine()? ?? "end")
+    anyone.close()
+    open.close()
+    return nil, nil
+}
+
+fn nameOf(conn: &tls.Stream): (String, error) {
+    const cert = conn.peerCert()?
+    if cert == nil { return "nobody", nil }
+    return String(cert.subject), nil
+}
+
+fn greet(server: tls.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        const name, e = nameOf(&conn)
+        if e { return }
+        const _, failed = conn.writeLine("hi " + name)
+        if failed { print("not written") }
+        conn.close()
+    }
+}
+
+// The protocol that both sides have, and what has none in common.
+fn protocols() {
+    let options = new tls.ServerOptions(certs.server, certs.key)
+    options.alpn = ["b/1", "a/1"]
+    const server = tls.listen("127.0.0.1:0", &options)?
+    fg echo(server.share())
+    let o = trusting(certs.root)
+    o.alpn = ["a/1", "c/1"]
+    const s = tls.connectWith(server.addr(), &o)?
+    print(s.alpn ?? "none", s.share().alpn ?? "none")
+    s.close()
+    o.alpn = ["c/1"]
+    print(problem(server.addr(), &o))
+    server.close()
+    return nil, nil
+}
+
+// STARTTLS: the connection begins without TLS.
+fn upgrades() {
+    const server = tcp.server("127.0.0.1:0")?
+    const refused = chan<String>(1)
+    fg upgradeOne(server.share(), refused)
+    const c = tcp.connect(server.addr())?
+    c.write("STARTTLS\n")?
+    print(c.readLine()? ?? "end")
+    let o = trusting(certs.root)
+    o.serverName = "localhost"
+    const s = tls.upgrade(c, &o)?
+    print(ask(&s, "data")?)
+    // the same connection, as what takes a `tcp.Stream` sees it
+    const same = s.stream()
+    same.write("again\n")?
+    print(same.readLine()? ?? "end")
+    s.close()
+
+    // what came before TLS, and nobody read, could be of someone in the middle
+    const early = tcp.connect(server.addr())?
+    early.write("STARTTLS\ninjected\n")?
+    print(early.readLine()? ?? "end")
+    print(<-refused ?? "closed")
+    early.close()
+    server.close()
+    return nil, nil
+}
+
+fn upgradeOne(server: tcp.Server, refused: chan<String>) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        const _, e1 = conn.readLine()
+        const _, e2 = conn.write("OK\n")
+        if e1 || e2 { print("no start") return }
+        const s, e3 = tls.upgradeServer(conn, &new tls.ServerOptions(certs.server, certs.key))
+        if e3 { refused <- String(e3.message) } else { fg answer(s) }
+    }
+}
+
+// What does not go well on the way.
+fn accidents() {
+    const server = serving(certs.server, certs.key)?
+    // not TLS, to a server that speaks it; and the reverse
+    const plain = tcp.connect(server.addr())?
+    plain.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")?
+    plain.setTimeout(3000)
+    const answer = plain.receiveAll()?
+    print(len(answer) > 0, answer[0] == 21)             // an alert of TLS, and the end
+    plain.close()
+    print(failures(&server, 1))
+    const other = tcp.server("127.0.0.1:0")?
+    fg sayPlain(other.share())
+    print(problem(other.addr(), &trusting(certs.root)))
+    other.close()
+
+    // a server of TLS 1.0 or 1.1 answers the first message with an alert: handshake_failure, protocol_version
+    for code in [40, 70] {
+        const old = tcp.server("127.0.0.1:0")?
+        fg sayAlert(old.share(), code)
+        print(problem(old.addr(), &trusting(certs.root)))
+        old.close()
+    }
+
+    // nobody answers, and somebody who leaves
+    const silent = tcp.server("127.0.0.1:0")?
+    let o = trusting(certs.root)
+    o.timeout = 50
+    print(problem(silent.addr(), &o))
+    const first = silent.accept()?
+    first.close()
+    fg leave(silent.share())
+    o.timeout = 5000
+    print(problem(silent.addr(), &o))
+    silent.close()
+
+    // one that connects and says nothing does not delay the others
+    const slow = tcp.connect(server.addr())?
+    const quick = tls.connectWith(server.addr(), &trusting(certs.root))?
+    print(ask(&quick, "quick")?)
+    quick.setTimeout(30)
+    const _, late = quick.read()
+    print(late)
+    quick.close()
+    slow.close()
+
+    // and it does not stay for ever
+    let hurried = new tls.ServerOptions(certs.server, certs.key)
+    hurried.timeout = 50
+    const strict = tls.listen("127.0.0.1:0", &hurried)?
+    const mute = tcp.connect(strict.addr())?
+    print(failures(&strict, 1))
+    mute.close()
+    strict.close()
+
+    // cut in the middle: without the end of TLS, what arrived is not everything
+    const through = tcp.server("127.0.0.1:0")?
+    fg cut(through.share(), server.addr())
+    const c = tls.connectWith(through.addr(), &trusting(certs.root))?
+    c.writeLine("one")?
+    print(c.readLine()? ?? "end")
+    const _, missing = c.readAll()
+    print(missing)
+    c.close()
+    through.close()
+
+    // the end of one side: the other one can still write
+    const half = tls.connectWith(server.addr(), &trusting(certs.root))?
+    half.write("last\n")?
+    half.finish()
+    const _, closed = half.write("x")
+    print(closed != nil, half.readAll()?)
+    half.close()
+    const _, after = half.readLine()
+    print(after)
+
+    server.close()
+    const _, stopped = server.accept()
+    print(stopped)
+    return nil, nil
+}
+
+fn sayAlert(server: tcp.Server, code: int) {
+    const conn, err = server.accept()
+    if err { return }
+    const _, e1 = conn.receive()
+    const _, e2 = conn.write(&bytes([21, 3, 1, 0, 2, 2, code]))
+    if e1 || e2 { print("not written") }
+    conn.finish()
+    const _, rest = conn.receiveAll()
+    if rest { print("cut") }
+    conn.close()
+}
+
+fn sayPlain(server: tcp.Server) {
+    const conn, err = server.accept()
+    if err { return }
+    const _, e = conn.write("HTTP/1.1 400 Bad Request\r\n\r\n")
+    if e { print("not written") }
+    conn.finish()
+    const _, rest = conn.receiveAll()
+    if rest { print("cut") }
+    conn.close()
+}
+
+fn leave(server: tcp.Server) {
+    const conn, err = server.accept()
+    if err { return }
+    const _, e = conn.receive()
+    if e { print("nothing") }
+    conn.close()
+}
+
+// Takes the bytes from one side to the other, and stops without the end of TLS.
+fn cut(server: tcp.Server, to: String) {
+    const a, e1 = server.accept()
+    if e1 { return }
+    const b, e2 = tcp.connect(to)
+    if e2 { return }
+    fg carry(a.share(), b.share())
+    b.setTimeout(400)
+    carry(b.share(), a.share())
+    a.close()
+    b.close()
+}
+
+fn carry(from: tcp.Stream, to: tcp.Stream) {
+    while true {
+        const part, err = from.receive()
+        if err { return }
+        if part == nil { return }
+        const _, failed = to.write(part)
+        if failed { return }
+    }
+}
+
+fn certificates() {
+    const pair = tls.selfSigned(&["localhost", "127.0.0.1", "::1"])?
+    print(pair.cert.starts_with("-----BEGIN CERTIFICATE-----\n"), pair.key.starts_with("-----BEGIN PRIVATE KEY-----\n"))
+    const own = tls.parseCert(&bytes(pair.cert))?
+    print(own.subject, own.commonName ?? "none", own.names, own.selfSigned, own.ca, own.expired, own.daysLeft, own.signature, own.keyType, own.keyBits)
+    const server = serving(pair.cert, pair.key)?
+    const s = tls.connectWith(server.addr(), &trusting(pair.cert))?
+    const shown = s.peerCert()?
+    if shown != nil { print(ask(&s, "own")?, shown.sha256 == own.sha256) }
+    s.close()
+    print(problem(server.addr(), &trusting(certs.root)))
+    server.close()
+
+    for text in [String(certs.root), String(certs.server), String(certs.rsa), String(certs.expired)] {
+        const c = tls.parseCert(&bytes(text))?
+        print(c.subject, "|", c.issuer, "|", c.names, c.serial, c.notBefore, c.notAfter, c.expired, c.selfSigned, c.ca, c.signature, c.keyType, c.keyBits)
+    }
+    const _, e1 = tls.parseCert(&bytes("hello"))
+    const _, e2 = tls.selfSigned(&["olá"])
+    const _, e3 = tls.selfSignedFor(&["a"], 0)
+    const none: list<String> = []
+    const _, e4 = tls.selfSigned(&none)
+    print(e1, e2, e3, e4)
+
+    // what the options cannot be
+    const _, e5 = tls.listen("127.0.0.1:0", &new tls.ServerOptions("", ""))
+    const _, e6 = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.rsaKey))
+    const _, e7 = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.server))
+    const _, e8 = tls.listen("127.0.0.1:0", &new tls.ServerOptions("no/such/file.pem", certs.key))
+    let optional = new tls.ServerOptions(certs.server, certs.key)
+    optional.optionalClient = true
+    const _, e9 = tls.listen("127.0.0.1:0", &optional)
+    print(e5)
+    print(e6)
+    print(e7)
+    print(e8.message.starts_with("cert: no/such/file.pem: "))     // and then what the system says
+    print(e9)
+    // a key and a certificate that are PEM but not what they say, in words
+    const _, e10 = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"))
+    const _, e11 = tls.listen("127.0.0.1:0", &new tls.ServerOptions("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", certs.key))
+    print(e10)
+    print(e11)
+
+    // a certificate that is only for clients (EKU clientAuth), and an IPv6 address as people write it
+    const clientOnly = serving(certs.client, certs.key)?
+    let asClient = trusting(certs.root)
+    asClient.serverName = "client"
+    print(problem(clientOnly.addr(), &asClient))
+    clientOnly.close()
+    const six = tls.selfSigned(&["::1"])?
+    const sixServer = serving(six.cert, six.key)?
+    let byName = trusting(six.cert)
+    byName.serverName = "localhost"
+    print(problem(sixServer.addr(), &byName))
+    sixServer.close()
+    return nil, nil
+}
+
+// Many at the same time.
+fn client(address: String, n: int, done: chan<bool>) {
+    const good, err = talk(address, n)
+    done <- !err && good
+}
+fn talk(address: str, n: int): (bool, error) {
+    const s = tls.connectWith(address, &trusting(certs.root))?
+    let good = true
+    for i in 0..20 { if ask(&s, `${n}:${i}`)? != `echo ${n}:${i}` { good = false } }
+    s.close()
+    return good, nil
+}
+fn many() {
+    const server = serving(certs.server, certs.key)?
+    const done = chan<bool>()
+    for n in 0..30 { fg client(server.addr(), n, done) }
+    let good = 0
+    for n in 0..30 { if <-done ?? false { good += 1 } }
+    print(good, server.failedHandshakes())
+    server.close()
+    return nil, nil
+}
+
+fn main() {
+    basics()?
+    clients()?
+    protocols()?
+    upgrades()?
+    accidents()?
+    certificates()?
+    many()?
+}

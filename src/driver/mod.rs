@@ -195,11 +195,18 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let compiler = toolchain::find_for(target)?;
     let native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
     let obj = out.with_extension("o");
-    with_llvm_for(ir, opt, compiler.triple, |m, machine| llvm::write_object(m, machine, &obj))?;
+    let tls = with_llvm_for(ir, opt, compiler.triple, |m, machine| {
+        // `fogu:http` can do more than the program asks of it. A library of `[link]` can call by its name any
+        // function that has one that C can write, so with one those stay
+        let rest = if llvm::declares(m, "fogu_tls_") { Some(llvm::reached(m, machine, !native.is_empty())?) } else { None };
+        let m = rest.as_ref().unwrap_or(m);
+        llvm::write_object(m, machine, &obj)?;
+        Ok(llvm::declares(m, "fogu_tls_"))
+    })?;
     // the runtime is only linked when the program uses it
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
-        for (name, content) in prebuilt::files(compiler.prebuilt())? {
+        for (name, content) in prebuilt::files(compiler.prebuilt(), tls)? {
             files.push((out.with_extension(name), content));
         }
     }
