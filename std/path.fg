@@ -83,11 +83,13 @@ export fn isInside(base: str, path: str): bool { unsafe { return fogu_io_is_insi
 // dot or a space: those open something else than the file of that name. Elsewhere they are names like others.
 export fn safeJoin(base: str, name: str): (String, error) {
     const full = base + "/" + name
-    if isAbsolute(name) || !isInside(base, full) { return nil, error(name + ": is outside the folder") }
+    if isAbsolute(name) { return nil, error(name + ": is outside the folder") }
+    // Before `isInside`, which asks the system about the path: on Windows that already opens the device.
     unsafe {
         if fogu_io_windows_name(name) != 0 {
             return nil, error(name + ": is not a safe name on Windows (a device such as CON or NUL, a ':', or a part that ends in a dot or a space)")
         }
     }
+    if !isInside(base, full) { return nil, error(name + ": is outside the folder") }
     return normalize(full), nil
 }
