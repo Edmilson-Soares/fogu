@@ -40,13 +40,14 @@ fn items(): list<String> {
     return all
 }
 
-// A file with a zero byte is not text: it is an error.
+// A file with a zero byte, or that is not UTF-8, is not text: it is an error, and nothing is replaced.
+// `readBytes(path)?.text()` turns what is not UTF-8 into U+FFFD, on purpose.
 export fn readText(path: str): (String, error) {
     unsafe { check(fogu_io_read(path))? }
     return text(), nil
 }
 
-// Without the line endings.
+// Without the line endings. The same errors as `readText`.
 export fn readLines(path: str): (list<String>, error) {
     unsafe {
         check(fogu_io_read(path))?

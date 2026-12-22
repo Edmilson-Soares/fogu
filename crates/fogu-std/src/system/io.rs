@@ -114,6 +114,10 @@ fn read(p: &[u8], out: &mut Vec<u8>, binary: bool) -> Done {
     if !binary && out.contains(&0) {
         return Err(problem(p, "is not text: it has a zero byte (readBytes takes any file)"));
     }
+    // replacing what is not UTF-8 would change the file when it is written back
+    if !binary && std::str::from_utf8(out).is_err() {
+        return Err(problem(p, "is not UTF-8 text (readBytes takes any file)"));
+    }
     Ok(())
 }
 #[no_mangle]

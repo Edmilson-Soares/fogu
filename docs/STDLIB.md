@@ -167,7 +167,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
 | `realpath(path)` `cwd()` `tempDir()` | |
 
-A file with a zero byte is not text, and `readText` refuses it: `readBytes` takes any file. Reading a file stops all the tasks until it finishes.
+A file with a zero byte, or with bytes that are not UTF-8, is not text: `readText` and `readLines` give an error, and never change what they read, so a file read and written back is the same. `readBytes` takes any file, and `readBytes(path)?.text()` turns what is not UTF-8 into U+FFFD, on purpose. Reading a file stops all the tasks until it finishes.
 
 ### `io.path`
 
