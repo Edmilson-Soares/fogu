@@ -725,12 +725,13 @@ pub unsafe extern "C" fn fogu_toml_next() -> i64 {
         Some(Event::Float(_)) => b'f',
         Some(Event::Bool(_)) => b't',
         Some(Event::Open(c) | Event::Close(c)) => *c,
-        None => {
-            r.events = Vec::new();
-            r.at = 0;
-            b'z'
-        }
+        None => b'z',
     };
+    // the last one is the end of the table of the whole text: nothing is kept after it
+    if r.at >= r.events.len() {
+        r.events = Vec::new();
+        r.at = 0;
+    }
     i64::from(token)
 }
 /// Of the key or the text that `fogu_toml_next` has just given.
