@@ -40,6 +40,7 @@
 #                    X * (RSS with B + RSS with C) + M megabytes; A, B, C are argument lists with
 #                    commas for spaces (e.g. 100000,100000). All runs must exit 0.
 #   rsscores N...    measure `rss` and `rsscmp` with FOGU_CORES=N, for each N (by default 1)
+#   checktime S      `fogu check` must finish in S seconds (a check that is linear in the size of the program)
 #   maxtime S        the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
@@ -109,7 +110,14 @@ for name in $names; do
   note() { problems="$problems; $1: $why"; }
   ok() { case "|$hows|" in *"|$how|"*) ;; *) hows="${hows:+$hows|}$how" ;; esac; }
 
+  ct=$(opt checktime)
+  t0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
   limit 120 "$fogu" check "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
+  if [ -n "$ct" ]; then
+    secs=$(perl -MTime::HiRes=time -e 'printf "%.2f", time - shift' "$t0")
+    echo "  checktime $name: $secs s" | tee -a "$results"
+    if [ "$(echo "$secs > $ct" | bc)" = 1 ]; then echo "FAIL $name: fogu check took $secs s > $ct s"; echo "FAIL $name checktime $secs s" >>"$results"; fail=1; continue; fi
+  fi
   if [ "$got" != 0 ]; then
     ok=0
     if [ "$got" = 1 ]; then

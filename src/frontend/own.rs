@@ -217,7 +217,8 @@ pub fn check(p: &mut TProgram) -> Result<(), Error> {
             });
         }
     }
-    Ok(())
+    // a copy that is changed and then ends unread
+    super::lost::check(p).map_err(Error::Refused)
 }
 
 impl Func<'_> {

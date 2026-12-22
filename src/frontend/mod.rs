@@ -5,6 +5,7 @@ pub mod ast;
 pub mod check;
 pub mod cores;
 pub mod lexer;
+pub mod lost;
 pub mod lower;
 pub mod modules;
 pub mod own;

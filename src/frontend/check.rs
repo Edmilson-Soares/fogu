@@ -1926,9 +1926,6 @@ impl<'a> Checker<'a> {
                 cured.get_or_insert(e);
                 continue;
             }
-            if let StmtKind::Let { name, ty: None, init, .. } = &s.kind {
-                self.lost_change(fr, name, init, &stmts[i + 1..])?;
-            }
             // receiving an error and never looking at it is the same as ignoring it
             if let StmtKind::LetPair { error, .. } = &s.kind {
                 if error != "_" && !self.shared.contains(error) {
@@ -2786,38 +2783,6 @@ impl<'a> Checker<'a> {
         }
         if let Some(Var { ty: Type::List(_) | Type::Map(..), decl: Some(_), .. }) = self.variable(fr, name) {
             self.loosen(fr, root);
-        }
-    }
-
-    /// `let l = self.items` is a copy (the field has a written type): if `l` is then only changed, and never
-    /// read, returned or stored before it ends, the change is lost, which a program of Fogu 0.8, where `l` was
-    /// the field itself, did not expect. It is refused.
-    fn lost_change(&mut self, fr: &Frame, name: &str, init: &Expr, rest: &[Stmt]) -> R<()> {
-        if !matches!(init.kind, ExprKind::Field(..) | ExprKind::Index(..)) {
-            return Ok(());
-        }
-        let Some(Var { ty: Type::List(_) | Type::Map(..) | Type::Struct(..), .. }) = self.variable(fr, name) else { return Ok(()) };
-        let Some(place) = place_text(init) else { return Ok(()) };
-        let mut first = None;
-        for s in rest {
-            let mut used = HashSet::new();
-            names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
-            if used.contains(name) {
-                if !only_changes(s, name) {
-                    return Ok(());
-                }
-                first.get_or_insert(s.span);
-            }
-            if matches!(&s.kind, StmtKind::Let { name: n, .. } if n == name) {
-                break;
-            }
-        }
-        match first {
-            Some(at) => fail(
-                format!("'{name}' is a copy of {place}, so this change is lost: change {place} directly, or write {place}.clone() if you want a copy"),
-                at,
-            ),
-            None => Ok(()),
         }
     }
 
@@ -4917,41 +4882,6 @@ pub(crate) fn texts(t: Type) -> String {
         rest = &rest[at + 6..];
     }
     out + rest
-}
-
-/// `self.items`, `g[0].name`: the place, as the program writes it.
-fn place_text(e: &Expr) -> Option<String> {
-    Some(match &e.kind {
-        ExprKind::Var(n) => n.clone(),
-        ExprKind::Field(a, f) => format!("{}.{f}", place_text(a)?),
-        ExprKind::Index(a, i) => match &i.kind {
-            ExprKind::Int(v) => format!("{}[{v}]", place_text(a)?),
-            ExprKind::Var(n) => format!("{}[{n}]", place_text(a)?),
-            ExprKind::Str(k) => format!("{}[\"{k}\"]", place_text(a)?),
-            _ => format!("{}[...]", place_text(a)?),
-        },
-        _ => return None,
-    })
-}
-
-/// Does this statement only change the variable `name` (`l.push(x)`, `l[0] = x`, `l.k = x`), and use it in no
-/// other way?
-fn only_changes(s: &Stmt, name: &str) -> bool {
-    const CHANGES: &[&str] = &["push", "pop", "remove", "insert", "clear", "sort", "reverse", "extend", "append", "set", "delete"];
-    let is = |e: &Expr| matches!(&e.kind, ExprKind::Var(n) if n == name);
-    let free = |es: &[&Expr]| {
-        let mut used = HashSet::new();
-        for e in es {
-            names_in_expr(e, &HashSet::new(), &mut used);
-        }
-        !used.contains(name)
-    };
-    match &s.kind {
-        StmtKind::Expr(Expr { kind: ExprKind::MethodCall(o, m, args), .. }) => is(o) && CHANGES.contains(&m.as_str()) && free(&args.iter().collect::<Vec<_>>()),
-        StmtKind::AssignIndex { object, index, value, .. } => is(object) && free(&[index, value]),
-        StmtKind::AssignField { object, value, .. } => is(object) && free(&[value]),
-        _ => false,
-    }
 }
 
 /// Why a reference to a top-level variable that functions use, or to a part of it, is refused.

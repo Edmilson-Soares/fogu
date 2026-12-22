@@ -1,0 +1,15 @@
+// SERIOUS 2: the copy comes from an assignment, not a let
+struct Bag {
+    items: list<int> = []
+    fn add(x: int) {
+        let l = [0]
+        print(l)
+        l = self.items
+        l.push(x)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(1)
+    print(b.items)
+}
