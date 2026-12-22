@@ -1,6 +1,9 @@
 // The mirror of gc_xcore (round 5): main makes the texts and a free task frees them. Counted by core, main's
 // count grows for ever, and the big live chain of 200,000 cycles is walked again and again: 5.4 s and 154 MB at
-// FOGU_CORES=8 on b79375f, against 1.1 s and 94 MB now. `maxtime` runs it at 8 cores.
+// FOGU_CORES=8 on b79375f, against 1.1 s and 94 MB now. `timecmp` runs it at 8 cores, and compares the CPU time
+// with 200,000 live rows to that with 2,000: the same sends, and a walk of the live rows that is 100 x shorter.
+// Argument: how many live rows (default 200000).
+import io from "fogu:io"
 fn consume(c: chan<String>, done: chan<int>) {
     let total = 0
     while true {
@@ -12,6 +15,7 @@ fn consume(c: chan<String>, done: chan<int>) {
 }
 fn main() {
     let rows = 200000
+    if len(io.process.args) > 0 { rows = int(io.process.args[0]) }
     let db: any = []
     let prev: any = nil
     for i in 0..rows {

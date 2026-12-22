@@ -2,4 +2,4 @@ out
 memcheck
 nogmalloc
 timeout 120
-maxtime 4 8
+timecmp 4 8 200000 2000

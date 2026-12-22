@@ -45,6 +45,9 @@
 #   checktime S      `fogu check` must finish in S seconds (a check that is linear in the size of the program)
 #   maxtime S [N]    the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds, with
 #                    FOGU_CORES=N if N is given
+#   timecmp X N A B  the CPU time (user + sys) of the -O2 executable at FOGU_CORES=N with the arguments A must be
+#                    at most X times that with the arguments B (commas for spaces), the best of 2 runs each: a
+#                    bound that the load of the machine changes for both runs alike
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
 # on macOS each executable is also run with DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib.
@@ -189,6 +192,23 @@ for name in $names; do
     if [ "$2" != 0 ]; then why="exit $2"; note "maxtime${mc:+ $mc}"
     elif [ "$(echo "$1 > $mt" | bc)" = 1 ]; then why="took $1 s > $mt s"; note "maxtime${mc:+ $mc}"; fi
     echo "  time $name${mc:+ $mc}: $1 s" | tee -a "$results"
+  fi
+  tc=$(opt timecmp)
+  if [ -n "$tc" ] && [ -x "$tmp/O2" ]; then
+    set -- $tc; x=$1; tn=$2; ta=$3; tb=$4; cpus=""
+    for a in $ta $tb; do
+      best=""
+      for k in 1 2; do
+        env FOGU_CORES=$tn /usr/bin/time -p perl "$tmp/limit.pl" $((t * 2)) "$tmp/O2" $(echo "$a" | tr , ' ') >"$tmp/out" 2>"$tmp/err"; got=$?
+        [ $got = 0 ] || { why="exit $got with $a"; note "timecmp"; }
+        c=$(awk '$1 == "user" { u = $2 } $1 == "sys" { s = $2 } END { printf "%.2f", u + s }' "$tmp/err")
+        if [ -z "$best" ] || [ "$(echo "$c < $best" | bc)" = 1 ]; then best=$c; fi
+      done
+      cpus="$cpus $best"
+    done
+    set -- $cpus
+    if [ "$(echo "$1 > $2 * $x" | bc)" = 1 ]; then why="CPU $1 s with $ta > $x x $2 s with $tb"; note "timecmp FOGU_CORES=$tn"; fi
+    echo "  timecmp $name FOGU_CORES=$tn: $ta -> $1 s, $tb -> $2 s" | tee -a "$results"
   fi
   rc=$(opt rsscmp)
   for nc in $ncs; do
