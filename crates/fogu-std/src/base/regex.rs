@@ -648,8 +648,11 @@ impl Program {
                             self.insts.pop();
                             return Ok(());
                         }
-                        self.push(Inst::Jump(start))?;
-                        self.insts[start] = split(start + 1, self.insts.len());
+                        // as `(x+)?`, and not with a jump back to the start: if `x` can be empty, as in
+                        // `(|a)*`, the empty one is then the first choice, as with backtracking
+                        let end = self.insts.len();
+                        self.push(split(start + 1, end + 1))?;
+                        self.insts[start] = split(start + 1, end + 1);
                     }
                     None => {
                         let start = self.insts.len();
@@ -1284,6 +1287,13 @@ mod tests {
         assert_eq!(first("(a*)*", "aa"), Some("aa"));
         assert_eq!(first("(a|b)*c", "abbac"), Some("abbac"));
         assert_eq!(first("(?:)+x", "x"), Some("x"));
+        // an empty alternative first is the one that is taken
+        assert_eq!(first("(|a)*", "aa"), Some(""));
+        assert_eq!(first("(|a)+", "aa"), Some(""));
+        assert_eq!(first("(a|)*", "aa"), Some("aa"));
+        assert_eq!(first("(?:|a)*?b", "aab"), Some("aab"));
+        assert_eq!(first("(a*?)*", "aa"), Some(""));
+        assert_eq!(first("(a*)+b", "aab"), Some("aab"));
     }
 
     #[test]
