@@ -51,6 +51,8 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
 
+A text that `repeat`, `pad_start`, `pad_end` or `replace` would make larger than the memory ends the program with `out of memory`, as `bytes(n)` does; the size is counted before anything is made.
+
 ```fg
 const adults = people.filter((p) => p.age >= limit).sort((a, b) => a.age - b.age)
 print(adults.map((p) => p.name).join(", "))

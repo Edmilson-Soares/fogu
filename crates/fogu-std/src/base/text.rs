@@ -83,15 +83,44 @@ pub unsafe extern "C" fn fogu_text_starts(s: Str, part: Str) -> i64 {
 pub unsafe extern "C" fn fogu_text_ends(s: Str, part: Str) -> i64 {
     bytes(s).ends_with(bytes(part)).into()
 }
+// What is made from a number of the program, or from the parts of a text, has its size counted first:
+// one too big is "out of memory", as with `bytes(n)`, and not an abort inside Rust.
+
+/// `OUT`, empty, with room for `size` bytes.
+fn room(size: Option<usize>) -> &'static mut Vec<u8> {
+    unsafe { OUT.get() }.room(size)
+}
+
 #[no_mangle]
 pub extern "C" fn fogu_text_replace(s: Str, old: Str, by: Str) {
-    let (s, old) = (text(s), text(old));
-    // nothing to look for
-    out(if old.is_empty() { s.into_owned() } else { s.replace(&*old, &text(by)) });
+    let (s, old, by) = (text(s), text(old), text(by));
+    if old.is_empty() {
+        return out(&*s); // nothing to look for
+    }
+    let found = s.matches(&*old).count();
+    let size = found.checked_mul(by.len()).and_then(|n| n.checked_add(s.len() - found * old.len()));
+    let all = room(size);
+    let mut last = 0;
+    for (at, _) in s.match_indices(&*old) {
+        all.extend_from_slice(s[last..at].as_bytes());
+        all.extend_from_slice(by.as_bytes());
+        last = at + old.len();
+    }
+    all.extend_from_slice(s[last..].as_bytes());
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_repeat(s: Str, n: i64) {
-    out(text(s).repeat(n.max(0) as usize));
+    let s = text(s);
+    let n = n.max(0) as usize;
+    let size = s.len().checked_mul(n);
+    let all = room(size);
+    if let (Some(size), false) = (size, s.is_empty() || n == 0) {
+        // doubling what is there: what is copied is always a number of whole copies
+        all.extend_from_slice(s.as_bytes());
+        while all.len() < size {
+            all.extend_from_within(..(size - all.len()).min(all.len()));
+        }
+    }
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
@@ -104,9 +133,26 @@ pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_text_pad(s: Str, n: i64, by: Str, start: i64) {
     let (s, by) = (text(s), text(by));
-    let missing = (n - s.chars().count() as i64).max(0) as usize;
-    let fill: String = by.chars().cycle().take(missing).collect();
-    out(if start != 0 { fill + &s } else { s.into_owned() + &fill });
+    let missing = n.saturating_sub(s.chars().count() as i64).max(0) as usize;
+    let each = by.chars().count();
+    if missing == 0 || each == 0 {
+        return out(&*s);
+    }
+    // whole copies of `by`, and then its first characters
+    let (whole, rest) = (missing / each, missing % each);
+    let part = &by[..by.char_indices().nth(rest).map_or(by.len(), |(at, _)| at)];
+    let size = whole.checked_mul(by.len()).and_then(|n| n.checked_add(part.len())?.checked_add(s.len()));
+    let all = room(size);
+    if start == 0 {
+        all.extend_from_slice(s.as_bytes());
+    }
+    for _ in 0..whole {
+        all.extend_from_slice(by.as_bytes());
+    }
+    all.extend_from_slice(part.as_bytes());
+    if start != 0 {
+        all.extend_from_slice(s.as_bytes());
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_text_begin() {
