@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` |
+| `fogu:std` | `cli` `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -29,6 +29,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | Module | What it does not have | What may change in 0.10 |
 |---|---|---|
 | text, lists, bytes | a position in a text is of a character, and at a random place of a long text that is not ASCII it is not found at once | — |
+| `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` | only random bytes: no hash, no cipher, no signature, nothing for passwords | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
@@ -370,6 +371,95 @@ An answer with 4xx or 5xx is not an error; not having an answer is.
 ### Differences from Fogu 0.8
 
 The routes are methods (`app.get`) and not a map, a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
+
+## `fogu:cli`
+
+The arguments of a program: flags, options with a value, arguments by position, commands, and the text of `--help`.
+
+```
+import * as cli from "fogu:cli"
+
+fn main() {
+    let app = cli.command("serve", "Serves the files of a folder")
+    app.version = "1.0.0"
+    app.flag("verbose", "v", "Say what is served")
+    app.int("port", "p", 8080, "The port to listen on")
+    app.text("host", "", "localhost", "The address to listen on")
+    app.argument("folder", cli.TEXT, "What to serve")
+
+    const m = app.run()         // serve -vp 9000 ./site
+    print(m.text("folder"), m.text("host"), m.int("port"), m.bool("verbose"))
+}
+```
+
+`serve --help` prints this, and the program ends with 0:
+
+```
+Serves the files of a folder
+
+Usage: serve [options] <folder>
+
+Arguments:
+  <folder>  What to serve
+
+Options:
+  -v, --verbose      Say what is served
+  -p, --port <int>   The port to listen on [default: 8080]
+      --host <text>  The address to listen on [default: localhost]
+  -h, --help         Show this help
+  -V, --version      Show the version
+```
+
+`run` is `parse` for the usual case. `parse` takes a list of text and neither prints nor ends the program, so it can be tested and a program can do something else with what it gives:
+
+```
+const m, err = app.parse(cli.args())
+if err {
+    process.stderr.writeLine(`error: ${err.message}`)
+    process.exit(2)
+}
+if m.asked != "" {              // "help" or "version"
+    print(m.output)
+    return
+}
+```
+
+| | |
+|---|---|
+| `cli.command(name, about)` | a new `Command`; `c.version = "1.0.0"` gives it `--version` |
+| `c.flag(name, short, help)` | `--name` and `-s`: there or not. `short` is one character, or `""` |
+| `c.text(name, short, default, help)` `c.int` `c.float` `c.bool` | an option with a value of that type, and what it is when it is not given |
+| `c.require(name)` | that option must be given |
+| `c.argument(name, kind, help)` | by position, and it must be given. `kind` is `cli.TEXT`, `cli.INT`, `cli.FLOAT` or `cli.BOOL` |
+| `c.optional(name, kind, default, help)` | by position, after the others; the default is text, and `""` is none |
+| `c.rest(name, kind, help)` | all the arguments that are left, none or more: the last one |
+| `c.command(sub)` | a command inside this one, with its own options and arguments: `app logs --lines 5` |
+| `c.parse(args)` | `(Matches, error)`. It takes the list: `c.parse(["-v", "x"])`, `c.parse(cli.args())` |
+| `c.run()` | `Matches` of the arguments of the program. `--help` and `--version` print and end with 0; an error is printed to the errors, and it ends with 2 |
+| `c.help()` `c.usage()` | the text of `--help`, and its line `Usage: ...` |
+| `cli.args()` | the words after the name of the program, a new list: `process.args` |
+| `m.text(name)` `m.int(name)` `m.float(name)` `m.bool(name)` | the value, or the default. `text` is of any kind, as it was written; `float` also reads an int; `bool` also a flag |
+| `m.count(name)` `m.has(name)` | how many times it was given (3 for `-vvv`), and whether it was |
+| `m.texts(name)` `m.ints(name)` `m.floats(name)` | all that were given, in order: of an option that is repeated, or of `rest` |
+| `m.command` | the command that was chosen, `""` if none, `"remote add"` for one inside another |
+| `m.asked` `m.output` | `"help"` or `"version"` and the text to show, if that was asked for; then there are no values |
+
+How the arguments are read:
+
+- `--port 8080`, `--port=8080`, `-p 8080`, `-p8080` and `-p=8080` are the same. Flags go together, and the last letter may take a value: `-vfp 8080`.
+- An option that takes a value takes the next word, whatever it is: `--offset -5`, `--name --x`. A flag takes none: `--verbose=yes` is an error.
+- An option that is repeated keeps the last value; `m.texts` has all of them.
+- Options and arguments may be mixed. After `--` everything is an argument. `-` alone is an argument, and so is a negative number (`-5`, `-.5`), unless the command has an option with that character.
+- An int is a sign and digits, in the range of `int`; a float is digits with a sign, a point and an exponent (`1`, `-0.5`, `.5`, `1e3`), not `inf` or `nan`, and not too large; a bool is `true` `false` `yes` `no` `on` `off` `1` `0`, in any case. A value that is not of its kind is an error, never the end of the program.
+- A command has its options before its name: `app -q logs -n 5`, and not `app logs -q`. With a command chosen, `m` has the values of both. A command with commands has no arguments by position, and its command may be left out (`m.command == ""`).
+- `--help` and `-h` are of every command, and `--version` and `-V` of those with a version, unless the command declares that name or letter. The help that was asked for comes before the errors in what is after it, not before those that come first.
+- The errors: `unknown option '--prot'`, `unknown option '-x' in '-vxf'`, `the option '--port' needs a value`, `the option '--verbose' takes no value`, `invalid value 'abc' for '--port': not a whole number`, `the option '--token' is required`, `the argument <folder> is missing`, `unexpected argument 'x'`, `unknown command 'x'`.
+- A mistake in what was declared (a name twice, an argument after `rest`, a default that is not of its kind) is the error of `parse`, starting with `cli:`. Asking a `Matches` for a name that was not declared, or for another kind (`m.int` of a text), ends the program: it is a mistake in it, not in its arguments.
+- Limits: the time and the memory grow with the number and size of the arguments, which the system limits; nothing is read twice.
+
+### Differences from Fogu 0.8
+
+Only the arguments are here: the prompts, colours, spinners, bars and tables of `fogu:cli` in Fogu 0.8 are not. There, `cli.parse(spec, argv)` takes a map that describes everything and gives a map of values of any type; here the command is declared with methods and the values are read by type. By default it printed the help or the error and ended the program, which is now `run`; `parse` never does. Not here: `choices`, `env`, and `count` as a type (any flag has `m.count`).
 
 ## `fogu:json`
 

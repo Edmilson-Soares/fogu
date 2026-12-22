@@ -49,7 +49,7 @@ Without the `import`, the name does not exist. Names use `fogu:` (like `fogu:`),
 | `fogu:http` | server and client: HTTP/1.1 **done**, also with TLS (`fogu:tls`); HTTP/2 to do |
 | `fogu:protobuff` | Protocol Buffers (proto3): encoding, decoding and Fogu code generation from `.proto` |
 | `fogu:grpc` | server and client: unary and streaming in both directions, deadlines, cancellation, statuses |
-| `fogu:cli` | the same style and API as `fogu:cli`: prompts (`input`, `password`, `confirm`, `select`, `multiSelect`), colors and styles, terminal, spinners and bars, tables, arguments (needs lists, structs and errors, M3; and modules, M5) |
+| `fogu:cli` | arguments **done** (`docs/STDLIB.md`); to do, in the same style and API as `fogu:cli`: prompts (`input`, `password`, `confirm`, `select`, `multiSelect`), colors and styles, terminal, spinners and bars, tables (needs lists, structs and errors, M3; and modules, M5) |
 | `fogu:event` | `EventEmitter`: `on`, `once`, `off`, `emit`; connected to streams, channels, HTTP and the other modules (needs generics) |
 | `fogu:math` | **done** (`docs/STDLIB.md`) |
 | `fogu:time`, `fogu:json` | like the equivalent `fogu:*` |
