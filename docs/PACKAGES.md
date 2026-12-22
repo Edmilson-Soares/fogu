@@ -103,7 +103,7 @@ With `"service": true` in `fogu.json`, or `--service`, a Linux target also write
 | `fogu install [--frozen]`, `fogu i` | installs what `fogu.json` says, in the versions of `fogu.lock`; `--frozen` (or `--ci`) fails if the lock would change |
 | `fogu update [name]...`, `fogu up`, `fogu upgrade` | moves to the latest versions that `fogu.json` allows |
 | `fogu list`, `fogu ls` | |
-| `fogu audit [--json]` | compares the installed files with `fogu.lock` and shows the licenses; the exit code is 1 if something is different |
+| `fogu audit [--json]` | compares the installed files with `fogu.lock` and shows the licenses; the exit code is 1 if something is different. Every compilation does the same comparison for the packages it uses: see below |
 | `fogu <package>/<file.fg>` | runs a file of an installed package |
 
 With `-g` the first six are for the packages of the user, `~/.fogu/fogu.json`, which any file finds if its project does not have them.
@@ -193,10 +193,31 @@ There is no `extern "rust"` nor `extern "go"`: languages have no fixed way to ca
 
 An import by name looks in this order:
 
-1. `fogu_modules/<name>` in the project: a copy that somebody put there;
-2. `fogu.lock`;
+1. `fogu.lock`: the files are in the store, or in `fogu_modules/<name>` of the project if somebody put a copy there;
+2. `fogu_modules/<name>` in the project, for a name that is not in `dependencies`: files of the project, as the rest of its code;
 3. `libs/<name>`, with a `fogu.json`: in the folders of `FOGU_LIBS`, in the closest `libs` going up, in `~/.fogu/libs`;
-4. the packages of the user (`-g`).
+4. the packages of the user (`-g`), with the lock of `~/.fogu`.
+
+A name that is in `dependencies` only comes from the lock: without `fogu.lock`, or without the package in it with the source that `fogu.json` has, the answer is `run 'fogu install'`, also when there is a copy in the project or in `libs/`.
+
+### What is compiled is what the lock says
+
+`fogu run`, `build`, `check`, `test`, `--compile` and every other command that compiles the code of a package compute the SHA-256 of its files first, the same that `fogu audit` shows, and compare it with `fogu.lock`. If one byte, one file more or one file less is different, nothing is compiled and nothing runs:
+
+```
+error: package 'greet' is not what fogu.lock says: its files changed after it was installed
+  fogu.lock: sha256-3f0c...
+  /home/ana/.fogu/fogu_modules/greet@1a2b3c4d5e6f: sha256-9b71...
+  to repair: delete /home/ana/.fogu/fogu_modules/greet@1a2b3c4d5e6f and run 'fogu install'
+  (if it is fogu.lock that changed, restore it)
+```
+
+- The files are read each time. Their dates and sizes are not looked at, and nothing remembers that a folder was already verified: whoever can write in the store could write that too. It costs the reading of the packages that the program imports, a few milliseconds for each megabyte.
+- The native code of a package (`link`) is verified in the same way before it is built, also when no file imports the package.
+- A link inside a package to something outside it is refused: the checksum does not follow links.
+- An entry of the lock without a checksum is refused; `fogu install` writes it.
+- `link:` packages and `libs/` are folders of the user that change in place: they have no checksum and are not verified.
+- With `fogu install --frozen` before, an automatic build fails if `fogu.json` and `fogu.lock` do not agree, and then every compilation fails if the store and the lock do not.
 
 - Nothing of a package is executed when it is installed, and its native code is only compiled if the project allows it (`link`).
 - `fogu run`, `build` and `check` never use the network: a missing package says `run 'fogu install'`.

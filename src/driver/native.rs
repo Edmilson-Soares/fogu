@@ -52,8 +52,11 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
     if let Some(name) = allowed.iter().find(|n| !packages.iter().any(|p| p.name == ***n)) {
         return Err(format!("{}: \"link\": {name}: there is no package with this name", project.root.join(MANIFEST).display()));
     }
-    for Installed { name, folder, downloaded, stored } in packages {
-        let Some(mut package) = project::read(&folder)?.filter(|p| !p.link.is_empty()) else { continue };
+    for installed in packages {
+        let Some(mut package) = project::read(&installed.folder)?.filter(|p| !p.link.is_empty()) else { continue };
+        // its code is compiled even if no file imports the package
+        installed.verify()?;
+        let Installed { name, downloaded, stored, .. } = installed;
         if downloaded && !allowed.contains(&&name) {
             return Err(format!(
                 "the package '{name}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{name}\": \"package\" }}\n"

@@ -179,6 +179,7 @@ struct Module {
 }
 
 /// An installed package: `import` finds it by name.
+#[derive(Clone)]
 pub struct Package {
     pub root: PathBuf,
     /// The file that `import ... from "name"` reads.
@@ -207,6 +208,8 @@ pub type Locate<'a> = &'a dyn Fn(&str) -> Result<Package, String>;
 
 struct Loader<'a> {
     locate: Locate<'a>,
+    /// What `locate` answered: a package is looked for, and its files verified, once in a compilation.
+    located: HashMap<String, Package>,
     /// The folders of the packages in use: the files of a package do not import anything outside it by path.
     roots: Vec<PathBuf>,
     sources: &'a mut Sources,
@@ -252,7 +255,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
         return Ok(program);
     }
-    let mut loader = Loader { locate, roots: Vec::new(), sources, modules: Vec::new(), seen: HashMap::new(), targets: Vec::new(), methods };
+    let mut loader = Loader { locate, located: HashMap::new(), roots: Vec::new(), sources, modules: Vec::new(), seen: HashMap::new(), targets: Vec::new(), methods };
     let canonical = canonicalize(Path::new(file)).unwrap_or_else(|_| PathBuf::from(file));
     loader.seen.insert(canonical.clone(), None);
     let main = loader.module(program, entry, &canonical)?;
@@ -382,7 +385,14 @@ impl Loader<'_> {
                 return Err(Diagnostic::new(format!("'{spec}': a module path starts with './' or '../'"), span)
                     .with_note("without them it is the name of a package"));
             }
-            let package = (self.locate)(name).map_err(|e| Diagnostic::new(e, span))?;
+            let package = match self.located.get(name) {
+                Some(package) => package.clone(),
+                None => {
+                    let package = (self.locate)(name).map_err(|e| Diagnostic::new(e, span))?;
+                    self.located.insert(name.to_string(), package.clone());
+                    package
+                }
+            };
             if let Ok(root) = canonicalize(&package.root) {
                 if !self.roots.contains(&root) {
                     self.roots.push(root);

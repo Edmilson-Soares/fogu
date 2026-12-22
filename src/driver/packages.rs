@@ -419,7 +419,7 @@ fn unpack(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
         tar.args(["--options", "!mac-ext"]);
     }
     run(tar.args(["-xzf", "package.tar.gz", "-C", "files"]).current_dir(dir))?;
-    check_links(&files, &files)?;
+    check_links(&files).map_err(|e| format!("invalid archive: {e}"))?;
     let top = std::fs::read_dir(&files).map_err(|e| e.to_string())?.flatten();
     let top: Vec<_> = top.filter(|e| !e.file_name().to_string_lossy().starts_with("._")).collect();
     match &top[..] {
@@ -428,30 +428,39 @@ fn unpack(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// A link of an archive to something outside it would give that file to the program.
-fn check_links(root: &Path, dir: &Path) -> Result<(), String> {
-    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
-        let kind = e.file_type().map_err(|e| e.to_string())?;
-        if kind.is_dir() {
-            check_links(root, &e.path())?;
-        } else if kind.is_symlink() {
-            let target = std::fs::read_link(e.path()).map_err(|e| e.to_string())?;
-            let mut depth = dir.strip_prefix(root).map_or(0, |d| d.components().count()) as i64;
-            let inside = target.components().all(|c| {
-                depth += match c {
-                    Component::Normal(_) => 1,
-                    Component::CurDir => 0,
-                    Component::ParentDir => -1,
-                    Component::RootDir | Component::Prefix(_) => return false,
-                };
-                depth >= 0
-            });
-            if !inside {
-                return Err(format!("invalid archive: the link {} goes out of the package", e.file_name().to_string_lossy()));
+/// A link to something outside the package would give that file to the program. Each link is read both as
+/// text and as the system follows it: `a/b -> ../..` and `a/c -> b/..` are both inside as text, and `a/c` is not.
+fn check_links(root: &Path) -> Result<(), String> {
+    fn visit(root: &Path, real: &Path, dir: &Path) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for e in std::fs::read_dir(dir).map_err(fail)? {
+            let e = e.map_err(fail)?;
+            let kind = e.file_type().map_err(fail)?;
+            if kind.is_dir() {
+                visit(root, real, &e.path())?;
+            } else if kind.is_symlink() {
+                let target = std::fs::read_link(e.path()).map_err(fail)?;
+                let mut depth = dir.strip_prefix(root).map_or(0, |d| d.components().count()) as i64;
+                let written = target.components().all(|c| {
+                    depth += match c {
+                        Component::Normal(_) => 1,
+                        Component::CurDir => 0,
+                        Component::ParentDir => -1,
+                        Component::RootDir | Component::Prefix(_) => return false,
+                    };
+                    depth >= 0
+                });
+                // a link to nothing gives nothing
+                let followed = super::canonicalize(&e.path()).map_or(true, |to| to.starts_with(real));
+                if !written || !followed {
+                    return Err(format!("the link {} goes out of the package", e.file_name().to_string_lossy()));
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
+    let real = super::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    visit(root, &real, root)
 }
 
 /// What is installed of a folder, without links nor what is generated.
@@ -501,6 +510,45 @@ fn integrity(dir: &Path) -> Result<String, String> {
         hash.update(&content);
     }
     Ok(format!("sha256-{}", hex(hash)))
+}
+
+/// Refuses a package whose files are not what `fogu.lock` says: `expected` is the checksum of the lock, the one
+/// that `fogu audit` compares. Every command that compiles the code of a package comes here first.
+///
+/// The files are read and summed each time. Their dates and sizes prove nothing, because who changes a file
+/// can keep both; and a note that a folder was already verified would be one more file that who writes in the
+/// store can write.
+fn verify(name: &str, folder: &Path, expected: &str) -> Result<(), String> {
+    let repair = format!("to repair: delete {} and run 'fogu install'", folder.display());
+    if !expected.starts_with("sha256-") {
+        return Err(format!("package '{name}': {LOCK} has no checksum for it, so its files cannot be verified\n  run 'fogu install', which writes it"));
+    }
+    // the checksum does not see links, and what is inside the package is in it
+    check_links(folder).map_err(|e| format!("package '{name}' is not what {LOCK} says: {e}\n  {repair}"))?;
+    let now = integrity(folder).map_err(|e| format!("package '{name}': {e}"))?;
+    if now != expected {
+        return Err(format!(
+            "package '{name}' is not what {LOCK} says: its files changed after it was installed\n  {LOCK}: {expected}\n  {}: {now}\n  {repair}\n  (if it is {LOCK} that changed, restore it)",
+            folder.display()
+        ));
+    }
+    Ok(())
+}
+
+impl Locked {
+    /// The folder to compile from, after `verify`: the copy that the project has in `fogu_modules/`, or the
+    /// store. A `link:` is a folder of the user, with no checksum.
+    fn verified(&self, root: &Path, name: &str) -> Result<PathBuf, String> {
+        let own = root.join(MODULES).join(name);
+        let folder = if own.is_dir() { own } else { self.folder(name)? };
+        if !folder.is_dir() {
+            return Err(format!("package '{name}' is not installed: run 'fogu install'"));
+        }
+        if self.commit != LINKED {
+            verify(name, &folder, &self.integrity)?;
+        }
+        Ok(folder)
+    }
 }
 
 /// Puts the package in the store. With `pinned`, exactly that version. `base`: where the local paths begin.
@@ -716,6 +764,15 @@ pub(super) struct Installed {
     pub downloaded: bool,
     /// Its folder is a copy: nothing is written there, and it does not see the files around the original.
     pub stored: bool,
+    /// The checksum of `fogu.lock`.
+    integrity: String,
+}
+
+impl Installed {
+    /// Before its native code is built: `locate` only sees the packages that the code imports.
+    pub fn verify(&self) -> Result<(), String> {
+        if self.stored { verify(&self.name, &self.folder, &self.integrity) } else { Ok(()) }
+    }
 }
 
 /// The packages of `fogu.lock`.
@@ -724,7 +781,7 @@ pub(super) fn installed(p: &Project) -> Result<Vec<Installed>, String> {
         let downloaded = !Source::parse(&l.spec)?.is_local();
         let own = p.root.join(MODULES).join(&name);
         let folder = if own.is_dir() { own } else { l.folder(&name)? };
-        Ok(Installed { name, folder, downloaded, stored: l.commit != LINKED })
+        Ok(Installed { name, folder, downloaded, stored: l.commit != LINKED, integrity: l.integrity })
     };
     read_lock(&p.root)?.into_iter().map(package).collect()
 }
@@ -927,43 +984,45 @@ pub fn audit(args: &[String]) -> Result<bool, String> {
     Ok(problems == 0)
 }
 
-/// For the compiler: the package that a file in `dir` imports by name. The first one of: `fogu_modules/` of the
-/// project, `fogu.lock`, a folder `libs/`, the global packages (`-g`).
+/// For the compiler: the package that a file in `dir` imports by name. The first one of: `fogu.lock`, a copy in
+/// `fogu_modules/` of the project, a folder `libs/`, the global packages (`-g`). What comes from a lock is
+/// verified against it (`Locked::verified`), and a dependency of `fogu.json` comes from nowhere else.
 pub fn locate(dir: &Path, name: &str) -> Result<crate::frontend::modules::Package, String> {
+    find(dir, name)?.ok_or_else(|| format!("package '{name}' not found: add it with 'fogu add <source>', or write './{name}' for a file"))
+}
+
+/// `None`: nothing has a package with this name.
+fn find(dir: &Path, name: &str) -> Result<Option<crate::frontend::modules::Package>, String> {
     let dir = std::path::absolute(dir).map_err(|e| e.to_string())?;
     let found = |folder: PathBuf| {
         let entry = project::read_package(&folder, name).map_err(|e| format!("package '{name}': {e}"))?.entry;
-        Ok(crate::frontend::modules::Package { root: folder, entry })
+        Ok(Some(crate::frontend::modules::Package { root: folder, entry }))
     };
-    let missing = || format!("package '{name}' is not installed: run 'fogu install'");
     let in_lock = |root: &Path, declared: Option<&String>| -> Result<Option<PathBuf>, String> {
         let lock = read_lock(root)?;
         let locked = lock.get(name).filter(|l| declared.is_none_or(|spec| l.spec == *spec));
-        let folder = locked.map(|l| l.folder(name)).transpose()?;
-        if folder.as_ref().is_some_and(|f| !f.is_dir()) { Err(missing()) } else { Ok(folder) }
+        locked.map(|l| l.verified(root, name)).transpose()
     };
     let project = project::find(&dir)?;
     let declared = project.as_ref().and_then(|p| p.dependencies.get(name));
     if let Some(p) = &project {
+        if let Some(folder) = in_lock(&p.root, declared)? {
+            return found(folder);
+        }
+        if declared.is_some() {
+            return Err(format!("package '{name}' is not installed: run 'fogu install'\n  ({LOCK} does not have it as {MANIFEST} asks for it)"));
+        }
+        // not a dependency: files of the project, as the rest of its code
         let own = p.root.join(MODULES).join(name);
         if own.is_dir() {
             return found(own);
-        }
-        if let Some(folder) = in_lock(&p.root, declared)? {
-            return found(folder);
         }
     }
     let home = home()?;
     if let Some(folder) = library(&dir, &home, name) {
         return found(folder);
     }
-    if declared.is_some() {
-        return Err(missing());
-    }
-    match in_lock(&home, None)? {
-        Some(folder) => found(folder),
-        None => Err(format!("package '{name}' not found: add it with 'fogu add <source>', or write './{name}' for a file")),
-    }
+    in_lock(&home, None)?.map_or(Ok(None), found)
 }
 
 /// `libs/<name>`, with a `fogu.json`: in the folders of `FOGU_LIBS`, in the closest `libs` going up, or in `~/.fogu`.
@@ -975,11 +1034,12 @@ fn library(dir: &Path, home: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// `fogu name/file.fg`: a file of an installed package.
-pub fn file_of(spec: &str) -> Option<PathBuf> {
+pub fn file_of(spec: &str) -> Result<Option<PathBuf>, String> {
     let (name, file) = project::split_package(spec);
-    let file = file.filter(|f| project::is_package_name(name) && !f.split('/').any(|part| part == ".."))?;
-    let package = locate(Path::new("."), name).ok()?;
-    Some(package.root.join(file)).filter(|f| f.is_file())
+    let Some(file) = file.filter(|f| project::is_package_name(name) && !f.split('/').any(|part| part == "..")) else { return Ok(None) };
+    // a package that is not what its lock says is an error, not a file that does not exist
+    let package = find(Path::new("."), name)?;
+    Ok(package.map(|p| p.root.join(file)).filter(|f| f.is_file()))
 }
 
 #[cfg(test)]
