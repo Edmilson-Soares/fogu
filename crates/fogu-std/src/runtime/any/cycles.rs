@@ -66,6 +66,12 @@ pub unsafe fn suspect(n: *mut Node) {
 /// after each `STEP` bytes made here and every 64 suspects, not at each suspect: a garbage cycle may hold what
 /// another core made (a text received from a channel), and what this core makes may be freed by another.
 unsafe fn grown(state: &mut State) -> bool {
+    // the garbage of the last collection is still being freed, in the release that called it, and `base`
+    // is not measured yet: each suspect of that release would walk again what is alive (gc_freq at
+    // FOGU_CORES=8, 1 run in 10: hundreds of walks of 177,000 live cycles, over 15 minutes)
+    if state.measure {
+        return false;
+    }
     let made = (*task::core()).made;
     if made < state.check && state.suspects.len() % 64 != 0 {
         return false;
