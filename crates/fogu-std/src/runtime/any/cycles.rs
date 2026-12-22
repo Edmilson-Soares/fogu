@@ -56,8 +56,12 @@ pub unsafe fn suspect(n: *mut Node) {
     // also while it collects: what loses a reference then is looked at the next time
     state.suspects.push(n);
     (*n).suspect = state.suspects.len() as u32;
-    let many = state.suspects.len() >= state.limit || grown(state);
-    if many && !state.working {
+    // while it collects, what is held is not read: `held` asks malloc, and under libgmalloc that walks every
+    // block (gc_lost_storm: 453 s against 34 s when it was read for each suspect found while collecting)
+    if state.working {
+        return;
+    }
+    if state.suspects.len() >= state.limit || grown(state) {
         collect();
     }
 }
