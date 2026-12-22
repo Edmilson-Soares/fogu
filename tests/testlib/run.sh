@@ -79,6 +79,13 @@ for mode in fork fresh; do for name in "a test" test_function; do for signal in 
   done
 done; done; done
 echo "done signals"
+# a task that ends the process on another core, while the main one waits for answers: it ends, and it is
+# blamed, with one core and with four
+for cores in 1 4; do
+  (cd "$dir" && FOGU_CORES=$cores $fogu test once/cores.test.fg --timeout 5s) >"$tmp/out" 2>&1
+  grep -q "^  FAIL  starts a task that overflows later" "$tmp/out" && grep -qx "        error: stack overflow in a task" "$tmp/out" \
+    && grep -q "^20000 passed, 1 failed" "$tmp/out" || { echo "FAIL once/cores.test.fg with $cores cores"; grep -v "^  ok" "$tmp/out" | head -8; fail=1; }
+done
 # a test that says the pid of another process: fogu test does not end that one
 perl -e 'setpgrp(0, 0); exec "sleep", "64"' &
 other=$!
