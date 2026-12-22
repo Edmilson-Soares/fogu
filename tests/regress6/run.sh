@@ -33,8 +33,10 @@
 #   timeout S        seconds for each run (default 60); a run that takes longer fails as `timeout`
 #   nogmalloc        not under libgmalloc (programs that allocate millions of blocks)
 #   cores N R        also run the -O2 executable R times with FOGU_CORES=N (one line for each N)
-#   rss A B X [M]    run the -O2 executable with the argument A and then B (no memcheck) under
-#                    /usr/bin/time -l; fails if max RSS(B) > X * max RSS(A) (X may be a decimal), or > M megabytes.
+#   rss A B X [M] [F] run the -O2 executable with the argument A and then B (no memcheck) under
+#                    /usr/bin/time -l; fails if max RSS(B) > X * max(RSS(A), F megabytes) (X may be a decimal), or
+#                    > M megabytes (0: no bound). F is a floor under the baseline: a small run whose RSS is a few MB
+#                    one time and 30 the next (when malloc gives its memory back) does not make the ratio flaky.
 #                    Both runs must exit 0.
 #   rsscmp X M A B [C] max RSS of the -O2 executable run with the arguments A must be at most
 #                    X * (RSS with B + RSS with C) + M megabytes; A, B, C are argument lists with
@@ -161,7 +163,7 @@ for name in $names; do
   r=$(opt rss)
   for nc in $ncs; do
   if [ -n "$r" ] && [ -x "$tmp/O2" ]; then
-    set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; rss=""
+    set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; floor=${5:-0}; rss=""
     for a in $small $big; do
       env FOGU_CORES=$nc /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" "$a" >"$tmp/out" 2>"$tmp/err"; got=$?
       kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
@@ -171,7 +173,8 @@ for name in $names; do
       [ $got = 0 ] || { why="exit $got with $a"; note "rss FOGU_CORES=$nc"; }
     done
     set -- $rss
-    if [ -n "$2" ] && [ "$(echo "$2 > $1 * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss FOGU_CORES=$nc"; fi
+    basekb=$1; [ -n "$1" ] && [ "$1" -lt $((floor * 1024)) ] && basekb=$((floor * 1024))
+    if [ -n "$2" ] && [ "$(echo "$2 > $basekb * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${basekb} KB (${1} KB with $small, at least $floor MB)"; note "rss FOGU_CORES=$nc"; fi
     if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss FOGU_CORES=$nc"; fi
     echo "  rss $name FOGU_CORES=$nc: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
   fi

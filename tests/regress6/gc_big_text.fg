@@ -1,5 +1,6 @@
 // Class 13: few garbage cycles, each holding a large text: what the text takes counts for the collector,
-// so the memory stays flat (0.8.9: 283 MB for 3000). Argument: how many (default 3000).
+// so the memory stays flat (0.8.9: 283 MB for 3000). Argument: how many (default 3000). The max RSS with 300
+// is 11 to 36 MB from one run to the next (25 to 44 MB with 3000), so `rss` takes at least 20 MB as the base.
 import io from "fogu:io"
 fn main() {
     let n = 3000
