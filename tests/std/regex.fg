@@ -1,0 +1,170 @@
+// Up to the line "---", the same patterns and texts in Fogu 0.8 give the same.
+import * as regex from "fogu:regex"
+import * as time from "fogu:time"
+
+fn show(m: regex.Match) {
+    let named: list<String> = []
+    for name, value in m.named { named.push(name + "=" + value) }
+    print(`'${m.text}' ${m.start}-${m.end} [${m.groups.join("|")}] {${named.join(" ")}}`)
+}
+
+fn first(pattern: str, text: str) {
+    const re, err = regex.compile(pattern)
+    if err { print(err) return }
+    const m = re.find(text)
+    if m == nil { print("nil") return }
+    show(m)
+}
+
+fn all(pattern: str, text: str) {
+    const found, err = regex.findAll(text, pattern)
+    if err { print(err) return }
+    print(found.map((m) => `${m.text}@${m.start}`).join(" "), len(found))
+}
+
+fn problem(pattern: str) {
+    const _, err = regex.compile(pattern)
+    print(err)
+}
+
+// On any core: each one has its own patterns and results.
+fn work(ch: chan<int>, n: int) {
+    let total = 0
+    for i in 0..50 {
+        const re, err = regex.compile(`(a{${n}})(b*)`)
+        if err { break }
+        for m in re.findAll("aaaaaaaaaaaab aab ab") { total += len(m.groups[0]) + len(m.groups[1]) }
+    }
+    ch <- total
+}
+
+fn main() {
+    const email = regex.compile("(?P<user>[\\w.]+)@(?P<host>[\\w.]+)")?
+    print(email.source, email.groups, email.names.join(","))
+    print(email.test("write to ana@fogu.dev"), email.test("nothing here"), email.matches("ana@fogu.dev"), email.matches("to ana@fogu.dev"))
+    first("(?P<user>[\\w.]+)@(?P<host>[\\w.]+)", "contact: ana@fogu.dev, rui@fogu.dev")
+    print(email.replace("a@x.io, b@y.io", "${user} (at ${host})"))
+    print(email.replaceAll("a@x.io, b@y.io", "${user} (at ${host})"))
+    print(email.replaceAll("a@x.io, b@y.io", "$2:$1 $$"))
+    print(regex.split("one, two;three", "\\s*[,;]\\s*")?.join("|"))
+    all("\\d+\\.\\d+", "v1.2 and v3.10")
+
+    // what a pattern may have
+    first("b+", "aabbbc")
+    first("b+?", "aabbbc")
+    first("a|ab", "xab")
+    first("ab|a", "xab")
+    first("<.*>", "<a><b>")
+    first("<.*?>", "<a><b>")
+    first("a{2,3}", "aaaa")
+    first("a{2,3}?", "aaaa")
+    first("a{2,}", "aaaa")
+    first("(a)(b)?(c)", "ac")
+    first("(?:a|(b))+", "ab")
+    first("(\\d+)-(?:\\d+)-(?P<day>\\d+)", "on 2026-12-22.")
+    first("[^a-c\\s]+", "ab xyz c")
+    first("[\\d.]+", "v1.25b")
+    first("[[:alpha:]_]+", "12ab_c3")
+    first("\\w+", "  ação_1 x")
+    first("\\bé\\w*", "x été")
+    first("a.c", "a\nc aéc")
+    first("(?s)a.c", "a\nc")
+    first("(?i)ÁGUA", "a água")
+    first("(?i)[a-c]+", "xAbCd")
+    first("a(?i)b", "AB aB")
+    first("(?i:a)b", "AB Ab")
+    first("(?x) a b # the letters\n c+", "abcc")
+    first("\\x41\\u00e9\\x{1F600}", "Aé😀")
+    first("^a$", "a\n")
+    first("x", "abc")
+    first("", "abc")
+    first("é+", "ééé")
+    all("(?m)^\\w+$", "one\ntwo\n\nthree")
+    all("a*", "baaa")
+    all("", "aé")
+    all("\\b", "ab cd")
+    all("é", "é été")
+    all("^a", "aaa")
+    all("😀", "a😀b😀")
+
+    const word = regex.compile("(?i)(\\w)(\\w*)")?
+    print(word.replaceAll("olá mundo", "$2$1"), word.replace("olá mundo", "<$0>"), word.replaceAll("", "x"))
+    print(regex.replaceAll("banana", "a*", "-")?, regex.replace("abc", "x", "y")?, regex.replaceAll("été", "é", "e")?)
+    const comma = regex.compile(",")?
+    print(comma.split("a,b,,c,").join("|"), comma.split("").len(), comma.split("abc").join("|"))
+    print(comma.splitN("a,b,c,d", 2).join("|"), comma.splitN("a,b,c,d", 1).join("|"), comma.splitN("a,b,c,d", 9).join("|"), comma.splitN("a,b,c,d", 0).join("|"))
+    print(regex.split("abc", "")?.join("|"))
+    print(regex.test("abc", "B")?, regex.test("abc", "(?i)B")?, regex.matches("abc", "a|abc")?, regex.matches("abc", "ab")?)
+    print(regex.escape("1+1=2? (a.b) [x] {y} ^$ a|b \\ #&-~"))
+    print(regex.test("1+1=2?", "^" + regex.escape("1+1=2?") + "$")?)
+    print("---")
+
+    // a group that took no part is "", and a reference to a group that does not exist stays
+    first("(a)|(?P<b>b)", "b")
+    print(regex.replaceAll("ab", "(a)", "[$1] [$2] [${x}] [${1}0] [$1x] ${1 $")?)
+    const b = regex.find("abc", "b")?
+    print(regex.find("abc", "x")? == nil, b != nil ? b.start : -1, regex.findAll("abc", "x")?.len())
+
+    // flags for all the pattern
+    const loud = regex.compileWith("^b.c$", "ims")?
+    print(loud.source, loud.test("a\nB\nC\nd"), regex.compileWith("a", "")?.source)
+    const _, bad = regex.compileWith("a", "ig")
+    print(bad)
+
+    // what is not a pattern
+    problem("a(b")
+    problem("ab)")
+    problem("[a-")
+    problem("*a")
+    problem("a**")
+    problem("a{3,2}")
+    problem("a{2000}")
+    problem("a\\")
+    problem("(a)\\1")
+    problem("a(?=b)")
+    problem("(?<!a)b")
+    problem("\\p{L}+")
+    problem("\\q")
+    problem("[z-a]")
+    problem("(?P<n>a)(?P<n>b)")
+    problem("(?z)a")
+    problem("\\x{110000}")
+    problem("(?:a{1000}){1000}")
+    problem("(a)".repeat(101))
+    problem("(?:".repeat(101) + "a" + ")".repeat(101))
+    problem("a".repeat(10001))
+    const _, err = regex.test("abc", "(")
+    print(err)
+    const _, err2 = regex.replaceAll("abc", "[", "x")
+    print(err2)
+    const _, err3 = regex.split("abc", "a{1,")
+    print(regex.split("a{1,b", "a{1,")?.len(), err3)
+
+    // a pattern that is slow with backtracking: here the time only depends on the size of the text
+    const long = "a".repeat(100000) + "b"
+    const started = time.monotonic()
+    const slow = regex.compile("(a+)+$")?
+    print(slow.test(long), slow.matches(long), slow.find(long) == nil, slow.findAll(long).len(), slow.replaceAll(long, "x").len())
+    print(regex.test(long, "(a|aa)+$")?, regex.test(long, "(.*a){12}$")?, regex.matches(long, "(a*)*b")?, regex.test(long, "(x+x+)+y")?)
+    const m = regex.find(long + long, "b(a+)+b")?
+    if m != nil { print(m.start, m.end, len(m.groups[0])) }
+    print(time.monotonic() - started < 30.0)
+
+    // more patterns than those that are kept compiled
+    let count = 0
+    for i in 0..100 {
+        const re = regex.compile(`^a{${i}}$`)?
+        if re.test("a".repeat(i)) && !re.test("a".repeat(i + 1)) { count += 1 }
+    }
+    const again = email.find("x@y")
+    if again != nil { print(count, again.named["host"]) }
+    const ch = chan<int>(4)
+    for n in 1..5 { fg work(ch, n) }
+    let sum = 0
+    for _ in 0..4 { sum += (<-ch) ?? 0 }
+    print(sum)
+    let made = new regex.Regex()
+    print(made.test("abc"), made.findAll("ab").len())
+    made.source = "("
+    print(made.test("abc"), made.find("abc") == nil, made.replaceAll("abc", "x"), made.split("abc").join("|"))
+}
