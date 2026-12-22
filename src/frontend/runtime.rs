@@ -74,6 +74,9 @@ symbols!(
     fogu_text_repeat, fogu_text_slice, fogu_text_pad, fogu_text_begin, fogu_text_add,
     // fogu:time
     fogu_time_days, fogu_time_format, fogu_time_local_offset, fogu_time_monotonic, fogu_time_now, fogu_time_parse, fogu_time_parse_format, fogu_time_parsed_ms, fogu_time_parsed_offset, fogu_time_part, fogu_time_week,
+    // fogu:toml
+    fogu_toml_integer, fogu_toml_key, fogu_toml_next, fogu_toml_number, fogu_toml_out, fogu_toml_out_header, fogu_toml_out_key,
+    fogu_toml_out_raw, fogu_toml_out_start, fogu_toml_out_text, fogu_toml_problem, fogu_toml_start, fogu_toml_token,
 );
 
 /// Runs `f`, a program in this process: these are the arguments that `fogu:io` gives it.

@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` `tls` |
+| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` `tls` `toml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -336,6 +336,49 @@ A value is read with the path to it: `user.tags[0]`, `[-1]` for the last one, `[
 ### Differences from Fogu 0.8
 
 Fogu 0.8 gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
+
+## `fogu:toml`
+
+```
+import * as toml from "fogu:toml"
+
+fn main() {
+    const d = toml.parse("title = \"app\"\n[server]\nhost = \"localhost\"\nports = [8080, 8443]\n[[user]]\nname = \"Ana\"\n")?
+    print(d.text("title")?, d.text("server.host")?, d.int("server.ports[1]")?, d.text("user[0].name")?)
+
+    let o = toml.parse("")?
+    o.setText("name", "fogu")
+    o.set("server", toml.parse("port = 8080")?)
+    print(toml.stringify(&o)?)
+}
+```
+
+```
+app localhost 8443 Ana
+name = "fogu"
+
+[server]
+port = 8080
+```
+
+It reads TOML 1.0. The value is the `Json` of `fogu:json`, with its paths and its methods: a table is an object, and so `d.stringify()` is the same data as JSON.
+
+| | |
+|---|---|
+| `toml.parse(text)` | `(json.Json, error)`: the object with the keys of the text; the error says the line and column |
+| `toml.stringify(&value)` | `(String, error)`: the text of an object, ready for a file. An error if the value is not an object |
+
+- Whole numbers are `int`, also `0xff`, `0o755`, `0b1010` and `1_000`; one that does not fit in 64 bits is an error, and so is a float as `1e999`. `inf` and `nan` are floats.
+- A date or a time is the text that is written, `"1979-05-27T07:32:00Z"`, after it is checked: `2023-02-29` is an error. It is written back as a text, between quotes.
+- What TOML forbids is an error: a key or a table defined twice, a table that is already a value, adding to an inline table or to an array that is not of tables, a number as `01`, a control character.
+- `\u0000` in a text is an error, as in `fogu:json`.
+- Limits: 200 levels of tables and arrays, as `fogu:json`, and a text of 16 MiB. More is an error, in `parse` and in `stringify`.
+- `stringify` writes the values of a table first and then the tables inside it, each with its `[name]`; an array that only has objects is written with `[[name]]`. A `null` is left out, also inside an array: TOML has none. NaN and infinity are `nan` and `inf`.
+- The functions of the module may be called from tasks on any core.
+
+### Differences from Fôgu 0.8
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `toml.read(path)` and `toml.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`. `stringify` gives an error instead of stopping the program when the value is not a table. A date keeps the text as it is written: Fôgu 0.8 writes it again in one form.
 
 ## `fogu:net`
 

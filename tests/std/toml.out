@@ -1,0 +1,154 @@
+{}
+{"title":"TOML","owner":{"name":"Tom"}}
+{"bare-key_1":1,"a b":2,"c.d":3,"":4,"1234":5,"a":{"b":{"c":6,"d":7}}}
+{"a":"tab\t nl\n q\" bs\\ é 😀","b":"C:\\Users\\x"}
+{"a":"Roses are red\nViolets are blue","b":"The quick brown fox.","c":"raw \\n 'it'\n","d":"two \"\" quotes\"\""}
+{"a":99,"b":-17,"c":1000,"d":3735928559,"e":493,"f":13,"g":9223372036854775807,"h":-9223372036854775808}
+{"a":1.0,"b":-0.01,"c":5e22,"d":6.626e-34,"e":224617.445991228,"f":true,"g":false}
+{"a":"1979-05-27T07:32:00Z","b":"1979-05-27 00:32:00.999999-07:00","c":"1979-05-27T07:32:00","d":"1979-05-27","e":"07:32:00"}
+{"a":[1,2,3],"b":[[1,2],["a","b"]],"c":[1,"x",2.5],"d":[]}
+{"a":{"x":1,"y":"z"},"b":{},"c":{"p":{"q":1,"r":[{"s":true}]}}}
+{"a":{"x":1,"b":{"c":{"y":2}}},"d":{"e":{"f":3,"g":{"h":4}}}}
+{"fruit":[{"name":"apple","physical":{"color":"red"},"variety":[{"name":"red delicious"}]},{"name":"banana","variety":[{"name":"plantain"}]}]}
+inf -inf NaN inf
+---
+error: invalid TOML at line 2, column 1: the key 'a' is defined twice
+error: invalid TOML at line 2, column 1: 'b' already has a value, which is not a table
+error: invalid TOML at line 3, column 1: the table 'a' is defined twice
+error: invalid TOML at line 3, column 1: the table 'b' is defined twice
+error: invalid TOML at line 2, column 1: the inline table 'a' cannot grow
+error: invalid TOML at line 2, column 1: 'a' already has a value, which is not an array of tables
+error: invalid TOML at line 2, column 1: 'a' already has a value, which is not a table
+error: invalid TOML at line 1, column 13: expected a key
+error: invalid TOML at line 1, column 14: expected a key
+error: invalid TOML at line 1, column 7: expected the end of the line
+error: invalid TOML at line 1, column 2: expected '='
+error: invalid TOML at line 1, column 5: the text ends too soon
+error: invalid TOML at line 1, column 1: expected a key
+error: invalid TOML at line 1, column 3: expected ']'
+error: invalid TOML at line 1, column 4: expected ']]'
+error: invalid TOML at line 1, column 9: the text has no end
+error: invalid TOML at line 1, column 6: invalid escape
+error: invalid TOML at line 1, column 6: invalid escape
+error: invalid TOML at line 1, column 6: text cannot have a zero character
+error: invalid TOML at line 1, column 9: the text has no end
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: the number does not fit in an int
+error: invalid TOML at line 1, column 5: the number does not fit in an int
+error: invalid TOML at line 1, column 5: the number does not fit in an int
+error: invalid TOML at line 1, column 5: the number is too large
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid number
+error: invalid TOML at line 1, column 5: invalid date or time
+error: invalid TOML at line 1, column 5: invalid date or time
+error: invalid TOML at line 1, column 5: invalid date or time
+error: invalid TOML at line 1, column 10: the array has no end
+error: invalid TOML at line 1, column 8: expected ',' or ']'
+error: invalid TOML at line 3, column 3: expected a key
+error: invalid TOML at line 1, column 16: a control character in a comment
+---
+array
+error: invalid TOML at line 1, column 204: too many levels
+object
+error: invalid TOML at line 1, column 1199: too many levels
+error: invalid TOML: the text has more than 16 MiB
+---
+example localhost 8443 0.5 true
+1 2 Rui 2020-01-31 [title, server, user] [host, ports, ratio, debug, a.b]
+object array object text false
+error: JSON: there is no 'server.port'
+error: JSON: 'title' is text, not int
+[{"name":"Ana"},{"name":"Rui","since":"2020-01-31"}]
+std
+---
+--
+b = 1
+a = "x"
+
+[t]
+z = [1, [2, 3], { k = "v", n = {} }]
+
+[t.y]
+
+[t.u]
+w = 1.5
+
+[[p]]
+n = 1
+
+[p.q]
+r = true
+
+[[p]]
+
+[[p.s]]
+v = 1
+
+[[p.s]]
+v = 2
+--
+[a.b.c]
+x = 1
+
+[d]
+
+[e.f]
+
+[e.g]
+y = []
+--
+["a b"."c.d"]
+"" = 1
+
+["é"."q\"t"]
+"\n" = "line\nnext \\ \"q\" tab\t \u0001 \u007F é 😀"
+--
+a = inf
+b = -inf
+c = 1e300
+d = 1e-7
+e = -0.0
+f = 2.0
+g = 123456789.125
+h = -9223372036854775808
+--
+when = "1979-05-27T07:32:00Z"
+mixed = [{ a = 1 }, 2]
+empty = [[], [[]]]
+
+[[list]]
+
+[[list]]
+a = 1
+--
+n = nan
+
+name = "fogu"
+version = 0.9
+list = [1, "two"]
+last = true
+
+[server]
+port = 8080
+
+[server.limits]
+body = 1048576
+
+[none]
+--
+e = "f"
+
+[[a.b]]
+d = [1.5, "x"]
+
+[[a.b]]
+--
+error: TOML: the value must be an object, and this is array
+true
+error: TOML: too many levels
+---
+[1: 50 49 1489, 2: 50 98 1494, 3: 50 147 1511, 4: 50 196 1521]
