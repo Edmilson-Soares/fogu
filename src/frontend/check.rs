@@ -783,6 +783,13 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 Type::Array(..) if f.default.is_none() => {
                     return fail(format!("the array field '{}' needs a default value", f.name), f.span)
                 }
+                // no zero value: an empty channel would be shared by nothing, and U+0000 is not a valid char
+                Type::Chan(t) if f.default.is_none() => {
+                    return fail(format!("field '{}' needs a default value, e.g. = chan<{}>()", f.name, t.name()), f.span)
+                }
+                Type::Char if f.default.is_none() => {
+                    return fail(format!("field '{}' needs a default value, e.g. = 'a'", f.name), f.span)
+                }
                 _ => {}
             }
             fields.push((f.name.clone(), ty, f.default.clone()));
@@ -3481,7 +3488,24 @@ impl<'a> Checker<'a> {
                     Type::Float | Type::F32 => zero(TKind::Float(0.0)),
                     Type::Optional(_) | Type::Error => zero(TKind::Nil),
                     Type::Bytes => no_bytes(span),
-                    _ => zero(TKind::Int(0)),
+                    // like `= []` and `= {}`: the field owns an empty container
+                    Type::List(_) => zero(TKind::ListNew(Vec::new())),
+                    Type::Map(..) => zero(TKind::MapNew(Vec::new())),
+                    Type::Int | Type::Sized(_) | Type::Ptr(..) => zero(TKind::Int(0)),
+                    // a function field without a value stops cleanly when it is called
+                    Type::Fn(_) => zero(TKind::Int(0)),
+                    // refused by the field rules (no default) or never a field
+                    Type::Struct(..)
+                    | Type::Array(..)
+                    | Type::Chan(_)
+                    | Type::Char
+                    | Type::Str
+                    | Type::Ref(..)
+                    | Type::Fallible(_)
+                    | Type::Unit
+                    | Type::Unknown => {
+                        return fail(format!("internal compiler error: field of type {} has no zero value", ty.name()), span)
+                    }
                 },
             });
         }

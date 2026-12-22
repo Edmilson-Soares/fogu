@@ -1,0 +1,8 @@
+// The output printed before the first use of an empty list field reaches stdout.
+struct A { l: list<int> }
+fn main() {
+    print("before")
+    let a = new A()
+    a.l.push(1)
+    print(a.l[0])
+}

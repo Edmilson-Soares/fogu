@@ -1,0 +1,80 @@
+// A list or map field without a default value starts empty, like `= []` and `= {}`.
+struct S { x: int = 0 }
+struct A {
+    l: list<int>
+    ls: list<S>
+    ll: list<list<int>>
+    m: map<String, int>
+    ml: map<String, list<int>>
+}
+struct B { a: A = new A() }
+
+fn size(x: &list<int>): int {
+    return x.len()
+}
+fn add(x: &mut list<int>) {
+    x.push(7)
+}
+
+fn main() {
+    let a = new A()
+    // each container is empty before the first use
+    print(a.l)
+    print(a.ll)
+    print(a.m)
+    print(a.ml)
+    print(a.l.len(), a.ls.len(), a.ll.len(), a.m.len(), a.ml.len())
+    print(a.l.contains(3), a.m.has("k"), a.ml.has("k"))
+    print(size(&a.l))
+    for x in a.l {
+        print("never", x)
+    }
+    for k, v in a.m {
+        print("never", k, v)
+    }
+    for s in a.ls {
+        print("never", s.x)
+    }
+
+    // list<int>
+    a.l.push(3)
+    add(&mut a.l)
+    print(a.l, a.l[0], a.l.len(), a.l.contains(3), size(&a.l))
+    for x in a.l {
+        print(x)
+    }
+
+    // list<S>
+    a.ls.push(new S())
+    a.ls[0].x = 5
+    print(a.ls.len(), a.ls[0].x)
+    for s in a.ls {
+        print(s.x)
+    }
+
+    // list<list<int>>
+    a.ll.push([1, 2])
+    a.ll[0].push(3)
+    print(a.ll, a.ll[0][2], a.ll.len())
+
+    // map<String, int>
+    a.m["k"] = 1
+    a.m["j"] = 2
+    print(a.m, a.m["k"], a.m.has("k"), a.m.len())
+    for k, v in a.m {
+        print(k, v)
+    }
+
+    // map<String, list<int>>
+    a.ml["k"] = [1]
+    a.ml["k"].push(2)
+    print(a.ml, a.ml["k"].len(), a.ml.has("k"))
+
+    // nested: the field of a field
+    let b = new B()
+    print(b.a.l, b.a.m)
+    b.a.l.push(9)
+    b.a.m["n"] = 4
+    b.a.ll.push([])
+    print(b.a.l, b.a.l[0], b.a.m["n"], b.a.ll)
+}

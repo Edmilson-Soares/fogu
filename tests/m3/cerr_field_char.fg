@@ -1,0 +1,5 @@
+struct A { c: char }
+fn main() {
+    let a = new A()
+    print(a.c)
+}

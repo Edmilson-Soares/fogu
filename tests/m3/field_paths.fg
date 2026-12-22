@@ -1,0 +1,82 @@
+// Every way a struct comes to exist gives its list and map fields a value.
+struct S {
+    l: list<int>
+    m: map<String, int>
+}
+struct T {
+    s: S = new S()
+    ls: list<S>
+}
+struct U {
+    t: T = new T()
+    arr: [S; 2] = [new S(), new S()]
+    opt: S? = nil
+    n: int = 0
+    new(n: int) { self.n = n }
+}
+fn made(): S {
+    return new S()
+}
+fn maybe(ok: bool): (S, error) {
+    if !ok { return nil, error("no") }
+    return new S(), nil
+}
+fn fill(s: &mut S, k: String) {
+    s.l.push(s.l.len())
+    s.m[k] = s.m.len()
+}
+
+fn main() {
+    // returned from a function
+    let a = made()
+    fill(&mut a, "a")
+    print(a.l, a.m)
+
+    // with a constructor that sets other fields; fields of fields, three levels deep
+    let u = new U(4)
+    u.t.s.l.push(u.n)
+    u.t.s.m["n"] = u.n
+    print(u.t.s.l, u.t.s.m, u.t.ls.len())
+
+    // a fixed array of structs
+    u.arr[1].l.push(8)
+    print(u.arr[0].l, u.arr[1].l, u.arr[1].m)
+
+    // an optional struct
+    let o: S? = new S()
+    if o != nil {
+        o.l.push(1)
+        print(o.l)
+    }
+
+    // in a list, and in a map
+    u.t.ls.push(new S())
+    u.t.ls[0].m["x"] = 1
+    print(u.t.ls[0].l, u.t.ls[0].m)
+    let byName: map<String, S> = {}
+    byName["k"] = new S()
+    byName["k"].l.push(2)
+    print(byName["k"].l, byName["k"].m)
+
+    // a copy of a struct that was never used
+    const c = new T()
+    let d = c.clone()
+    d.s.l.push(3)
+    print(c.s.l, d.s.l)
+
+    // from a function that can fail
+    let b, err = maybe(true)
+    if err == nil {
+        fill(&mut b, "b")
+        print(b.l, b.m)
+    }
+
+    // through a channel
+    const ch = chan<S>(1)
+    ch <- new S()
+    let r = <-ch
+    if r != nil {
+        r.l.push(5)
+        print(r.l, r.m.len())
+    }
+}
