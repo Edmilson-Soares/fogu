@@ -54,12 +54,15 @@
 # An exit code of 128 or more (a signal: 134 abort, 139 segfault...) is always a failure.
 #
 # usage: run.sh [name...]       FOGU=path/to/fogu, REGRESS_RESULTS=file (one line per test), NO_GMALLOC=1
+#                               REGRESS_QUICK=1: only `fogu check`, `fogu run` and the -O2 executable, with no
+#                               libgmalloc and none of cores/rss/rsscmp/maxtime/timecmp (the quick tier of PR #6)
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 case $fogu in /*) ;; *) fogu=$PWD/$fogu ;; esac
 tmp=$(mktemp -d)
 gm=""
-if [ "$(uname)" = Darwin ] && [ -f /usr/lib/libgmalloc.dylib ] && [ -z "$NO_GMALLOC" ]; then gm=/usr/lib/libgmalloc.dylib; fi
+if [ "$(uname)" = Darwin ] && [ -f /usr/lib/libgmalloc.dylib ] && [ -z "$NO_GMALLOC" ] && [ -z "$REGRESS_QUICK" ]; then gm=/usr/lib/libgmalloc.dylib; fi
+levels="O0 O2"; [ -n "$REGRESS_QUICK" ] && levels=O2
 results=${REGRESS_RESULTS:-$tmp/results}
 : >"$results"
 fail=0
@@ -141,7 +144,7 @@ for name in $names; do
 
   # shellcheck disable=SC2086
   env FOGU_MEMCHECK=1 perl "$tmp/limit.pl" "$t" "$fogu" run "$f" -- $args >"$tmp/out" 2>"$tmp/err"; judge jit $? && ok || note "run"
-  for level in O0 O2; do
+  for level in $levels; do
     if [ $level = O0 ]; then flags="-O0 --no-opt"; else flags="-O2"; fi
     # shellcheck disable=SC2086
     limit 300 "$fogu" build "$f" -o "$tmp/$level" $flags >"$tmp/out" 2>"$tmp/err" || { why="build failed: $(head -1 "$tmp/err")"; note "build -$level"; continue; }
@@ -153,6 +156,7 @@ for name in $names; do
   done
   # each `cores` line (a test may have several: 1, 4 and 8 cores)
   awk '$1 == "cores" { print $2, $3 }' "$expect" > "$tmp/cores"
+  [ -n "$REGRESS_QUICK" ] && : > "$tmp/cores"
   while read -r n reps; do
     [ -x "$tmp/O2" ] || break
     i=0
@@ -163,7 +167,7 @@ for name in $names; do
   done < "$tmp/cores"
   # `rss` and `rsscmp` are measured with FOGU_CORES set to each number of `rsscores` (1 if there is none)
   ncs=$(opt rsscores); ncs=${ncs:-1}
-  r=$(opt rss)
+  r=$(opt rss); [ -n "$REGRESS_QUICK" ] && r=""
   for nc in $ncs; do
   if [ -n "$r" ] && [ -x "$tmp/O2" ]; then
     set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; floor=${5:-0}; rss=""
@@ -182,7 +186,7 @@ for name in $names; do
     echo "  rss $name FOGU_CORES=$nc: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
   fi
   done
-  mt=$(opt maxtime)
+  mt=$(opt maxtime); [ -n "$REGRESS_QUICK" ] && mt=""
   if [ -n "$mt" ] && [ -x "$tmp/O2" ]; then
     set -- $mt; mt=$1; mc=${2:+FOGU_CORES=$2}
     perl -MTime::HiRes=time -e '$f = shift; $t = time; system(@ARGV); open(F, ">", $f); printf F "%.2f %d", time - $t, $? >> 8' \
@@ -193,7 +197,7 @@ for name in $names; do
     elif [ "$(echo "$1 > $mt" | bc)" = 1 ]; then why="took $1 s > $mt s"; note "maxtime${mc:+ $mc}"; fi
     echo "  time $name${mc:+ $mc}: $1 s" | tee -a "$results"
   fi
-  tc=$(opt timecmp)
+  tc=$(opt timecmp); [ -n "$REGRESS_QUICK" ] && tc=""
   if [ -n "$tc" ] && [ -x "$tmp/O2" ]; then
     set -- $tc; x=$1; tn=$2; ta=$3; tb=$4; cpus=""
     for a in $ta $tb; do
@@ -210,7 +214,7 @@ for name in $names; do
     if [ "$(echo "$1 > $2 * $x" | bc)" = 1 ]; then why="CPU $1 s with $ta > $x x $2 s with $tb"; note "timecmp FOGU_CORES=$tn"; fi
     echo "  timecmp $name FOGU_CORES=$tn: $ta -> $1 s, $tb -> $2 s" | tee -a "$results"
   fi
-  rc=$(opt rsscmp)
+  rc=$(opt rsscmp); [ -n "$REGRESS_QUICK" ] && rc=""
   for nc in $ncs; do
   if [ -n "$rc" ] && [ -x "$tmp/O2" ]; then
     set -- $rc; x=$1; extra=$2; shift 2; vals=""
