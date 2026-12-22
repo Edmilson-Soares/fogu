@@ -1,0 +1,10 @@
+// A listener of `on` returns nothing: one that may fail is for `onTry`.
+import * as events from "fogu:events"
+
+fn main() {
+    const bus = new events.EventEmitter()
+    bus.on("save", fn(v) {
+        if v == "" { return nil, error("nothing to save") }
+        return nil, nil
+    })
+}
