@@ -86,6 +86,10 @@ for cores in 1 4; do
   grep -q "^  FAIL  starts a task that overflows later" "$tmp/out" && grep -qx "        error: stack overflow in a task" "$tmp/out" \
     && grep -q "^20000 passed, 1 failed" "$tmp/out" || { echo "FAIL once/cores.test.fg with $cores cores"; grep -v "^  ok" "$tmp/out" | head -8; fail=1; }
 done
+# answers that nobody read, and then fogu test stopped for a second (once/freeze.sh): the next process waits
+# for its own answers, and its output stays with its test
+(cd "$dir" && $fogu test once/stale.test.fg) >"$tmp/out" 2>&1
+grep -A1 "^  FAIL  writes and fails" "$tmp/out" | grep -qx "        mine" || { echo "FAIL once/stale.test.fg"; cat "$tmp/out"; fail=1; }
 # a test that says the pid of another process: fogu test does not end that one
 perl -e 'setpgrp(0, 0); exec "sleep", "64"' &
 other=$!

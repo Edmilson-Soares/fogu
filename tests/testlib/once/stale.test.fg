@@ -1,0 +1,28 @@
+// 100 answers that nobody reads are left in the pipe of the answers (as in
+// crash/answers.test.fg); then fogu test is stopped for a second (freeze.sh) just before a test that
+// prints and fails. A process that runs ahead of fogu test writes `start`, its output and `fail` while
+// fogu test is stopped, and fogu test then reads the output first and drops it with `start`.
+import { test, expect } from "fogu:test"
+import { process } from "fogu:io"
+
+extern fn fdopen(fd: i32, mode: str): *u8
+extern fn fputs(text: str, file: *u8): i32
+extern fn fflush(file: *u8): i32
+
+test("writes events and ends before their answers", () => {
+    unsafe {
+        const events = fdopen(3, "w")
+        for i in 0..100 { fputs(`0.${i} nothing\n`, events) }
+        fflush(events)
+    }
+    expect(1).toBe(2)
+})
+test("stops fogu test for a second", () => {
+    const out, e = process.shell("once/freeze.sh 1")
+    if e != nil { return }
+    print(out.stdout)
+})
+test("writes and fails", () => {
+    print("mine")
+    expect(1).toBe(3)
+})
