@@ -1,3 +1,59 @@
+crash/answers.test.fg
+  FAIL  writes events and ends before their answers
+        error: crash/answers.test.fg:16: expected 1 to be 2
+  ok    quick 0
+  ok    quick 1
+  ok    quick 2
+  ok    quick 3
+  ok    quick 4
+  ok    quick 5
+  ok    quick 6
+  ok    quick 7
+  ok    quick 8
+  ok    quick 9
+  ok    quick 10
+  ok    quick 11
+  ok    quick 12
+  ok    quick 13
+  ok    quick 14
+  ok    quick 15
+  ok    quick 16
+  ok    quick 17
+  ok    quick 18
+  ok    quick 19
+  ok    quick 20
+  ok    quick 21
+  ok    quick 22
+  ok    quick 23
+  ok    quick 24
+  ok    quick 25
+  ok    quick 26
+  ok    quick 27
+  ok    quick 28
+  ok    quick 29
+  ok    quick 30
+  ok    quick 31
+  ok    quick 32
+  ok    quick 33
+  ok    quick 34
+  ok    quick 35
+  ok    quick 36
+  ok    quick 37
+  ok    quick 38
+  ok    quick 39
+  ok    quick 40
+  ok    quick 41
+  ok    quick 42
+  ok    quick 43
+  ok    quick 44
+  ok    quick 45
+  ok    quick 46
+  ok    quick 47
+  ok    quick 48
+  ok    quick 49
+  FAIL  writes and fails
+        mine
+        error: crash/answers.test.fg:21: expected 1 to be 3
 crash/background.test.fg
   ok    starts a program that goes on
   FAIL  then ends the process
@@ -128,4 +184,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-34 passed, 35 failed
+84 passed, 37 failed
