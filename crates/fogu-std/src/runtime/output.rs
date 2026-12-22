@@ -101,11 +101,13 @@ pub extern "C" fn fogu_flush() {
 /// Ends the program with an error.
 pub fn die(message: impl AsRef<[u8]>) -> ! {
     fogu_flush();
-    crate::base::test::dying();
-    // under `fogu test`, the message has a line of its own after what the test wrote
-    let apart: &[u8] = if crate::base::test::followed() && !AT_LINE_START.load(Relaxed) { b"\n" } else { b"" };
-    let line = [apart, b"error: ", message.as_ref(), b"\n"].concat();
-    Stream::Error.write(line);
+    // in a task, under `fogu test`: the error goes with the event
+    if !crate::base::test::dying(Some(message.as_ref())) {
+        // under `fogu test`, the message has a line of its own after what the test wrote
+        let apart: &[u8] = if crate::base::test::followed() && !AT_LINE_START.load(Relaxed) { b"\n" } else { b"" };
+        let line = [apart, b"error: ", message.as_ref(), b"\n"].concat();
+        Stream::Error.write(line);
+    }
     if task::several() {
         // the other cores are still running: nothing is torn down under them
         unsafe { libc::_exit(1) }

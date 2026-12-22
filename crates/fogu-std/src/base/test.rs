@@ -53,6 +53,16 @@ pub fn setting(name: &str) -> String {
 /// Unix it waits for `fogu test` to answer that it has the event: what the program writes after it cannot
 /// come before it (`follow`).
 fn event(text: &[u8]) {
+    send(text, true)
+}
+
+/// The last event of a program that is about to end: it does not wait for the answer, which nobody needs
+/// (and a core that waits for its own may be reading the answers).
+fn last_event(text: &[u8]) {
+    send(text, false)
+}
+
+fn send(text: &[u8], wait: bool) {
     let way = setting("EVENTS");
     if way.is_empty() {
         return;
@@ -66,7 +76,9 @@ fn event(text: &[u8]) {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut token = Token::new();
         write_all(fd, &[token.text(), b" ", text, b"\n"].concat());
-        token.wait(fd + 1);
+        if wait {
+            token.wait(fd + 1);
+        }
         return;
     }
     // in the output, where it may come after the beginning of a line: it starts with the mark
@@ -79,11 +91,17 @@ fn event(text: &[u8]) {
 #[cfg(unix)]
 static EVENTS_FD: AtomicI32 = AtomicI32::new(-1);
 
-/// What marks an event and its answer, `pid.n`: an answer that is not for this event (one that a copy which
-/// was ended did not read) is left aside. Written without allocating, for the handlers of signals.
+/// Which copy of the process of the tests this is (`serve`): 0 in one that is not a copy. A pid can be
+/// used again, by a later copy; the number of the copy is not.
+#[cfg(unix)]
+static COPY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What marks an event and its answer, `pid.copy.n`: an answer that is not for this event (one that a
+/// process did not read, because it ended first) is left aside. Only `event` reads the answers, one core at
+/// a time. Written without allocating, for the handlers of signals.
 #[cfg(unix)]
 struct Token {
-    bytes: [u8; 48],
+    bytes: [u8; 256],
     len: usize,
 }
 
@@ -91,29 +109,37 @@ struct Token {
 impl Token {
     fn new() -> Token {
         static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let mut token = Token { bytes: [0; 48], len: 0 };
+        let mut token = Token { bytes: [0; 256], len: 0 };
         token.number(unsafe { libc::getpid() } as u64);
-        token.bytes[token.len] = b'.';
-        token.len += 1;
+        token.push(b".");
+        token.number(COPY.load(SeqCst));
+        token.push(b".");
         token.number(SENT.fetch_add(1, SeqCst));
         token
+    }
+
+    /// As much of `bytes` as there is room for.
+    fn push(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            if self.len < self.bytes.len() {
+                self.bytes[self.len] = b;
+                self.len += 1;
+            }
+        }
     }
 
     fn number(&mut self, n: u64) {
         let mut digits = [0u8; 20];
         let (mut n, mut count) = (n, 0);
         loop {
-            digits[count] = b'0' + (n % 10) as u8;
+            digits[19 - count] = b'0' + (n % 10) as u8;
             count += 1;
             n /= 10;
             if n == 0 {
                 break;
             }
         }
-        for i in (0..count).rev() {
-            self.bytes[self.len] = digits[i];
-            self.len += 1;
-        }
+        self.push(&digits[20 - count..]);
     }
 
     fn text(&self) -> &[u8] {
@@ -122,7 +148,7 @@ impl Token {
 
     /// Until the answer to this event comes; if `fogu test` is gone, nobody follows the tests, nor ends them.
     fn wait(&mut self, answers: i32) {
-        let mut line = [0u8; 48];
+        let mut line = [0u8; 256];
         let mut len = 0;
         loop {
             let mut byte = 0u8;
@@ -153,30 +179,28 @@ impl Token {
 }
 
 /// In a handler of a signal that ends the program, in a task: `fogu test` is told whose task it was, as
-/// `dying` does, without locks or allocating.
+/// `dying` does, with the error if there is one, without locks or allocating, and without waiting for the
+/// answer. True if it was told the error.
 #[cfg(unix)]
-pub unsafe fn dying_by_signal(owner: i64) {
+pub unsafe fn dying_by_signal(owner: i64, message: &[u8]) -> bool {
     let fd = EVENTS_FD.load(SeqCst);
     if fd < 0 || owner == -1 {
-        return;
+        return false;
     }
-    let mut token = Token::new();
-    let mut line = Token { bytes: [0; 48], len: 0 };
-    line.bytes[..token.len].copy_from_slice(token.text());
-    line.len = token.len;
-    for &b in b" task " {
-        line.bytes[line.len] = b;
-        line.len += 1;
-    }
+    let mut line = Token::new();
+    line.push(b" task ");
     if owner < 0 {
-        line.bytes[line.len] = b'-';
-        line.len += 1;
+        line.push(b"-");
     }
     line.number(owner.unsigned_abs());
-    line.bytes[line.len] = b'\n';
-    line.len += 1;
+    if !message.is_empty() {
+        line.push(b" ");
+        line.push(message);
+    }
+    line.push(b"\n");
+    // one write, shorter than PIPE_BUF: it does not mix with a line of another core
     write_all(fd, line.text());
-    token.wait(fd + 1);
+    !message.is_empty()
 }
 
 /// The owner of the task that runs now on this core, in a handler of a signal (-1: the main one).
@@ -210,10 +234,26 @@ pub extern "C" fn fogu_test_owner(test: i64) {
 
 /// The program ends with an error: if it is in a task that a test or a hook started, `fogu test` is told
 /// which one, since it may have ended already.
-pub fn dying() {
-    if let Some(owner) = crate::runtime::task::spawned_owner().filter(|&o| o != -1) {
-        event(format!("task {owner}").as_bytes());
+/// The event carries the error, if there is one (it is not written then): what the program writes after
+/// an event that is not answered could come before it.
+pub fn dying(message: Option<&[u8]>) -> bool {
+    let Some(owner) = crate::runtime::task::spawned_owner().filter(|&o| o != -1) else { return false };
+    if !followed() {
+        return false;
     }
+    let mut text = format!("task {owner}").into_bytes();
+    if let Some(message) = message {
+        text.push(b' ');
+        for &b in message {
+            match b {
+                b'\\' => text.extend_from_slice(b"\\\\"),
+                b'\n' => text.extend_from_slice(b"\\n"),
+                _ => text.push(b),
+            }
+        }
+    }
+    last_event(&text);
+    message.is_some()
 }
 
 #[no_mangle]
@@ -249,8 +289,8 @@ pub unsafe extern "C" fn fogu_test_event(text: Str) {
 /// it says so.
 pub fn exiting(code: i64) {
     // `exit` in a task: whose it was first
-    dying();
-    event(format!("exit {}", code & 255).as_bytes());
+    dying(None);
+    last_event(format!("exit {}", code & 255).as_bytes());
 }
 
 /// The program is compiled and starts: for `fogu test`, the time limit is for what comes after this.
@@ -276,6 +316,29 @@ pub fn serve() {
     }
     watch_endings();
     let say = |text: String| event(text.as_bytes());
+    let mut copies = 0;
+    // only this process ends its copies, before it takes them away: then their numbers are still theirs
+    unsafe {
+        extern "C" fn end_copy(signal: libc::c_int) {
+            let pid = CURRENT.load(SeqCst);
+            unsafe {
+                if pid > 0 {
+                    libc::kill(-pid, libc::SIGKILL);
+                }
+                // the time limit (`fogu test` asks with SIGUSR1); the others end this process too
+                if signal != libc::SIGUSR1 {
+                    libc::signal(signal, libc::SIG_DFL);
+                    libc::raise(signal);
+                }
+            }
+        }
+        libc::signal(libc::SIGUSR1, end_copy as *const () as libc::sighandler_t);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
+            if libc::signal(signal, end_copy as *const () as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
+    }
     say("ready".into());
     let mut input = Vec::new();
     loop {
@@ -294,8 +357,15 @@ pub fn serve() {
                 n => input.extend_from_slice(&buffer[..n as usize]),
             }
         };
+        copies += 1;
         let pid = unsafe { libc::fork() };
         if pid == 0 {
+            COPY.store(copies, SeqCst);
+            unsafe {
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT, libc::SIGUSR1] {
+                    libc::signal(signal, libc::SIG_DFL);
+                }
+            }
             let mut values = line.split('\t');
             settings(|s| {
                 for name in ["DONE", "CLEANUP", "GROUPS"] {
@@ -319,12 +389,15 @@ pub fn serve() {
             say(format!("status {}", 1 << 8));
             continue;
         }
+        unsafe { libc::setpgid(pid, pid) };
+        CURRENT.store(pid, SeqCst);
         // the copy has ended, and is not yet taken away: its group is ended while its number is still its own
         unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();
             while libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) < 0
                 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
             {}
+            CURRENT.store(0, SeqCst);
             libc::kill(-pid, libc::SIGKILL);
         }
         let mut status = 0;
@@ -342,14 +415,15 @@ pub fn serve() {
 fn watch_endings() {
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        dying();
-        shown(info)
+        if !dying(Some(info.to_string().as_bytes())) {
+            shown(info)
+        }
     }));
     #[cfg(unix)]
     unsafe {
         extern "C" fn crash(signal: libc::c_int) {
             unsafe {
-                dying_by_signal(owner_now());
+                dying_by_signal(owner_now(), b"");
                 libc::signal(signal, libc::SIG_DFL);
                 libc::raise(signal);
             }
@@ -360,7 +434,36 @@ fn watch_endings() {
     }
 }
 
-/// The groups of the runs of the tests that `fogu test` follows now (0: a free place).
+/// The copy that runs now (`serve`), not yet taken away, or 0.
+#[cfg(unix)]
+static CURRENT: AtomicI32 = AtomicI32::new(0);
+
+/// The processes that copy (`serve`) of `fogu test`, which end their copies on a signal (0: a free place).
+#[cfg(unix)]
+static SERVERS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
+
+/// A process that copies has started: `end_groups_on_signals` tells it to end its copy, until
+/// `forget_server`, before it is taken away.
+#[cfg(unix)]
+pub fn follow_server(pid: i32) {
+    let _ = SERVERS.iter().any(|g| g.compare_exchange(0, pid, SeqCst, SeqCst).is_ok());
+}
+
+#[cfg(unix)]
+pub fn forget_server(pid: i32) {
+    let _ = SERVERS.iter().any(|g| g.compare_exchange(pid, 0, SeqCst, SeqCst).is_ok());
+}
+
+/// The time limit of a copy: its process ends it, and its group.
+#[cfg(unix)]
+pub fn end_copy_of(server: i32) {
+    if server > 0 {
+        unsafe { libc::kill(server, libc::SIGUSR1) };
+    }
+}
+
+/// The groups of the runs of the tests that `fogu test` follows now (0: a free place). Only processes
+/// that it has not yet taken away (`waitpid`).
 #[cfg(unix)]
 static GROUPS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
 
@@ -378,14 +481,6 @@ pub fn kill_group(pid: i32) {
     if pid > 0 {
         unsafe { libc::kill(-pid, libc::SIGKILL) };
         forget_group(pid);
-    }
-}
-
-/// Ends the copy `pid` of a process of the tests (`serve`), which ends its group before it takes it away.
-#[cfg(unix)]
-pub fn kill_copy(pid: i32) {
-    if pid > 0 {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 }
 
@@ -417,6 +512,12 @@ pub fn ended(pid: i32, wait: bool) -> bool {
 #[cfg(unix)]
 pub fn end_groups_on_signals() {
     extern "C" fn end(signal: libc::c_int) {
+        for server in &SERVERS {
+            let pid = server.load(SeqCst);
+            if pid > 0 {
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
+        }
         for group in &GROUPS {
             let pid = group.load(SeqCst);
             if pid > 0 {

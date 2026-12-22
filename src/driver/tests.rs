@@ -133,6 +133,12 @@ fn run_one(fogu: &Path, test: &Test, timeout: Duration) -> (Outcome, Duration) {
             // `begin`: it is compiled, and its time starts
             match event.split_once(' ') {
                 Some(("exit", code)) => exited = code.parse::<u32>().ok(),
+                // a task that ends the program, with its error
+                Some(("task", rest)) => {
+                    if let Some((_, error)) = rest.split_once(' ') {
+                        text = whole_lines(std::mem::take(&mut text)) + &format!("error: {}\n", unescape(error));
+                    }
+                }
                 _ if event == "begin" => began = Some(now),
                 _ => {}
             }
@@ -458,6 +464,8 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
         let mut events = 0;
         // whose task is failing (`OWNER` in fogu-std)
         let mut blame = None;
+        // and its error, apart: the main core may still say events that it had written
+        let mut task_error = None;
         // the code of `exit(code)`
         let mut exited = None;
         let list = state.done.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
@@ -570,9 +578,11 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
                     return true;
                 }
                 "task" => {
-                    // what comes after is the error of the task
+                    // whose task ends the process, with its error if it has one (`task 3 message`); what comes
+                    // after is the rest of the error
                     blame = id.parse::<i64>().ok().and_then(Owner::of);
                     output.clear();
+                    task_error = (!rest.is_empty()).then(|| message(rest));
                     return true;
                 }
                 _ => {}
@@ -588,7 +598,8 @@ fn run_registered(fogu: &Path, file: &str, filter: &str, timeout: Duration) -> V
             Ended::TimedOut => (None, format!("did not end in {timeout:?}")),
             Ended::NotStarted(e) => (None, format!("could not start the tests: {e}")),
         };
-        let mut text = output;
+        // the error of the task that ended the process, not what the main core wrote meanwhile
+        let mut text = task_error.unwrap_or(output);
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
@@ -873,6 +884,7 @@ struct Server {
 #[cfg(unix)]
 impl Drop for Server {
     fn drop(&mut self) {
+        fogu_std::base::test::forget_server(self.process.id() as i32);
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -918,6 +930,7 @@ impl Runs<'_> {
                 Err(e) => return Ended::NotStarted(e),
             };
             let input = process.stdin.take().expect("piped");
+            fogu_std::base::test::follow_server(process.id() as i32);
             let server = Server { process, input, items };
             // what it says before it is ready is why it is not
             let mut said = String::new();
@@ -953,12 +966,10 @@ impl Runs<'_> {
                         Some(("pid", _)) if pid > 0 => {}
                         Some(("pid", n)) => {
                             pid = n;
-                            fogu_std::base::test::follow_group(pid as i32);
                             since = now;
                         }
                         Some(("status", status)) => {
                             // the process that copies has ended its group already, before taking it away
-                            fogu_std::base::test::forget_group(pid as i32);
                             return killed.unwrap_or(Ended::Status(std::process::ExitStatus::from_raw(status as i32)));
                         }
                         _ => {
@@ -969,15 +980,14 @@ impl Runs<'_> {
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if killed.is_none() && pid > 0 => {
-                    // the process that copies ends its group, when it ends
-                    fogu_std::base::test::kill_copy(pid as i32);
+                    // the process that copies ends it and its group: it knows that it has not taken it away
+                    fogu_std::base::test::end_copy_of(server.process.id() as i32);
                     killed = Some(Ended::TimedOut);
                     since = Instant::now();
                 }
                 Err(_) => {
-                    // the process that copies is gone: the copy is no longer its child, and may have been taken away
-                    fogu_std::base::test::kill_copy(pid as i32);
-                    fogu_std::base::test::forget_group(pid as i32);
+                    // the process that copies is gone: the copy, if it is left, ends at its next event, when it
+                    // finds no answer (it may have been taken away: it is not signalled)
                     self.server = None;
                     return killed.unwrap_or(Ended::NotStarted("the process of the tests ended".into()));
                 }
