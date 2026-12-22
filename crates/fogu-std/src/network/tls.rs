@@ -78,12 +78,29 @@ fn provider() -> Arc<CryptoProvider> {
 
 // ---- certificates and keys ----
 
-/// The text itself, or what the file has.
+/// The longest text that can be the name of a file.
+const LONGEST_PATH: usize = 4096;
+
+/// The text itself, or what the file has. It can be a key: an error only shows it if it looks like the name of
+/// a file, and a text with lines, or a long one, is never taken for one.
 fn pem(given: &str, what: &str) -> Done<String> {
     if given.contains("-----BEGIN") {
         return Ok(given.to_string());
     }
-    std::fs::read_to_string(given).map_err(|e| format!("{what}: {given}: {}", reason(&e)))
+    if given.contains(['\n', '\r']) || given.len() > LONGEST_PATH {
+        return Err(format!("{what}: not PEM text (no -----BEGIN line) and not a file"));
+    }
+    std::fs::read_to_string(given).map_err(|e| match (looks_like_path(given), e.kind()) {
+        (true, _) => format!("{what}: {given}: {}", reason(&e)),
+        (false, ErrorKind::NotFound) => format!("{what}: not PEM text and no such file"),
+        (false, _) => format!("{what}: not PEM text, and it could not be read as a file: {}", reason(&e)),
+    })
+}
+
+/// With a folder in it, or the extension of a certificate or a key.
+fn looks_like_path(given: &str) -> bool {
+    let lower = given.to_ascii_lowercase();
+    given.contains(['/', '\\']) || [".pem", ".crt", ".key", ".cer"].iter().any(|end| lower.ends_with(end))
 }
 
 fn certificates(pem: &str, what: &str) -> Done<Vec<CertificateDer<'static>>> {
@@ -329,8 +346,23 @@ fn explain(e: &Error) -> String {
             AlertDescription::ProtocolVersion => "there is no version of TLS that both sides have: the other side may only have TLS 1.0 or 1.1, and here there are only 1.2 and 1.3".into(),
             AlertDescription::NoApplicationProtocol => "there is no protocol (ALPN) that both sides have".into(),
             AlertDescription::UnrecognisedName => "the server does not have that name".into(),
-            other => format!("the other side refused the connection ({other:?})"),
+            other => format!("the other side refused the connection ({})", words(&format!("{other:?}"))),
         },
+        Error::InvalidMessage(InvalidMessage::HandshakePayloadTooLarge | InvalidMessage::CertificatePayloadTooLarge | InvalidMessage::MessageTooLarge) => {
+            "the other side sent a handshake message that is too large (its certificates may have more than 64 KiB): it was refused".into()
+        }
+        Error::InvalidMessage(other) => format!("the other side sent a TLS message that is not valid ({})", words(&format!("{other:?}"))),
+        Error::InappropriateMessage { .. } | Error::InappropriateHandshakeMessage { .. } => "the other side sent a TLS message out of order".into(),
+        Error::PeerMisbehaved(why) => format!("the other side broke the rules of TLS ({})", words(&format!("{why:?}"))),
+        Error::PeerSentOversizedRecord => "the other side sent a TLS record that is too large".into(),
+        Error::DecryptError => "a TLS message could not be decrypted: it was damaged or changed on the way".into(),
+        Error::EncryptError => "a TLS message could not be encrypted".into(),
+        Error::UnsupportedNameType => "the name of the server is not of a kind that TLS supports".into(),
+        Error::HandshakeNotComplete => "TLS has not started yet".into(),
+        Error::FailedToGetCurrentTime => "TLS could not read the clock of the system".into(),
+        Error::FailedToGetRandomBytes => "TLS could not get random bytes from the system".into(),
+        Error::InvalidCertRevocationList(why) => format!("the list of revoked certificates (CRL) is not valid ({})", words(&format!("{why:?}"))),
+        Error::InvalidEncryptedClientHello(why) => format!("the encrypted client hello (ECH) failed ({})", words(&format!("{why:?}"))),
         Error::General(why) => format!("TLS: {why}"),
         other => format!("TLS: {other}"),
     }
@@ -663,4 +695,30 @@ pub extern "C" fn fogu_tls_failed(listener: i64) -> i64 {
     let (failed, last) = servers().get(&listener).map(|s| (s.failed, s.last.clone())).unwrap_or_default();
     give([last]);
     failed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_do_not_show_keys() {
+        let secret = "MIGHAgEAMBMGSECRET";
+        for given in [secret.to_string(), format!("a\n{secret}"), secret.repeat(300)] {
+            let why = pem(&given, "key").unwrap_err();
+            assert!(why.starts_with("key: not PEM text") && !why.contains("SECRET"), "{why}");
+        }
+        assert_eq!(pem(secret, "ca").unwrap_err(), "ca: not PEM text and no such file");
+        assert_eq!(pem("a\nb", "cert").unwrap_err(), "cert: not PEM text (no -----BEGIN line) and not a file");
+        for path in ["no/such", "no\\such", "nothing.pem", "nothing.CRT", "nothing.key", "nothing.cer"] {
+            assert!(pem(path, "cert").unwrap_err().starts_with(&format!("cert: {path}: ")), "{path}");
+        }
+    }
+
+    #[test]
+    fn large_certificates() {
+        let why = explain(&Error::InvalidMessage(InvalidMessage::HandshakePayloadTooLarge));
+        assert!(!why.contains("TLS:") && why.contains("too large"), "{why}");
+        assert_eq!(explain(&Error::AlertReceived(AlertDescription::DecodeError)), "the other side refused the connection (decode error)");
+    }
 }

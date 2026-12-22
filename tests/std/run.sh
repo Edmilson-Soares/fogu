@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests of the standard modules. `*.out` is what the program prints in JIT and native, with no leaks;
 # that of `math` is what the same program prints in Fogu 0.8. `cerr_*` are refused with the message in
-# `*.msg`; `err_*` exit with 1 and print it.
+# `*.msg`; `err_*` exit with 1 and print it. The text in `*.absent` must not be printed, in the output or the errors.
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 fail=0
@@ -18,7 +18,7 @@ for f in "$dir"/*.fg; do
     case $name in
       cerr_*|err_*) [ $got = 1 ] && grep -qF -- "$(cat "$dir/$name.msg")" "$tmp/err" ;;
       *) [ $got = 0 ] && cmp -s "$tmp/out" "$dir/$name.out" && grep -qx "fogu: 0 strings live" "$tmp/err" ;;
-    esac || { echo "FAIL $name ($mode): exit $got"; diff "$dir/$name.out" "$tmp/out" 2>/dev/null | head -10; head -5 "$tmp/err"; fail=1; }
+    esac && { [ ! -f "$dir/$name.absent" ] || ! grep -qF -- "$(cat "$dir/$name.absent")" "$tmp/out" "$tmp/err"; } || { echo "FAIL $name ($mode): exit $got"; diff "$dir/$name.out" "$tmp/out" 2>/dev/null | head -10; head -5 "$tmp/err"; fail=1; }
   done
   echo "done $name"
 done
