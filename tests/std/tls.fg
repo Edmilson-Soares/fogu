@@ -389,7 +389,7 @@ fn certificates() {
     print(e5)
     print(e6)
     print(e7)
-    print(e8.message.starts_with("cert: no/such/file.pem: "))     // and then what the system says
+    print(e8.message)                                            // the value is never shown: it could be a key
     print(e9)
     // a key and a certificate that are PEM but not what they say, in words
     const _, e10 = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"))

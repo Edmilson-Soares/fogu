@@ -27,5 +27,5 @@ slow
 error: the connection ended in the middle of a message
 part
 0
-true
+cert: not PEM text, and no such file
 true

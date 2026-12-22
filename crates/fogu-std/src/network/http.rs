@@ -568,8 +568,18 @@ struct Url {
     target: String,
 }
 
+/// The address as an error shows it: without the user and the password. Everything up to the last `@` goes, as
+/// the password can have `/`, `?` and `#`.
+fn shown_url(url: &str) -> String {
+    let from = url.find("://").map_or(0, |n| n + 3);
+    match url[from..].rfind('@') {
+        Some(at) => format!("{}***{}", &url[..from], &url[from + at..]),
+        None => url.to_string(),
+    }
+}
+
 fn parse_url(url: &str) -> Result<Url, String> {
-    let wrong = |why: &str| Err(format!("{url:?}: {why}"));
+    let wrong = |why: &str| Err(format!("{:?}: {why}", shown_url(url)));
     if !url.bytes().all(|c| c.is_ascii_graphic()) {
         return wrong("an address has no spaces or accents: encode them, as %20");
     }
@@ -927,6 +937,12 @@ mod tests {
         }
         for text in ["a.b", "ftp://a", "http://", "http://u:p@a/", "http://a b/", "http://a:x/", "http://a:70000/", "http://a/\r\nX: y", "http://a:b:1/"] {
             assert!(url(text).is_err(), "{text:?}");
+        }
+        assert_eq!(parse_url("https://u:secret@a/x").unwrap_err(), "\"https://***@a/x\": the user and password do not go in the address");
+        assert_eq!(parse_url("u:secret@a b").unwrap_err(), "\"***@a b\": an address has no spaces or accents: encode them, as %20");
+        for text in ["https://u:pa/secret@a/", "https://u:pa?secret@a/", "https://u:pa#secret@a/", "https://é:pa/sécret@a/x", "https://u:a@b@c/"] {
+            let why = parse_url(text).unwrap_err();
+            assert!(why.starts_with("\"https://***@") && !why.contains("secret"), "{why}");
         }
         for (to, expected) in [
             ("http://c/d", "http://c/d"), ("//c/d", "http://c/d"), ("/d", "http://a:1/d"), ("d?e", "http://a:1/b/d?e"),
