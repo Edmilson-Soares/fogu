@@ -1,0 +1,25 @@
+// The trigger of the collector of cycles counts what the whole program holds, whatever core made or freed it
+// (round 5). Four free tasks (on other cores with FOGU_CORES > 1) make 256 KiB texts and send them to main,
+// which puts each in a garbage cycle: the core that frees a text is not the one that made it. b79375f counted
+// each core apart, so main's count never grew and the cycles waited for 10,000 suspects: 1.5 GB with 8000 texts
+// at FOGU_CORES=4 and 8, against 62-74 MB now (7ff97f8: 68 MB; 0.8.9: 79 MB). Argument: the number of texts.
+import io from "fogu:io"
+fn producer(out: chan<String>, n: int) {
+    let pad = "y"
+    for i in 0..18 { pad = pad + pad }
+    for i in 0..n { out <- pad + str(i) }
+}
+fn main() {
+    let n = 4000
+    if len(io.process.args) > 0 { n = int(io.process.args[0]) }
+    const c: chan<String> = chan(16)
+    for p in 0..4 { fg producer(c, n / 4) }
+    let sum = 0
+    for i in 0..n {
+        const s = <-c ?? ""
+        let m = { k: i, big: s }
+        m.me = m
+        sum += len(m.me.big)
+    }
+    print(sum)
+}

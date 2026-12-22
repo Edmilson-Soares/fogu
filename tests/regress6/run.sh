@@ -41,7 +41,8 @@
 #                    commas for spaces (e.g. 100000,100000). All runs must exit 0.
 #   rsscores N...    measure `rss` and `rsscmp` with FOGU_CORES=N, for each N (by default 1)
 #   checktime S      `fogu check` must finish in S seconds (a check that is linear in the size of the program)
-#   maxtime S        the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds
+#   maxtime S [N]    the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds, with
+#                    FOGU_CORES=N if N is given
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
 # on macOS each executable is also run with DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib.
@@ -167,7 +168,7 @@ for name in $names; do
       [ -z "$kb" ] && kb=$(sed -n 's/^\([0-9]*\).*maximum resident.*/\1/p' "$tmp/err")
       [ "$(uname)" = Darwin ] && kb=$((kb / 1024))       # bytes on macOS, KB on Linux
       rss="$rss $kb"
-      [ $got = 0 ] || { why="exit $got with $a"; note "rss"; }
+      [ $got = 0 ] || { why="exit $got with $a"; note "rss FOGU_CORES=$nc"; }
     done
     set -- $rss
     if [ -n "$2" ] && [ "$(echo "$2 > $1 * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss FOGU_CORES=$nc"; fi
@@ -177,13 +178,14 @@ for name in $names; do
   done
   mt=$(opt maxtime)
   if [ -n "$mt" ] && [ -x "$tmp/O2" ]; then
+    set -- $mt; mt=$1; mc=${2:+FOGU_CORES=$2}
     perl -MTime::HiRes=time -e '$f = shift; $t = time; system(@ARGV); open(F, ">", $f); printf F "%.2f %d", time - $t, $? >> 8' \
-      "$tmp/secs" env FOGU_MEMCHECK=1 perl "$tmp/limit.pl" $((t * 2)) "$tmp/O2" $args >"$tmp/out" 2>/dev/null
+      "$tmp/secs" env FOGU_MEMCHECK=1 $mc perl "$tmp/limit.pl" $((t * 2)) "$tmp/O2" $args >"$tmp/out" 2>/dev/null
     secs=$(cat "$tmp/secs")
     set -- $secs
-    if [ "$2" != 0 ]; then why="exit $2"; note "maxtime"
-    elif [ "$(echo "$1 > $mt" | bc)" = 1 ]; then why="took $1 s > $mt s"; note "maxtime"; fi
-    echo "  time $name: $1 s" | tee -a "$results"
+    if [ "$2" != 0 ]; then why="exit $2"; note "maxtime${mc:+ $mc}"
+    elif [ "$(echo "$1 > $mt" | bc)" = 1 ]; then why="took $1 s > $mt s"; note "maxtime${mc:+ $mc}"; fi
+    echo "  time $name${mc:+ $mc}: $1 s" | tee -a "$results"
   fi
   rc=$(opt rsscmp)
   for nc in $ncs; do
@@ -194,7 +196,7 @@ for name in $names; do
       kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
       [ "$(uname)" = Darwin ] && kb=$((kb / 1024))
       vals="$vals ${kb:-0}"
-      [ $got = 0 ] || { why="exit $got with $a"; note "rsscmp"; }
+      [ $got = 0 ] || { why="exit $got with $a"; note "rsscmp FOGU_CORES=$nc"; }
     done
     set -- $vals; base=$(( ${2:-0} + ${3:-0} )); limitkb=$(echo "$base * $x + $extra * 1024" | bc | cut -d. -f1)
     [ "$1" -gt "$limitkb" ] && { why="max RSS $1 KB > $x x $base KB + $extra MB"; note "rsscmp FOGU_CORES=$nc"; }

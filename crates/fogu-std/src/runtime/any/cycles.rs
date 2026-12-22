@@ -14,8 +14,12 @@ const FEW: usize = 10_000;
 /// not wait for as many suspects as there are values alive.
 const BYTES: usize = 4 << 20;
 /// After a collection, the program may hold `1 / SHARE` more than it held then before the next one (at least
-/// `BYTES`): garbage cycles take at most about a quarter more memory than what is alive.
-const SHARE: usize = 4;
+/// `BYTES`): garbage cycles take at most about an eighth more memory than what is alive. Measured (round 5,
+/// FOGU_CORES=1/4/8, two runs each): with 4, 100,000 live rows and 100,000 garbage cycles of 20 KB text took
+/// 110-124 MB, over the bound of gc_live_rows (1.2 x (rows alone + garbage alone) + 20 MB, 117-127 MB) once;
+/// with 8, 94-112 MB against 126-134 MB. The CPU time of gc_live_cycles went from 4.5-5.2 s to 4.6-6.2 s
+/// (load 4-5), and gc_freq stays within 1.3 x that of 0.8.9.
+const SHARE: usize = 8;
 /// Bytes made here between two reads of what all cores hold.
 const STEP: usize = 1 << 20;
 
@@ -23,7 +27,7 @@ struct State {
     suspects: Vec<*mut Node>,
     /// With how many suspects it begins: more if there was a lot to follow, so that the cost is spread.
     limit: usize,
-    /// Bytes held by all cores more than `base` after which any suspect is enough: a quarter of what the program
+    /// Bytes held by all cores more than `base` after which any suspect is enough: an eighth of what the program
     /// holds, at least `BYTES`. What is freed as soon as it is dropped does not count: only what stays.
     bytes: usize,
     /// What the program held when `bytes` was set.
@@ -70,7 +74,7 @@ unsafe fn grown(state: &mut State) -> bool {
     memory::held() - state.base >= state.bytes as isize
 }
 
-/// After a collection, once its garbage is freed: the next one waits until the program holds a quarter more
+/// After a collection, once its garbage is freed: the next one waits until the program holds an eighth more
 /// than it holds now (at least `BYTES` more). What a collection walks grows with what is alive, and so does
 /// the time until the next one: the collector takes a share of the time that does not grow with the live data.
 pub unsafe fn measure() {

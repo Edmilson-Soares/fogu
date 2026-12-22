@@ -1,0 +1,37 @@
+// The mirror of gc_xcore (round 5): main makes the texts and a free task frees them. Counted by core, main's
+// count grows for ever, and the big live chain of 200,000 cycles is walked again and again: 5.4 s and 154 MB at
+// FOGU_CORES=8 on b79375f, against 1.1 s and 94 MB now. `maxtime` runs it at 8 cores.
+fn consume(c: chan<String>, done: chan<int>) {
+    let total = 0
+    while true {
+        const s = <-c
+        if s == nil { break }
+        total += len(s ?? "")
+    }
+    done <- total
+}
+fn main() {
+    let rows = 200000
+    let db: any = []
+    let prev: any = nil
+    for i in 0..rows {
+        let row = { id: i, prev: prev }
+        row.me = row
+        db.push(row)
+        prev = row
+    }
+    const c: chan<String> = chan(64)
+    const done: chan<int> = chan(1)
+    fg consume(c, done)
+    let sum = 0
+    let pad = "y"
+    for i in 0..10 { pad = pad + pad }
+    for i in 0..400000 {
+        let r = db[(i * 7) % rows]
+        let s = pad + str(i)
+        sum += r.id
+        c <- s
+    }
+    close(c)
+    print(sum + (<-done ?? 0))
+}
