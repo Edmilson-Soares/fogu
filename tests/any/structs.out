@@ -1,0 +1,14 @@
+7 x 7
+{list: [P{extra: nil, n: 7, name: y, tags: []}], p: P{extra: nil, n: 7, name: y, tags: []}} P{extra: nil, n: 7, name: y, tags: []}
+true false struct
+50 y:50 y:50
+[t1, t2] [t1, t2]
+renamed
+2 renamed P{extra: nil, n: 1, name: a, tags: []}
+renamed 51
+a 2
+[renamed:51, a:2]
+true false
+15 S{total: 15}
+v chan
+renamed

@@ -1,0 +1,22 @@
+// Events whose answers nobody read, because the process ended first, leave those answers in the pipe of the
+// answers: the next process leaves them aside, and waits for the answer to each of its own events, so that
+// its output stays with its tests. (Without that it would run a hundred events ahead of fogu test.)
+import { test, expect } from "fogu:test"
+
+extern fn fdopen(fd: i32, mode: str): *u8
+extern fn fputs(text: str, file: *u8): i32
+extern fn fflush(file: *u8): i32
+
+test("writes events and ends before their answers", () => {
+    unsafe {
+        const events = fdopen(3, "w")
+        for i in 0..100 { fputs(`0.${i} nothing\n`, events) }
+        fflush(events)
+    }
+    expect(1).toBe(2)
+})
+for i in 0..50 { test(`quick ${i}`, () => {}) }
+test("writes and fails", () => {
+    print("mine")
+    expect(1).toBe(3)
+})

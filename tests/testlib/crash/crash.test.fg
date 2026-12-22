@@ -1,0 +1,55 @@
+// What Fogu 0.9 adds: a test that ends the process (a failed expectation, a runtime error, the time
+// limit) fails alone; the file starts again after it, with its afterEach first. Hooks that fail.
+import { test, describe, expect, beforeAll, afterAll, beforeEach, afterEach, equal } from "fogu:test"
+
+let cleaned = 0
+afterEach(() => { cleaned = cleaned + 1 })
+
+test("before the crashes", () => {})
+test("runtime error", () => {
+    const xs = [1]
+    print(xs[3])
+})
+test("expectation", () => {
+    print("written before")
+    expect(1).toBe(2)
+    print("never")
+})
+// the process started again: its variables too, and the afterEach of the last test ran
+test("after them", () => expect(cleaned).toBe(1))
+test("slow", () => {
+    while true { }
+})
+test("after the slow one", () => {})
+
+describe("setup dies", () => {
+    beforeAll(() => expect(1).toBe(2))
+    test("a", () => {})
+    test("b", () => {})
+})
+describe("setup returns an error", () => {
+    beforeAll(() => error("no database"))
+    test("c", () => {})
+})
+describe("beforeEach dies", () => {
+    beforeEach(() => expect("a").toBe("b"))
+    test("d", () => {})
+})
+describe("afterEach returns an error", () => {
+    afterEach(() => error("could not undo"))
+    test("e", () => {})
+})
+describe("afterAll returns an error", () => {
+    afterAll(() => error("could not clean"))
+    test("f", () => {})
+})
+describe("afterAll dies", () => {
+    afterAll(() => expect(nil).not.toBeNil())
+    test("g", () => {})
+})
+test("last", () => {})
+
+// functions test_* in the same file: each one is a program of its own
+fn test_function() {
+    equal(1 + 1, 2)
+}

@@ -1,0 +1,14 @@
+// Tests that do not end, each with a program that it started: run.sh sends a signal to `fogu test`.
+import { test } from "fogu:test"
+import { fs, process } from "fogu:io"
+import { sleep } from "fogu:time"
+
+fn endless() {
+    const p, e = process.spawn("sleep", ["63"])
+    if e != nil { return }
+    const path = process.env("FOGU_TESTLIB_PIDS") ?? ""
+    if path != "" { const _, _ = fs.append(path, `${process.pid}\n${p.pid}\nend\n`) }
+    while true { sleep(50) }
+}
+test("a test", () => endless())
+fn test_function() { endless() }

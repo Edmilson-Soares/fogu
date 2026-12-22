@@ -1,0 +1,59 @@
+// cycles through the typed fields of a struct and through functions that several values share are
+// collected; what typed code still has is not
+struct L {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+}
+struct M {
+    named: map<str, any> = {}
+    put(x) { self.named["x"] = x }
+}
+struct O {
+    maybe: any? = nil
+    set(x) { self.maybe = x }
+}
+struct Outer {
+    inner: L = new L()
+    add(x) { self.inner.add(x) }
+}
+struct F {
+    f: fn(): any = fn() { return nil }
+    set(f: fn(): any) { self.f = f }
+}
+fn kept(): fn(): any {
+    let m = { pad: "kept " + "text" }
+    let g = fn(): any { return m.pad }
+    m.g = g
+    m.g2 = g
+    return g
+}
+fn main() {
+    let g = kept()
+    for i in 0..30000 {
+        let text = `item ${i}`
+        let l: any = new L()
+        l.add(l)
+        l.add(text)
+        let m: any = new M()
+        m.put(m)
+        let o: any = new O()
+        o.set({ back: o, text: text })
+        let outer: any = new Outer()
+        outer.add(outer)
+        outer.add(text)
+        let f: any = new F()
+        let box = { f: f, text: text }
+        f.set(fn(): any { return box })
+        // a function in two places of the map that it keeps
+        let a = { text: text }
+        let h = fn() { return a.text }
+        a.h = h
+        a.h2 = h
+        // a function that keeps another
+        let b = { text: text }
+        let first = fn() { return b.text }
+        let second = fn() { return first() }
+        b.second = second
+    }
+    print(g())
+}

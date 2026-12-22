@@ -1,0 +1,15 @@
+struct S {
+    maybe: any? = nil
+    set(x) { self.maybe = x }
+}
+fn make(): any {
+    let s = new S()
+    s.set({ n: 1 })
+    return s
+}
+const c: any = make()
+fn main() {
+    let m = c.maybe
+    m.n = 5
+    print(c)
+}

@@ -1,0 +1,64 @@
+// an `equals`, or a function given to a method, that changes the list or map being walked: what is
+// compared is what the list or map had when the walk began
+struct K {
+    n: int = 0
+    victim = nil
+    how: String = "clear"
+    equals(other) {
+        if self.how == "clear" { self.victim.clear() }
+        if self.how == "push" { for i in 0..1000 { self.victim.push({ junk: i }) } }
+        if self.how == "remove" { if len(self.victim) > 0 { self.victim.remove(0) } }
+        if self.how == "pop" { if len(self.victim) > 0 { self.victim.pop() } }
+        if self.how == "keys" { for k in self.victim.keys() { self.victim.remove(k) } self.victim.z = 1 }
+        return other.n == self.n
+    }
+}
+fn make(how, n: int) {
+    let k = new K()
+    k.how = String(how)
+    k.n = n
+    return k
+}
+fn main() {
+    for how in ["clear", "push", "remove", "pop"] {
+        let list: any = []
+        for i in 0..8 { list.push(make(how, i)) }
+        for x in list { x.victim = list }
+        let probe = make("none", 5)
+        print(how, list.contains(probe), len(list))
+        let again: any = []
+        for i in 0..8 { again.push(make(how, i)) }
+        for x in again { x.victim = again }
+        print(how, again.index_of(make("none", 6)), len(again))
+        let a: any = []
+        let b: any = []
+        for i in 0..6 { a.push(make(how, i)) b.push(make("none", i)) }
+        for x in a { x.victim = a }
+        print(how, a == b, len(a))
+    }
+    // a map whose values change it while it is compared
+    let m: any = {}
+    let other: any = {}
+    for i in 0..6 {
+        let k = make("keys", i)
+        m[`k${i}`] = k
+        other[`k${i}`] = make("none", i)
+    }
+    for key in m.keys() { m[key].victim = m }
+    print(m == other, len(m))
+    // lists inside lists
+    let deep: any = [[make("clear", 1)], [make("clear", 2)]]
+    deep[0][0].victim = deep
+    deep[1][0].victim = deep[0]
+    print(deep == [[make("none", 1)], [make("none", 2)]], len(deep))
+    // a function given to sort, filter, map and each that changes the list
+    let s: any = [5, 3, 9, 1, 7]
+    print(s.sort(fn(a, b) { s.clear() return a - b }), s)
+    let f: any = [1, 2, 3, 4]
+    print(f.filter(fn(x) { f.push(x) return x % 2 == 0 }), len(f))
+    let g: any = [1, 2, 3]
+    print(g.map(fn(x) { g.clear() return x * 2 }), g)
+    let h: any = [1, 2, 3]
+    h.each(fn(x) { h.pop() })
+    print(h)
+}

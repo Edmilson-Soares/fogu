@@ -1,0 +1,6 @@
+// a const freezes what it has, also what it shares with the map that it is a shallow clone of
+fn main() {
+    let m = { l: [1] }
+    const k = m.clone()
+    m.l.push(2)
+}

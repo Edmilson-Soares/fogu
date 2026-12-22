@@ -1,0 +1,13 @@
+// A task overflows its stack on another core while the main core is busy with events (thousands of quick
+// tests, which let the task run now and then): its report must not wait for an answer that the main core
+// reads. run.sh runs it with FOGU_CORES=1 and 4.
+import { test } from "fogu:test"
+import { sleep } from "fogu:time"
+
+fn deep(n: int): int { return deep(n + 1) + 1 }
+fn later() {
+    sleep(40)
+    print(`${deep(0)}`)
+}
+test("starts a task that overflows later", () => { fg later() })
+for i in 0..20000 { test(`quick ${i}`, () => { if i % 200 == 0 { sleep(1) } }) }

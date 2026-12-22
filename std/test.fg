@@ -1,7 +1,16 @@
-// fogu:test - expectations for the tests that `fogu test` runs. The first one that fails ends its test.
+// fogu:test - tests, groups, hooks and expectations, for the files `*.test.fg` that `fogu test` runs.
 // The compiler fills in `at`, the file and line of the call: it is not written in the program.
 
+import { stringify } from "fogu:json"
+
 extern fn fogu_test_fail(message: str)
+extern fn fogu_test_setting(name: str): *u8
+extern fn fogu_test_event(text: str)
+extern fn fogu_test_owner(test: int)
+extern fn fogu_test_quote(text: str): *u8
+extern fn fogu_io_exit(code: int)
+
+// ---- expectations as functions: the first one that fails ends its test ----
 
 export fn fail(message: str, at: str) {
     unsafe { fogu_test_fail(`${at}: ${message}`) }
@@ -46,4 +55,530 @@ export fn isNil(value, at: str) {
 
 export fn notNil(value, at: str) {
     if value == nil { fail("expected a value, got nil", at) }
+}
+
+// ---- expect(value).toBe(expected), as in Fogu 0.8 ----
+
+export fn expect(value: any, at: str): Expectation {
+    return new Expectation(value, at)
+}
+
+// `expect(x).not`: the same matchers, with the opposite meaning.
+export struct Negated {
+    value: any = nil
+    at: String = ""
+
+    new(value: any, at: str) {
+        self.value = value
+        self.at = String(at)
+    }
+
+    toBe(expected: any) { judge("toBe", self.value, expected, nil, true, self.at) }
+    toEqual(expected: any) { judge("toEqual", self.value, expected, nil, true, self.at) }
+    toBeTruthy() { judge("toBeTruthy", self.value, nil, nil, true, self.at) }
+    toBeFalsy() { judge("toBeFalsy", self.value, nil, nil, true, self.at) }
+    toBeNil() { judge("toBeNil", self.value, nil, nil, true, self.at) }
+    toBeError() { judge("toBeError", self.value, nil, nil, true, self.at) }
+    toBeType(name: str) { judge("toBeType", self.value, name, nil, true, self.at) }
+    toContain(item: any) { judge("toContain", self.value, item, nil, true, self.at) }
+    toHaveLength(n: int) { judge("toHaveLength", self.value, n, nil, true, self.at) }
+    toBeGreaterThan(n: any) { judge("toBeGreaterThan", self.value, n, nil, true, self.at) }
+    toBeLessThan(n: any) { judge("toBeLessThan", self.value, n, nil, true, self.at) }
+    toBeCloseTo(x: any, tolerance) { judge("toBeCloseTo", self.value, x, tolerance, true, self.at) }
+}
+
+// The matchers.
+export struct Expectation {
+    value: any = nil
+    at: String = ""
+    not: Negated = new Negated(nil, "")
+
+    new(value: any, at: str) {
+        self.value = value
+        self.at = String(at)
+        self.not = new Negated(value, at)
+    }
+
+    toBe(expected: any) { judge("toBe", self.value, expected, nil, false, self.at) }
+    toEqual(expected: any) { judge("toEqual", self.value, expected, nil, false, self.at) }
+    toBeTruthy() { judge("toBeTruthy", self.value, nil, nil, false, self.at) }
+    toBeFalsy() { judge("toBeFalsy", self.value, nil, nil, false, self.at) }
+    toBeNil() { judge("toBeNil", self.value, nil, nil, false, self.at) }
+    toBeError() { judge("toBeError", self.value, nil, nil, false, self.at) }
+    toBeType(name: str) { judge("toBeType", self.value, name, nil, false, self.at) }
+    toContain(item: any) { judge("toContain", self.value, item, nil, false, self.at) }
+    toHaveLength(n: int) { judge("toHaveLength", self.value, n, nil, false, self.at) }
+    toBeGreaterThan(n: any) { judge("toBeGreaterThan", self.value, n, nil, false, self.at) }
+    toBeLessThan(n: any) { judge("toBeLessThan", self.value, n, nil, false, self.at) }
+    toBeCloseTo(x: any, tolerance) { judge("toBeCloseTo", self.value, x, tolerance, false, self.at) }
+}
+
+// A value in a message: text in quotes, with `\t`, `\n`, `\u{1}`... as 0.8 shows it.
+fn show(v: any): String {
+    if typeof(v) != "str" { return `${v}` }
+    unsafe { return String(fogu_test_quote(v)) }
+}
+
+fn number(v: any, matcher: str, at: str) {
+    const t = typeof(v)
+    if t != "int" && t != "float" { fail(`${matcher}: expected a number, got '${t}'`, at) }
+}
+
+// Checks the expectation (inverted by `not`); the first one that fails ends the test.
+fn judge(matcher: str, v: any, x: any, y: any, negate: bool, at: str) {
+    let ok = false
+    let what = ""
+    if matcher == "toBe" || matcher == "toEqual" {
+        ok = v == x
+        what = `to be ${show(x)}`
+    } else if matcher == "toBeTruthy" {
+        ok = v != nil && v != false
+        what = "to be truthy"
+    } else if matcher == "toBeFalsy" {
+        ok = v == nil || v == false
+        what = "to be falsy"
+    } else if matcher == "toBeNil" {
+        ok = v == nil
+        what = "to be nil"
+    } else if matcher == "toBeError" {
+        ok = typeof(v) == "error"
+        what = "to be an error"
+    } else if matcher == "toBeType" {
+        ok = typeof(v) == x
+        what = `to have type ${x} (it is ${typeof(v)})`
+    } else if matcher == "toContain" {
+        const t = typeof(v)
+        if t == "list" {
+            ok = v.contains(x)
+        } else if t == "str" {
+            ok = typeof(x) == "str" && v.contains(x)
+        } else if t == "map" {
+            ok = typeof(x) == "str" && v.has(x)
+        }
+        what = `to contain ${show(x)}`
+    } else if matcher == "toHaveLength" {
+        const t = typeof(v)
+        if t != "list" && t != "map" && t != "str" { fail(`toHaveLength: '${t}' has no length`, at) }
+        const n = t == "str" ? len(v.chars()) : len(v)
+        ok = n == x
+        what = `to have length ${x} (it has ${n})`
+    } else if matcher == "toBeGreaterThan" || matcher == "toBeLessThan" {
+        number(v, matcher, at)
+        number(x, matcher, at)
+        if matcher == "toBeGreaterThan" {
+            ok = v > x
+            what = `to be greater than ${show(x)}`
+        } else {
+            ok = v < x
+            what = `to be less than ${show(x)}`
+        }
+    } else if matcher == "toBeCloseTo" {
+        number(v, matcher, at)
+        number(x, matcher, at)
+        // as 0.8 shows it
+        let tolerance: any = 0.000000001
+        let shown = "0.000000001"
+        if y != nil {
+            number(y, matcher, at)
+            tolerance = y
+            shown = `${y}`
+        }
+        const difference = v - x
+        ok = difference <= tolerance && -difference <= tolerance
+        what = `to be close to ${show(x)} (±${shown})`
+    }
+    if ok != negate { return }
+    const negation = negate ? "not " : ""
+    fail(`expected ${show(v)} ${negation}${what}`, at)
+}
+
+// ---- tests, groups and hooks, as in Fogu 0.8 ----
+//
+// The top level of a test file registers them; then `runRegistered`, which the compiler calls after
+// it, runs them. Group 0 is the file. The items of a group are its tests (their number) and its
+// groups (-1 - their number), in the order of the file.
+
+let groups = [group("", -1, "")]
+let tests = []
+let current = 0
+
+fn group(name: str, parent: int, mode: str): any {
+    return { name: name, parent: parent, skip: mode == "skip", only: mode == "only", beforeAll: [], afterAll: [], beforeEach: [], afterEach: [], items: [] }
+}
+
+// The name with those of its groups: "group > test".
+fn fullName(name: str): String {
+    if current == 0 { return String(name) }
+    return `${groups[current].name} > ${name}`
+}
+
+fn addTest(name: str, f: any, args: any, mode: str) {
+    tests.push({ name: fullName(name), f: f, args: args, skip: mode == "skip", only: mode == "only", todo: mode == "todo", group: current })
+    groups[current].items.push(len(tests) - 1)
+}
+
+// The body of a group runs now, and registers what it has.
+fn addGroup(name: str, body: any, args: any, mode: str) {
+    groups.push(group(fullName(name), current, mode))
+    const id = len(groups) - 1
+    groups[current].items.push(-1 - id)
+    const outer = current
+    current = id
+    call(body, args)
+    current = outer
+}
+
+// `f` with the values of `args`.
+fn call(f: any, args: any): any {
+    const n = len(args)
+    if n == 0 { return f() }
+    if n == 1 { return f(args[0]) }
+    if n == 2 { return f(args[0], args[1]) }
+    if n == 3 { return f(args[0], args[1], args[2]) }
+    if n == 4 { return f(args[0], args[1], args[2], args[3]) }
+    if n == 5 { return f(args[0], args[1], args[2], args[3], args[4]) }
+    if n == 6 { return f(args[0], args[1], args[2], args[3], args[4], args[5]) }
+    if n == 7 { return f(args[0], args[1], args[2], args[3], args[4], args[5], args[6]) }
+    return f(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+}
+
+export fn test(name: str, f: any) { addTest(name, f, [], "run") }
+export fn it(name: str, f: any) { addTest(name, f, [], "run") }
+export fn describe(name: str, body: any) { addGroup(name, body, [], "run") }
+// `test.skip`.
+export fn skip(name: str, f: any) { addTest(name, f, [], "skip") }
+
+export fn beforeAll(f: any) { groups[current].beforeAll.push(f) }
+export fn afterAll(f: any) { groups[current].afterAll.push(f) }
+export fn beforeEach(f: any) { groups[current].beforeEach.push(f) }
+export fn afterEach(f: any) { groups[current].afterEach.push(f) }
+
+// `test.skip`, `test.only`... and `describe.skip`...: the compiler turns them into these.
+fn testSkip(name: str, f: any) { addTest(name, f, [], "skip") }
+fn testOnly(name: str, f: any) { addTest(name, f, [], "only") }
+fn testTodo(name: str, f) { addTest(name, f, [], "todo") }
+fn testSkipIf(condition: bool): any { return (name, f) => addTest(name, f, [], condition ? "skip" : "run") }
+fn testIf(condition: bool): any { return (name, f) => addTest(name, f, [], condition ? "run" : "skip") }
+fn testEach(rows: any): any {
+    return (name, f) => {
+        for i, row in rows { addTest(rowName(name, row, i), f, rowArgs(row), "run") }
+    }
+}
+fn describeSkip(name: str, body: any) { addGroup(name, body, [], "skip") }
+fn describeOnly(name: str, body: any) { addGroup(name, body, [], "only") }
+fn describeEach(rows: any): any {
+    return (name, body) => {
+        for i, row in rows { addGroup(rowName(name, row, i), body, rowArgs(row), "run") }
+    }
+}
+
+// What a row gives its test: the values of a list, or the row itself.
+fn rowArgs(row: any): any {
+    if typeof(row) == "list" { return row }
+    return [row]
+}
+
+// `%s %d %i %f %j %o %p` take the values of the row in order, `%#` is its index, `%%` is `%`, and
+// `$key` a field of a map row.
+fn rowName(template: any, row: any, index: int): String {
+    let values = rowArgs(row)
+    const chars = template.chars()
+    let out = ""
+    let next = 0
+    let i = 0
+    while i < len(chars) {
+        const c = chars[i]
+        const after = i + 1 < len(chars) ? chars[i + 1] : ""
+        if c == "%" && after == "%" {
+            out = out + "%"
+            i = i + 2
+        } else if c == "%" && after == "#" {
+            out = `${out}${index}`
+            i = i + 2
+        } else if c == "%" && "sdifjop".contains(after) && after != "" {
+            let v = next < len(values) ? values[next] : nil
+            next = next + 1
+            if after == "j" || after == "o" || after == "p" {
+                out = out + stringify(v)
+            } else if (after == "d" || after == "i") && typeof(v) == "float" {
+                out = `${out}${int(v)}`
+            } else {
+                out = `${out}${v}`
+            }
+            i = i + 2
+        } else if c == "$" && typeof(row) == "map" && i + 1 < len(chars) && isNamePart(after) {
+            let key = ""
+            i = i + 1
+            while i < len(chars) && isNamePart(chars[i]) {
+                key = key + chars[i]
+                i = i + 1
+            }
+            out = `${out}${row[key]}`
+        } else {
+            out = out + c
+            i = i + 1
+        }
+    }
+    return out
+}
+
+fn isNamePart(c: any): bool {
+    return c == "_" || "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".contains(c)
+}
+
+// ---- the runner ----
+//
+// `fogu test` runs a file in a process and follows it by events, lines that it reads apart from what the
+// tests write. It sees each call of a test or a hook (`call`), the groups that a process enters (`enter`,
+// before their beforeAll) and leaves (`leave`, after their afterAll), and the results. A test or a hook
+// that ends the process (a failed expectation, a runtime error, a crash, the time limit) has failed, and
+// `fogu test` starts the file again: FOGU_TEST_DONE has the tests that already have a result, and the
+// cleanup that the process that ended owes comes first, in the new one: FOGU_TEST_CLEANUP, the rest of
+// the afterEach of its test ("test:next"), and FOGU_TEST_GROUPS, the afterAll of every group that it had
+// entered and not left ("group:next,...", inner groups first). Each beforeAll that ran in a process has
+// its afterAll, in that process or the next one. Run without `fogu test` (`fogu run a.test.fg`), the file
+// prints what passed and stops at the first test that ends it.
+
+let driven = false
+let done = ""
+let selected = []
+let runnable = []
+let passed = 0
+let failed = 0
+let skipped = 0
+let todo = 0
+
+fn setting(name: str): String { unsafe { return String(fogu_test_setting(name)) } }
+
+fn event(text: str) {
+    if driven { unsafe { fogu_test_event(text) } }
+}
+
+// In the groups `g` and those around it, which one says `what`?
+fn inGroups(g: int, what: str): bool {
+    let i = g
+    while i >= 0 {
+        if groups[i][what] { return true }
+        i = groups[i].parent
+    }
+    return false
+}
+
+// Does group `g` have a test that runs now?
+fn hasWork(g: int): bool {
+    for item in groups[g].items {
+        if item >= 0 && runnable[item] && !isDone(item) { return true }
+        if item < 0 && hasWork(-1 - item) { return true }
+    }
+    return false
+}
+
+// Does group `g` have a test with a result to give: one that runs, is skipped or is to do?
+fn hasResults(g: int): bool {
+    for item in groups[g].items {
+        if item >= 0 && selected[item] && !isDone(item) { return true }
+        if item < 0 && hasResults(-1 - item) { return true }
+    }
+    return false
+}
+
+fn isDone(id: int): bool { return done.contains(`,${id},`) }
+
+// The tests of group `g` that would run now: "1,2,5,".
+fn workOf(g: int): String {
+    let out = ""
+    for item in groups[g].items {
+        if item >= 0 && runnable[item] && !isDone(item) { out = `${out}${item},` }
+        if item < 0 { out = out + workOf(-1 - item) }
+    }
+    return out
+}
+
+// What a function gave: "" or the message of the error it returned.
+fn problem(result: any): String {
+    if typeof(result) != "error" { return "" }
+    return `${result.message}`
+}
+
+// For an event: `\` is `\\` and a new line is `\n`.
+fn oneLine(text: str): String { return text.replace("\\", "\\\\").replace("\n", "\\n") }
+
+fn result(id: int, problem: str) {
+    const name = tests[id].name
+    if problem == "" {
+        passed = passed + 1
+        event(`pass ${id}`)
+        if !driven { print(`  ok    ${name}`) }
+    } else {
+        failed = failed + 1
+        event(`fail ${id} ${oneLine(problem)}`)
+        if !driven { print(`  FAIL  ${name}\n        ${problem}`) }
+    }
+}
+
+// The groups from the file to `g`.
+fn chain(g: int): any {
+    let out = []
+    let i = g
+    while i >= 0 {
+        out.unshift(i)
+        i = groups[i].parent
+    }
+    return out
+}
+
+// The afterEach of test `id`, inner groups first, from the one at `from` on. `p` is what failed before
+// them; with `cleaning`, the test already has its result, and a failure is a note on it.
+fn runAfterEach(id: int, from: int, p: str, cleaning: bool): String {
+    const groupsOf = chain(tests[id].group)
+    let out = String(p)
+    // the tasks of the cleanup are those of the test
+    if cleaning { unsafe { fogu_test_owner(id) } }
+    let i = 0
+    for j in 0..len(groupsOf) {
+        for f in groups[groupsOf[len(groupsOf) - 1 - j]].afterEach {
+            if i >= from {
+                event(`call afterEach ${id} ${i}`)
+                const q = problem(call(f, []))
+                if q != "" && cleaning { event(`note ${id} afterEach failed: ${oneLine(q)}`) }
+                if q != "" && out == "" && !cleaning { out = `afterEach failed: ${q}` }
+            }
+            i = i + 1
+        }
+    }
+    if cleaning { unsafe { fogu_test_owner(-1) } }
+    return out
+}
+
+// The afterAll of group `g`, from the one at `from` on; then the group is left.
+fn runAfterAll(g: int, from: int) {
+    const name = g == 0 ? "afterAll" : `${groups[g].name} > afterAll`
+    const hooks = groups[g].afterAll
+    // its tasks are its own (see OWNER in fogu-std)
+    unsafe { fogu_test_owner(-3 - 2 * g) }
+    let k = from
+    while k < len(hooks) {
+        event(`call afterAll ${g} ${k}`)
+        const p = problem(call(hooks[k], []))
+        if p != "" {
+            failed = failed + 1
+            event(`hookfail ${g} ${oneLine(p)}`)
+            if !driven { print(`  FAIL  ${name}\n        ${p}`) }
+        }
+        k = k + 1
+    }
+    unsafe { fogu_test_owner(-1) }
+    event(`leave ${g}`)
+}
+
+fn runTest(id: int) {
+    let t = tests[id]
+    event(`start ${id}`)
+    // the tasks that it starts are its own: if one fails after it, `fogu test` says that it failed
+    unsafe { fogu_test_owner(id) }
+    let p = ""
+    // beforeEach: outer groups first; one that fails skips the test
+    for g in chain(t.group) {
+        for f in groups[g].beforeEach {
+            if p == "" {
+                event(`call beforeEach ${id}`)
+                const q = problem(call(f, []))
+                if q != "" { p = `beforeEach failed: ${q}` }
+            }
+        }
+    }
+    if p == "" {
+        event(`call test ${id}`)
+        const q = problem(call(t.f, t.args))
+        if q != "" { p = `returned an error: ${q}` }
+    }
+    // afterEach: inner groups first, always
+    result(id, runAfterEach(id, 0, p, false))
+    unsafe { fogu_test_owner(-1) }
+}
+
+// A depth-first walk in the order of the file; `setup` is the error of a beforeAll around it.
+fn walk(g: int, setup: str) {
+    if !hasResults(g) && !hasWork(g) { return }
+    const works = hasWork(g)
+    let failure = String(setup)
+    if works {
+        event(`enter ${g} ${workOf(g)}`)
+        unsafe { fogu_test_owner(-2 - 2 * g) }
+        for f in groups[g].beforeAll {
+            if failure == "" {
+                event(`call beforeAll ${g}`)
+                const p = problem(call(f, []))
+                if p != "" { failure = `beforeAll failed: ${p}` }
+            }
+        }
+        unsafe { fogu_test_owner(-1) }
+    }
+    for item in groups[g].items {
+        if item < 0 {
+            walk(-1 - item, failure)
+        } else if selected[item] && !isDone(item) {
+            let t = tests[item]
+            if !runnable[item] {
+                const kind = t.todo ? "todo" : "skip"
+                if t.todo { todo = todo + 1 } else { skipped = skipped + 1 }
+                event(`${kind} ${item}`)
+                if !driven { print(`  ${kind}  ${t.name}`) }
+            } else if failure != "" {
+                result(item, failure)
+            } else {
+                runTest(item)
+            }
+        }
+    }
+    // cleanup runs even when tests (or the setup) failed
+    if works { runAfterAll(g, 0) }
+}
+
+// What the process before this one owes: the rest of the afterEach of its test, then the afterAll of
+// the groups that it entered.
+fn cleanUp() {
+    const owedTest = setting("CLEANUP")
+    if owedTest != "" {
+        const parts = owedTest.split(":")
+        runAfterEach(int(parts[0]), int(parts[1]), "", true)
+    }
+    const owed = setting("GROUPS")
+    if owed != "" {
+        for item in owed.split(",") {
+            const parts = item.split(":")
+            runAfterAll(int(parts[0]), int(parts[1]))
+        }
+    }
+}
+
+// Runs the tests that the top level of the file registered. `fogu test` and `fogu run` call it.
+export fn runRegistered() {
+    driven = setting("EVENTS") != ""
+    done = `,${setting("DONE")},`
+    const filter = setting("FILTER")
+    let anyOnly = false
+    for t in tests { if t.only { anyOnly = true } }
+    for g in groups { if g.only { anyOnly = true } }
+    for t in tests {
+        const chosen = t.name.contains(filter) && (!anyOnly || t.only || inGroups(t.group, "only"))
+        selected.push(chosen)
+        runnable.push(chosen && !t.skip && !t.todo && !inGroups(t.group, "skip"))
+    }
+    for i in 0..len(tests) {
+        event(`test ${i} ${oneLine(tests[i].name)}`)
+    }
+    for g in 1..len(groups) {
+        event(`group ${g} ${oneLine(groups[g].name)}`)
+    }
+    if driven { cleanUp() }
+    walk(0, "")
+    event("end")
+    if !driven {
+        let summary = `${passed} passed, ${failed} failed`
+        if skipped > 0 { summary = `${summary}, ${skipped} skipped` }
+        if todo > 0 { summary = `${summary}, ${todo} to do` }
+        print(`\n${summary}`)
+        if failed > 0 { unsafe { fogu_io_exit(1) } }
+    }
 }

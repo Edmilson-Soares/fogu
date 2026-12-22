@@ -1,0 +1,32 @@
+// A hook that a task of another test interrupts, when it fails: the hook runs again, in the cleanup of the
+// next process, and an afterAll is not cut short. run.sh compares the log with interrupted.log.
+import { test, describe, expect, afterAll, afterEach } from "fogu:test"
+import { fs, process } from "fogu:io"
+import { sleep } from "fogu:time"
+
+fn log(s: str) {
+    const path = process.env("FOGU_TESTLIB_HOOKS") ?? ""
+    if path != "" { const _, _ = fs.append(path, s + "\n") }
+}
+fn failLater(n: int) {
+    sleep(250)
+    expect(n).toBe(-1)
+}
+test("starts a task", () => { fg failLater(1) })
+describe("g", () => {
+    afterAll(() => {
+        log("g afterAll starts")
+        sleep(700)
+        log("g afterAll ends")
+    })
+    test("g1", () => log("g1"))
+})
+test("starts another task", () => { fg failLater(2) })
+describe("h", () => {
+    afterEach(() => {
+        log("h afterEach starts")
+        sleep(700)
+        log("h afterEach ends")
+    })
+    test("h1", () => log("h1"))
+})

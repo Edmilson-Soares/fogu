@@ -1,0 +1,18 @@
+// Class 4/7: json.stringify of a chain of 200000 lists in an `any`, in task.
+// Expected: the text, or a clear run-time error (never a crash).
+import json from "fogu:json"
+fn check(n: int): bool {
+    let a: any = []
+    for i in 0..n { a = [a] }
+    let s = json.stringify(a)
+    return len(s) == 2 * n + 2
+}
+fn work(out: chan<int>) {
+    print(check(5), check(200000))
+    out <- 1
+}
+fn main() {
+    const out: chan<int> = chan(1)
+    fg work(out)
+    print(<-out ?? -1)
+}

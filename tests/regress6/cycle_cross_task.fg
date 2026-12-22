@@ -1,0 +1,38 @@
+// Class 5: cycles made in one task and linked to each other in another one.
+// Run with N from the command line (default 20000). The memory must stay bounded: run.sh compares
+// the max RSS with N=1000000 to that with N=100000 (see the `rss` line of the .expect).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+fn producer(c: chan<any>, n: int) {
+    for i in 0..n {
+        let a = { i: i, pad: [i, i, i, i] }
+        let b = { back: a }
+        a.b = b
+        a.f = fn() { return b.back.i }
+        c <- a
+    }
+    close(c)
+}
+fn consumer(c: chan<any>, out: chan<int>) {
+    let sum = 0
+    let keep = nil
+    for v in c {
+        sum += v.f()
+        if v.i % 1000 == 0 { keep = v }
+        if keep != nil {
+            keep.other = v
+            v.prev = keep
+        }
+    }
+    out <- sum
+}
+fn main() {
+    const c: chan<any> = chan(16)
+    const out: chan<int> = chan(1)
+    fg producer(c, count())
+    fg consumer(c, out)
+    print(<-out ?? -1)
+}

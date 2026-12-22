@@ -1,0 +1,18 @@
+// Class 6: an untyped map is read in the alphabetical order of its keys (keys, values, for, print),
+// as in Fogu 0.8.9, whatever the order the keys were added in.
+fn main() {
+    let m = { zeta: 1, alpha: 2 }
+    m["mid"] = 3
+    m.Beta = 4
+    m["10"] = 5
+    m["9"] = 6
+    m["_x"] = 7
+    print(m)
+    print(m.keys())
+    print(m.values())
+    for k, v in m { print(k, v) }
+    for k in m { print(k) }
+    m.remove("alpha")
+    m.alpha = 8
+    print(m.keys(), m.entries())
+}

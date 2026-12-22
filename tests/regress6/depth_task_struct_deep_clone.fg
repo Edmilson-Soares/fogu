@@ -1,0 +1,38 @@
+// Class 4: a chain of structs N, each with an untyped field `next`, 200000 long, in an `any`: `deep_clone` inside a task.
+// Expected: it works, or a clear run-time error that the runtime chose (never a crash, and not
+// `stack overflow`, which the same program in main does not give).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let head: any = nil
+    for i in 0..n {
+        let x = new N()
+        x.v = i
+        x.next = head
+        head = x
+    }
+    return head
+}
+fn size(n: int): int {
+    let l = 3
+    for i in 0..n { l += len("N{next: , v: }") + len(str(i)) }
+    return l
+}
+fn work(out: chan<int>) {
+    let head = build(200000)
+    let w = [head]
+    let c = w.deep_clone()
+    head = nil
+    w = nil
+    print(len(c))
+    c = nil
+    print("freed")
+    out <- 1
+}
+fn main() {
+    const out: chan<int> = chan(1)
+    fg work(out)
+    print(<-out ?? -1)
+}

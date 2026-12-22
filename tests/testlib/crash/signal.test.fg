@@ -1,0 +1,16 @@
+// A test or a hook that the system ends: the report says which, and why. An overflow of the stack says so.
+import { test, describe, afterAll } from "fogu:test"
+import { process } from "fogu:io"
+import { sleep } from "fogu:time"
+
+fn deep(n: int): int { return deep(n + 1) + 1 }
+
+describe("a hook", () => {
+    afterAll(() => {
+        const _, _ = process.shell(`kill -TERM ${process.pid}`)
+        sleep(500)
+    })
+    test("before it", () => {})
+})
+test("overflows", () => print(`${deep(0)}`))
+test("after them", () => {})

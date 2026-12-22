@@ -1,0 +1,26 @@
+// Every way in which a task that a test started can end the process, after that test has ended: the test
+// that started it fails, and the one that was running then runs again and passes.
+import { test } from "fogu:test"
+import { process } from "fogu:io"
+import { sleep } from "fogu:time"
+
+fn deep(n: int): int { return deep(n + 1) + 1 }
+fn overflowLater() {
+    sleep(150)
+    print(`${deep(0)}`)
+}
+fn indexLater() {
+    sleep(150)
+    const xs = [1]
+    print(xs[3])
+}
+fn exitLater() {
+    sleep(150)
+    process.exit(5)
+}
+test("a task that overflows its stack", () => { fg overflowLater() })
+test("innocent 1", () => sleep(500))
+test("a task with a runtime error", () => { fg indexLater() })
+test("innocent 2", () => sleep(500))
+test("a task that exits", () => { fg exitLater() })
+test("innocent 3", () => sleep(500))

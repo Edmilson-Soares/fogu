@@ -3,8 +3,9 @@
 
 use super::number::{self, Digits};
 use super::task;
-use super::text::{bytes, encode, Str};
+use super::text::{bytes, encode, string, Str};
 use libc::FILE;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[cfg(windows)]
 extern "C" {
@@ -16,6 +17,35 @@ extern "C" {
     static mut stdout: *mut FILE;
     #[cfg_attr(target_vendor = "apple", link_name = "__stderrp")]
     static mut stderr: *mut FILE;
+}
+
+/// Did what the program wrote last, to either stream, end a line? (What the C functions write is not seen.)
+static AT_LINE_START: AtomicBool = AtomicBool::new(true);
+
+fn wrote(text: &[u8]) {
+    if let Some(&last) = text.last() {
+        AT_LINE_START.store(last == b'\n', Relaxed);
+    }
+}
+
+/// What is printed goes to the line of the core, also if there is only one.
+static TO_TEXT: AtomicBool = AtomicBool::new(false);
+
+/// What is printed until `fogu_print_text` goes into a text: `${list}`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_print_to_text() {
+    TO_TEXT.store(true, Relaxed);
+    let c = task::core();
+    (*c).text = (*c).line.len();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_print_text() -> Str {
+    TO_TEXT.store(false, Relaxed);
+    let c = task::core();
+    let made = string([&(&(*c).line)[(*c).text..]]);
+    (*c).line.truncate((*c).text);
+    made
 }
 
 #[derive(Clone, Copy)]
@@ -37,11 +67,12 @@ impl Stream {
 
     pub fn write(self, text: impl AsRef<[u8]>) {
         let text = text.as_ref();
-        if task::several() && matches!(self, Stream::Out) {
+        if (task::several() || TO_TEXT.load(Relaxed)) && matches!(self, Stream::Out) {
             // each core has its own line, so that those of two tasks do not mix
             return unsafe { (*task::core()).line.extend_from_slice(text) };
         }
         unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), self.file()) };
+        wrote(text);
     }
 
     /// What this core wrote goes to the stream of the process.
@@ -49,6 +80,7 @@ impl Stream {
         if task::several() {
             let line = unsafe { &mut (*task::core()).line };
             unsafe { libc::fwrite(line.as_ptr().cast(), 1, line.len(), Stream::Out.file()) };
+            wrote(line);
             line.clear();
         }
     }
@@ -69,8 +101,13 @@ pub extern "C" fn fogu_flush() {
 /// Ends the program with an error.
 pub fn die(message: impl AsRef<[u8]>) -> ! {
     fogu_flush();
-    let line = [b"error: ", message.as_ref(), b"\n"].concat();
-    Stream::Error.write(line);
+    // in a task, under `fogu test`: the error goes with the event
+    if !crate::base::test::dying(Some(message.as_ref())) {
+        // under `fogu test`, the message has a line of its own after what the test wrote
+        let apart: &[u8] = if crate::base::test::followed() && !AT_LINE_START.load(Relaxed) { b"\n" } else { b"" };
+        let line = [apart, b"error: ", message.as_ref(), b"\n"].concat();
+        Stream::Error.write(line);
+    }
     if task::several() {
         // the other cores are still running: nothing is torn down under them
         unsafe { libc::_exit(1) }

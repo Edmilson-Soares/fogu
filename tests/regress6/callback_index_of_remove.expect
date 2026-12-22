@@ -1,0 +1,8 @@
+# out: the walk is over the 4 elements that were there (Fogu 0.8 does that for ==)
+# out 2: contains/index_of of Fogu 0.8, which does not call equals
+# out 3: a walk over the list as it changes, without reading past its end
+out
+out 2
+out 3
+error
+memcheck

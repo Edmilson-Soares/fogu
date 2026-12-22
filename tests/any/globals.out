@@ -1,0 +1,3 @@
+100 {limits: {list: [1, two], max: 3}, name: svc} 1
+{"limits":{"list":[1,"two"],"max":3},"name":"svc"}
+copy svc

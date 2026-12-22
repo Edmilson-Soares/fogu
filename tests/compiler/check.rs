@@ -56,7 +56,22 @@ fn types_are_inferred_from_the_value() {
     }";
     assert_eq!(
         types(src),
-        "age:int ratio:float ok:bool s:str owned:String w:u8 sum:u8 n:int big:int h:float i:int p:int l:list<u8> m:map<str, float>"
+        "age:int ratio:float ok:bool s:str owned:String w:u8 sum:u8 n:int big:int h:float i:int p:int l:list<u8> m:any"
+    );
+}
+
+#[test]
+fn what_has_no_type_of_its_own_is_any() {
+    let src = "fn f(a) { if a { return 1 } return 1.5 } fn g(a: bool) { if a { return 1 } }
+    fn main() {
+        const ints = [1, 2] const mixed = [1, \"a\"] const empty = [] const none = nil const map: map<str, int> = {a: 1}
+        const object = {a: 1} const part = object.a const either = true ? 1 : \"b\" const r = f(true) const s = g(true)
+        let one = [1] let two = one const text = `${object}` const n: int = object.a
+    }";
+    assert_eq!(
+        types(src),
+        "ints:list<int> mixed:any empty:any none:any map:map<str, int> object:any part:any either:any r:any s:int? \
+         one:any two:any text:String n:int"
     );
 }
 
@@ -137,7 +152,6 @@ fn operators_need_operands_they_apply_to() {
         ("if 1 { }", "type mismatch: expected bool, got int", "1"),
         ("while 0 { }", "type mismatch: expected bool, got int", "0"),
         ("let a = 1 ? 2 : 3", "type mismatch: expected bool, got int", "1"),
-        ("let a = true ? 1 : \"b\"", "both branches of '?:' must have the same type", "true ? 1 : \"b\""),
         ("for i in 0.5..2.5 { }", "a range needs integers, got float", "0.5"),
     ]);
 }
@@ -266,7 +280,6 @@ fn every_path_returns_a_value() {
         "fn f(a: bool): int { while a { return 1 } }",
         "fn f(a: bool): int { while true { if a { break } } }",
         "fn f(a: bool): int { for i in 0..3 { return 1 } }",
-        "fn f(a: bool) { if a { return 1 } }",
     ] {
         assert_eq!(error(&format!("{f} fn main() {{ f(true) }}")).0, "'f' does not return a value on every path", "{f}");
     }
@@ -277,8 +290,6 @@ fn returned_values_have_the_type_of_the_function() {
     rejects(&[
         ("fn f(): int { return true } fn main() { }", "type mismatch: expected int, got bool", "true"),
         ("fn f(): int { return } fn main() { }", "expected a return value of type int", "return"),
-        ("fn f(a) { if a { return 1 } return 1.5 } fn main() { f(true) }", "'f' returns both int and float", "return 1.5"),
-        ("fn f(a) { if a { return 1 } return } fn main() { f(true) }", "'f' returns both int and nothing", "return"),
         ("fn f(n) { return f(n) } fn main() { f(1) }", "cannot infer the return type of 'f': annotate it", "fn f(n)"),
         ("fn main() { return 1 }", "'main' returns no value", "1"),
         ("fn u() { } fn main() { let x = u() }", "this call returns no value", "u()"),
@@ -295,12 +306,11 @@ fn functions_and_calls() {
         ("fn f() { } fn f() { } fn main() { }", "'f' is already declared", "fn f()"),
         ("fn f(a, a) { } fn main() { }", "duplicate parameter 'a'", "a"),
         ("fn f(a) { let a = 1 } fn main() { f(1) }", "'a' is already declared in this scope", "let a = 1"),
-        ("fn f(a) { } fn main() { f() }", "'f' takes 1 argument(s), got 0", "f()"),
+        ("fn f(a: int) { } fn main() { f() }", "'f' takes 1 argument(s), got 0", "f()"),
         ("fn f(a) { } fn main() { f(1, 2) }", "'f' takes 1 argument(s), got 2", "f(1, 2)"),
         ("fn main() { g() }", "undefined function 'g'", "g()"),
         ("fn main() { const f = 1 f() }", "undefined function 'f'", "f()"),
         ("fn f() { return 1 } fn main() { print(f) }", "cannot print a fn(): int: call it", "f"),
-        ("fn main() { const f = fn(x) { return x } }", "what is the type of 'x'? write it: fn(x: int)", "x"),
         ("fn main() { let n = 1 const f = fn() { n = 2 } f() }", "cannot assign to 'n': the function keeps a copy of it", "n = 2"),
         ("fn g(f: fn(int)) { f(1) } fn main() { g(fn(s: str) { }) }", "type mismatch: expected fn(int), got fn(str)", "fn(s: str) { }"),
         ("fn main() { len(\"a\", \"b\") }", "'len' takes exactly one argument", "len(\"a\", \"b\")"),

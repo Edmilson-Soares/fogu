@@ -1,0 +1,93 @@
+# `any`: values whose type is known only when the program runs
+
+Fogu 0.8 was dynamic. Fogu 0.9 infers a type for everything that has one, and that code stays native. `any` is for the rest: `[1, "a", true]`, a map used as an object, JSON of unknown shape. The rule of when a value is `any` is in `SPECIFICATION.md`; this is how it works. Objects, lists and maps of `any` do what they do in 0.8: `tests/any` runs the same programs, and what it expects is what 0.8.9 prints.
+
+## The value
+
+`any` is one word of 64 bits:
+
+| Bits | |
+|---|---|
+| `...1` | an `int` of 63 bits |
+| `2`, `6`, `10` | `nil`, `false`, `true`; 0, the value of what was moved, reads as `nil` too |
+| an address | a block with the number of references, a mark for what cannot change, and the value |
+
+The blocks hold the other ints, `float`, text, `bytes`, errors, lists, maps, functions, structs and channels. A list is the runtime's own list with `any` elements, and a map is its map with text keys and `any` values, so `list<any>` and `map<str, any>` become `any` without copying the elements. A map is read in the alphabetical order of its keys, as in 0.8; a typed `map<K, V>` keeps the order of insertion.
+
+A struct in an `any` is the same struct, with the functions that read and change its fields, call its methods and end it. The compiler writes them only for the structs that go into an `any`.
+
+## A map literal without a type
+
+`{ name: "x", n: 1 }` without a type is an `any`, as every map of 0.8.9, also when all the values have one type; `map<str, int>` is written. It does what 0.8.9 does, and so it differs from a typed `map<K, V>`, which keeps the meaning of 0.9.0-beta.1 (`tests/any/untyped_maps.fg` and the `err_` tests named here show each point):
+
+| | map literal without a type (`any`) | typed `map<K, V>` |
+|---|---|---|
+| order of `for k in m`, `keys()`, `values()`, `print` | alphabetical order of the keys | order of insertion |
+| `m["missing"]`, `m.missing`, `m.get("missing")` | `nil` | an error, `key 'missing' not found` (`err_typed_map_missing.fg`); `get` needs a default |
+| `m.clone()` | shallow: the lists and maps inside are shared; `deep_clone()` copies them | a copy of everything |
+| `const k = m.clone()` | freezes the clone and what it shares with `m`, so `m.l.push(x)` stops (`err_clone_const.fg`) | freezes only the copy |
+| `a == b` | compares what they have, inside too | compares what they have |
+| a method maps do not have, `m.size()` | an error when the program runs (`err_untyped_map_method.fg`) | refused when it compiles |
+| `let b = m`, an argument | the same map with a second name: a change through one is seen through the other | moved, or borrowed |
+| `for v in m["k"]` with a channel inside | receives until the channel is closed (`channels_in_any.fg`) | the same |
+
+## Ownership
+
+A value of 0.8 may have several names: `let b = a` and a parameter are the same list. So an `any` is shared with a number of references, as channels and functions already are: no moves and no borrows, and the last reference frees it.
+
+`const` freezes the value with everything in it, as in 0.8: `cannot change a value held by a const`. The compiler refuses the changes that it sees, and the runtime the others.
+
+Freeing (also through structs and functions that keep an `any`), freezing, the collector, `print`, `str`, `==`, `clone` and `deep_clone` do not recurse: a chain of any length (`tests/any/deep_values.fg` has 200,000 levels of structs, functions, lists, maps and all mixed, also in a task) does not overflow the stack. What a struct or function keeps waits in a list of the core while the one before it is freed.
+
+### Cycles
+
+`a.me = a` is allowed, as in 0.8, and the number of references alone would never free it. `runtime/any/cycles.rs` does, with trial deletion (Bacon and Rajan):
+
+- A list, map or struct whose references go down, but not to none, is a suspect, and so is what a closure keeps when the closure loses a reference and has others. Nothing else is ever looked at: typed code has no suspects.
+- It follows what is inside a list or map, every `any` of a struct, also inside its typed fields (`list<any>`, `map<str, any>`, `any?`, a struct, a function), and what a function keeps. The object of a typed closure, which several `any` functions and typed variables may share, is followed as one more value with its own number of references: it is garbage only if all of them come from what is garbage.
+- What is waiting in a channel is not followed: a cycle through the buffer of a channel is never freed.
+- When there are 10,000 suspects, the references that come from inside are discounted in what they reach. What has none left is garbage. The next collection waits for as many suspects as there were values found alive, at least 10,000, so a big structure that is alive is not walked again and again; what was freed does not count, or a program that makes much garbage would wait longer each time and grow.
+- It stops the program only for that, on the core of the values, and it is in a program only if it has an `any`.
+- At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` a collection runs first, so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
+
+Measured with `/usr/bin/time -l` (macOS, x86-64, `-O2`), the most memory that the program keeps: 300,000 objects that contain themselves through a map and a function, one after the other, 28 MB (Fogu 0.8.9: 7.3 MB), and 0.8 MB when they do not; 2,000,000 maps that contain themselves, 31 MB; 300,000 such objects sent between two tasks, 29 MB; 300,000 structs in their own `list<any>` field, 21 MB; 300,000 maps with a function that two of their keys share, 36 MB, and 49 MB with 1,200,000 of them.
+
+## Several cores
+
+The references are not atomic, except in what a top-level `const` holds, which never changes and any core can read.
+
+| A value reaches another task by | |
+|---|---|
+| a channel, `fg f(x)` or a function that keeps it | it is the same value for both, as in 0.8, so these tasks stay on the first core |
+| a top-level `let` | as for any other: on the first core |
+| a top-level `const` | frozen: any core. Freezing reaches every `any` inside, also in the typed fields of a struct (`list<any>`, `map<str, any>`, `any?`, a struct, a function, and what a function keeps even when it is in other places). What goes through a channel is not frozen: if the program may put a channel whose values lead to an `any` into an `any`, the tasks that use such a `const` stay on the first core |
+
+A task that only uses its own `any` values, such as one that reads JSON and sends a typed result, goes to any core. `src/frontend/cores.rs` decides this when it compiles. To use every core with the values that cross, give them a type.
+
+## Conversions
+
+- **To `any`**: implicit, where the place is `any`. Numbers and text are copied. The int of an `any` is an `i64`: a `u64` or `usize` above 9223372036854775807 does not fit, and the program stops (`... does not fit in an any, whose int is i64`); one that comes out of an `any` into a `u64` is checked against the range of `u64`. A typed list, map or `bytes` is converted into a new value; a variable with one is moved, because what is changed in one would not be seen in the other. A list or struct without an annotation that goes into an `any`, or gets a second name, is an `any` from the start.
+- **From `any`**: implicit where the program wrote a type (a variable, parameter, result, field, element), with a check: `type mismatch: expected int, got str`. An `int` serves as a `float`. Lists and maps are copied, and each element is checked. A struct is taken by reference, `&P` or `&mut P`, as the argument of a call, which keeps it alive meanwhile; a variable for it has no type. While that call runs, no other path to the same struct (another argument, the `self` of a method, a global, an `any` argument, a function that keeps the `any`, another task) may change it, because the reference may be reading a field or going through a list: as with a `RefCell`, a `&mut P`, a method that changes the struct, or setting a field through the `any` needs that no other reference is in use (`cannot change this P: a reference to it is in use`), and a `&P` cannot begin while a `&mut P` or a method that changes it is in use (`cannot take a reference to this P: a reference that changes it is in use`). A method that only reads may run while one that changes is in use, since it ends first; reading a field through the `any` gives a copy and is always allowed.
+- `for x in v` with an `any`: the elements of a list, the keys of a map, the characters of text, the bytes of `bytes`, as they are when the loop begins; of a channel, what it receives until it is closed, one at a time, as over a typed channel (`for k, v` is not for channels).
+- A map given to a struct: a literal is checked when it compiles, and costs what `new P()` does. An `any` is checked when it runs, with the name of what is wrong. See "Options" in `STDLIB.md`.
+- Functions: one that goes into an `any` takes and gives `any`; the compiler writes the function in between when the types are others.
+- What is read from a typed field of a struct in an `any` (`p.tags`, with `tags: list<int>`) is a frozen copy: to change the field, use a method. Changing the copy (`p.tags.push(1)`) is refused only when the program runs, since the compiler does not know what the `any` has. A field without a type is shared.
+
+## The compiler
+
+- `Type::Any` in `check.rs` is shared like `chan` and `fn`, so `own.rs` has nothing new to prove.
+- What turns out to need an `any` (a literal that gets a second name, an empty list) is marked, and the function is inferred again.
+- `TKind::ToAny`, `FromAny` and `AnyCall`, an operation of the runtime that borrows its arguments and gives a new value. Operators, fields, indices, methods and calls of an `any` are all `AnyCall`.
+- `crates/fogu-std/src/runtime/any.rs` has the operations and `base/any.rs` the methods of 0.8 (`push`, `keys`, `upper`, `map`...), chosen by the kind of the value when the program runs.
+- A program without `any` has none of this.
+
+## Differences from 0.8.9 that remain
+
+- `sort()` without a function and a `NaN`: a `NaN` is neither before nor after a number, so it stays where the merge leaves it (`[3.0, NaN, 1.0, 2.0].sort()` gives `[1.0, 2.0, 3.0, NaN]`, `[NaN, 3.0, 1.0].sort()` gives `[NaN, 1.0, 3.0]`), which may differ from 0.8.9.
+- `json.parse` refuses text that is not valid UTF-8, which 0.8.9 accepts.
+
+## Left for later
+
+- Interfaces: an `any` with a struct knows its methods by name, so checking that it has those of an interface needs no change in the value.
+- A run-time error says what is wrong but not where, as all those of 0.9.
+- A function prints as `<fn>`, without its name.

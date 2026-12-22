@@ -214,6 +214,8 @@ pub struct Program {
     pub inner_names: std::collections::HashSet<String>,
     /// The `const` of the imported modules: text in them is copied by who reads it, and never moved.
     pub constants: std::collections::HashSet<String>,
+    /// The first statement at the top level that declares nothing: only a test file may have them.
+    pub statement: Option<Span>,
 }
 
 /// `import d from "p"`, `import * as n from "p"`, `import { a, b as c } from "p"`.

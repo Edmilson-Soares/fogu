@@ -1,0 +1,12 @@
+// `&mut` and `&` of the same struct of an any in one call
+struct P { n: int = 1  name: String = "x" }
+fn f(a: &mut P, b: &P) {
+    let s: str = b.name
+    a.name = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" + "y"
+    print(s)
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.name = "hello hello hello hello hello hello"
+    f(m.p, m.p)
+}

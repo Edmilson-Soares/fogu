@@ -1,0 +1,7 @@
+// Twenty tests that end the process: fogu test compiles the file once and runs each process from it, so
+// this takes about as long as one `fogu jit` of the file, and not twenty (run.sh measures it).
+import { test, expect } from "fogu:test"
+
+for i in 0..20 {
+    test(`dies ${i}`, () => expect(i).toBe(-1))
+}

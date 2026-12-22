@@ -1,0 +1,31 @@
+// a task reads the struct while main changes it
+struct P {
+    tags: list<String> = []
+}
+fn reader(p: &P, c: chan<int>): int {
+    let total = 0
+    for t in p.tags {
+        <-c
+        total += len(t)
+    }
+    return total
+}
+fn writer(p: &mut P) {
+    p.tags = []
+    for i in 0..50 { p.tags.push(`junk-number-${i}-xxxxxxxxxxxxxxxxxxxxxxxxxx`) }
+}
+fn task1(m: any, c: chan<int>, out: chan<int>) {
+    out <- reader(m.p, c)
+}
+fn main() {
+    let m = { p: new P() }
+    writer(m.p)
+    const c: chan<int> = chan(0)
+    const out: chan<int> = chan(1)
+    fg task1(m, c, out)
+    c <- 1
+    writer(m.p)
+    c <- 1
+    close(c)
+    print(<-out ?? -1)
+}

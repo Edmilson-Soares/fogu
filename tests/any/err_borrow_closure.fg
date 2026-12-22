@@ -1,0 +1,15 @@
+// a function keeps the any, and changes the struct while a reference reads it
+struct P { tags: list<String> = []
+  add(s: String) { self.tags.push(s) }
+  clear() { self.tags = [] } }
+fn h(p: &P, f) {
+    for t in p.tags {
+        f()
+        print(t)
+    }
+}
+fn main() {
+    let m = { p: new P() }
+    for i in 0..4 { m.p.add("item number " + str(i)) }
+    h(m.p, fn() { m.p.clear() })
+}

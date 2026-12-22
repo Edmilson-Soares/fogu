@@ -1,0 +1,36 @@
+// Class 1: `for` over a field of a struct in an `any` while another path clears or replaces it:
+// typed list<String>, list<any>, untyped list, a nested struct's list, and a map field.
+struct Q {
+    words: list<String> = []
+    add(s: String) { self.words.push(s) }
+}
+struct P {
+    tags: list<String> = []
+    items: list<any> = []
+    loose = []
+    q: Q = new Q()
+    named: map<str, String> = {}
+    fill(i: int) {
+        self.tags.push("tag " + str(i) + " ----------------------")
+        self.items.push({ i: i, s: "item " + str(i) + " ----------------" })
+        self.loose.push("loose " + str(i) + " -----------------------")
+        self.q.add("word " + str(i) + " ------------------------")
+        self.named["k" + str(i)] = "value " + str(i) + " ---------------------"
+    }
+    wipe_tags() { self.tags = [] }
+    wipe_items() { self.items = [{ i: 99, s: "new" }] }
+    new_q() { self.q = new Q() }
+    wipe_named() { self.named = {} }
+}
+fn main() {
+    let m = { p: new P() }
+    let other = m
+    for i in 0..3 { m.p.fill(i) }
+    for t in m.p.tags { other.p.wipe_tags() print(t) }
+    for x in m.p.items { other.p.wipe_items() print(x.i, x.s) }
+    for x in m.p.loose { other.p.loose = nil print(x) }
+    for w in m.p.q.words { other.p.new_q() print(w) }
+    for k, v in m.p.named { other.p.wipe_named() print(k, v) }
+    for t in m.p.tags { print("never", t) }
+    print(len(m.p.items), m.p.loose, len(m.p.q.words), len(m.p.named))
+}

@@ -1,0 +1,6 @@
+# out: Fogu 0.8 (== compares what the maps had when it started)
+# out 2: == sees the map as equals changed it, without reading freed entries
+out
+out 2
+error
+memcheck

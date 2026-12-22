@@ -1,0 +1,37 @@
+// Class 3: the body of a walk over a map removes keys from the map: `for k, v`, `for k`, and the
+// functions given to `keys().map` and `values().each`. Either each walk goes on over what was
+// there (as in Fogu 0.8), or it stops with a clear error.
+fn fill(h) {
+    h.m = {}
+    for name in ["a", "b", "c", "d"] { h.m[name] = "value of " + name + " on the heap, long enough" }
+}
+fn main() {
+    let h = { m: {} }
+    fill(h)
+    for k, v in h.m {
+        h.m.remove("a")
+        h.m.remove("d")
+        print(k, v)
+    }
+    print(len(h.m))
+    fill(h)
+    for k in h.m {
+        h.m.remove("a")
+        h.m.remove("d")
+        print(k)
+    }
+    print(len(h.m))
+    fill(h)
+    print(h.m.keys().map(fn(k) {
+        h.m.remove("a")
+        h.m.remove("d")
+        return k
+    }))
+    fill(h)
+    h.m.values().each(fn(v) {
+        h.m.remove("a")
+        h.m.remove("d")
+        print(v)
+    })
+    print(len(h.m))
+}

@@ -66,9 +66,14 @@ pub struct Seen {
 /// The functions at the top level of a file that compiles.
 pub fn function_names(src: &str) -> Vec<String> {
     on_large_stack(|| {
-        let program = lexer::lex(src).and_then(parser::parse);
+        let program = lexer::lex(src).and_then(|t| parser::parse_file(t, true));
         program.map_or(Vec::new(), |p| p.functions.into_iter().map(|f| f.name).collect())
     })
+}
+
+/// Does the top level of this test file register tests, `test("name", fn)`?
+pub fn registers_tests(src: &str) -> bool {
+    on_large_stack(|| lexer::lex(src).and_then(|t| parser::parse_file(t, true)).is_ok_and(|p| p.statement.is_some()))
 }
 
 /// Everything that can refuse a program; also returns the number of functions.

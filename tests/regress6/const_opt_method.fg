@@ -1,0 +1,38 @@
+// Class 2: a top-level `const any` holds a struct whose fields are list<any>, map<str, any>, any?,
+// a nested struct, a function and a channel. Everything it holds is frozen: `c.set_opt(9)`
+// must stop with an error (or be refused), and must not change the const.
+struct Inner {
+    n: int = 0
+    tags: list<any> = []
+    set(v: int) { self.n = v }
+}
+struct S {
+    items: list<any> = []
+    dict: map<str, any> = {}
+    opt: any? = nil
+    inner: Inner = new Inner()
+    f: fn(): int = zero
+    ch: chan<any> = chan(4)
+    add(x) { self.items.push(x) }
+    put(k: str, x) { self.dict[k] = x }
+    set_opt(x) { self.opt = x }
+    set_inner(v: int) { self.inner.set(v) }
+    set_f(g: fn(): int) { self.f = g }
+    set_ch() { self.ch = chan(1) }
+}
+fn zero(): int { return 0 }
+fn one(): int { return 1 }
+fn make(): any {
+    let s = new S()
+    s.add({ a: 1, list: [1, 2] })
+    s.put("k", { b: 2, list: [3] })
+    s.set_opt({ c: 3, list: [4] })
+    s.set_inner(5)
+    return s
+}
+const c: any = make()
+fn main() {
+    print("before")
+    c.set_opt(9)
+    print(c)
+}

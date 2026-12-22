@@ -1,0 +1,97 @@
+// Every matcher and its `.not`, passing. The same file runs in Fogu 0.8.9.
+import { test, it, describe, expect } from "fogu:test"
+
+describe("equality", () => {
+    test("toBe", () => {
+        expect(1 + 2).toBe(3)
+        expect("abc").toBe("abc")
+        expect(1.0).toBe(1)
+        expect([1, [2, "x"]]).toBe([1, [2, "x"]])
+        expect(nil).toBe(nil)
+        expect(1).not.toBe(2)
+        expect("a").not.toBe("A")
+        expect([1, 2]).not.toBe([2, 1])
+    })
+    test("toEqual", () => {
+        expect({ name: "Ana", tags: ["a", "b"] }).toEqual({ tags: ["a", "b"], name: "Ana" })
+        expect({ a: 1 }).not.toEqual({ a: 1, b: 2 })
+        expect([]).toEqual([])
+    })
+})
+
+describe("truth and nil", () => {
+    it("toBeTruthy", () => {
+        expect(true).toBeTruthy()
+        expect(0).toBeTruthy()
+        expect("").toBeTruthy()
+        expect([]).toBeTruthy()
+        expect(nil).not.toBeTruthy()
+        expect(false).not.toBeTruthy()
+    })
+    it("toBeFalsy", () => {
+        expect(false).toBeFalsy()
+        expect(nil).toBeFalsy()
+        expect(0).not.toBeFalsy()
+    })
+    it("toBeNil", () => {
+        expect(nil).toBeNil()
+        expect(0).not.toBeNil()
+        expect({ a: 1 }.b).toBeNil()
+    })
+    it("toBeError", () => {
+        expect(error("x")).toBeError()
+        expect("x").not.toBeError()
+    })
+})
+
+describe("kinds and sizes", () => {
+    test("toBeType", () => {
+        expect(1).toBeType("int")
+        expect(1.5).toBeType("float")
+        expect("a").toBeType("str")
+        expect(true).toBeType("bool")
+        expect(nil).toBeType("nil")
+        expect([1]).toBeType("list")
+        expect({ a: 1 }).toBeType("map")
+        expect(error("e")).toBeType("error")
+        expect(() => 1).toBeType("fn")
+        expect(1).not.toBeType("float")
+    })
+    test("toContain", () => {
+        expect([1, 2, 3]).toContain(2)
+        expect(["a", [1]]).toContain([1])
+        expect("hello").toContain("ell")
+        expect({ a: 1 }).toContain("a")
+        expect([1, 2]).not.toContain(3)
+        expect("hello").not.toContain("z")
+        expect({ a: 1 }).not.toContain("b")
+    })
+    test("toHaveLength", () => {
+        expect([1, 2]).toHaveLength(2)
+        expect("héllo").toHaveLength(5)
+        expect({ a: 1, b: 2 }).toHaveLength(2)
+        expect([]).not.toHaveLength(1)
+    })
+})
+
+describe("numbers", () => {
+    test("toBeGreaterThan and toBeLessThan", () => {
+        expect(3).toBeGreaterThan(2)
+        expect(2.5).toBeGreaterThan(2)
+        expect(1).toBeLessThan(1.5)
+        expect(2).not.toBeGreaterThan(2)
+        expect(2).not.toBeLessThan(2)
+    })
+    test("toBeCloseTo", () => {
+        expect(0.1 + 0.2).toBeCloseTo(0.3)
+        expect(1.0).toBeCloseTo(1.05, 0.1)
+        expect(1).toBeCloseTo(1)
+        expect(1.0).not.toBeCloseTo(1.2, 0.1)
+        expect(0.1 + 0.2).not.toBeCloseTo(0.31)
+    })
+    test("not not", () => {
+        expect(1).not.not.toBe(1)
+        expect("a").not.not.not.toBe("b")
+        expect([1]).not.not.toContain(1)
+    })
+})
