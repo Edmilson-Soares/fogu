@@ -1,0 +1,14 @@
+// what is sent is the result of the call: its arguments are used here, and are not sent
+fn count(l: list<int>): int { return len(l) }
+fn total(p: any): int { return len(p.tags) }
+fn main() {
+    let g = [[1, 2], [3]]
+    let m = { p: { tags: [1, 2, 3] } }
+    const c: chan<int> = chan(4)
+    c <- count(g[0])
+    c <- total(m.p)
+    select {
+        case c <- count(g[1]): print("sent")
+    }
+    print(<-c ?? 0, <-c ?? 0, <-c ?? 0, g)
+}

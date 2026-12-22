@@ -144,6 +144,9 @@ struct Func<'a> {
     loops: Vec<Loop>,
     /// Inside what `fg` starts or `<-` sends: what is moved there goes to another task.
     sending: bool,
+    /// The call that `fg` starts is next: its arguments go to the other task. The arguments of any other
+    /// call are used here, and only its result is sent (`out <- reader(m.p, c)`).
+    spawned: bool,
     /// Where values were moved to another task: they cannot be shared with it.
     sent: HashSet<Span>,
     written: &'a Written<'a>,
@@ -203,6 +206,7 @@ pub fn check(p: &mut TProgram) -> Result<(), Error> {
             state: State::default(),
             loops: Vec::new(),
             sending: false,
+            spawned: false,
             sent: HashSet::new(),
             written: &written,
             inferred: &f.inferred,
@@ -481,10 +485,22 @@ impl Func<'_> {
 
     /// What goes to another task: the value of `<-` and of a `case c <- v` of `select`, and the call that `fg`
     /// starts. The one way into another task: a part of a list, map or struct is refused there (`copy_part`).
-    fn send(&mut self, e: &mut TExpr, mode: Mode) -> R<()> {
+    fn send(&mut self, e: &mut TExpr, mode: Mode, spawned: bool) -> R<()> {
         let outer = (std::mem::replace(&mut self.sending, true), std::mem::replace(&mut self.dest, Some(false)));
+        self.spawned = spawned;
         let r = self.expr(e, mode);
+        self.spawned = false;
         (self.sending, self.dest) = outer;
+        r
+    }
+
+    /// The arguments of a call: they go to another task only for the call that `fg` starts.
+    fn arguments(&mut self, args: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let task = std::mem::replace(&mut self.spawned, false);
+        let outer = self.sending;
+        self.sending &= task;
+        let r = args(self);
+        self.sending = outer;
         r
     }
 
@@ -726,10 +742,10 @@ impl Func<'_> {
                 self.expr(error, Mode::Consume)?;
                 self.state = dead();
             }
-            TStmt::Spawn(call) => self.send(call, Mode::Borrow)?,
+            TStmt::Spawn(call) => self.send(call, Mode::Borrow, true)?,
             TStmt::Send(channel, value) => {
                 self.expr(channel, Mode::Borrow)?;
-                self.send(value, Mode::Consume)?;
+                self.send(value, Mode::Consume, false)?;
             }
             TStmt::Select { cases, default } => {
                 // the channels and the values to send are evaluated before waiting
@@ -738,7 +754,7 @@ impl Func<'_> {
                         TOp::Receive(c, _) => self.expr(c, Mode::Borrow)?,
                         TOp::Send(c, v) => {
                             self.expr(c, Mode::Borrow)?;
-                            self.send(v, Mode::Consume)?;
+                            self.send(v, Mode::Consume, false)?;
                         }
                         TOp::Timeout(d) => self.expr(d, Mode::Borrow)?,
                     }
@@ -1143,15 +1159,23 @@ impl Func<'_> {
             }
             TKind::CallValue(f, args) => {
                 let Type::Fn(t) = f.ty else { unreachable!("checked: a function") };
+                let task = std::mem::replace(&mut self.spawned, false);
                 self.expr(f, Mode::Borrow)?;
-                for (a, p) in args.iter_mut().zip(&t.params) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                self.spawned = task;
+                self.arguments(|c| {
+                    for (a, p) in args.iter_mut().zip(&t.params) {
+                        c.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Extern(_, args) => {
-                for a in args {
-                    self.expr(a, Mode::Borrow)?;
-                }
+                self.arguments(|c| {
+                    for a in args {
+                        c.expr(a, Mode::Borrow)?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
@@ -1159,9 +1183,12 @@ impl Func<'_> {
                 // the references last (`a.set(a.name)`: the copy of the field is made before the call, and
                 // only then is `a` lent to it); a view or a move of what a reference takes is still refused
                 let (refs, values): (Vec<_>, Vec<_>) = args.iter_mut().zip(params).enumerate().partition(|(_, (_, p))| matches!(p, Type::Ref(..)));
-                for (k, (a, p)) in values.into_iter().chain(refs) {
-                    self.into(!inferred.contains(&k), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                self.arguments(|c| {
+                    for (k, (a, p)) in values.into_iter().chain(refs) {
+                        c.into(!inferred.contains(&k), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Ternary(c, a, b) => {
                 self.expr(c, Mode::Borrow)?;
