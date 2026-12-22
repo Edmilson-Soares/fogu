@@ -32,6 +32,7 @@ allowed() {
   case $1 in
     rev6e-tests/n02_method_returns_field_push) echo "all() has the written return type list<int>: it returns a copy of the field" ;;
     rev6e-tests/q15_any_into_typed) echo "f has the written parameter type l: list<int>: it gets a copy" ;;
+    rev6e-tests/n14_typed_let_alias) echo "let b: list<int> = a has a written type: b is a copy (the review asks for it)" ;;
   esac
 }
 same=0; refused=0; diff=0; allow=0; no89=0
