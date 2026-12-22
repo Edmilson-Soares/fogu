@@ -1,0 +1,5 @@
+{
+  "name": "Fôgu Test",
+  "scopeName": "source.fogu.test",
+  "patterns": [{ "include": "source.fogu" }]
+}

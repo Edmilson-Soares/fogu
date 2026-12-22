@@ -63,6 +63,9 @@ symbols!(
     // fogu:http
     fogu_http_busy, fogu_http_close, fogu_http_is_closed, fogu_http_server, fogu_http_encode, fogu_http_form, fogu_http_header, fogu_http_is_quiet, fogu_http_item, fogu_http_item_count, fogu_http_join, fogu_http_persistent,
     fogu_http_problem, fogu_http_read, fogu_http_body, fogu_http_send, fogu_http_start, fogu_http_status, fogu_http_target, fogu_http_url,
+    // fogu:tls
+    fogu_tls_accept, fogu_tls_close, fogu_tls_connect, fogu_tls_describe, fogu_tls_failed, fogu_tls_item, fogu_tls_item_count, fogu_tls_number,
+    fogu_tls_peer, fogu_tls_problem, fogu_tls_self_signed, fogu_tls_server, fogu_tls_upgrade, fogu_tls_warm,
     // fogu:signal
     fogu_signal_name, fogu_signal_next, fogu_signal_watch,
     // the methods of text
@@ -79,4 +82,25 @@ pub fn with_program_args<R>(args: &[String], f: impl FnOnce() -> R) -> R {
     let result = f();
     fogu_std::system::io::set_program_args(None);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    /// `fogu run` finds the native functions of the standard modules here: one that is missing is a null
+    /// address in the JIT, and the program crashes when it calls it.
+    #[test]
+    fn every_native_function_of_the_modules_has_an_address() {
+        let known: std::collections::HashSet<_> = super::symbols().into_iter().map(|(name, _)| name).collect();
+        let mut missing = Vec::new();
+        for module in crate::frontend::stdlib::MODULES {
+            for line in module.source.lines() {
+                let Some(rest) = line.trim_start().strip_prefix("extern fn ") else { continue };
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if name.starts_with("fogu_") && !known.contains(name.as_str()) {
+                    missing.push(format!("{} in {}", name, module.name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "not in symbols! of src/frontend/runtime.rs: {missing:?}");
+    }
 }

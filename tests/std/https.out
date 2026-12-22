@@ -1,0 +1,31 @@
+hello
+1000000
+<3 bytes: 00 01 ff>
+1
+Bearer x 127.0.0.1:
+https://server/there: refused the redirect to http://server/who, which is not https (allowDowngrade allows it)
+nobody 127.0.0.1:
+nobody 127.0.0.1:
+Bearer x 127.0.0.1:
+nobody 127.0.0.1:
+https://server: the certificate is not signed by an authority that is trusted
+hello
+0
+true
+hello
+https://server: the other side does not speak TLS
+error: the connection ended in the middle of a message
+https://server: this client only has http: http.client() has both
+https://server: the certificate is not signed by an authority that is trusted (the `ca` and `insecure` of the call are not used after a redirect to another place: only the `ca` of the client)
+other
+https://server: the certificate is not signed by an authority that is trusted (the `ca` and `insecure` of the call are not used after a redirect to another place: only the `ca` of the client)
+https://server: the certificate is not signed by an authority that is trusted (the `ca` and `insecure` of the call are not used after a redirect to another place: only the `ca` of the client)
+Bearer y LOCALHOST:
+twin
+error: timed out
+slow
+error: the connection ended in the middle of a message
+part
+0
+cert: not PEM text, and no such file
+true

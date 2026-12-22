@@ -41,8 +41,7 @@ HTTP/1.1 200 OK/content-type: text/plain; charset=utf-8/content-length: 2//
 HTTP/1.1 100 Continue//
 HTTP/1.1 400 Bad Request/content-type: application/json/content-length: 71/connection: close//{"error":"a message has Content-Length or Transfer-Encoding, not both"}/
 HTTP/1.1 400 Bad Request/content-type: application/json/content-length: 43/connection: close//{"error":"the first line is not a request"}/
-error: "https://a.b/": https is not available yet
-error: "nothing": an address begins with http://
+error: "nothing": an address begins with http:// or https://
 error: "http://a b/": an address has no spaces or accents: encode them, as %20
 true
 error: the method or a header is not valid

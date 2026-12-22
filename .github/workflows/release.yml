@@ -49,6 +49,10 @@ jobs:
             tar -xzOf "fogu-${TAG#v}-$platform.tar.gz" "fogu-${TAG#v}-$platform/fogu" > "alone/fogu-$platform"
           done
           unzip -p "fogu-${TAG#v}-windows-x86_64.zip" '*fogu.exe' > alone/fogu-windows-x86_64.exe
+          # with the notices that have to go with them (the same in every archive)
+          for notice in LICENSE THIRD_PARTY_LICENSES; do
+            tar -xzOf "fogu-${TAG#v}-linux-x86_64.tar.gz" "fogu-${TAG#v}-linux-x86_64/$notice" > "alone/fogu-$notice.txt"
+          done
           (cd alone && sha256sum *) >> SHA256SUMS
           case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
           gh release create "$TAG" *.tar.gz *.zip *.vsix alone/* SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Fogu ${TAG#v}" --generate-notes --verify-tag $kind

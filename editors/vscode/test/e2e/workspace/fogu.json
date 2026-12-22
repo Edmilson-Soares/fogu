@@ -1,0 +1,6 @@
+{
+  "name": "e2e",
+  "entry": "main.fg",
+  "bad": ,
+  "deps": {}
+}

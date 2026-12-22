@@ -58,6 +58,11 @@ pub(super) fn find_for(target: Option<&'static Target>) -> Result<Toolchain, Str
     Err(format!("no C compiler for `{}`: install zig (https://ziglang.org/download){or}", target.name))
 }
 
+/// The libraries of Windows that the runtime takes functions from. They are all said, for every linker: `gcc` adds
+/// some of them on its own (such as advapi32), and `clang` for MSVC does not. scripts/std.sh reads this line, and
+/// fails if the runtime needs one that is not here.
+const WINDOWS_LIBRARIES: &[&str] = &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-ladvapi32"];
+
 /// For this machine: `FOGU_CC`, or the first one that exists.
 pub fn find() -> Result<Toolchain, String> {
     let chosen = chosen();
@@ -130,9 +135,11 @@ impl Toolchain {
                 System::Linux if self.is_static => &[],
                 System::Linux if self.command == "zig" => &["-pthread", "-ldl", "-lunwind"],
                 System::Linux => &["-pthread", "-ldl", "-static-libgcc"],
-                System::Windows if self.command == "zig" => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lunwind"],
-                System::Windows => &["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"],
+                System::Windows => WINDOWS_LIBRARIES,
             });
+            if self.system == System::Windows && self.command == "zig" {
+                command.arg("-lunwind");
+            }
             // without the parts that the program does not use, nor the debug information of Rust
             command.args(match self.system {
                 System::MacOs => &["-Wl,-dead_strip"][..],

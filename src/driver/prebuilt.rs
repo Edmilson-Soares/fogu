@@ -24,9 +24,16 @@ fn entries() -> impl Iterator<Item = Entry> {
     })
 }
 
+const LIBRARY: &str = "libfogu_std.a";
+/// The same without TLS, for the targets whose linker would leave it in every program.
+const WITHOUT_TLS: &str = "libfogu_std_without_tls.a";
+
 /// The files for a target, with their content.
-pub fn files(target: &str) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    let files = entries().filter_map(|e| Some((e.name.strip_prefix(target)?.strip_prefix('/')?, e)));
+pub fn files(target: &str, tls: bool) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let files: Vec<_> = entries().filter_map(|e| Some((e.name.strip_prefix(target)?.strip_prefix('/')?, e))).collect();
+    let smaller = !tls && files.iter().any(|(name, _)| *name == WITHOUT_TLS);
+    let other = if smaller { LIBRARY } else { WITHOUT_TLS };
+    let files = files.into_iter().filter(|(name, _)| *name != other);
     let files = files.map(|(name, e)| Ok((name, decompress(&e)?))).collect::<Result<Vec<_>, String>>()?;
     if files.is_empty() {
         return Err(format!("this compiler was built without the library for `{target}`: see scripts/std.sh"));
@@ -49,6 +56,11 @@ mod tests {
         for e in super::entries() {
             assert_eq!(super::decompress(&e).unwrap().len(), e.length, "{}", e.name);
         }
-        assert!(super::files("sparc").is_err());
+        assert!(super::files("sparc", true).is_err());
+        let host = crate::driver::target::host_name();
+        for tls in [true, false] {
+            let files = super::files(host, tls).unwrap();
+            assert_eq!(files.iter().filter(|(name, _)| name.starts_with("libfogu_std")).count(), 1);
+        }
     }
 }

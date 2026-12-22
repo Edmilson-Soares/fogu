@@ -1,0 +1,193 @@
+import * as certs from "./tls/certs"
+import * as http from "fogu:http"
+import * as tcp from "fogu:net/tcp"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+fn routes(app: &http.Server, other: str) {
+    const to = String(other)
+    app.get("/", fn(req) { return http.text("hello"), nil })
+    app.get("/who", fn(req) { return http.text((req.header("authorization") ?? "nobody") + " " + (req.header("host") ?? "").slice(0, 10)), nil })
+    app.post("/echo", fn(req) { return http.binary("application/octet-stream", &req.bytes()), nil })
+    app.get("/big", fn(req) { return http.text("0123456789".repeat(100000)), nil })
+    app.get("/there", fn(req) { return http.redirect(to + "/who"), nil })
+    app.get("/here", fn(req) { return http.redirect("who"), nil })
+    app.get("/slow", fn(req) {
+        time.sleep(300)
+        return http.text("slow"), nil
+    })
+}
+
+// Without the port, which changes.
+fn problem(message: str, address: str): String { return message.replace(address, "server") }
+
+fn many(base: String, n: int, bad: chan<int>) {
+    let failed = 0
+    let c = http.client(base)
+    c.ca = String(certs.root)
+    for i in 0..20 {
+        let call = http.request("POST", "/echo")
+        call.body = `${n}|${i}`
+        const r, err = c.send(call)
+        if err { failed += 1 } else { if r.body != `${n}|${i}` { failed += 1 } }
+    }
+    c.close()
+    bad <- failed
+}
+
+// A server of TLS that sends part of an answer and leaves: with the end of TLS, or cut.
+fn partial(server: tcp.Server) {
+    for text in ["content-length: 9\r\n\r\npart", "\r\npart"] {
+        const conn, err = server.accept()
+        if err { return }
+        const s, e1 = tls.upgradeServer(conn, &new tls.ServerOptions(certs.server, certs.key))
+        if e1 { return }
+        const _, e2 = s.readLine()
+        const _, e3 = s.write("HTTP/1.1 200 OK\r\n" + text)
+        if e2 || e3 { return }
+        s.close()
+    }
+}
+
+fn main() {
+    let plain = http.server()
+    let app = http.server()
+    plain.listen("127.0.0.1:0")?
+    app.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    const address = app.addr()
+    const base = "https://" + address
+    routes(&app, "http://" + plain.addr())
+    routes(&plain, base)
+
+    let api = http.client(base)
+    api.ca = String(certs.root)
+    print(api.get("/")?.body)
+    print(api.get("/big")?.body.len())
+    api.headers["Authorization"] = "Bearer x"
+    let call = http.request("POST", "/echo")
+    call.data = bytes([0, 1, 255])
+    const same = api.send(call)?
+    print(same.data)
+    // one connection for all
+    for i in 0..50 { if api.get("/")?.body != "hello" { print("wrong") } }
+    print(api.idle.len())
+
+    // a redirect to the other scheme is to another place: the header stays here. From https to http only if
+    // the client or the call allows it: everything would go in clear text
+    print(api.get("/here")?.body)
+    const _, down = api.get("/there")
+    print(problem(problem(down.message, address), plain.addr()))
+    let lower = http.request("GET", "/there")
+    lower.allowDowngrade = true
+    print(api.send(lower)?.body)
+    let lowering = http.client(base)
+    lowering.ca = String(certs.root)
+    lowering.allowDowngrade = true
+    print(lowering.get("/there")?.body)
+    lowering.close()
+    let from = http.client("http://" + plain.addr())
+    from.ca = String(certs.root)
+    from.headers["Authorization"] = "Bearer x"
+    print(from.get("/who")?.body)
+    print(from.get("/there")?.body)
+    from.close()
+
+    // what is not trusted: without `ca`, and an insecure call does not make the next ones insecure
+    let wary = http.client(base)
+    const _, e1 = wary.get("/")
+    print(problem(e1.message, address))
+    let any = http.request("GET", "/")
+    any.insecure = true
+    print(wary.send(any)?.body)
+    print(wary.idle.len())
+    const _, e2 = wary.get("/")
+    print(e2 != nil)
+    let one = http.request("GET", base + "/")
+    one.ca = String(certs.root)
+    print(http.send(one)?.body)
+    const _, e3 = http.get("https://" + plain.addr())
+    print(problem(e3.message, plain.addr()))
+    const _, e4 = http.get("http://" + address)
+    print(e4)
+    let only = http.plain(base)
+    const _, e5 = only.get("/")
+    print(problem(e5.message, address))
+
+    // what a call trusts is only for its own place, not for where a redirect sends it: another host or port
+    const pair = tls.selfSigned(&["127.0.0.1"])?
+    let other = http.server()
+    let twin = http.server()                                     // the same certificate, on another port
+    other.listenTls("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    twin.listenTls("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    const otherBase = "https://" + other.addr()
+    const twinBase = "https://" + twin.addr()
+    app.get("/away", fn(req) { return http.redirect(otherBase + "/"), nil })
+    other.get("/", fn(req) { return http.text("other"), nil })
+    other.get("/twin", fn(req) { return http.redirect(twinBase + "/"), nil })
+    other.get("/self", fn(req) { return http.redirect("/"), nil })
+    twin.get("/", fn(req) { return http.text("twin"), nil })
+    let blind = http.request("GET", base + "/away")
+    blind.insecure = true
+    const _, e9 = wary.send(blind)
+    print(problem(e9.message, other.addr()))
+    let trusting = http.request("GET", otherBase + "/self")
+    trusting.ca = String(pair.cert)
+    print(wary.send(trusting)?.body)
+    let trustingTwin = http.request("GET", otherBase + "/twin")
+    trustingTwin.ca = String(pair.cert)
+    const _, e10 = wary.send(trustingTwin)
+    print(problem(e10.message, twin.addr()))
+    let blindTwin = http.request("GET", otherBase + "/twin")
+    blindTwin.insecure = true
+    const _, e11 = wary.send(blindTwin)
+    print(problem(e11.message, twin.addr()))
+    // a host in capitals is the same place: what proves who the client is goes on
+    let named = http.client("https://localhost:" + address.split(":")[1])
+    named.ca = String(certs.root)
+    named.headers["Authorization"] = "Bearer y"
+    app.get("/upper", fn(req) { return http.redirect("https://LOCALHOST:" + (req.header("host") ?? "").split(":")[1] + "/who"), nil })
+    print(named.get("/upper")?.body)
+    named.close()
+
+    // what the client trusts goes on
+    let trusts = http.client(otherBase)
+    trusts.ca = String(pair.cert)
+    print(trusts.get("/twin")?.body)
+    trusts.close()
+    other.close()
+    twin.close()
+
+    api.timeout = 50
+    const _, e6 = api.get("/slow")
+    print(e6)
+    api.timeout = 30000
+    print(api.get("/slow")?.body)
+    api.close()
+
+    // an answer that is not whole: by its length, and only by the end of TLS, which is there
+    const cut = tcp.server("127.0.0.1:0")?
+    fg partial(cut.share())
+    let parts = http.client("https://" + cut.addr())
+    parts.ca = String(certs.root)
+    const _, e7 = parts.get("/")
+    print(e7)
+    print(parts.get("/")?.body)
+    parts.close()
+    cut.close()
+
+    const bad = chan<int>()
+    for n in 0..20 { fg many(String(base), n, bad) }
+    let failed = 0
+    for n in 0..20 { failed += <-bad ?? 100 }
+    print(failed)
+
+    let broken = http.server()
+    const _, e8 = broken.listenTls("127.0.0.1:0", &new tls.ServerOptions("no/such/file.pem", certs.key))
+    print(e8.message)                                            // the value is never shown: it could be a key
+    broken.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    broken.close()
+    app.close()
+    plain.close()
+    const _, gone = http.get(base)
+    print(gone != nil)
+}

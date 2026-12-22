@@ -1,0 +1,26 @@
+// An https server and a client that trusts it. The certificate is made here, for development: in a service it is
+// `new tls.ServerOptions("fullchain.pem", "privkey.pem")`, and then the client needs no `ca`.
+// expect-out: 200 hello over TLS
+// expect-out: the certificate is not signed by an authority that is trusted
+// expect-exit: 0
+import * as http from "fogu:http"
+import * as tls from "fogu:tls"
+
+fn main() {
+    const pair = tls.selfSigned(&["localhost", "127.0.0.1"])?
+    let app = http.server()
+    app.get("/", fn(req) { return http.text("hello over TLS"), nil })
+    app.listenTls("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+
+    let api = http.client("https://" + app.addr())
+    api.ca = String(pair.cert)
+    const r = api.get("/")?
+    print(r.status, r.body)
+
+    // without `ca`, it is nobody's
+    const _, err = http.get("https://" + app.addr())
+    if err { print(err.message.slice(err.message.last_index_of(": ") + 2)) }
+
+    api.close()
+    app.close()
+}

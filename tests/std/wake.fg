@@ -1,0 +1,51 @@
+import * as net from "fogu:net"
+import * as time from "fogu:time"
+
+// A core that waits for a socket must wake as soon as another core gives one of its tasks something:
+// with FOGU_CORES, the round trip between two cores is far below a timer tick (15.6 ms on Windows).
+const ROUNDS = 3000
+const LIMIT_US = 5000
+
+let pinned = 0
+
+// It uses a global, so it stays on the first core, with the main task: that core always waits for the system.
+fn hold(server: net.tcp.Server) {
+    pinned += 1
+    const conn, err = server.accept()
+    if !err { conn.close() }
+}
+
+// Any core. It answers a little later, so that the first core is already asleep in the wait for the socket.
+fn echo(a: chan<int>, b: chan<int>) {
+    for v in a {
+        const t = time.monotonic()
+        while time.monotonic() - t < 0.0002 { }
+        b <- v
+    }
+    close(b)
+}
+
+fn main() {
+    const server = net.tcp.server("127.0.0.1:0")?
+    fg hold(server.share())
+    const a = chan<int>(0)
+    const b = chan<int>(0)
+    fg echo(a, b)
+    // without giving the turn, so that another core starts `echo`
+    const start = time.monotonic()
+    while time.monotonic() - start < 0.05 { }
+    let times: list<int> = []
+    let good = 0
+    for i in 0..ROUNDS {
+        const t = time.monotonic()
+        a <- i
+        if (<-b ?? -1) == i { good += 1 }
+        times.push(int((time.monotonic() - t) * 1000000.0))
+    }
+    close(a)
+    const sorted = times.sort()
+    const p99 = sorted[ROUNDS * 99 / 100]
+    print("answers", good == ROUNDS)
+    print("p99 under 5 ms", p99 < LIMIT_US)
+    if p99 >= LIMIT_US { print("p50", sorted[ROUNDS / 2], "us, p99", p99, "us") }
+}

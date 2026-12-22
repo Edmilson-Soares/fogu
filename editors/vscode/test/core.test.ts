@@ -9,7 +9,7 @@ import * as core from '../src/core.ts'
 
 const here = import.meta.dirname
 const lang = join(here, '../../..')
-const fogu = join(lang, 'bin/fogu')
+const fogu = process.env.FOGU || join(lang, 'bin/fogu')
 
 test('declarations: the top level and the members of structs', () => {
   const text = [
@@ -52,9 +52,60 @@ test('where fogu is', () => {
   assert.equal(core.findFogu('', { HOME: home, PATH: '/nothing' }), join(home, '.fogu/bin/fogu'))
 })
 
+test('the version of fogu', () => {
+  assert.deepEqual(core.parseVersion('fogu 0.9.0-beta.1\n'), { major: 0, minor: 9, patch: 0, text: '0.9.0-beta.1' })
+  assert.equal(core.parseVersion('Fogu 0.8.12')?.text, '0.8.12')
+  assert.equal(core.supported(core.parseVersion('fogu 0.8.12')), false)
+  assert.equal(core.supported(core.parseVersion('fogu 0.9.0-beta.1')), true)
+  assert.equal(core.supported(core.parseVersion('fogu 1.0.0')), true)
+  assert.equal(core.supported(undefined), false)
+  // what 0.8.9 prints: the bare version
+  assert.equal(core.parseVersion('0.8.9\n')?.text, '0.8.9')
+  assert.equal(core.supported(core.parseVersion('0.8.9\n')), false)
+  assert.equal(core.parseVersion('fogu 0.9')?.text, '0.9')
+  assert.equal(core.parseVersion('error: unknown flag --version\n'), undefined)
+})
+
+test('imports of packages and of files', () => {
+  for (const spec of ['greet', 'greet/extra', '@ana/greet', '@ana/greet/x.fg', 'a.b-c_d']) assert.ok(core.isPackageImport(spec), spec)
+  for (const spec of ['./a', '../a', 'fogu:fs', '-x', '.x', '@ana', 'a/../b', 'a"b', '']) assert.ok(!core.isPackageImport(spec), spec)
+  const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  writeFileSync(join(root, 'a.fg'), '')
+  writeFileSync(join(root, 'b.txt'), '')
+  const from = join(root, 'main.fg')
+  assert.equal(core.moduleFile(from, './a'), join(root, 'a.fg'))
+  assert.equal(core.moduleFile(from, './a.fg'), join(root, 'a.fg'))
+  assert.equal(core.moduleFile(from, './b.txt'), join(root, 'b.txt'))
+  assert.equal(core.moduleFile(from, './c'), undefined)
+  assert.ok(core.samePath(join(root, 'a.fg'), join(root, '.', 'a.fg')))
+  assert.ok(!core.samePath(join(root, 'a.fg'), join(root, 'b.txt')))
+})
+
+// FOGU_CASE_VOLUME: a folder on a case-sensitive volume, such as a case-sensitive APFS disk image under /Volumes
+const cased = process.env.FOGU_CASE_VOLUME
+test('paths that differ in case, on a case-sensitive volume', { skip: !cased && 'set FOGU_CASE_VOLUME' }, () => {
+  const root = mkdtempSync(join(cased!, 'fogu-case-'))
+  writeFileSync(join(root, 'A.fg'), '')
+  writeFileSync(join(root, 'a.fg'), '')
+  // two files
+  assert.equal(core.samePath(join(root, 'A.fg'), join(root, 'a.fg')), false)
+  // and names that do not exist yet
+  assert.equal(core.samePath(join(root, 'B.fg'), join(root, 'b.fg')), false)
+})
+
+test('paths that differ in case, on the volume of the temporary folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fogu-case-'))
+  writeFileSync(join(root, 'A.fg'), '')
+  const insensitive = existsSync(join(root, 'a.fg'))
+  assert.equal(core.samePath(join(root, 'A.fg'), join(root, 'a.fg')), insensitive)
+  assert.equal(core.samePath(join(root, 'B.fg'), join(root, 'b.fg')), insensitive)
+})
+
 test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const check = (text: string) => core.parseReport(spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout)
   assert.equal(check('fn main() { }'), undefined)
+  // the types come in a line of their own, also when there is no error
+  assert.equal(core.parseReport(spawnSync(fogu, ['check', '--json', '--types', '--stdin', 'new.fg'], { input: 'fn main() { }', encoding: 'utf8' }).stdout), undefined)
   const r = check('fn main() {\n    print(missing)\n}\n')!
   assert.deepEqual([r.file, r.line, r.column, r.endColumn], ['new.fg', 2, 11, 18])
   const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
@@ -66,14 +117,32 @@ test('errors of the compiler', { skip: !existsSync(fogu) && 'build the compiler 
   assert.equal(core.entryOf(join(root, 'app')), join(root, 'app/main.fg'))
 })
 
+test('warnings are not errors', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
+  // a fogu that also prints a warning, before and after what the real one prints
+  const root = mkdtempSync(join(tmpdir(), 'fogu-vscode-'))
+  const warns = join(root, 'fogu')
+  const warning = '{"file":"new.fg","line":1,"column":1,"endLine":1,"endColumn":3,"message":"careful","severity":"warning"}'
+  writeFileSync(warns, `#!/bin/sh\necho '${warning}'\n"${fogu}" "$@"\ns=$?\necho '${warning}'\nexit $s\n`)
+  chmodSync(warns, 0o755)
+  const check = (text: string) => spawnSync(warns, ['check', '--json', '--types', '--stdin', 'new.fg'], { input: text, encoding: 'utf8' }).stdout
+  const fine = check('fn main() { }')
+  assert.equal(core.parseReport(fine), undefined)
+  assert.deepEqual(core.parseWarnings(fine).map((w) => w.message), ['careful', 'careful'])
+  const bad = check('fn main() {\n    print(missing)\n}\n')
+  assert.equal(core.parseReport(bad)?.line, 2)
+  // a line that is not JSON, or not a report, is left out
+  assert.equal(core.parseReport('{"types":[],"modules":[]}\n{oops\n'), undefined)
+})
+
 test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/fogu.json'), 'utf8'))
-  const top = new Set(['main', 'fn', 'fne', 'struct', 'import'])
+  const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'import', 'importstd'])
   const before = 'const list = [1]\n  const condition = true\n  const channel = chan<int>(1)\n'
   for (const { prefix, body } of Object.values(snippets)) {
-    if (prefix === 'import' || prefix === 'test') continue
-    const rest = prefix === 'fn' ? 'return n' : ''
-    const text = body.join('\n').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace('$0', rest)
+    if (prefix === 'import' || prefix === 'test' || prefix === 'testfile') continue
+    const rest = prefix === 'fn' || prefix === 'fnv' ? 'return n' : ''
+    // ${1|a,b|} is its first choice, and $1 after it the same
+    const text = body.join('\n').replace(/\$\{\d+\|([^,|]*)[^}]*\}/g, '$1').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\{1\}/g, 'fs').replace('$0', rest).replace(/\$\d+/g, '')
     const helper = 'fn call(): (int, error) { return 1, nil }\n'
     const file = prefix === 'main' ? text : top.has(prefix) ? `${text}\nfn main() { }` : `${helper}fn main() {\n  ${before}${text}\n}`
     const r = spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: file, encoding: 'utf8' })

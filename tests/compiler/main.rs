@@ -150,7 +150,7 @@ impl Native {
         let mut inputs = vec![self.dir.write("programs_main.c", &main)];
         inputs.extend_from_slice(&self.objects[1..]);
         let compiler = fogu::driver::toolchain::find().unwrap();
-        for (name, content) in fogu::driver::prebuilt::files(compiler.prebuilt()).unwrap() {
+        for (name, content) in fogu::driver::prebuilt::files(compiler.prebuilt(), true).unwrap() {
             let library = self.dir.path(name);
             std::fs::write(&library, content).unwrap();
             inputs.push(library);

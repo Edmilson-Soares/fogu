@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` |
+| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` `tls` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -194,7 +194,7 @@ While a program runs, or the input has nothing, the other tasks go on (on Window
 
 ## `fogu:http`
 
-A server and a client of HTTP/1.1.
+A server and a client of HTTP/1.1, also with TLS (https).
 
 ```
 import * as http from "fogu:http"
@@ -219,6 +219,7 @@ fn main() {
 | `app.get(path, f)` `post` `put` `patch` `delete` `app.on(method, path, f)` | `f` receives a `&http.Request` and returns `(http.Response, error)` |
 | `app.use(f)` | called before every route, in order: `nil, nil` lets the request go on, and an answer or an error ends it |
 | `app.listen(address)` | starts to answer and goes on; with port 0, `app.addr()` says which one it took |
+| `app.listenTls(address, &options)` | the same with https: `&new tls.ServerOptions("cert.pem", "key.pem")`, of [`fogu:tls`](#fogutls) |
 | `app.close()` | no more connections; waits up to 10 s for the answers that are being made |
 | `app.setMaxBody(bytes)` `app.setTimeout(ms)` | 10 MB and 30 s: the time for a whole request to arrive, and for a connection without any |
 
@@ -256,15 +257,39 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 | `http.post(url, &value)` `put` `patch` | with a JSON body |
 | `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, or `call.data` with bytes, for the others |
 | `http.client(base)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests |
-| `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects |
+| `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects ([what goes with them](#https)) |
 | `r.ok()` `r.status` `r.body` `r.bytes()` `r.json()` `r.header(name)` `r.cookies` | |
 | `http.encode(text)` | for one part of a path or of a query |
+| `http.plain(base)` | a client that refuses https, for a smaller program |
 
-An answer with 4xx or 5xx is not an error; not having an answer is. A redirect to another host does not take `Authorization` or `Cookie` with it.
+### https
+
+```
+let api = http.client("https://127.0.0.1:8443")
+api.ca = "ca.pem"                               // also trusts this authority; not needed for public sites
+print(api.get("/")?.body)
+```
+
+An address with `https://` needs nothing else: the certificate has to be valid, for that host, and signed by an authority that the system trusts ([which ones](#authorities)). The error says what is wrong: `https://example.com: the certificate expired on 2026-01-01`.
+
+| In the client, or in one call | |
+|---|---|
+| `ca` | authorities to trust besides those of the system |
+| `cert` `key` | a certificate of the client, for the servers that ask for one |
+| `insecure` | only in a call: accepts any certificate. Whoever is in the middle can read and change everything |
+| `allowDowngrade` | follows a redirect from https to http, which is refused without it: the request would go again in clear text, with its headers and, after 307 and 308, its body |
+
+The first three are text in PEM or the name of a file. A connection is only used again by requests that trust the same, and one of an `insecure` call never is.
+
+A redirect to another place (another scheme, host or port) takes with it the method, the body (only after 307 and 308) and the headers of the client and of the call, except `Authorization`, `Cookie`, `Proxy-Authorization` and `Host`. For https there, the `ca` of the client stays, and the `ca`, `insecure`, `cert` and `key` of the call, and the certificate of the client, do not: they were for the first place. Any other header that has a secret, such as `X-Api-Key`, goes too: for those, `c.redirects = 0`, and follow the `location` of the answer after looking at it.
+
+A program with `http.client`, `http.get` and the others has the code of TLS, also if its addresses begin with `http://`: a redirect can lead to https. With only `http.plain`, and in a program that only serves with `listen`, it is not there.
+
+An answer with 4xx or 5xx is not an error; not having an answer is.
 
 ### Limits
 
-- There is no HTTPS, HTTP/2 or WebSocket. For HTTPS, put the server behind a proxy.
+- There is no HTTP/2 or WebSocket.
 - A body with a zero byte, as an image, is not text: `body` is empty, `json()` is an error 415, and `bytes()` gives it.
 - The headers of a message have up to 64 KB and 100 names.
 - What two servers could read in two ways (a repeated `Content-Length`, or one next to `Transfer-Encoding`) is refused.
@@ -365,7 +390,107 @@ Addresses are `"host:port"`, with brackets for IPv6 (`"[::1]:8080"`). To listen,
 
 ### Differences from Fogu 0.8
 
-There is no TLS yet. The shared handle is explicit (`share()`).
+TLS is in [`fogu:tls`](#fogutls). The shared handle is explicit (`share()`).
+
+## `fogu:tls`
+
+TLS 1.2 and 1.3, with `rustls` and the cryptography of `ring`, over the connections of `fogu:net`. For https, `fogu:http` uses it.
+
+```
+import * as tls from "fogu:tls"
+
+fn echo(server: tls.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        const line, e = conn.readLine()
+        if !e { const _, failed = conn.writeLine("echo " + (line ?? "")) if failed { print(failed) } }
+        conn.close()
+    }
+}
+
+fn main() {
+    const pair = tls.selfSigned(&["localhost"])?         // for development
+    const server = tls.listen("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    fg echo(server.share())
+
+    let options = new tls.Options()
+    options.ca = String(pair.cert)
+    options.serverName = "localhost"
+    const c = tls.connectWith(server.addr(), &options)?
+    c.writeLine("hello")?
+    print(c.readLine()? ?? "", c.protocol)               // echo hello TLSv1.3
+    c.close()
+    server.close()
+}
+```
+
+| | |
+|---|---|
+| `tls.connect(address)` `tls.connectWith(address, &options)` | `(Stream, error)` |
+| `tls.listen(address, &options)` | `(Server, error)` |
+| `server.accept()` | `(Stream, error)`, with TLS already started. A client that is slow, or that fails, does not delay the others |
+| `server.failedHandshakes()` `server.lastError()` | how many clients did not get to start TLS, and why the last one did not |
+| `tls.upgrade(conn, &options)` `tls.upgradeServer(conn, &options)` | STARTTLS: TLS over a `tcp.Stream` that began without it. Data that arrived before and nobody read is an error |
+| `tls.selfSigned(&names)` `tls.selfSignedFor(&names, days)` | `(Pair, error)`: `cert` and `key` in PEM, for hosts and IP addresses; a year, or those days |
+| `tls.parseCert(&data)` | `(Certificate, error)`, from PEM or DER: `subject` `commonName` `issuer` `names` `serial` `notBefore` `notAfter` `daysLeft` `expired` `selfSigned` `ca` `signature` `keyType` `keyBits` `sha256` |
+
+A `Stream` has the functions of a `tcp.Stream`, `writeLine`, and:
+
+| | |
+|---|---|
+| `s.protocol` `s.cipher` `s.alpn` `s.serverName` | `TLSv1.3` or `TLSv1.2`, the cipher, the protocol that both sides chose, and the name that the client asked for |
+| `s.peerCert()` | `(Certificate?, error)`: the certificate of the other side |
+| `s.stream()` | the same connection as a `tcp.Stream`, for a function that takes one: what goes through it also has TLS |
+
+| Options to connect | |
+|---|---|
+| `ca` | the authorities to trust, in place of those of the system |
+| `serverName` | the name that the certificate has to have; the host of the address, if nothing is said |
+| `cert` `key` | a certificate of the client |
+| `alpn` | protocols to offer, in order |
+| `timeout` | 30 s in ms, to connect and then for TLS to start |
+| `insecure` | accepts any certificate. Whoever is in the middle can read and change everything |
+
+| Options to serve | |
+|---|---|
+| `cert` `key` | `new tls.ServerOptions(cert, key)`; in `cert`, after the one of the server, those between it and the authority |
+| `ca` `optionalClient` | clients have to show a certificate signed by `ca`; with `optionalClient`, they can also show none |
+| `alpn` `timeout` | 10 s, for TLS to start |
+
+A certificate or a key is text in PEM or the name of a file. A key with a password is not supported. An error never shows the value given, as it could be a key: not even the name of a file that is not there (it says `not PEM text, and no such file`). A value with lines, or of more than 4096 bytes, is never the name of a file.
+
+- The end of the connection without the end of TLS is an error of `read` and `readAll`: someone may have cut what was missing.
+- A certificate that says that it is of an authority (`CA:TRUE`, as `openssl req -x509` makes it) is refused as the one of a server: `selfSigned` makes one that is good for both.
+- Revoked certificates are not detected.
+- Of the certificate of a server, its extended key usage (EKU) has to allow serverAuth, if it has one; its key usage (`keyUsage`, such as `digitalSignature`) is not looked at, as in rustls and most browsers.
+
+### Authorities
+
+Those of the system are read once, the first time a program checks a server, from where the system has them:
+
+| | |
+|---|---|
+| Linux | the first of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`, `/etc/pki/tls/cacert.pem` and `/usr/local/share/certs/ca-root-nss.crt` that has certificates that can be used; if none has, the files of the folder `/etc/ssl/certs` |
+| macOS | the keychains, through Security.framework, which is part of the system: the roots of the system, and what the administrator and the user set for TLS in Keychain Access (an authority that a company added is trusted, and one that the user refused is not). The framework is only loaded when a program first checks a server. Not everything that Keychain Access can say is applied: see below |
+| Windows | the store `ROOT` of the user and the machine, those that are for servers, without those of the store `Disallowed`. Windows adds some authorities to it only when its own programs need them, and until then they are missing |
+
+With `SSL_CERT_FILE` (a file in PEM) or `SSL_CERT_DIR` (folders with files in PEM, separated by `:`, `;` on Windows) in the environment, the authorities are the ones there, on every system, and not those of the system. An empty container has none, and the error says so: install `ca-certificates`, or use the variables.
+
+They are read by a thread of their own, which a client of https starts when it begins to connect (`http.client`, `tls.connect`), so that the connection and the reading go at the same time; the keychain of macOS takes from 0.5 to 2 s. That time counts in the `timeout` of the connection, and a task that waits for them lets the others run. If the system does not give them (the keychain does not answer, for example), the error says so and the next connection tries again; once they are read, they are kept.
+
+What the authorities of macOS and Windows do not have here, because rustls checks the certificates and not the system:
+
+- macOS: of the trust settings of Keychain Access, only "trust as a root" and "never trust" for SSL, of a certificate as a whole, are applied. A setting only for some host names (the policy string), only for some key usages, or that allows some errors, is not; nor is "never trust" on an intermediate certificate, which the server sends; nor the limits that Apple puts on some roots (for example to the certificates issued before a date), which are not in the keychain.
+- Windows: the store `Disallowed` takes roots out, but an intermediate certificate in it is still accepted, and the other rules of Windows (the date limits of its program of roots, the authorities that it would download) are not applied.
+
+### Licences of the code that goes in the programs
+
+An executable that uses TLS (`fogu:tls`, or https in `fogu:http`) carries the code of rustls (Apache-2.0 OR ISC OR MIT), rustls-webpki (ISC), ring (Apache-2.0 AND ISC, with code of BoringSSL and fiat-crypto), untrusted (ISC), subtle (BSD-3-Clause), flagset (Apache-2.0) and other crates under MIT or Apache-2.0. Their notices are in `THIRD_PARTY_LICENSES`, which comes with the compiler (`fogu-THIRD_PARTY_LICENSES` in the folder where the installer put it), and they have to go with the executables that you distribute. Every executable that `fogu build` makes also carries the standard library of Rust and the crates that it uses (gimli, addr2line, object, rustc-demangle, memchr, hashbrown and others); one for a Linux musl target also carries musl (MIT), and one for x86_64-pc-windows-gnu the C runtime of mingw-w64, winpthreads and libunwind, which zig links; their notices are in the same file. `scripts/licenses.py` makes that file from `Cargo.lock` and the texts in `third_party/licenses` (LLVM, the standard library of Rust and its crates, and what zig links), and `--check` fails if one of them is missing or is of another version than the Rust, zig or LLVM in use.
+
+### Differences from Fogu 0.8
+
+The options are a struct and not a map, and `verify: false` is `insecure = true`. `peerCert`, `failedHandshakes` and `lastError` are methods, and there is no `for conn in server`. `ca` replaces the authorities of the system here and adds to them in `fogu:http`, as in 0.8.
 
 ## `fogu:signal`
 

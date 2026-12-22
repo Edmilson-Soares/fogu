@@ -1,13 +1,19 @@
 {
   "main": { "prefix": "main", "body": ["fn main() {", "\t$0", "}"], "description": "Where the program starts" },
   "function": { "prefix": "fn", "body": ["fn ${1:name}(${2:n: int}): ${3:int} {", "\t$0", "}"], "description": "Function" },
-  "function value": { "prefix": "fnv", "body": ["const ${1:name} = fn(${2:n: int}) {", "\t$0", "}"], "description": "Function as a value" },
+  "function value": { "prefix": "fnv", "body": ["const ${1:name} = fn(${2:n: int}): ${3:int} {", "\t$0", "}"], "description": "Function as a value (closure)" },
   "function with error": { "prefix": "fne", "body": ["fn ${1:name}(${2:n: int}): (${3:int}, error) {", "\tif ${4:n < 0} { return nil, error(\"${5:message}\") }", "\treturn ${0:n}, nil", "}"], "description": "Function that returns a value and an error" },
   "struct": { "prefix": "struct", "body": ["struct ${1:Name} {", "\t${2:value}: ${3:int}", "\tnew(${2:value}: ${3:int}) { self.${2:value} = ${2:value} }", "}"], "description": "Struct with a constructor" },
+  "struct with method": { "prefix": "structm", "body": ["struct ${1:Name} {", "\t${2:value}: ${3:int} = ${4:0}", "", "\t// ${5:What it gives.}", "\t${6:method}(): ${3:int} {", "\t\treturn self.${2:value}$0", "\t}", "}"], "description": "Struct with a field and a method" },
   "for in": { "prefix": "for", "body": ["for ${1:item} in ${2:list} {", "\t$0", "}"], "description": "Loop over a list" },
+  "for range": { "prefix": "fori", "body": ["for ${1:i} in ${2:0}..${3:10} {", "\t$0", "}"], "description": "Loop over a range of integers" },
+  "while": { "prefix": "while", "body": ["while ${1:condition} {", "\t$0", "}"], "description": "Loop while a condition holds" },
   "if": { "prefix": "if", "body": ["if ${1:condition} {", "\t$0", "}"], "description": "Condition" },
+  "if else": { "prefix": "ife", "body": ["if ${1:condition} {", "\t$2", "} else {", "\t$0", "}"], "description": "Condition with else" },
   "handle error": { "prefix": "err", "body": ["const ${1:value}, err = ${2:call()}", "if err != nil {", "\t$0", "}"], "description": "Receive a value and its error" },
   "import": { "prefix": "import", "body": ["import { ${2:name} } from \"${1:./module}\""], "description": "Import names from a module" },
-  "test": { "prefix": "test", "body": ["fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "Test for fogu test, with equal from fogu:test" },
+  "import standard module": { "prefix": "importstd", "body": ["import * as ${1|fs,path,system,math,json,http,net,process,time,signal,io,std,test|} from \"fogu:${1}\""], "description": "Import a standard module: import * as fs from \"fogu:fs\"" },
+  "test": { "prefix": "test", "body": ["fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "Test for fogu test (in a .test.fg file), with equal from fogu:test" },
+  "test file": { "prefix": "testfile", "body": ["import { equal, isTrue } from \"fogu:test\"", "", "fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "A .test.fg file: fogu test runs its functions test_*" },
   "select": { "prefix": "select", "body": ["select {", "\tcase ${1:value} = <-${2:channel}:", "\t\t$0", "\tcase <-timeout(${3:1s}):", "}"], "description": "Wait on several channels" }
 }

@@ -1,0 +1,9 @@
+// Uses the package greet, from libs/greet: the compiler finds it there.
+import * as g from "greet"
+import { greet, Person } from "greet"
+
+fn main() {
+    const p = new g.Person("Ana")
+    const words = greet("Rui", 2)
+    print(p.hello(), words, g.DEFAULT)
+}

@@ -12,6 +12,9 @@ permissions:
 
 env:
   FOGU_STD: --ready # what the job `std` made
+  # the Rust of the repository (MODULE.bazel, third_party/licenses): its standard library goes into every program,
+  # and scripts/licenses.py --check fails with another one. To change it, see "Rust" in docs/ARCHITECTURE.md.
+  RUSTUP_TOOLCHAIN: "1.100.0"
 
 jobs:
   # the runtime and the standard modules, for every target: they go inside each compiler
@@ -20,10 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          sudo apt-get update
-          sudo apt-get install -y binutils-mingw-w64-x86-64
-          rustup toolchain install stable --profile minimal && rustup default stable
+          # zig compiles the C of the cryptography (ring) for the other targets
+          pip install --target zig ziglang==0.17.1
+          mkdir bin && printf '#!/bin/sh\nPYTHONPATH=%s exec python3 -m ziglang "$@"\n' "$PWD/zig" > bin/zig && chmod +x bin/zig
+          export PATH="$PWD/bin:$PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           scripts/std.sh --all
+      # the notices of the crates in the compiler and in the programs: the file has to be the one of Cargo.lock
+      - run: cargo fetch --locked && python3 scripts/licenses.py --check
       - uses: actions/upload-artifact@v7
         with:
           name: std-pack
@@ -49,6 +56,7 @@ jobs:
         with:
           name: std-pack
           path: prebuilt
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: LLVM 19 (Linux)
         if: runner.os == 'Linux'

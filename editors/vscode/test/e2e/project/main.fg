@@ -1,0 +1,39 @@
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as fs from "fogu:fs"
+import { Store, Task, open } from "./store"
+
+fn first(words: list<String>): String? {
+    if words.len() == 0 { return nil }
+    return String(words[0])
+}
+
+fn load(store: &mut Store, path: str): (int, error) {
+    const text = fs.readText(path)?
+    const lines = text.split("\n")
+    for line in lines {
+        store.add(line.trim())
+    }
+    return lines.len(), nil
+}
+
+fn all(req: &http.Request): (http.Response, error) {
+    let out = json.array()
+    out.push(json.object())
+    return http.json(&out), nil
+}
+
+fn main() {
+    let store = open()
+    let app = http.server()
+    app.get("/tasks", all)
+    const task, err = store.find(1)
+    if err {
+        print(err.message)
+        return
+    }
+    const name = "fogu"
+    const counts: map<String, int> = {}
+    const double = fn(n: int): int { return n * 2 }
+    print(double(2), name.upper(), counts.len(), task.title)
+}

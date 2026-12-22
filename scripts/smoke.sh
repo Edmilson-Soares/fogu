@@ -14,11 +14,11 @@ for f in examples/*.fg; do
     for mode in run "build run"; do
         n=$((n+1))
         set +e
-        "$fogu" $mode "$f" -O2 >"$tmp/out" 2>/dev/null
+        "$fogu" $mode "$f" -O2 >"$tmp/out" 2>"$tmp/err"
         code=$?
         set -e
         [ -n "$exp" ] && [ "$code" -ne "$exp" ] && { echo "FAIL $mode $f: exit $code, expected $exp"; fail=1; }
-        if ! cmp -s "$tmp/out" "$tmp/exp"; then echo "FAIL $mode $f: unexpected output"; fail=1; fi
+        if ! cmp -s "$tmp/out" "$tmp/exp"; then echo "FAIL $mode $f: unexpected output"; head -5 "$tmp/err"; fail=1; fi
     done
 done
 echo "smoke: $n runs ($(ls examples/*.fg | wc -l) examples x JIT/native), failures=$fail"
