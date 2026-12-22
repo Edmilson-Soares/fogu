@@ -1,0 +1,6 @@
+struct C { n = 0
+ fn load(): (int, error) { return self.n, nil } }
+fn main() {
+    const c = new C()
+    c.load()
+}

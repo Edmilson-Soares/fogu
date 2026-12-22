@@ -1857,6 +1857,13 @@ impl<'a> Checker<'a> {
 
     fn stmt(&mut self, fr: &mut Frame, s: &Stmt, out: &mut Vec<TStmt>) -> R<()> {
         match &s.kind {
+            // `const _ = f()`: the result is discarded on purpose, as many times as needed
+            StmtKind::Let { name, ty: None, init, .. }
+                if name == "_" && matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) =>
+            {
+                let v = self.value(fr, init)?;
+                out.push(TStmt::Expr(v));
+            }
             StmtKind::Let { name, mutable, ty, init } => {
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = want.is_none() && self.promoted.contains(&s.span);
@@ -2073,6 +2080,12 @@ impl<'a> Checker<'a> {
                 _ => {
                     let t = self.expr(fr, e)?;
                     not_fallible(&t)?;
+                    if t.ty == Type::Error {
+                        return fail(
+                            "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'",
+                            t.span,
+                        );
+                    }
                     out.push(TStmt::Expr(t));
                 }
             },
@@ -3796,14 +3809,16 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Duration(_) => fail("a duration is only used in 'timeout(...)' for now", e.span),
             ExprKind::Try(inner) => {
-                if fr.in_function && !fr.fallible {
-                    return fail("'?' needs a function that returns (T, error)", e.span);
+                if fr.in_function && !fr.fallible && fr.declared_ret != Some(Type::Error) {
+                    return fail("'?' needs a function that returns (T, error) or error", e.span);
                 }
                 let call = self.expr(fr, inner)?;
-                let Type::Fallible(ty) = call.ty else {
-                    return fail("'?' needs a call that returns (T, error)", e.span);
+                // `f()?` with `f(): error` stops on the error and gives nothing
+                let ty = match call.ty {
+                    Type::Fallible(ty) => *ty,
+                    Type::Error if matches!(inner.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) => Type::Unit,
+                    _ => return fail("'?' needs a call that returns (T, error) or error", e.span),
                 };
-                let ty = *ty;
                 t(TKind::Try(Box::new(call), scoped(fr, 0)), ty)
             }
             ExprKind::Template(parts) => {

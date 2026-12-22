@@ -1611,13 +1611,15 @@ impl FnLower<'_> {
     /// `f()?`: on error, frees everything that is alive and exits.
     fn propagate(&mut self, ty: Type, call: &TExpr, places: &[Place]) -> Value {
         let v = self.expr(call);
-        let err = self.rt("fogu_err_take", &[], Ty::Str, vec![]);
+        // a call that returns only `error` gives it as its value; a pair leaves it aside
+        let only_error = call.ty == Type::Error;
+        let err = if only_error { v.clone() } else { self.rt("fogu_err_take", &[], Ty::Str, vec![]) };
         let raw = self.rt("__fogu_p2i", &[Ty::Str], Ty::I64, vec![err.clone()]);
         let failed = self.cmp(CmpKind::Ne, Ty::I64, raw, Value::ConstInt(0, Ty::I64));
         let (out, on) = (self.new_block(), self.new_block());
         self.terminate(Term::CondBr { cond: failed, then_bb: out, else_bb: on });
         self.cur = out;
-        if ty.is_owned() {
+        if ty.is_owned() && !only_error {
             self.free(ty, v.clone());
         }
         for k in (0..self.held.len()).rev() {
@@ -1640,15 +1642,20 @@ impl FnLower<'_> {
                 self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![err]);
                 self.terminate(Term::Unreachable);
             }
+            Some(Type::Error) => self.terminate(Term::Ret(Some(err))),
             Some(ret) => {
-                let Type::Fallible(value) = ret else { unreachable!("checked: '?' in a fallible function") };
+                let Type::Fallible(value) = ret else { unreachable!("checked: '?' in a function that returns an error") };
                 let zero = (*value != Type::Unit).then(|| self.zero(*value));
                 self.rt("fogu_err_set", &[Ty::Str], Ty::Unit, vec![err]);
                 self.terminate(Term::Ret(zero));
             }
         }
         self.cur = on;
-        v
+        if only_error {
+            Value::Unit
+        } else {
+            v
+        }
     }
 
     fn expr(&mut self, e: &TExpr) -> Value {
