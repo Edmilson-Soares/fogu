@@ -1,0 +1,6 @@
+fn bump(l) { l.push(9) }
+fn main() {
+    let g: list<list<int>> = [[1], [2]]
+    bump(g[0])
+    print(g)
+}

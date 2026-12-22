@@ -1,0 +1,7 @@
+fn main() {
+    let m = {k: [1]}
+    let f: fn(list<int>) = fn(l: list<int>) { l.push(5) }
+    let h = m["f"] ?? 0
+    f(m["k"])
+    print(m, h)
+}

@@ -1,0 +1,14 @@
+struct Bag {
+    items: list<int> = []
+    fn add(x: int, show: bool) {
+        let l = self.items
+        l.push(x)
+        if !show { return }
+        print(l)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(3, false)
+    print(b.items)
+}
