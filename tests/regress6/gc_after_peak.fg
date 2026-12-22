@@ -1,0 +1,24 @@
+// After a peak: N MB of plain texts are held through a collection and then dropped by reference counting;
+// then garbage cycles of 256 KB text are made. What the collector waits for is an eighth more than what is
+// held now, not more than the peak: max RSS stays near the peak (0.8.9: 415 MB for 400; 51b1cee: 491-749 MB,
+// as it waited for an eighth more than the peak). Arguments: MB (default 40) and how many cycles (300).
+import io from "fogu:io"
+fn main() {
+    let mb = 40
+    let n = 300
+    if len(io.process.args) > 0 { mb = int(io.process.args[0]) }
+    if len(io.process.args) > 1 { n = int(io.process.args[1]) }
+    let pad = "y"
+    for i in 0..18 { pad = pad + pad }
+    let big: list<String> = []
+    for i in 0..(mb * 4) { big.push(pad + str(i)) }
+    let sum = 0
+    for i in 0..20000 { let m = { k: i }; m.me = m; sum += m.me.k }
+    big = []
+    for i in 0..n {
+        let m = { k: i, big: pad + str(i) }
+        m.me = m
+        sum += len(m.me.big)
+    }
+    print(sum)
+}

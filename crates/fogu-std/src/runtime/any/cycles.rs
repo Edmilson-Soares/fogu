@@ -81,7 +81,15 @@ unsafe fn grown(state: &mut State) -> bool {
         return false;
     }
     state.check = made + STEP;
-    memory::held() - state.base >= state.bytes as isize
+    let held = memory::held();
+    // what was alive at the last collection and has been freed since (by reference counting) no longer
+    // counts: the next one waits for an eighth more than what is held now, not more than the peak
+    // (hw_peak: 400 MB of texts held through a collection and dropped, then garbage cycles of 256 KB)
+    if held < state.base {
+        state.base = held;
+        state.bytes = BYTES.max(held.max(0) as usize / SHARE);
+    }
+    held - state.base >= state.bytes as isize
 }
 
 /// After a collection, once its garbage is freed: the next one waits until the program holds an eighth more
