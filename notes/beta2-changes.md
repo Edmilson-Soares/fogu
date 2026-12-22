@@ -100,4 +100,10 @@ which `clone()` copies everything.
   right): refused at 1 core and accepted at 4 or 8 is expected, not a hole.
 - The collector of cycles waits until what the whole program holds, on all cores, has grown by an eighth
   (at least 4 MB) before it collects again, so a big live structure is not walked again and again, and
-  garbage cycles take at most about an eighth more memory than what is alive.
+  garbage cycles take about an eighth more memory than what is held. What was alive at a peak and was
+  dropped since does not count: after 400 MB were held and dropped, 3,000 garbage cycles of 256 KB keep
+  the max RSS at 421-425 MB (0.8.9: 415 MB). The bound is on what malloc says is held, not on the RSS.
+  It costs time: side by side with 0.8.9 (load 2.4-3, 0.8.9 with its compile), 200,000 live cycles and
+  400,000 texts take 1.8-2.0 x the CPU time of 0.8.9 (`gc_freq`), 3,000,000 small garbage cycles 2.2-2.4 x
+  (`gc_small`), and 3,000 cycles of 1 MB text 2.5-2.7 x, in a tenth of the memory (`gc_big_text`: 25-46 MB
+  against 270 MB).

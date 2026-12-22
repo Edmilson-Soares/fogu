@@ -14,11 +14,13 @@ const FEW: usize = 10_000;
 /// not wait for as many suspects as there are values alive.
 const BYTES: usize = 4 << 20;
 /// After a collection, the program may hold `1 / SHARE` more than it held then before the next one (at least
-/// `BYTES`): garbage cycles take at most about an eighth more memory than what is alive. Measured (round 5,
+/// `BYTES`): garbage cycles take about an eighth more memory than what is held (`grown` lowers the base when
+/// less is held, so what was alive at a peak does not count). Measured (round 5,
 /// FOGU_CORES=1/4/8, two runs each): with 4, 100,000 live rows and 100,000 garbage cycles of 20 KB text took
 /// 110-124 MB, over the bound of gc_live_rows (1.2 x (rows alone + garbage alone) + 20 MB, 117-127 MB) once;
 /// with 8, 94-112 MB against 126-134 MB. The CPU time of gc_live_cycles went from 4.5-5.2 s to 4.6-6.2 s
-/// (load 4-5), and gc_freq stays within 1.3 x that of 0.8.9.
+/// (load 4-5). Side by side with 0.8.9 (round 6, load 2.4-3): gc_freq takes 1.8-2.0 x its CPU time, gc_small
+/// 2.2-2.4 x, gc_big_text 2.5-2.7 x (docs/DYNAMIC.md).
 const SHARE: usize = 8;
 /// Suspects between two reads of what all cores hold, when a read is fast.
 const EVERY: usize = 64;
