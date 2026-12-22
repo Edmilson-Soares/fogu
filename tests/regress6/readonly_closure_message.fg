@@ -1,0 +1,9 @@
+fn main() {
+    let a = [1]
+    let done = chan<int>(1)
+    // 0.9 does not call a function literal where it is written: it is in a variable
+    let f = fn() { a.push(2) done <- 1 }
+    fg f()
+    <-done
+    print(a)
+}

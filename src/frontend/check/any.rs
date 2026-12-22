@@ -455,7 +455,7 @@ impl Checker<'_> {
         if given && self.variable(fr, name).is_some_and(|v| v.inferred) {
             // the function is checked again with this parameter as an `any`
             self.examine(e);
-            return fail(format!("'{name}' is only borrowed here, and an any keeps what it has"), e.span);
+            return fail(format!("'{name}' is only borrowed here, and an any keeps what it has: write the type any for the parameter '{name}' (`{name}: any`) to share it, as Fogu 0.8 does"), e.span);
         }
         Ok(())
     }

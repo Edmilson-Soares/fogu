@@ -904,7 +904,7 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
                         more.insert(*decl, Type::Any);
                     }
                     if more.len() == before {
-                        return Err(e);
+                        return Err(moved_message(e));
                     }
                     promoted = more;
                     reruns += 1;
@@ -916,6 +916,21 @@ fn checked(source: &Program, notes: &super::Seen) -> R<(TProgram, usize)> {
         promoted = c.promoted;
         passes += 1;
     }
+}
+
+/// "use of moved value 'a'", where Fogu 0.8 shares the value: what is wrong, and what to write.
+fn moved_message(e: Diagnostic) -> Diagnostic {
+    let Some(name) = e.message.strip_prefix("use of moved value '").and_then(|m| m.strip_suffix('\'')) else { return e };
+    let note = e.note.as_deref().unwrap_or("");
+    if note.contains("String(") {
+        return e;
+    }
+    let message = if note.contains(", to another task") {
+        format!("use of moved value '{name}': it was sent to another task, which gets it, where Fogu 0.8 shares it; send {name}.clone() to send a copy, or do not use '{name}' after sending it")
+    } else {
+        format!("use of moved value '{name}': Fogu 0.8 shares it here; give '{name}' the type any to share it, or write {name}.clone() where it is moved to keep it here")
+    };
+    Diagnostic { message, ..e }
 }
 
 /// The `let`s without a type in the program: only their variables are promoted.
@@ -1881,12 +1896,18 @@ impl<'a> Checker<'a> {
                 }
             }
             let what = if lambda.is_some() { "what the function keeps, or a parameter, is only lent to it".to_string() } else { format!("'{}' only borrows what it returns (a parameter without a type, or what it keeps)", f.name) };
-            return Err(Diagnostic::new(format!("references cannot be returned: {what}"), f.span).with_note(format!(
-                "write the types, as in `fn {}(a: {}): {}`, to take and give back the value itself, or return a .clone() of it",
-                f.name.rsplit('.').next().unwrap_or(&f.name),
-                texts(*to),
-                texts(*to)
-            )));
+            let note = if lambda.is_some() {
+                // Fogu 0.8 gives back the variable that the function keeps, shared: an any shares it too
+                "give what the function keeps the type any (`let a: any = [1]`) to share it, as Fogu 0.8 does, or return a .clone() of it".to_string()
+            } else {
+                format!(
+                    "write the types, as in `fn {}(a: {}): {}`, to take and give back the value itself, or return a .clone() of it",
+                    f.name.rsplit('.').next().unwrap_or(&f.name),
+                    texts(*to),
+                    texts(*to)
+                )
+            };
+            return Err(Diagnostic::new(format!("references cannot be returned: {what}"), f.span).with_note(note));
         }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ends_with_nil {
@@ -4209,7 +4230,7 @@ impl<'a> Checker<'a> {
                     Type::Ref(true, _) => Ok(()),
                     Type::Ref(false, _) => {
                         self.examine(e);
-                        fail(format!("cannot change a struct through '{n}', which is read-only"), e.span)
+                        fail(format!("cannot change the struct '{n}' through a read-only reference: change the original where it is (in a loop over a list, by index: `l[i].x = v`), or take a `&mut` parameter"), e.span)
                     }
                     // a loop variable, or what a function keeps, is the same value as outside
                     Type::Any if !var.constant => Ok(()),
@@ -4935,7 +4956,7 @@ fn read_only(method: &str, object: &Expr, span: Span) -> Diagnostic {
         _ => "this".to_string(),
     };
     Diagnostic::new(format!("cannot '{method}' through a read-only reference: {who} only reads what it refers to"), span).with_note(
-        "an element of a `for` loop, a parameter without `&mut` and what a function keeps are read-only: change the original where it is (in a loop, by index: `g[i].push(x)`), take a `&mut` parameter, or change a copy made with .clone()",
+        "an element of a `for` loop, a parameter without `&mut` and what a function keeps are read-only: change the original where it is (in a loop, by index: `g[i].push(x)`), take a `&mut` parameter, or change a copy made with .clone(); a variable that a function keeps and changes is shared when it has the type any (`let a: any = [1]`), as in Fogu 0.8",
     )
 }
 

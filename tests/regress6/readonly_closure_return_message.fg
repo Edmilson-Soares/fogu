@@ -1,0 +1,7 @@
+fn main() {
+    let a = [1]
+    let get = fn() { return a }
+    let b = get()
+    b.push(2)
+    print(a, b)
+}
