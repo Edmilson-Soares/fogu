@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` `tls` |
+| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -132,7 +132,7 @@ Differences from Fogu 0.8: the names are like the others here (`to_list`), `push
 | `gcd(a, b)` `lcm(a, b)` `factorial(n)` `isPrime(n)` | `int` |
 | `band` `bor` `bxor` `bnot` `shl` `shr` `ushr` `popcount` `clz` `ctz` | bits of an `int`; a shift of 64 or more gives 0 (`shr` keeps the sign), and a negative one goes the other way |
 | `sum(&l)` `mean(&l)` `median(&l)` | `list<float>`; the list is not changed |
-| `random()` `uniform(lo, hi)` `randomInt(lo, hi)` `seed(n)` | xoshiro256**, not for passwords or keys; `random` is in [0, 1), `randomInt` includes both ends |
+| `random()` `uniform(lo, hi)` `randomInt(lo, hi)` `seed(n)` | xoshiro256**: **never for keys, tokens, salts or passwords**, which come from [`crypto.randomBytes`](#fogucrypto); `random` is in [0, 1), `randomInt` includes both ends |
 
 A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of an empty list, `floor` of a NaN) and an integer result that does not fit end the program with a message. What a floating-point function cannot calculate is NaN, as in C.
 
@@ -145,6 +145,23 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 | `min` and `max` of any number of values or of a list | of two values |
 | `sign(2.5)` is `1.0` | `1` |
 | `choice(list)`, `shuffle(list)` | do not exist yet: `list[math.randomInt(0, len(list) - 1)]` |
+
+## `fogu:crypto`
+
+The random bytes of the system (through the `getrandom` crate: `getrandom(2)` on Linux, `CCRandomGenerateBytes` on macOS, `ProcessPrng` on Windows). They are the source for keys, tokens, session ids, salts and nonces.
+
+```
+import * as crypto from "fogu:crypto"
+
+const key = crypto.randomBytes(32)?
+const token = crypto.randomBytes(16)?.hex()
+```
+
+| | |
+|---|---|
+| `randomBytes(n)` | `(bytes, error)`: `n` new bytes, 0 to 1 MiB (1048576) in one call. A negative `n` or one above that is an error, as is a system that gives no random bytes: there is no other source to fall back on |
+
+`math.random`, `math.randomInt` and `math.uniform` must never be used for secrets: whoever sees some of their numbers can tell the next ones, and `seed` makes them all known. Mixing them with the time or with a hash does not change that. Hashes and HMAC are not in the standard library yet.
 
 ## `fogu:io`
 

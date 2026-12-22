@@ -34,6 +34,8 @@ symbols!(
     fogu_bytes_read, fogu_bytes_write, fogu_bytes_read_float, fogu_bytes_write_float,
     // fogu:test
     fogu_test_fail,
+    // fogu:crypto
+    fogu_crypto_random, fogu_crypto_problem,
     // fogu:math
     fogu_math_acos, fogu_math_acosh, fogu_math_asin, fogu_math_asinh, fogu_math_atan, fogu_math_atan2,
     fogu_math_atanh, fogu_math_band, fogu_math_bor, fogu_math_bxor, fogu_math_cbrt, fogu_math_ceil,
