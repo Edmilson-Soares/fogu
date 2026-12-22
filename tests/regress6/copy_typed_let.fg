@@ -1,0 +1,7 @@
+// MINOR (round 5): let b: list<int> = a writes the type of b, which asks for a copy: allowed, a is not changed
+fn main() {
+    let a = [1]
+    let b: list<int> = a
+    b.push(2)
+    print(a, b)
+}

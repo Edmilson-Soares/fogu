@@ -1800,7 +1800,8 @@ impl<'a> Checker<'a> {
             None => lambda.as_ref().and_then(|l| l.ret),
         };
         if let Some(Type::Ref(..)) = declared {
-            return fail("references cannot be returned", f.ret.as_ref().map_or(f.span, |r| r.1));
+            return Err(Diagnostic::new("references cannot be returned", f.ret.as_ref().map_or(f.span, |r| r.1))
+                .with_note("return the value itself (without '&'), which is moved or copied, or a .clone() of it"));
         }
         let fallible = matches!(declared, Some(Type::Fallible(_))) || (declared.is_none() && has_return_pair(&f.body));
         let unknown = if fallible { Type::Fallible(intern(Type::Unknown)) } else { Type::Unknown };
@@ -1871,8 +1872,21 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         let value = ret.unwrap_or(Type::Unit);
-        if let Type::Ref(..) = value {
-            return fail("references cannot be returned", f.span);
+        if let Type::Ref(_, to) = value {
+            // a parameter without a type is lent by the caller: returned, Fogu 0.8 gives the same value back,
+            // so the call is checked again with those parameters as `any`, which share it (`user_call`)
+            for (p, t) in f.params.iter().zip(&key.1) {
+                if p.ty.is_none() && matches!(t, Type::Ref(..)) {
+                    self.examined.insert(p.name.clone());
+                }
+            }
+            let what = if lambda.is_some() { "what the function keeps, or a parameter, is only lent to it".to_string() } else { format!("'{}' only borrows what it returns (a parameter without a type, or what it keeps)", f.name) };
+            return Err(Diagnostic::new(format!("references cannot be returned: {what}"), f.span).with_note(format!(
+                "write the types, as in `fn {}(a: {}): {}`, to take and give back the value itself, or return a .clone() of it",
+                f.name.rsplit('.').next().unwrap_or(&f.name),
+                texts(*to),
+                texts(*to)
+            )));
         }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ends_with_nil {
@@ -2273,6 +2287,13 @@ impl<'a> Checker<'a> {
                     self.fresh.insert(s.span);
                 }
                 let v = match want {
+                    // `let b: list<int> = a`: the program wrote the type of `b`, which asks for a copy
+                    Some(t) if matches!(init.kind, ExprKind::Var(_)) => {
+                        self.written_let = true;
+                        let v = self.value_as(fr, init, t);
+                        self.written_let = false;
+                        v?
+                    }
                     Some(t) => self.value_as(fr, init, t)?,
                     None => {
                         let v = self.value(fr, init)?;
@@ -2803,6 +2824,9 @@ impl<'a> Checker<'a> {
     /// after it, Fogu 0.8 would have shared it there, and the copy would go unseen. So it is refused.
     fn copied_out(&mut self, fr: &Frame, e: &Expr, to: Type) -> R<()> {
         let ExprKind::Var(name) = &e.kind else { return Ok(()) };
+        if self.written_let && !self.sending {
+            return Ok(());
+        }
         let Some(Var { ty: Type::Any, decl: Some(decl), .. }) = self.variable(fr, name) else { return Ok(()) };
         if !self.fresh.contains(&decl) && !self.promoted.made_any(decl) && !self.second.contains_key(&decl) {
             return Ok(());
@@ -3541,7 +3565,7 @@ impl<'a> Checker<'a> {
         if name == "remove" {
             if matches!(ty, Type::Ref(false, _)) {
                 self.examine(object);
-                return fail("cannot 'remove' through a read-only reference", span);
+                return Err(read_only("remove", object, span));
             }
             if !matches!(ty, Type::Ref(..)) {
                 self.writable(fr, object)?;
@@ -3627,7 +3651,7 @@ impl<'a> Checker<'a> {
             }
             if matches!(ty, Type::Ref(false, _)) {
                 self.examine(object);
-                return fail(format!("cannot '{name}' through a read-only reference"), span);
+                return Err(read_only(name, object, span));
             }
             if !matches!(ty, Type::Ref(..)) {
                 self.writable(fr, object)?;
@@ -3706,7 +3730,7 @@ impl<'a> Checker<'a> {
                 Type::Ref(true, _) => {}
                 Type::Ref(..) => {
                     self.examine(object);
-                    return fail(format!("cannot '{name}' through a read-only reference"), span);
+                    return Err(read_only(name, object, span));
                 }
                 _ => self.writable(fr, object)?,
             }
@@ -4882,6 +4906,17 @@ pub(crate) fn texts(t: Type) -> String {
         rest = &rest[at + 6..];
     }
     out + rest
+}
+
+/// `l.push(x)` where `l` only reads the list.
+fn read_only(method: &str, object: &Expr, span: Span) -> Diagnostic {
+    let who = match &object.kind {
+        ExprKind::Var(n) => format!("'{n}'"),
+        _ => "this".to_string(),
+    };
+    Diagnostic::new(format!("cannot '{method}' through a read-only reference: {who} only reads what it refers to"), span).with_note(
+        "an element of a `for` loop, a parameter without `&mut` and what a function keeps are read-only: change the original where it is (in a loop, by index: `g[i].push(x)`), take a `&mut` parameter, or change a copy made with .clone()",
+    )
 }
 
 /// Why a reference to a top-level variable that functions use, or to a part of it, is refused.
