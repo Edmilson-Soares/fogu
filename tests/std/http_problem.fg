@@ -1,0 +1,40 @@
+import * as http from "fogu:http"
+
+// Only an error made by `http.problem` reaches the client. Any other one is a 500 "internal error",
+// whatever its text says: also one that starts like a status.
+fn lookup(name: str): (int, error) {
+    if name == "me" { return 1, nil }
+    return nil, http.problem(404, "no user " + name)
+}
+
+fn routes(app: &http.Server) {
+    app.get("/leak", fn(req) { return nil, error("404: secret table users_secret") })
+    app.get("/leak2", fn(req) { return nil, error("403: secret") })
+    app.get("/leak3", fn(req) { return nil, error("418: ") })
+    app.get("/problem", fn(req) { return nil, http.problem(404, "no such user") })
+    app.get("/teapot", fn(req) { return nil, http.problem(418, "418: short and stout") })
+    app.get("/users/:name", fn(req) {
+        const id = lookup(req.params["name"])?
+        return http.text(str(id)), nil
+    })
+    app.get("/wrapped", fn(req) {
+        const _, err = lookup("x")
+        if err { return nil, error("from the database: " + err.message) }
+        return http.text("never"), nil
+    })
+}
+
+fn main() {
+    let app = http.server()
+    routes(&app)
+    app.listen("127.0.0.1:0")?
+    let api = http.client("http://" + app.addr())
+    for path in ["/leak", "/leak2", "/leak3", "/problem", "/teapot", "/users/me", "/users/ana", "/wrapped"] {
+        const r = api.get(path)?
+        print(path, r.status, r.body, r.body.contains("secret"))
+    }
+    const e = http.problem(400, "bad")
+    print(e.message.ends_with("bad"))
+    api.close()
+    app.close()
+}

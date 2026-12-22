@@ -261,7 +261,9 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 | `http.empty(status)` `http.redirect(to)` `http.reply(status, contentType, body)` | |
 | `r.status` `r.headers` `r.cookies` `r.body` | to change before it is returned; each of `cookies` is a `Set-Cookie` |
 
-`return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. Any other error is a 500 without its message, which goes to `stderr`. An error that ends a program (an index out of the list, for example) ends the server.
+`return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. Any other error is a 500 `{"error": "internal error"}`, and its message goes to `stderr`: what the text says does not matter, so `error("404: table users_secret")`, from the program or from the client of another service, never reaches the client. The text of a `problem` starts with a mark that no other text has, which `print(err)` also shows; that is until an error has a code of its own.
+
+An error that ends a program (an index out of the list, for example) ends the server. A number in a query or a form is text from the client: `parseInt(req.query.get("id", ""))` gives an error to answer with a 400, where `int(...)` would end the server.
 
 ### Several cores
 
