@@ -2996,10 +2996,18 @@ impl<'a> Checker<'a> {
 
     /// Expression that has to produce a value.
     /// Like `value`, but an already checked variable keeps the type `T?`.
+    /// Only the variable itself: in `g.inner != nil`, `g` stays checked.
     fn raw(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
-        let narrowed = std::mem::take(&mut fr.narrowed);
+        let ExprKind::Var(n) = &e.kind else { return self.value(fr, e) };
+        let local = match fr.scopes.iter().rev().find_map(|s| s.get(n.as_str())) {
+            Some(Var { place: Place::Local(l), .. }) => Some(*l),
+            _ => None,
+        };
+        let was = local.is_some_and(|l| fr.narrowed.remove(&l));
         let r = self.value(fr, e);
-        fr.narrowed = narrowed;
+        if was {
+            fr.narrowed.insert(local.unwrap());
+        }
         r
     }
 
@@ -4648,9 +4656,21 @@ impl<'a> Checker<'a> {
                 }
                 let nil = matches!(a.kind, ExprKind::Nil) || matches!(b.kind, ExprKind::Nil);
                 let (a, b) = if nil {
-                    let narrowed = std::mem::take(&mut fr.narrowed);
+                    // `x != nil` asks about x itself: only x is taken as not narrowed; in `g.inner != nil`
+                    // g stays known not to be nil
+                    let asked = if matches!(a.kind, ExprKind::Nil) { b } else { a };
+                    let local = match &asked.kind {
+                        ExprKind::Var(n) => match fr.scopes.iter().rev().find_map(|s| s.get(n.as_str())) {
+                            Some(Var { place: Place::Local(l), .. }) => Some(*l),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let was = local.is_some_and(|l| fr.narrowed.remove(&l));
                     let r = self.operands(fr, a, b);
-                    fr.narrowed = narrowed;
+                    if was {
+                        fr.narrowed.insert(local.unwrap());
+                    }
                     r?
                 } else {
                     self.operands(fr, a, b)?
