@@ -117,6 +117,7 @@ export struct Server {
             return stream(id), nil
         }
     }
+    isOpen(): bool { unsafe { return fogu_net_is_open(self.id) != 0 } }
     setTimeout(ms: int) { unsafe { fogu_net_set_timeout(self.id, ms) } }
     // A task that waits in `accept` receives an error.
     close() { unsafe { fogu_net_close(self.id) } }

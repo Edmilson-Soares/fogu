@@ -1,12 +1,20 @@
 load("@crates//:defs.bzl", "all_crate_deps")
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 exports_files(["Cargo.toml"])
 
 rust_library(
     name = "fogu_std",
     srcs = glob(["src/**/*.rs"]),
+    crate_features = ["tls"],
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = all_crate_deps(normal = True),
+)
+
+rust_test(
+    name = "unit_tests",
+    crate = ":fogu_std",
+    # not taken from the library: without it the tests of TLS are left out
+    crate_features = ["tls"],
 )

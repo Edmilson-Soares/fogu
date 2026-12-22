@@ -125,6 +125,10 @@ fn read_head(s: &mut impl Source, kind: Kind) -> Done<Option<Vec<u8>>> {
             while held.starts_with(b"\r\n") {
                 held.drain(..2);
             }
+            // both sides would wait for the other
+            if held.first() == Some(&22) {
+                return bad("it is TLS, and this server is of http");
+            }
         }
         let from = seen.saturating_sub(3);
         if let Some(n) = held[from..].windows(4).position(|w| w == b"\r\n\r\n").map(|n| from + n) {
@@ -557,7 +561,8 @@ pub extern "C" fn fogu_http_busy(server: i64, by: i64) -> i64 {
 
 #[derive(Debug, PartialEq)]
 struct Url {
-    /// As in `Host`: without the port, if it is 80.
+    secure: bool,
+    /// As in `Host`: without the port, if it is the one of the scheme.
     host: String,
     address: String,
     target: String,
@@ -568,12 +573,12 @@ fn parse_url(url: &str) -> Result<Url, String> {
     if !url.bytes().all(|c| c.is_ascii_graphic()) {
         return wrong("an address has no spaces or accents: encode them, as %20");
     }
-    let Some((scheme, rest)) = url.split_once("://") else { return wrong("an address begins with http://") };
-    match &scheme.to_ascii_lowercase()[..] {
-        "http" => {}
-        "https" => return wrong("https is not available yet"),
-        _ => return wrong("an address begins with http://"),
+    let Some((scheme, rest)) = url.split_once("://") else { return wrong("an address begins with http:// or https://") };
+    let secure = scheme.eq_ignore_ascii_case("https");
+    if !secure && !scheme.eq_ignore_ascii_case("http") {
+        return wrong("an address begins with http:// or https://");
     }
+    let usual = if secure { "443" } else { "80" };
     let rest = rest.split('#').next().unwrap_or_default();
     let n = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, target) = rest.split_at(n);
@@ -582,10 +587,10 @@ fn parse_url(url: &str) -> Result<Url, String> {
     }
     let (name, port) = match authority.rfind(':').filter(|n| !authority[*n..].contains(']')) {
         Some(n) => (&authority[..n], &authority[n + 1..]),
-        None => (authority, "80"),
+        None => (authority, usual),
     };
     let port = match port {
-        "" => "80",
+        "" => usual,
         p => p,
     };
     let inside = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(name);
@@ -593,9 +598,9 @@ fn parse_url(url: &str) -> Result<Url, String> {
     if inside.is_empty() || !inside.bytes().all(valid) || number(port.as_bytes()).is_none_or(|p| p > 65535) {
         return wrong("the host is not valid");
     }
-    let host = if port == "80" { name.to_string() } else { format!("{name}:{port}") };
+    let host = if port == usual { name.to_string() } else { format!("{name}:{port}") };
     let target = if target.starts_with('/') { target.to_string() } else { format!("/{target}") };
-    Ok(Url { host, address: format!("{name}:{port}"), target })
+    Ok(Url { secure, host, address: format!("{name}:{port}"), target })
 }
 
 /// `to` as a page at `url` would mean it: an address, `//host/a`, `/a`, `a`, `../a` or `?a`.
@@ -605,7 +610,8 @@ fn join_url(url: &str, to: &str) -> String {
         return to.to_string();
     }
     if to.starts_with("//") {
-        return format!("http:{to}");
+        let scheme = url.split_once("://").map_or("http", |u| u.0);
+        return format!("{scheme}:{to}");
     }
     let to = to.split('#').next().unwrap_or_default();
     let start = url.find("://").map_or(0, |n| n + 3);
@@ -644,11 +650,11 @@ fn give(items: impl IntoIterator<Item = String>) -> i64 {
     1
 }
 
-/// The items are the `Host`, the address to connect to, and the path with the query.
+/// The items are the `Host`, the address to connect to, the path with the query, and "tls" if it is https.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_http_url(url: Str) -> i64 {
     match parse_url(&String::from_utf8_lossy(bytes(url))) {
-        Ok(u) => give([u.host, u.address, u.target]),
+        Ok(u) => give([u.host, u.address, u.target, if u.secure { "tls".into() } else { String::new() }]),
         Err(why) => problem(Fail { status: 0, why }),
     }
 }
@@ -897,23 +903,29 @@ mod tests {
     fn limits() {
         assert_eq!(status_of(&format!("GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", "a".repeat(LONGEST_HEAD + 10))), 431);
         assert_eq!(status_of(&format!("GET / HTTP/1.1\r\nHost: x\r\n{}\r\n", "a: b\r\n".repeat(MOST_HEADERS))), 431);
+        // how TLS begins
+        assert_eq!(status_of("\x16\x03\x01"), 400);
         // one that never ends
         assert_eq!(status_of(&"a".repeat(LONGEST_HEAD + 1)), 431);
     }
 
     #[test]
     fn urls() {
-        let url = |text: &str| parse_url(text).map(|u| [u.host, u.address, u.target].join(" "));
+        let url = |text: &str| parse_url(text).map(|u| [if u.secure { "tls " } else { "" }, &[u.host, u.address, u.target].join(" ")].concat());
         for (text, expected) in [
             ("http://a.b", "a.b a.b:80 /"),
             ("HTTP://a:80/x?y#z", "a a:80 /x?y"),
             ("http://a:8080?q=1", "a:8080 a:8080 /?q=1"),
             ("http://[::1]:90/", "[::1]:90 [::1]:90 /"),
             ("http://[::1]/", "[::1] [::1]:80 /"),
+            ("https://a", "tls a a:443 /"),
+            ("HTTPS://a:443/b", "tls a a:443 /b"),
+            ("https://a:80", "tls a:80 a:80 /"),
+            ("http://a:443", "a:443 a:443 /"),
         ] {
             assert_eq!(url(text).unwrap(), expected);
         }
-        for text in ["a.b", "https://a", "ftp://a", "http://", "http://u:p@a/", "http://a b/", "http://a:x/", "http://a:70000/", "http://a/\r\nX: y", "http://a:b:1/"] {
+        for text in ["a.b", "ftp://a", "http://", "http://u:p@a/", "http://a b/", "http://a:x/", "http://a:70000/", "http://a/\r\nX: y", "http://a:b:1/"] {
             assert!(url(text).is_err(), "{text:?}");
         }
         for (to, expected) in [
@@ -923,6 +935,7 @@ mod tests {
             assert_eq!(join_url("http://a:1/b/c?q#f", to), expected, "{to}");
         }
         assert_eq!(join_url("http://a", "b"), "http://a/b");
+        assert_eq!(join_url("https://a/b", "//c/d"), "https://c/d");
     }
 
     #[test]

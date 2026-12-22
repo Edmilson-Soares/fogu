@@ -155,7 +155,7 @@ The details are in `docs/PACKAGES.md`.
 
 ## License
 
-MIT, in `LICENSE`.
+MIT, in `LICENSE`. The compiler, and the programs that it makes, also have code of others (LLVM in the compiler; the standard library of Rust and its crates; the crates of the runtime, and in a program with TLS rustls and ring; musl in the programs for Linux musl, and the C runtime of mingw-w64, winpthreads and libunwind in those for windows-gnu): their notices are in `THIRD_PARTY_LICENSES`, and they go with the executables that you distribute.
 
 ## VS Code
 

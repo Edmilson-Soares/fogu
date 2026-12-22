@@ -1,0 +1,37 @@
+// The authorities of the system, here those of SSL_CERT_FILE, in a program of their own: they are read once.
+import * as certs from "./tls/certs"
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+import * as tls from "fogu:tls"
+
+fn echo(server: tls.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        conn.close()
+    }
+}
+
+// What goes wrong, without the address and the file, which change.
+fn problem(address: str, file: str): String {
+    const s, err = tls.connectWith(address, &new tls.Options())
+    if err { return err.message.replace(address, "server").replace(file, "file") }
+    s.close()
+    return "nothing"
+}
+
+fn main() {
+    const server = tls.listen("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    fg echo(server.share())
+    const file = `${fs.tempDir()}/fogu-tls-system-${process.pid}.pem`
+    process.setEnv("SSL_CERT_FILE", file)
+    // they cannot be read: the error says why (in the words of the system, which change)...
+    for i in 0..2 { print(problem(server.addr(), file).starts_with("server: SSL_CERT_FILE: file: ")) }
+    // ...and is not kept for the rest of the program: the next connection reads them again
+    fs.writeText(file, certs.root)?
+    print(problem(server.addr(), file))
+    // once they were read, they are kept
+    fs.remove(file)?
+    print(problem(server.addr(), file))
+    server.close()
+}

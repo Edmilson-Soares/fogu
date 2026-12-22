@@ -1,0 +1,50 @@
+// Tasks kept in memory.
+import * as json from "fogu:json"
+
+// One thing to do.
+export struct Task {
+    id: int
+    title: String
+    done: bool = false
+    tags: list<String> = []
+
+    new(id: int, title: str) {
+        self.id = id
+        self.title = String(title)
+    }
+
+    // The task as JSON.
+    toJson(): json.Json {
+        let v = json.object()
+        v.setInt("id", self.id)
+        v.setText("title", self.title)
+        return v
+    }
+}
+
+// All the tasks.
+export struct Store {
+    tasks: list<Task> = []
+    byTitle: map<String, int> = {}
+
+    // Adds a task and gives its id.
+    add(title: str): int {
+        const id = self.tasks.len() + 1
+        self.tasks.push(new Task(id, title))
+        self.byTitle[String(title)] = id
+        return id
+    }
+
+    // The task with this id, or an error.
+    find(id: int): (Task, error) {
+        for i in 0..self.tasks.len() {
+            if self.tasks[i].id == id { return new Task(id, self.tasks[i].title), nil }
+        }
+        return nil, error("no task " + str(id))
+    }
+}
+
+// A new, empty store.
+export fn open(): Store {
+    return new Store()
+}

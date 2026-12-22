@@ -416,6 +416,30 @@ pub fn prepare_module(module: &Module<'_>, machine: &TargetMachine, opt: u8) -> 
     module.verify().map_err(|e| format!("LLVM verification after optimisation failed:\n{e}"))
 }
 
+/// Does the module have an external function whose name begins with `prefix`?
+pub fn declares(module: &Module<'_>, prefix: &str) -> bool {
+    module.get_functions().any(|f| f.count_basic_blocks() == 0 && f.get_name().to_bytes().starts_with(prefix.as_bytes()))
+}
+
+/// A copy with only what `main` gets to. `by_name`: also what has a name that C can call (no `$`), which a
+/// library of `[link]` could call without the program saying so.
+pub fn reached<'ctx>(module: &Module<'ctx>, machine: &TargetMachine, by_name: bool) -> Result<Module<'ctx>, String> {
+    let rest = module.clone();
+    let mut keep = vec!["main".to_string()];
+    if by_name {
+        let open = |l: Linkage| l == Linkage::External;
+        let defined = module.get_functions().filter(|f| f.count_basic_blocks() > 0 && open(f.get_linkage()));
+        let defined = defined.map(|f| f.get_name().to_string_lossy().into_owned());
+        let globals = module.get_globals().filter(|g| !g.is_declaration() && open(g.get_linkage()));
+        let globals = globals.map(|g| g.get_name().to_string_lossy().into_owned());
+        keep.extend(defined.chain(globals).filter(|n| n != "main" && !n.is_empty() && !n.contains('$') && !n.contains(';') && !n.contains('>')));
+    }
+    let preserve: Vec<String> = keep.iter().map(|n| format!("preserve-gv={n}")).collect();
+    let passes = format!("internalize<{}>,globaldce", preserve.join(";"));
+    rest.run_passes(&passes, machine, PassBuilderOptions::create()).map_err(|e| e.to_string())?;
+    Ok(rest)
+}
+
 pub fn write_object(module: &Module<'_>, machine: &TargetMachine, path: &Path) -> Result<(), String> {
     machine.write_to_file(module, FileType::Object, path).map_err(|e| e.to_string())
 }
