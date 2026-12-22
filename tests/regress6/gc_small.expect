@@ -3,4 +3,5 @@ memcheck
 nogmalloc
 timeout 300
 maxtime 60
-rss 300000 3000000 2 100
+rss 300000 3000000 2 30
+rsscores 1 4 8

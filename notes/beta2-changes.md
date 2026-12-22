@@ -95,7 +95,9 @@ which `clone()` copies everything.
   `String(...)`.
 - A method that reads a struct which another task is changing may not start a task with `fg` either (it
   runs at once, and the other task could go on): `cannot wait, nor start a task`. Before, `fg` went past the
-  check, and the other task could free what the method was reading.
-- The collector of cycles waits until memory held has grown by a quarter of what the program holds
-  (at least 8 MB) before it collects again, so a big live structure is not walked again and again, and
+  check, and the other task could free what the method was reading. With `FOGU_CORES` above 1 a free
+  task starts on another core and this one does not give its turn, so the same program runs there (and is
+  right): refused at 1 core and accepted at 4 or 8 is expected, not a hole.
+- The collector of cycles waits until what the whole program holds, on all cores, has grown by a quarter
+  (at least 4 MB) before it collects again, so a big live structure is not walked again and again, and
   garbage cycles take at most about a quarter more memory than what is alive.

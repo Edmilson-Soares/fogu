@@ -39,6 +39,7 @@
 #   rsscmp X M A B [C] max RSS of the -O2 executable run with the arguments A must be at most
 #                    X * (RSS with B + RSS with C) + M megabytes; A, B, C are argument lists with
 #                    commas for spaces (e.g. 100000,100000). All runs must exit 0.
+#   rsscores N...    measure `rss` and `rsscmp` with FOGU_CORES=N, for each N (by default 1)
 #   maxtime S        the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
@@ -146,11 +147,14 @@ for name in $names; do
       i=$((i + 1))
     done
   done < "$tmp/cores"
+  # `rss` and `rsscmp` are measured with FOGU_CORES set to each number of `rsscores` (1 if there is none)
+  ncs=$(opt rsscores); ncs=${ncs:-1}
   r=$(opt rss)
+  for nc in $ncs; do
   if [ -n "$r" ] && [ -x "$tmp/O2" ]; then
     set -- $r; small=$1; big=$2; ratio=$3; cap=${4:-0}; rss=""
     for a in $small $big; do
-      /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" "$a" >"$tmp/out" 2>"$tmp/err"; got=$?
+      env FOGU_CORES=$nc /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" "$a" >"$tmp/out" 2>"$tmp/err"; got=$?
       kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
       [ -z "$kb" ] && kb=$(sed -n 's/^\([0-9]*\).*maximum resident.*/\1/p' "$tmp/err")
       [ "$(uname)" = Darwin ] && kb=$((kb / 1024))       # bytes on macOS, KB on Linux
@@ -158,10 +162,11 @@ for name in $names; do
       [ $got = 0 ] || { why="exit $got with $a"; note "rss"; }
     done
     set -- $rss
-    if [ -n "$2" ] && [ "$(echo "$2 > $1 * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss"; fi
-    if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss"; fi
-    echo "  rss $name: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
+    if [ -n "$2" ] && [ "$(echo "$2 > $1 * $ratio" | bc)" = 1 ]; then why="max RSS ${2} KB with $big > $ratio x ${1} KB with $small"; note "rss FOGU_CORES=$nc"; fi
+    if [ "$cap" -gt 0 ] && [ -n "$2" ] && [ "$2" -gt $((cap * 1024)) ]; then why="max RSS ${2} KB with $big > $cap MB"; note "rss FOGU_CORES=$nc"; fi
+    echo "  rss $name FOGU_CORES=$nc: $small -> ${1} KB, $big -> ${2} KB" | tee -a "$results"
   fi
+  done
   mt=$(opt maxtime)
   if [ -n "$mt" ] && [ -x "$tmp/O2" ]; then
     perl -MTime::HiRes=time -e '$f = shift; $t = time; system(@ARGV); open(F, ">", $f); printf F "%.2f %d", time - $t, $? >> 8' \
@@ -173,19 +178,21 @@ for name in $names; do
     echo "  time $name: $1 s" | tee -a "$results"
   fi
   rc=$(opt rsscmp)
+  for nc in $ncs; do
   if [ -n "$rc" ] && [ -x "$tmp/O2" ]; then
     set -- $rc; x=$1; extra=$2; shift 2; vals=""
     for a in "$@"; do
-      /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" $(echo "$a" | tr , ' ') >"$tmp/out" 2>"$tmp/err"; got=$?
+      env FOGU_CORES=$nc /usr/bin/time -l perl -e 'alarm shift; exec @ARGV' "$((t * 3))" "$tmp/O2" $(echo "$a" | tr , ' ') >"$tmp/out" 2>"$tmp/err"; got=$?
       kb=$(sed -n 's/^ *\([0-9]*\)  *maximum resident set size.*/\1/p' "$tmp/err")
       [ "$(uname)" = Darwin ] && kb=$((kb / 1024))
       vals="$vals ${kb:-0}"
       [ $got = 0 ] || { why="exit $got with $a"; note "rsscmp"; }
     done
     set -- $vals; base=$(( ${2:-0} + ${3:-0} )); limitkb=$(echo "$base * $x + $extra * 1024" | bc | cut -d. -f1)
-    [ "$1" -gt "$limitkb" ] && { why="max RSS $1 KB > $x x $base KB + $extra MB"; note "rsscmp"; }
-    echo "  rsscmp $name: $rc -> KB$vals" | tee -a "$results"
+    [ "$1" -gt "$limitkb" ] && { why="max RSS $1 KB > $x x $base KB + $extra MB"; note "rsscmp FOGU_CORES=$nc"; }
+    echo "  rsscmp $name FOGU_CORES=$nc: $rc -> KB$vals" | tee -a "$results"
   fi
+  done
   if [ -z "$problems" ]; then echo "PASS $name ($hows)"; echo "PASS $name ($hows)" >>"$results"
   else echo "FAIL $name${problems}"; echo "FAIL $name${problems}" >>"$results"; fail=1; fi
 done

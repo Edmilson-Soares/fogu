@@ -3,3 +3,4 @@ memcheck
 nogmalloc
 timeout 120
 rsscmp 1.2 20 100000,100000 100000,0 0,100000
+rsscores 1 4 8

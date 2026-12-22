@@ -4,3 +4,4 @@ nogmalloc
 timeout 300
 maxtime 30
 rss 40000 400000 1.5 220
+rsscores 1 4 8
