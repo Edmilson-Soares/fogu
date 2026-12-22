@@ -32,7 +32,7 @@ fn answer(conn: net.tcp.Stream) {
 }
 
 fn client(address: String, n: int, start: float, out: chan<Report>) {
-    const r = new Report()
+    let r = new Report()
     for s in 0..SECONDS { r.seconds.push(0) }
     const c, err = net.tcp.connect(address)
     if err { out <- r  return }
