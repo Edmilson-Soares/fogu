@@ -148,6 +148,10 @@ crash/late.test.fg
   FAIL  shows only its own output
         its own
         error: crash/late.test.fg:19: expected 1 to be 3
+crash/partial.test.fg
+  FAIL  writes no newline and fails
+        no newline
+        error: crash/partial.test.fg:7: expected 1 to be 2
 crash/signal.test.fg
   ok    a hook > before it
   FAIL  a hook > afterAll
@@ -184,4 +188,4 @@ crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
 
-84 passed, 37 failed
+84 passed, 38 failed
