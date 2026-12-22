@@ -20,6 +20,12 @@ const BYTES: usize = 4 << 20;
 /// with 8, 94-112 MB against 126-134 MB. The CPU time of gc_live_cycles went from 4.5-5.2 s to 4.6-6.2 s
 /// (load 4-5), and gc_freq stays within 1.3 x that of 0.8.9.
 const SHARE: usize = 8;
+/// Suspects between two reads of what all cores hold, when a read is fast.
+const EVERY: usize = 64;
+/// A read of what is held that takes longer than this (in nanoseconds) doubles `every`, up to `EVERY << 12`:
+/// with the system malloc it takes about a microsecond, under libgmalloc it walks every block, and reading it
+/// every 64 suspects made gc_lost_storm take 450 s.
+const SLOW: u128 = 20_000;
 /// Bytes made here between two reads of what all cores hold.
 const STEP: usize = 1 << 20;
 
@@ -34,6 +40,10 @@ struct State {
     base: isize,
     /// `made` of this core after which `grown` reads the sum of all cores again.
     check: usize,
+    /// After how many suspects `grown` reads it again, and how many there were since the last read: 64, more
+    /// while a read is slow (under libgmalloc malloc walks every block to say what is held).
+    every: usize,
+    since: usize,
     working: bool,
     /// A collection ended, and what it found is being freed: `measure` sets `bytes` after it.
     measure: bool,
@@ -42,7 +52,7 @@ struct State {
     /// keeps: they are followed one by one, never by recursion.
     closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, check: 0, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, check: 0, every: EVERY, since: 0, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
 pub unsafe fn suspect(n: *mut Node) {
@@ -67,7 +77,7 @@ pub unsafe fn suspect(n: *mut Node) {
 }
 
 /// Whether the program holds `bytes` more than after the last collection. The sum of all cores is read
-/// after each `STEP` bytes made here and every 64 suspects, not at each suspect: a garbage cycle may hold what
+/// after each `STEP` bytes made here and every `every` suspects, not at each suspect: a garbage cycle may hold what
 /// another core made (a text received from a channel), and what this core makes may be freed by another.
 unsafe fn grown(state: &mut State) -> bool {
     // the garbage of the last collection is still being freed, in the release that called it, and `base`
@@ -77,11 +87,20 @@ unsafe fn grown(state: &mut State) -> bool {
         return false;
     }
     let made = (*task::core()).made;
-    if made < state.check && state.suspects.len() % 64 != 0 {
+    state.since += 1;
+    if made < state.check && state.since < state.every {
         return false;
     }
     state.check = made + STEP;
+    state.since = 0;
+    let started = std::time::Instant::now();
     let held = memory::held();
+    let took = started.elapsed().as_nanos();
+    if took > SLOW {
+        state.every = (state.every * 2).min(EVERY << 12);
+    } else if took < SLOW / 8 && state.every > EVERY {
+        state.every /= 2;
+    }
     // what was alive at the last collection and has been freed since (by reference counting) no longer
     // counts: the next one waits for an eighth more than what is held now, not more than the peak
     // (hw_peak: 400 MB of texts held through a collection and dropped, then garbage cycles of 256 KB)
