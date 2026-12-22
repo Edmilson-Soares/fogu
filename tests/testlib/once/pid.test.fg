@@ -1,0 +1,19 @@
+// A test that says the `pid` of another process, as the copy of the process of the tests does: fogu test
+// only takes the first, and does not end that process. run.sh gives the pid of one of its own.
+import { test } from "fogu:test"
+import { process } from "fogu:io"
+
+extern fn fdopen(fd: i32, mode: str): *u8
+extern fn fputs(text: str, file: *u8): i32
+extern fn fflush(file: *u8): i32
+
+test("says another pid", () => {
+    const other = process.env("FOGU_TESTLIB_OTHER") ?? "0"
+    unsafe {
+        const events = fdopen(3, "w")
+        // as the events are now (a token first), and as they were
+        fputs(`0.0 pid ${other}\n`, events)
+        fputs(`pid ${other}\n`, events)
+        fflush(events)
+    }
+})

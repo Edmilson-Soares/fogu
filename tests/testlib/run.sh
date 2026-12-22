@@ -79,6 +79,13 @@ for mode in fork fresh; do for name in "a test" test_function; do for signal in 
   done
 done; done; done
 echo "done signals"
+# a test that says the pid of another process: fogu test does not end that one
+perl -e 'setpgrp(0, 0); exec "sleep", "64"' &
+other=$!
+sleep 0.2
+(cd "$dir" && FOGU_TESTLIB_OTHER=$other $fogu test once/pid.test.fg) >"$tmp/out" 2>&1; got=$?
+ps -p $other >/dev/null && [ $got = 0 ] || { echo "FAIL once/pid.test.fg ended another process (exit $got)"; cat "$tmp/out"; fail=1; }
+kill $other 2>/dev/null; wait $other 2>/dev/null
 (cd "$dir" && $fogu test --help) >"$tmp/out" 2>&1 && grep -q "^usage: fogu test" "$tmp/out" || { echo "FAIL fogu test --help"; fail=1; }
 # the file is compiled once for all its processes: twenty that end take less than ten times one `fogu jit`
 t0=$(ms); (cd "$dir" && $fogu jit once/many.test.fg) >/dev/null 2>&1; t1=$(ms)
