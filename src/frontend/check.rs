@@ -2480,7 +2480,7 @@ impl<'a> Checker<'a> {
             if let Some(t) = f.params.iter().find(|t| matches!(t, Type::Ref(..) | Type::Str | Type::Ptr(..))) {
                 return fail(format!("a task cannot take {}: it would borrow from its creator", t.name()), e.span);
             }
-            if matches!(f.ret, Type::Fallible(_)) {
+            if matches!(f.ret, Type::Fallible(_)) || carries_error(f.ret) {
                 return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
             }
             return Ok(call);
@@ -2516,7 +2516,7 @@ impl<'a> Checker<'a> {
             values.push(v);
         }
         let (id, ret) = self.instantiate(idx, types, e.span)?;
-        if matches!(ret, Type::Fallible(_)) {
+        if matches!(ret, Type::Fallible(_)) || carries_error(ret) {
             return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
         }
         Ok(TExpr { kind: TKind::Call(id, values), ty: ret, span: e.span })
