@@ -1,0 +1,7 @@
+// Class 6: contains and index_of of a list without a type with a value of another kind: false and -1, as 0.8.9
+fn main() {
+    let l = [1, 2]
+    print(l.contains("a"), l.index_of("a"), l.contains(2))
+    let s = ["a"]
+    print(s.contains(1))
+}

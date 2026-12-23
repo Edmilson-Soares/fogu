@@ -1,0 +1,23 @@
+// a chain of 200,000 closures, each keeping the one before, that ends in a cycle of an any: what a
+// closure that loses a reference keeps is looked at without going down the chain, so it takes a moment
+// (it took minutes, quadratic in the length). The limit is generous: 30 s, also at -O0 under load.
+import time from "fogu:time"
+fn main() {
+    const start = time.monotonic()
+    let box = { v: 1 }
+    let f: fn(): int = () => { return 0 }
+    for i in 0..200000 {
+        const g = f
+        f = () => { return g() }
+    }
+    box.f = f
+    box.me = box
+    box = nil
+    for i in 0..50000 {
+        let a = { i: i, pad: [i] }
+        a.me = a
+    }
+    // a struct that keeps the chain in a typed field, frozen by a const
+    const kept = { f: f }
+    print("done", time.monotonic() - start < 30.0)
+}

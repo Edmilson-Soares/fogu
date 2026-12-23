@@ -1,0 +1,15 @@
+{a: [1, 2.5, x, nil, true, {y: [], z: {}}], b: 1, u: é
+}
+{"a":[1,2.5,"x",null,true,{"y":[],"z":{}}],"b":1,"u":"é\n"}
+{"a":[1,2.5,"x",null,true,{"y":["new"],"z":{}}],"added":{"deep":[null,1.0,"q\"\\"]},"b":2,"u":"é\n"}
+new nil true float list
+true
+[1,"a",null,{"a":2,"b":1}] "t" null 1.0 {} []
+a [1,2.5,"x",null,true,{"y":["new"],"z":{}}]
+added {"deep":[null,1.0,"q\"\\"]}
+b 2
+u "é\n"
+nil true
+[2, 4] x 0
+[{id: 1, tags: [x]}]
+5433

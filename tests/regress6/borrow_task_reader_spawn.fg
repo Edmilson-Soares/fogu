@@ -1,0 +1,40 @@
+// a reading method in one task, while another waits inside a method that changes the struct, starts a task: refused, as waiting is (the new task runs at once, and the other could go on)
+fn noop() { }
+struct P {
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    refill(go: chan<int>, done: chan<int>) {
+        <-go
+        self.tags = []
+        for i in 0..50 { self.tags.push(`junk-number-${i}-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz`) }
+        done <- 1
+    }
+    count(): int { return len(self.tags) }
+    total(go: chan<int>, other: chan<int>): int {
+        let n = 0
+        let first = true
+        for t in self.tags {
+            if first {
+                first = false
+                go <- 1
+                fg noop()
+            }
+            n += len(t)
+        }
+        return n
+    }
+}
+fn task_a(m: any, go: chan<int>, done: chan<int>) { m.p.refill(go, done) }
+fn task_b(m: any, go: chan<int>, other: chan<int>, out: chan<int>) { out <- m.p.total(go, other)  }
+fn main() {
+    let m = { p: new P() }
+    for i in 0..8 { m.p.add(`item-number-${i}-xxxxxxxxxxxxxxxxxxxxxxxxxxxx`) }
+    const go: chan<int> = chan(0)
+    const done: chan<int> = chan(1)
+    const other: chan<int> = chan(0)
+    const out: chan<int> = chan(1)
+    fg task_a(m, go, done)
+    fg task_b(m, go, other, out)
+    print(<-out ?? -1)
+    print(<-done ?? -1)
+}

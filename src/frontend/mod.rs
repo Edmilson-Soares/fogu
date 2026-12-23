@@ -5,6 +5,7 @@ pub mod ast;
 pub mod check;
 pub mod cores;
 pub mod lexer;
+pub mod lost;
 pub mod lower;
 pub mod modules;
 pub mod own;
@@ -77,7 +78,7 @@ fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, 
     let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
     let program = modules::load(src, file, start, &|name| crate::driver::packages::locate(dir, name), sources)?;
     seen.modules = program.modules.clone();
-    let mut typed = check::check(&program, seen)?;
-    own::check(&mut typed)?;
+    // `check` also runs `own`: what it finds moved may be a second name, which makes an `any`
+    let typed = check::check(&program, seen)?;
     Ok((typed, program.functions.len()))
 }

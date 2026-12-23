@@ -1,0 +1,14 @@
+// SERIOUS 2: the copy is changed through &mut
+fn put(l: &mut list<int>, x: int) { l.push(x) }
+struct Bag {
+    items: list<int> = []
+    fn add(x: int) {
+        let l = self.items
+        put(&mut l, x)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(1)
+    print(b.items)
+}

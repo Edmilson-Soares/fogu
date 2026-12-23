@@ -1,0 +1,31 @@
+// Class 10: index_of with a user equals works as in Fogu 0.8.9: the equals of the ARGUMENT is called,
+// on the elements in order, and the search stops at the first equal one. Expected: what 0.8.9 prints.
+struct K {
+    name = nil
+    equals(other) {
+        print(`  ${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+fn list(names) {
+    let l = []
+    for n in names { l.push(k(n)) }
+    return l
+}
+fn main() {
+    let l = list(["a", "b", "c"])
+    print("index_of b")
+    print(l.index_of(k("b")))
+    print("index_of a")
+    print(l.index_of(k("a")))
+    print("index_of z")
+    print(l.index_of(k("z")))
+    print("index_of with duplicates")
+    let d = list(["q", "a", "a", "a"])
+    print(d.index_of(k("a")))
+}

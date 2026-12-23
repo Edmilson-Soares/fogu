@@ -1,0 +1,9 @@
+fn bump(l) { l.push(9) }
+struct Bag {
+    items: list<int> = [1]
+}
+fn main() {
+    let b = new Bag()
+    bump(b.items)
+    print(b.items)
+}

@@ -1,0 +1,15 @@
+// Class 12: a struct whose field is In? (an optional struct) is placed in an `any`: it compiles, prints, and its
+// methods and fields work through the `any`. Expected from the rules of DYNAMIC.md (a struct prints as
+// Name{field: value} with the fields in alphabetical order, as in 0.8).
+struct In { x: int = 0 }
+struct S {
+    maybe: In? = nil
+    set(x: int) { let i = new In() i.x = x self.maybe = i }
+    has(): bool { return self.maybe != nil }
+}
+fn main() {
+    let s: any = new S()
+    print(s, s.has())
+    s.set(5)
+    print(s, s.has(), s.maybe.x)
+}

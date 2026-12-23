@@ -1,0 +1,14 @@
+// a cycle whose last outside reference is in a channel that another cycle keeps: what loses a
+// reference while the collector works is looked at the next time, and the check at the end finds it
+fn main() {
+    for i in 0..30000 {
+        const ch: chan<any> = chan(1)
+        let b = { t: "b" + str(i) }
+        b.me = b
+        ch <- b
+        b = nil
+        let a = { ch: ch }
+        a.me = a
+    }
+    print("done")
+}

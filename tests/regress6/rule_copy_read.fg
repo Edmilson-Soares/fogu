@@ -1,0 +1,14 @@
+// THE RULE, S-C: a copy that is changed and then read is not a lost change
+struct Bag {
+    items: list<int> = []
+    fn with(x: int): list<int> {
+        let l = self.items
+        l.push(x)
+        return l
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.items.push(1)
+    print(b.with(2), b.items)
+}

@@ -1,0 +1,10 @@
+// Class 14: an empty list that took the type of a &mut parameter, then got a second name: refused
+// as when the order is the other (alias_mutref_second_name), not a move.
+fn push(l: &mut list<int>, x: int) { l.push(x) }
+fn main() {
+    let l = []
+    push(&mut l, 3)
+    let b = l
+    b.push(5)
+    print(l)
+}

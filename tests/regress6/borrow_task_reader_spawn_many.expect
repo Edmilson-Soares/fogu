@@ -1,0 +1,6 @@
+out
+error cannot wait
+memcheck
+cores 1 2
+cores 4 2
+cores 8 2

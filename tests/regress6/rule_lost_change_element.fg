@@ -1,0 +1,7 @@
+// THE RULE, S-C: the same with an element of a list of lists whose type is written
+fn main() {
+    let grid: list<list<int>> = [[1]]
+    let row = grid[0]
+    row.push(2)
+    print(grid)
+}

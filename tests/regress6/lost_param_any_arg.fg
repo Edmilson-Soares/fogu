@@ -1,0 +1,6 @@
+fn add(l: list<int>) { l.push(9) }
+fn main() {
+    let m = {k: [1]}
+    add(m["k"])
+    print(m)
+}

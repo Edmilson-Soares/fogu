@@ -1,0 +1,18 @@
+// let t = a.name of a String field is a copy: t keeps its text when the field changes, and a.set(t)
+// and a.set(a.name) are allowed
+struct P {
+    name: String = "x"
+    fn set(v: String) { self.name = v + "!" }
+}
+fn main() {
+    let a = new P()
+    let t = a.name
+    a.set(t)
+    print(a.name)
+    a.set(a.name)
+    print(a.name)
+    a.name = "first " + "value that is long"
+    let u = a.name
+    a.set("second " + "value, also quite long")
+    print(u, a.name)
+}

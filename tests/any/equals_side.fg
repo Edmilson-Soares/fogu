@@ -1,0 +1,25 @@
+// which equals is called, as in 0.8.9: contains and index_of call the argument's, x.equals(element), until
+// one is equal; == of lists calls each element's, a[i].equals(b[i]), and stops at the first false
+struct K {
+    name: String = ""
+    equals(other) {
+        print(`${self.name}.equals(${other.name})`)
+        return self.name == other.name || self.name == "any"
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = String(name)
+    return x
+}
+fn main() {
+    let l: any = [k("a"), k("b"), k("c")]
+    print(l.contains(k("b")))
+    print(l.index_of(k("a")))
+    print(l.contains(k("any")))
+    print(l.index_of(k("zz")))
+    print(l == [k("a"), k("x"), k("c")])
+    let a: any = [k("any")]
+    let b: any = [k("q")]
+    print(a == b, b == a)
+}

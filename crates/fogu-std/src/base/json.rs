@@ -1,35 +1,38 @@
-//! `fogu:json`: reads the tokens, splits the paths and writes the text.
+//! `fogu:json`: from text to `any`, and back. And the methods that take the path to a value:
+//! `d.text("user.tags[0]")`.
 
 use crate::buffer::Buffer;
 use crate::per_thread;
+use crate::runtime::any::*;
+use crate::runtime::bytes::view;
+use crate::runtime::list::items;
+use crate::runtime::map::{entries, fogu_map_find, fogu_map_new};
 use crate::runtime::output::die;
-use crate::runtime::text::{bytes, Str};
+use crate::runtime::number::{self, Digits};
+use crate::runtime::text::{bytes, string, Str};
 
-// ---- tokens ----
+// ---- reading ----
 
-struct Reader {
-    source: Vec<u8>,
+struct Reader<'a> {
+    source: &'a [u8],
     at: usize,
     token: Buffer,
-    problem: Buffer,
     integer: i64,
     number: f64,
 }
-per_thread! { static READER: Reader = Reader { source: Vec::new(), at: 0, token: Buffer::new(), problem: Buffer::new(), integer: 0, number: 0.0 }; }
 
-type Read = Result<u8, &'static str>;
+type Read<T = u8> = Result<T, &'static str>;
 
-impl Reader {
+const DEEPEST: usize = 200;
+
+impl Reader<'_> {
     /// The character `n` places ahead; 0 at the end, which no text has inside.
     fn peek(&self, n: usize) -> u8 {
         self.source.get(self.at + n).copied().unwrap_or(0)
     }
 
-    /// Remembers the first problem, with its line and column.
-    fn fail(&mut self, why: &[u8]) {
-        if !self.problem.0.is_empty() {
-            return;
-        }
+    /// What is wrong, with its line and column.
+    fn problem(&self, why: &str) -> String {
         let (mut line, mut column) = (1, 1);
         for c in &self.source[..self.at] {
             match c {
@@ -38,8 +41,7 @@ impl Reader {
                 _ => {}
             }
         }
-        self.problem.set(format!("invalid JSON at line {line}, column {column}: "));
-        self.problem.add(why);
+        format!("invalid JSON at line {line}, column {column}: {why}")
     }
 
     fn hex(&self, from: usize) -> Option<u32> {
@@ -163,49 +165,96 @@ impl Reader {
             _ => Err("unexpected character"),
         }
     }
-}
 
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_start(text: Str) {
-    let r = READER.get();
-    r.source.clear();
-    r.source.extend(bytes(text));
-    r.at = 0;
-    r.token.0.clear();
-    r.problem.0.clear();
-}
-/// 0 is an error.
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_next() -> i64 {
-    let r = READER.get();
-    match r.next() {
-        Ok(token) => i64::from(token),
-        Err(why) => {
-            r.fail(why.as_bytes());
-            0
+    /// `token` is already read. A key that is repeated keeps the last value.
+    unsafe fn value(&mut self, token: u8, depth: usize) -> Read<Any> {
+        match token {
+            b's' => Ok(new_text(&self.token.0)),
+            b'i' => Ok(make(Value::Int(self.integer))),
+            b'f' => Ok(make(Value::Float(self.number))),
+            b't' => Ok(make(Value::Bool(self.integer != 0))),
+            b'n' => Ok(NIL),
+            b'[' | b'{' if depth >= DEEPEST => Err("too many levels"),
+            b'[' => {
+                let list = new_list(&[]);
+                self.fill(list, b']', depth).inspect_err(|_| fogu_any_release(list))?;
+                Ok(list)
+            }
+            b'{' => {
+                let map = make(Value::Map(fogu_map_new(1)));
+                self.fill(map, b'}', depth).inspect_err(|_| fogu_any_release(map))?;
+                Ok(map)
+            }
+            b'z' => Err("the text ends too soon"),
+            _ => Err("expected a value"),
+        }
+    }
+
+    /// The elements of a list or map, up to `end`.
+    unsafe fn fill(&mut self, whole: Any, end: u8, depth: usize) -> Read<()> {
+        let mut token = self.next()?;
+        if token == end {
+            return Ok(());
+        }
+        loop {
+            match read(whole) {
+                Value::Map(m) => {
+                    if token != b's' {
+                        return Err("expected a key, between quotes");
+                    }
+                    let mut key = Buffer(std::mem::take(&mut self.token.0));
+                    if self.next()? != b':' {
+                        return Err("expected ':'");
+                    }
+                    let token = self.next()?;
+                    let v = self.value(token, depth + 1)?;
+                    put(m, key.pointer(), v);
+                }
+                Value::List(l) => add(l, self.value(token, depth + 1)?),
+                _ => {}
+            }
+            match self.next()? {
+                b',' => token = self.next()?,
+                c if c == end => return Ok(()),
+                _ => return Err(if end == b']' { "expected ',' or ']'" } else { "expected ',' or '}'" }),
+            }
+        }
+    }
+
+    /// The whole text must be one value.
+    unsafe fn whole(&mut self) -> Read<Any> {
+        let token = self.next()?;
+        let v = self.value(token, 0)?;
+        match self.next() {
+            Ok(b'z') => Ok(v),
+            after => {
+                fogu_any_release(v);
+                Err(after.err().unwrap_or("there is something after the value"))
+            }
         }
     }
 }
+
+per_thread! { static PROBLEM: Buffer = Buffer::new(); }
+
+/// 0 if it is not JSON (`fogu_json_problem`).
 #[no_mangle]
-pub unsafe extern "C" fn fogu_json_fail(why: Str) -> i64 {
-    READER.get().fail(bytes(why));
-    0
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_token() -> Str {
-    READER.get().token.pointer()
+pub unsafe extern "C" fn fogu_json_parse(text: Str) -> Any {
+    let mut r = Reader { source: bytes(text), at: 0, token: Buffer::new(), integer: 0, number: 0.0 };
+    // JSON is UTF-8 (RFC 8259)
+    if let Err(e) = std::str::from_utf8(r.source) {
+        r.at = e.valid_up_to();
+        PROBLEM.get().set(r.problem("the text is not valid UTF-8"));
+        return 0;
+    }
+    r.whole().unwrap_or_else(|why| {
+        PROBLEM.get().set(r.problem(why));
+        0
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_json_problem() -> Str {
-    READER.get().problem.pointer()
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_integer() -> i64 {
-    READER.get().integer
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_number() -> f64 {
-    READER.get().number
+    PROBLEM.get().pointer()
 }
 
 // ---- paths: user.tags[0]["a key"] ----
@@ -214,7 +263,6 @@ enum Step {
     Index(i64),
     Name(Buffer),
 }
-per_thread! { static STEPS: Vec<Step> = Vec::new(); }
 
 fn steps(mut p: &[u8]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
@@ -246,55 +294,163 @@ fn steps(mut p: &[u8]) -> Option<Vec<Step>> {
     Some(steps)
 }
 
-/// How many steps, or -1.
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_path(path: Str) -> i64 {
-    let Some(steps) = steps(bytes(path)) else { return -1 };
-    *STEPS.get() = steps;
-    STEPS.get().len() as i64
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_step_is_index(i: i64) -> i64 {
-    matches!(STEPS.get()[i as usize], Step::Index(_)).into()
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_step_index(i: i64) -> i64 {
-    if let Step::Index(n) = STEPS.get()[i as usize] { n } else { 0 }
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_step_name(i: i64) -> Str {
-    if let Step::Name(name) = &mut STEPS.get()[i as usize] { name.pointer() } else { c"".as_ptr() }
+/// What is there, which is still of `v`; "" is the value itself.
+unsafe fn at(mut v: Any, path: &[u8]) -> Result<Any, String> {
+    let shown = String::from_utf8_lossy(path);
+    for step in steps(path).ok_or_else(|| format!("JSON: '{shown}' is not a path"))? {
+        let found = match (read(v), step) {
+            (Value::List(l), Step::Index(i)) => {
+                let i = if i < 0 { i + items(l).len() as i64 } else { i };
+                usize::try_from(i).ok().and_then(|i| items(l).get(i)).copied()
+            }
+            (Value::Map(m), Step::Name(mut name)) => (fogu_map_find(m, name.pointer() as i64) as *const Any).as_ref().copied(),
+            _ => None,
+        };
+        v = found.ok_or_else(|| format!("JSON: there is no '{shown}'"))?;
+    }
+    Ok(v)
 }
 
-// ---- the text that is written ----
+unsafe fn kind(v: Any) -> &'static str {
+    match read(v) {
+        Value::Nil => "null",
+        Value::Text(_) => "text",
+        Value::List(_) | Value::Pair(_) => "array",
+        Value::Map(_) => "object",
+        other => other.name(),
+    }
+}
+
+/// The methods of a value of JSON: they give it and an error, if it is not there or is of another kind.
+pub unsafe fn method(v: Any, name: &str, args: &[Any]) -> Option<Any> {
+    let set = |value: Any| {
+        if let Value::Text(key) = read(args[0]) {
+            fogu_any_set_field(v, key, value);
+        }
+        NIL
+    };
+    let path = match (name, args) {
+        ("stringify", []) => return Some(new_text(written(v, None))),
+        ("pretty", []) => return Some(new_text(written(v, Some(0)))),
+        ("setText" | "setInt" | "setFloat" | "setBool", [_, value]) => return Some(set(*value)),
+        ("setNull", [_]) => return Some(set(NIL)),
+        ("kind" | "text" | "int" | "float" | "bool" | "size" | "keys", [path]) => match read(*path) {
+            Value::Text(path) => bytes(path),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let found = at(v, path);
+    if name == "kind" {
+        return Some(new_text(found.map_or("", |v| kind(v))));
+    }
+    let result = found.and_then(|found| {
+        Ok(match (name, read(found)) {
+            ("text", Value::Text(_)) | ("int", Value::Int(_)) | ("float", Value::Float(_)) | ("bool", Value::Bool(_)) => retain(found),
+            ("float", Value::Int(i)) => make(Value::Float(i as f64)),
+            ("size", Value::List(_) | Value::Map(_)) => make(Value::Int(fogu_any_len(found))),
+            ("keys", Value::Map(_)) => make(Value::List(fogu_any_items(found))),
+            _ => {
+                let wanted = match name {
+                    "size" => "array",
+                    "keys" => "object",
+                    other => other,
+                };
+                return Err(format!("JSON: '{}' is {}, not {wanted}", String::from_utf8_lossy(path), kind(found)));
+            }
+        })
+    });
+    let (value, error) = match result {
+        Ok(value) => (value, NIL),
+        Err(why) => (NIL, make(Value::Error(string([why.as_bytes()])))),
+    };
+    let pair = fogu_any_pair(value, error);
+    fogu_any_release(value);
+    fogu_any_release(error);
+    Some(pair)
+}
+
+// ---- writing ----
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
 
+/// With two spaces for each level if it is `pretty`.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_json_out_start() {
-    OUT.get().0.clear();
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_out() -> Str {
+pub unsafe extern "C" fn fogu_json_text(v: Any, pretty: i64) -> Str {
+    OUT.get().0 = written(v, (pretty != 0).then_some(0));
     OUT.get().pointer()
 }
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_out_raw(text: Str) {
-    OUT.get().add(bytes(text));
+
+unsafe fn written(v: Any, depth: Option<usize>) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_value(v, depth, 0, &mut out);
+    out
 }
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_out_line(depth: i64) {
-    let out = OUT.get();
-    out.add("\n");
-    for _ in 0..depth {
-        out.add("  ");
+
+/// `depth`: the level of the lines, if it is not written in one. `level`: that of the value.
+unsafe fn write_value(v: Any, depth: Option<usize>, level: usize, out: &mut Vec<u8>) {
+    if level > DEEPEST {
+        die("json.stringify: the value contains itself (a cycle) or is nested too deeply");
+    }
+    let line = |out: &mut Vec<u8>, depth: Option<usize>| {
+        if let Some(depth) = depth {
+            out.push(b'\n');
+            out.extend(std::iter::repeat_n(b' ', depth * 2));
+        }
+    };
+    let inner = depth.map(|d| d + 1);
+    let next = |out: &mut Vec<u8>, i: usize| {
+        if i > 0 {
+            out.push(b',');
+        }
+        line(out, inner);
+    };
+    let last = |out: &mut Vec<u8>, length: usize, end: u8| {
+        if length > 0 {
+            line(out, depth);
+        }
+        out.push(end);
+    };
+    match read(v) {
+        Value::Nil => out.extend_from_slice(b"null"),
+        Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
+        Value::Int(i) => out.extend_from_slice(Digits::of(i).as_ref()),
+        // JSON has no NaN nor infinity
+        Value::Float(f) if !f.is_finite() => out.extend_from_slice(b"null"),
+        Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
+        Value::Text(s) => write_text(bytes(s), out),
+        Value::Error(_) => write_text(b"<error>", out),
+        Value::Function(_) => write_text(b"<fn>", out),
+        Value::Struct(_) => write_text(b"<struct>", out),
+        Value::Channel(_) => write_text(b"<chan>", out),
+        Value::Bytes(b) => {
+            let all: Vec<String> = view(b).iter().map(u8::to_string).collect();
+            out.extend_from_slice(format!("[{}]", all.join(",")).as_bytes());
+        }
+        Value::List(l) | Value::Pair(l) => {
+            out.push(b'[');
+            for (i, v) in items(l).iter().enumerate() {
+                next(out, i);
+                write_value(*v, inner, level + 1, out);
+            }
+            last(out, items(l).len(), b']');
+        }
+        Value::Map(m) => {
+            out.push(b'{');
+            for (i, (key, v)) in sorted(m).into_iter().enumerate() {
+                next(out, i);
+                write_text(bytes(key), out);
+                out.extend_from_slice(if depth.is_some() { b": " } else { b":" });
+                write_value(*v, inner, level + 1, out);
+            }
+            last(out, entries(m).len(), b'}');
+        }
     }
 }
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_out_text(text: Str) {
-    let out = OUT.get();
-    out.add("\"");
-    for run in bytes(text).split_inclusive(|c| matches!(c, b'"' | b'\\' | 0..0x20)) {
+
+fn write_text(text: &[u8], out: &mut Vec<u8>) {
+    out.push(b'"');
+    for run in text.split_inclusive(|c| matches!(c, b'"' | b'\\' | 0..0x20)) {
         let (last, plain) = run.split_last().unwrap_or((&b' ', &[]));
         let name = match last {
             b'\n' => b'n',
@@ -304,22 +460,17 @@ pub unsafe extern "C" fn fogu_json_out_text(text: Str) {
             12 => b'f',
             b'"' | b'\\' => *last,
             0..0x20 => {
-                out.add(plain);
-                out.add(format!("\\u{last:04x}"));
+                out.extend_from_slice(plain);
+                out.extend_from_slice(format!("\\u{last:04x}").as_bytes());
                 continue;
             }
             _ => {
-                out.add(run);
+                out.extend_from_slice(run);
                 continue;
             }
         };
-        out.add(plain);
-        out.add([b'\\', name]);
+        out.extend_from_slice(plain);
+        out.extend_from_slice(&[b'\\', name]);
     }
-    out.add("\"");
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn fogu_json_stop(message: Str) {
-    die(bytes(message))
+    out.push(b'"');
 }

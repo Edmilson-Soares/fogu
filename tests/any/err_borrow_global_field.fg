@@ -1,0 +1,13 @@
+// a global changes a field of the struct while a reference reads it
+struct P { name: String = "x" }
+let g = { p: nil }
+fn h(p: &P) {
+    let s: str = p.name
+    g.p.name = "replaced"
+    print(s)
+}
+fn main() {
+    g.p = new P()
+    g.p.name = "original text that is long enough"
+    h(g.p)
+}

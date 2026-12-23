@@ -1,0 +1,17 @@
+// Many small garbage cycles with text, and a few live ones (0.8.9: 5 s, 8 MB). Argument: how many
+// (3000000).
+import io from "fogu:io"
+fn main() {
+    let n = 3000000
+    if len(io.process.args) > 0 { n = int(io.process.args[0]) }
+    let sum = 0
+    let keep: any = []
+    for i in 0..1000 { let k = { i: i }; k.me = k; keep.push(k) }
+    for i in 0..n {
+        let m = { k: i, s: "ab" + str(i) }
+        m.me = m
+        let r = keep[i % 1000]
+        sum += m.me.k + r.i
+    }
+    print(sum)
+}

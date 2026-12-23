@@ -1,0 +1,6 @@
+// a typed list of structs has no contains: == does not compare structs
+struct K { name: String = "" }
+fn main() {
+    let l: list<K> = [new K()]
+    print(l.contains(new K()))
+}

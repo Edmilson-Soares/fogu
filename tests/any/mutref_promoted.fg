@@ -1,0 +1,17 @@
+// an empty literal becomes the type of the &mut parameter it is given to; with a second name, the
+// parameter is an any and both names see the change
+fn push(l: &mut list<int>, v: int) { l.push(v) }
+fn put(m: &mut map<str, int>, k: str, v: int) { m[k] = v }
+fn add(l: any, v: int) { l.push(v) }
+fn main() {
+    let l = []
+    push(&mut l, 3)
+    print(l)
+    let m = {}
+    put(&mut m, "y", 2)
+    print(m)
+    let a = [1, 2]
+    let b = a
+    add(a, 3)
+    print(a, b)
+}

@@ -1,0 +1,11 @@
+// SERIOUS 2: a getter returns a copy of the field, the caller changes it and drops it
+struct Bag {
+    items: list<int> = []
+    fn all(): list<int> { return self.items }
+}
+fn main() {
+    let b = new Bag()
+    let l = b.all()
+    l.push(1)
+    print(b.items)
+}

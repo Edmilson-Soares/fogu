@@ -1,0 +1,5 @@
+// a list with a written type looks only for its own kind of value, and the error says it is contains
+fn main() {
+    let a: list<int> = [1, 2]
+    print(a.contains("x"))
+}

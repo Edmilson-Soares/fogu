@@ -1,0 +1,15 @@
+// SERIOUS 2: the change is in a nested block
+struct Bag {
+    items: list<int> = []
+    fn add(x: int) {
+        let l = self.items
+        {
+            l.push(x)
+        }
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(1)
+    print(b.items)
+}

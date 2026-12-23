@@ -1,0 +1,16 @@
+// a const freezes a struct once the &mut reference to it has ended, and while only reading references are in use
+struct P { tags: list<String> = []
+  add(s: String) { self.tags.push(s) } }
+fn change(p: &mut P) { p.tags.push("changed") }
+fn read(p: &P, whole: any) {
+    const k = whole
+    print(k, p.tags.len())
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.add("one")
+    change(m.p)
+    read(m.p, m)
+    const k = m
+    print(k)
+}

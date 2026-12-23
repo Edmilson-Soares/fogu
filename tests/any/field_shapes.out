@@ -1,0 +1,4 @@
+S{ch: <chan>, data: <2 bytes: 01 02>, inner: In{x: 0}, list: [In{x: 5}], make: <fn>, maybe: nil, named: {k: In{x: 6}}, nested: [[In{x: 7}]], numbers: [1], text: t}
+[In{x: 5}] {k: In{x: 6}} nil In{x: 0} [[In{x: 7}]] <2 bytes: 01 02> [1] t <fn> <chan>
+[2, 3] u <1 byte: 09>
+true

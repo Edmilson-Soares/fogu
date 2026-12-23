@@ -1,0 +1,7 @@
+fn main() {
+    let g: list<list<int>> = [[1], [2]]
+    let c = chan<list<int>>(1)
+    c <- g[0]
+    g[0].push(7)
+    print(<-c, g)
+}

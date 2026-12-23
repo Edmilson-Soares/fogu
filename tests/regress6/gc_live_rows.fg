@@ -1,0 +1,26 @@
+// Class 13: memory for garbage cycles must not scale with the live data. ROWS live rows are kept in a
+// list while GARBAGE short-lived maps that contain themselves (20 KB of text each) are made and dropped.
+// Arguments: ROWS GARBAGE (default 2000 2000). run.sh compares the peak memory of 100000 rows + 100000
+// cycles with that of 0 rows + 100000 cycles (the `rsscmp` line of the .expect).
+import io from "fogu:io"
+fn arg(i: int, d: int): int {
+    if len(io.process.args) > i { return int(io.process.args[i]) }
+    return d
+}
+fn main() {
+    let rows = arg(0, 2000)
+    let garbage = arg(1, 2000)
+    let db: any = []
+    for i in 0..rows {
+        let row = { id: i, name: "row" }
+        db.push(row)
+    }
+    const big = "x".repeat(20000)
+    let sum = 0
+    for i in 0..garbage {
+        let m = { text: big + str(i) }
+        m.me = m
+        sum += len(m.me.text)
+    }
+    print(len(db), sum)
+}

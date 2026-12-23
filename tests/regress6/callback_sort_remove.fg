@@ -1,0 +1,16 @@
+// Class 3: the compare function of `sort` removes from the list while sort walks it.
+// Either sort works on what was there (as in Fogu 0.8), or it stops with a clear error.
+fn main() {
+    let h = { list: [] }
+    for i in 0..20 { h.list.push({ n: (i * 7) % 20, s: "element " + str(i) }) }
+    let st = { calls: 0 }
+    let sorted = h.list.sort(fn(a, b) {
+        st.calls += 1
+        if st.calls == 5 {
+            h.list.pop()
+            h.list.shift()
+        }
+        return a.n - b.n
+    })
+    print(sorted.map(fn(e) { return e.n }), len(h.list))
+}

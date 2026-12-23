@@ -1,0 +1,15 @@
+// a list with a second name is an any: a &mut list<int> would change a copy that the second name does not see
+fn push(l: &mut list<int>, v: int) { l.push(v) }
+fn put(m: &mut map<str, int>, k: str, v: int) { m[k] = v }
+fn main() {
+    let a = [1, 2]
+    let b = a
+    push(&mut a, 3)
+    print(a)
+    print(b)
+    let m = { x: 1 }
+    let n = m
+    put(&mut m, "y", 2)
+    print(m)
+    print(n)
+}

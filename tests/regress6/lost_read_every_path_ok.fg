@@ -1,0 +1,14 @@
+struct Bag {
+    items: list<int> = [1]
+    fn count(c: bool): int {
+        let l: list<int> = self.items
+        l.push(2)
+        if c { return l.len() }
+        print(l)
+        return 0
+    }
+}
+fn main() {
+    let b = new Bag()
+    print(b.count(true), b.count(false), b.items)
+}

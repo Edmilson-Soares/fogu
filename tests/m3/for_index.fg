@@ -61,7 +61,7 @@ fn main() {
     const cs = [a, b2]
     let c = 0
     for v in cs[c] { c = 1 print(v) }
-    const named = {"a": b2}
+    const named: map<str, chan<String>> = {"a": b2}
     for v in named["a" + ""] { print(v) }
 
     const deep = {"k0": [[1, 1], [2, 2]]}

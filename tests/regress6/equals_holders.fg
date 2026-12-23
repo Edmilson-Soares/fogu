@@ -1,0 +1,30 @@
+// Class 10: the same rule when the list is in a map, in a typed list<any> field of a struct, or held
+// by a const: the argument's equals, in order, stopping at the first equal element.
+struct K {
+    name = nil
+    equals(other) {
+        print(`  ${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+struct Box {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+    has(x): bool { return self.items.contains(x) }
+}
+const frozen = { l: [k("f1"), k("f2"), k("f3")] }
+fn main() {
+    let m = { l: [k("a"), k("b"), k("c")] }
+    print(m.l.contains(k("b")), m.l.index_of(k("c")))
+    let b = new Box()
+    b.add(k("p"))
+    b.add(k("q"))
+    b.add(k("r"))
+    print(b.has(k("q")))
+    print(frozen.l.index_of(k("f2")), frozen.l.contains(k("f1")))
+}

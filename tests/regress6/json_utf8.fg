@@ -1,0 +1,17 @@
+// Class 7: JSON whose bytes are not valid UTF-8 (bytes ff fe, a cut sequence, an encoded surrogate,
+// an overlong form) is an error: reading the file or parsing it must fail, never give a value.
+// A valid file next to them is read. The files are given as arguments (run.sh passes them).
+import json from "fogu:json"
+import io from "fogu:io"
+fn load(path: str): (any, error) {
+    const text = io.fs.readText(path)?
+    const d = json.parse(text)?
+    return d, nil
+}
+fn main() {
+    for path in io.process.args {
+        let d, err = load(path)
+        let name = path.split("/").last() ?? ""
+        if err { print(name, "rejected") } else { print(name, "accepted", d) }
+    }
+}

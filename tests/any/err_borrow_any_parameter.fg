@@ -1,0 +1,15 @@
+// the any that has the struct is another argument
+struct P { tags: list<String> = []
+  add(s: String) { self.tags.push(s) }
+  clear() { self.tags = [] } }
+fn h(p: &P, whole: any) {
+    for t in p.tags {
+        whole.p.clear()
+        print(t)
+    }
+}
+fn main() {
+    let m = { p: new P() }
+    for i in 0..4 { m.p.add("item number " + str(i)) }
+    h(m.p, m)
+}

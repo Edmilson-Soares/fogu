@@ -1,0 +1,20 @@
+// &mut of an element of a top-level list, in main, where no function uses the top-level variable: it is a variable of main, and
+// the write is seen (the same from a function is refused: global_ref_list_elem_fn)
+struct In { w: int = 0 }
+struct C {
+    v: int = 0
+    inner: In = new In()
+    l: list<int> = [0]
+    fn up() { self.v += 10 }
+}
+let c = new C()
+let xs = [0, 0]
+let m: map<str, int> = {k: 0}
+let arr: [int; 2] = [0, 0]
+fn bump(r: &mut int) { *r += 1 }
+fn whole(p: &mut C) { p.v += 100 }
+fn look(r: &int): int { return *r }
+fn main() {
+    bump(&mut xs[1])
+    print(xs)
+}

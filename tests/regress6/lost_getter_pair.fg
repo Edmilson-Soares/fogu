@@ -1,0 +1,12 @@
+struct Bag {
+    items: list<int> = []
+    // the second result is an error in 0.9
+    fn both(): (list<int>, error) { return self.items, nil }
+}
+fn main() {
+    let b = new Bag()
+    let l, err = b.both()
+    if err != nil { return }
+    l.push(1)
+    print(b.items)
+}

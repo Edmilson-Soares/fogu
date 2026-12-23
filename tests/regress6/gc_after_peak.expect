@@ -1,0 +1,6 @@
+out
+memcheck
+nogmalloc
+timeout 120
+rsscmp 1.05 8 400,3000 400,0
+rsscores 1 4 8

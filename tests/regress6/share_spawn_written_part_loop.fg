@@ -1,0 +1,11 @@
+fn work(l, done: chan<int>) { l.push(9) done <- 1 }
+fn main() {
+    let g: list<list<int>> = [[1], [2]]
+    let done = chan<int>(2)
+    for i in 0..2 {
+        fg work(g[i], done)
+    }
+    <-done
+    <-done
+    print(g)
+}

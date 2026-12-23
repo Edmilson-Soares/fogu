@@ -11,7 +11,7 @@ use super::system::{self, Bell, Stack};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ptr::{null_mut, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicUsize, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,11 +24,14 @@ pub struct Task {
     /// All the live tasks of the core.
     prior: *mut Task,
     pub later: *mut Task,
+    /// Methods that read a struct of an `any` which another task, now waiting, is changing: until they end,
+    /// this task may not wait, or that one would go on and change what they read.
+    pub reading: u32,
 }
 
 impl Task {
     const fn new(stack: Stack, core: *mut Core) -> Task {
-        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut() }
+        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut(), reading: 0 }
     }
 }
 
@@ -71,8 +74,18 @@ pub struct Core {
     spare: Vec<Stack>,
     /// Values made here minus those freed here.
     pub live: i64,
+    /// Bytes of values made here since the collector of cycles last ran.
+    pub made: usize,
+    /// Bytes that malloc gave here minus those freed here (another core may free them, so one core's count
+    /// may even be below 0: only the sum of all means something). Only this core writes it, other cores read
+    /// it (`held`), so it is atomic, but needs no read-modify-write.
+    pub held: AtomicIsize,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
+    /// Where the text begins that is being made in `line`.
+    pub text: usize,
+    /// What to do when the core stops.
+    pub end: Option<unsafe extern "C" fn()>,
     number: usize,
     inbox: Mutex<Inbox>,
     /// There is something in `inbox`.
@@ -131,7 +144,11 @@ fn new_core(number: usize) -> *mut Core {
         polled: Vec::new(),
         spare: Vec::new(),
         live: 0,
+        made: 0,
+        held: AtomicIsize::new(0),
         line: Vec::new(),
+        text: 0,
+        end: None,
         number,
         inbox: Mutex::default(),
         mail: AtomicBool::new(false),
@@ -144,6 +161,11 @@ fn new_core(number: usize) -> *mut Core {
         (*c).current = &raw mut (*c).main;
     }
     c
+}
+
+/// The task that runs on this core, as a number that no other task has while it lives.
+pub unsafe fn current() -> usize {
+    (*core()).current as usize
 }
 
 /// Do several cores run? Once they do, it does not go back.
@@ -390,6 +412,28 @@ pub unsafe fn wait_system(handle: i64, key: i64, writing: bool, ms: i64) -> i64 
     (*op).chosen
 }
 
+/// Malloc gave (or, below 0, took back) `bytes` on this core.
+#[inline]
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+pub unsafe fn count_held(bytes: isize) {
+    let held = &(*core()).held;
+    held.store(held.load(Relaxed) + bytes, Relaxed);
+}
+
+/// The bytes that the program holds, on all cores, as `memory` counts them: what one core made may be freed
+/// by another, so only the sum tells what stays.
+#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+pub unsafe fn held() -> isize {
+    let mut all: isize = 0;
+    for core in CORES.iter().take(COUNT.load(Acquire).max(1)) {
+        let core = core.load(Acquire);
+        if !core.is_null() {
+            all += (*core).held.load(Relaxed);
+        }
+    }
+    all
+}
+
 /// Those who wait with this key, on any core: it was closed.
 pub unsafe fn wake_system(key: i64) {
     wake_here(key);
@@ -578,10 +622,21 @@ pub unsafe fn schedule() {
         (*c).last = null_mut();
     }
     if to != from {
-        (*c).current = to;
-        system::switch(&raw mut (*from).stack, &raw const (*to).stack);
+        switch(c, from, to);
         reap(c);
     }
+}
+
+/// The only way from one task to another (`schedule`, `fogu_spawn`). A task in a method that reads a struct
+/// which another task is changing (`reading`, see `any::lend`) cannot leave: the one that changes it could
+/// run and free what the method reads. Leaving is waiting (a channel, `select`, `sleep`, I/O, a turn) or
+/// starting a task, which runs at once; a task that ended has given back what it read.
+unsafe fn switch(c: *mut Core, from: *mut Task, to: *mut Task) {
+    if (*from).reading > 0 && (*c).finished != from {
+        crate::runtime::output::die("a method that reads a struct which another task is changing cannot wait, nor start a task: that task would go on and change what it reads");
+    }
+    (*c).current = to;
+    system::switch(&raw mut (*from).stack, &raw const (*to).stack);
 }
 
 fn deadlock() -> ! {
@@ -630,8 +685,7 @@ pub unsafe extern "C" fn fogu_spawn(entry: extern "C" fn(i64), argument: i64) {
             (*c).last = from;
         }
     }
-    (*c).current = t;
-    system::switch(&raw mut (*from).stack, &raw const (*t).stack);
+    switch(c, from, t);
     reap(c);
 }
 
@@ -724,6 +778,9 @@ unsafe fn start_queued(c: *mut Core) -> bool {
 
 unsafe fn read_mail(c: *mut Core) {
     if STOPPING.load(Relaxed) && (*c).number != 0 {
+        if let Some(end) = (*c).end.take() {
+            end();
+        }
         STOPPED.fetch_add(1, AcqRel);
         loop {
             std::thread::park();

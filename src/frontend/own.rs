@@ -18,6 +18,40 @@ use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
 
+/// A part of a list, map or struct (`g[0]`, `p.items`, `g[0][1]`) that would be copied where neither the place
+/// it comes from nor the one it goes to has a type that the program wrote. Fogu 0.8 shares it there, so this
+/// pass never copies it: the checker makes what it belongs to an `any`, whose parts are shared, and checks the
+/// program again.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Share {
+    /// A parameter without a type: (the function of the program, its position).
+    Parameter(usize, usize),
+    /// A `let` without a type: its name, a place after its declaration, and how the program writes the part.
+    Let(String, Span, String),
+}
+
+pub enum Error {
+    Refused(Diagnostic),
+    Shared(Share),
+}
+
+/// The message when what a part belongs to cannot be made an `any`.
+pub fn unshared(name: &str, at: Span, part: &str) -> Diagnostic {
+    Diagnostic::new(
+        format!("'{part}' would be copied, but Fogu 0.8 shares it, and '{name}' cannot be shared here: use {part} where it is (change {part} itself, not a variable that has it), or write {part}.clone() to copy it"),
+        at,
+    )
+}
+
+/// The program, as `copy_part` needs it.
+struct Written<'a> {
+    /// For each function: the locals whose type the program did not write.
+    inferred: Vec<&'a HashSet<usize>>,
+    field_names: &'a [Vec<String>],
+    inferred_fields: &'a HashSet<(usize, usize)>,
+    inferred_globals: &'a HashSet<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     /// Only reads the text.
@@ -108,10 +142,32 @@ struct Func<'a> {
     borrowed: HashSet<usize>,
     state: State,
     loops: Vec<Loop>,
+    /// Inside what `fg` starts or `<-` sends: what is moved there goes to another task.
+    sending: bool,
+    /// The call that `fg` starts is next: its arguments go to the other task. The arguments of any other
+    /// call are used here, and only its result is sent (`out <- reader(m.p, c)`).
+    spawned: bool,
+    /// Where values were moved to another task: they cannot be shared with it.
+    sent: HashSet<Span>,
+    written: &'a Written<'a>,
+    /// The locals of this function whose type the program did not write.
+    inferred: &'a HashSet<usize>,
+    written_ret: bool,
+    origin: Option<usize>,
+    params: usize,
+    /// Whether the place that what is moved now goes to has a type that the program wrote. Each statement
+    /// starts with `None`, and each place that a value goes to (`into`, `send`) says it: a part that would be
+    /// copied where nothing said it is not copied.
+    dest: Option<bool>,
+    /// Why the function was not accepted, when the checker can make it so.
+    share: Option<Share>,
 }
 
-pub fn check(p: &mut TProgram) -> R<()> {
+pub fn check(p: &mut TProgram) -> Result<(), Error> {
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
+    let inferred: Vec<HashSet<usize>> = p.functions.iter().map(|f| f.inferred.clone()).collect();
+    let (field_names, inferred_fields, inferred_globals) = (p.field_names.clone(), p.inferred_fields.clone(), p.inferred_globals.clone());
+    let written = Written { inferred: inferred.iter().collect(), field_names: &field_names, inferred_fields: &inferred_fields, inferred_globals: &inferred_globals };
     // reading a global `String` always gives a copy: it is never borrowed
     let volatile: HashSet<usize> = (0..p.globals.len()).filter(|&g| p.globals[g] == Type::String).collect();
     let globals = p.globals.clone();
@@ -149,10 +205,26 @@ pub fn check(p: &mut TProgram) -> R<()> {
             borrowed_mut: HashSet::new(),
             state: State::default(),
             loops: Vec::new(),
+            sending: false,
+            spawned: false,
+            sent: HashSet::new(),
+            written: &written,
+            inferred: &f.inferred,
+            written_ret: f.written_ret,
+            origin: f.origin,
+            params: f.params.len(),
+            dest: None,
+            share: None,
         };
-        c.stmts(&mut f.body)?;
+        if let Err(e) = c.stmts(&mut f.body) {
+            return Err(match c.share {
+                Some(s) => Error::Shared(s),
+                None => Error::Refused(e),
+            });
+        }
     }
-    Ok(())
+    // a copy that is changed and then ends unread
+    super::lost::check(p).map_err(Error::Refused)
 }
 
 impl Func<'_> {
@@ -160,10 +232,11 @@ impl Func<'_> {
         &self.locals[local].0
     }
 
-    /// Variable (view or reference) that still borrows from `local`.
+    /// Variable (view or reference) that still borrows from `local`: of several, the one declared first,
+    /// so that the messages do not depend on the order of a `HashMap`.
     fn viewer(&self, local: usize) -> Option<usize> {
-        let view = self.views.iter().find(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
-        view.or_else(|| self.refs.iter().find(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k))
+        let view = self.views.iter().filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k).min();
+        view.or_else(|| self.refs.iter().filter(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k).min())
     }
 
     /// The reference through which `obj` is reached, if any, and what it borrows.
@@ -181,12 +254,14 @@ impl Func<'_> {
         let views = self.views.iter().filter(|_| !only_mut);
         let views = views.filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
         let refs = self.refs.iter().filter(|(_, l)| (!only_mut || l.mutable) && l.owners.contains(&local)).map(|(k, _)| *k);
-        views.chain(refs).find(|v| !own.contains(v))
+        // a view goes before a reference, as it always did; of several, the one declared first
+        let view = views.filter(|v| !own.contains(v)).min();
+        view.or_else(|| refs.filter(|v| !own.contains(v)).min())
     }
 
     /// `&mut` reference that still borrows from `local`.
     fn exclusive(&self, local: usize) -> Option<usize> {
-        self.refs.iter().find(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k)
+        self.refs.iter().filter(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k).min()
     }
 
     /// Targets of an expression of reference type. What is not listed here is refused: without its
@@ -227,7 +302,7 @@ impl Func<'_> {
     /// The object `obj` is about to change: nothing may be viewing it.
     fn change(&mut self, obj: &TExpr, span: Span) -> R<()> {
         let roots = self.roots(obj)?;
-        for &l in &roots {
+        for l in in_order(&roots) {
             self.alive(l, span)?;
             if let Some(v) = self.foreign(l, &self.through_ref(obj), false) {
                 return Err(Diagnostic::new(
@@ -250,10 +325,10 @@ impl Func<'_> {
     fn part(&mut self, obj: &TExpr, ty: Type, consume: bool, span: Span) -> R<()> {
         if consume {
             return Err(Diagnostic::new("cannot move a value out of a field or element", span)
-                .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
+                .with_note("copy it: text with String(...), a list, map or struct with clone(); or borrow it with '&', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if let Some(r) = self.foreign(l, &self.through_ref(obj), true) {
                 return Err(Diagnostic::new(
@@ -271,11 +346,176 @@ impl Func<'_> {
         Ok(())
     }
 
+    /// A field or element that would be moved (`return self.items`, `let x = self.items`): it is a copy of it,
+    /// deep, as `clone()` gives, and the field keeps its value.
+    ///
+    /// The one place where a part is copied without `clone()`, and only where the program wrote a type: that of
+    /// the place it comes from (a field `items: list<int>`, an element of a `list<list<int>>`) or the one it
+    /// goes to (a parameter `l: list<int>`, `let x: T`, a written return type). Elsewhere Fogu 0.8 shares it, and
+    /// it is shared (`Share`) or refused, never copied without a word.
+    fn copy_part(&mut self, obj: &TExpr, e: &mut TExpr, span: Span) -> R<()> {
+        // a part that goes to another task is never copied, written or not: Fogu 0.8 shares it with the task
+        if matches!(e.ty, Type::List(_) | Type::Map(..) | Type::Struct(..)) && (self.sending || (!self.written_part(e) && self.dest != Some(true))) {
+            return Err(self.unshared_part(e, span));
+        }
+        // the copy is made at once: it does not keep what it copies borrowed for the rest of the statement
+        let borrowed = self.borrowed.clone();
+        self.part(obj, e.ty, false, span)?;
+        self.borrowed = borrowed;
+        let ty = e.ty;
+        let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
+        e.kind = if ty == Type::String { TKind::Convert(Box::new(part)) } else { TKind::Copy(Box::new(part), Copied::Part) };
+        Ok(())
+    }
+
+    /// Whether the program wrote the type of the place of this field or element.
+    fn written_part(&self, e: &TExpr) -> bool {
+        match &e.kind {
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => self.written_field(o.ty, *k),
+            TKind::Index(o, _) | TKind::IndexAddr(o, _) => self.written_place(o),
+            _ => true,
+        }
+    }
+
+    fn written_field(&self, ty: Type, k: usize) -> bool {
+        match ty.inner() {
+            Type::Struct(i, _) => !self.written.inferred_fields.contains(&(i as usize, k)),
+            _ => true,
+        }
+    }
+
+    /// Whether the program wrote the type of what `x` is (a variable, a field, an element of those).
+    fn written_place(&self, x: &TExpr) -> bool {
+        match &x.kind {
+            TKind::Load(Place::Local(l)) | TKind::AddrOf(Place::Local(l)) | TKind::Move(Place::Local(l)) => !self.inferred.contains(l),
+            TKind::Load(Place::Global(g)) | TKind::AddrOf(Place::Global(g)) | TKind::Move(Place::Global(g)) => !self.written.inferred_globals.contains(g),
+            TKind::Deref(p) => self.written_place(p),
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => self.written_field(o.ty, *k),
+            TKind::Index(o, _) | TKind::IndexAddr(o, _) => self.written_place(o),
+            _ => true,
+        }
+    }
+
+    /// The variable that a part belongs to.
+    fn root_of(x: &TExpr) -> Option<Place> {
+        match &x.kind {
+            TKind::Load(p) | TKind::AddrOf(p) | TKind::Move(p) => Some(*p),
+            TKind::Deref(o) | TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Index(o, _) | TKind::IndexAddr(o, _) | TKind::TempRef(o) | TKind::CloneOpt(o) => Self::root_of(o),
+            TKind::AnyCall("index" | "field", args) if !args.is_empty() => Self::root_of(&args[0]),
+            _ => None,
+        }
+    }
+
+    /// How the program writes this place, for messages.
+    fn text(&self, x: &TExpr) -> String {
+        match &x.kind {
+            TKind::Load(Place::Local(l)) | TKind::AddrOf(Place::Local(l)) | TKind::Move(Place::Local(l)) => self.name(*l).to_string(),
+            TKind::Deref(o) | TKind::TempRef(o) => self.text(o),
+            TKind::Field(o, k) | TKind::FieldAddr(o, k) => match o.ty.inner() {
+                Type::Struct(i, _) => format!("{}.{}", self.text(o), self.written.field_names[i as usize][*k]),
+                _ => self.text(o),
+            },
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) => {
+                let at = match &i.kind {
+                    TKind::Int(n) => n.to_string(),
+                    TKind::Str(t) => format!("{t:?}"),
+                    TKind::Load(Place::Local(l)) => self.name(*l).to_string(),
+                    _ => "...".to_string(),
+                };
+                format!("{}[{at}]", self.text(o))
+            }
+            TKind::CloneOpt(o) => self.text(o),
+            TKind::AnyCall("field", args) if args.len() == 2 => match &args[1].kind {
+                TKind::Str(k) => format!("{}.{k}", self.text(&args[0])),
+                _ => self.text(&args[0]),
+            },
+            TKind::AnyCall("index", args) if args.len() == 2 => {
+                let at = match &args[1].kind {
+                    TKind::ToAny(i) => match &i.kind {
+                        TKind::Int(n) => n.to_string(),
+                        TKind::Str(t) => format!("{t:?}"),
+                        TKind::Load(Place::Local(l)) => self.name(*l).to_string(),
+                        _ => "...".to_string(),
+                    },
+                    TKind::Str(t) => format!("{t:?}"),
+                    _ => "...".to_string(),
+                };
+                format!("{}[{at}]", self.text(&args[0]))
+            }
+            _ => "the value".to_string(),
+        }
+    }
+
+    /// A part that `copy_part` may not copy: shared, if what it belongs to can be an `any`, or refused.
+    fn unshared_part(&mut self, e: &TExpr, span: Span) -> Diagnostic {
+        let text = self.text(e);
+        let root = Self::root_of(e);
+        let name = match root {
+            Some(Place::Local(l)) => self.name(l).to_string(),
+            _ => "the top-level variable".to_string(),
+        };
+        if self.sending {
+            return Diagnostic::new(
+                format!("another task cannot get a part of '{name}': Fogu 0.8 shares '{text}' with it, and it would get a copy here; send {text}.clone() to send a copy (what the other task changes in it is not seen here), or send what the task needs to find it"),
+                span,
+            );
+        }
+        match root {
+            Some(Place::Local(l)) if self.inferred.contains(&l) && l < self.params && self.origin.is_some() => {
+                self.share = Some(Share::Parameter(self.origin.unwrap(), l));
+            }
+            Some(Place::Local(l)) if self.inferred.contains(&l) => {
+                self.share = Some(Share::Let(name.clone(), span, text.clone()));
+            }
+            _ => {}
+        }
+        Diagnostic::new(
+            format!("'{text}' would be copied, but neither its place nor where it goes has a type that the program wrote, and Fogu 0.8 shares it: use {text} where it is (change {text} itself, not a variable that has it), or write {text}.clone() to copy it"),
+            span,
+        )
+    }
+
+    /// `expr`, for a value that goes to a place whose type the program wrote, or not.
+    fn into(&mut self, written: bool, e: &mut TExpr, mode: Mode) -> R<()> {
+        let outer = std::mem::replace(&mut self.dest, Some(written));
+        let r = self.expr(e, mode);
+        self.dest = outer;
+        r
+    }
+
+    /// What goes to another task: the value of `<-` and of a `case c <- v` of `select`, and the call that `fg`
+    /// starts. The one way into another task: a part of a list, map or struct is refused there (`copy_part`).
+    fn send(&mut self, e: &mut TExpr, mode: Mode, spawned: bool) -> R<()> {
+        let outer = (std::mem::replace(&mut self.sending, true), std::mem::replace(&mut self.dest, Some(false)));
+        self.spawned = spawned;
+        let r = self.expr(e, mode);
+        self.spawned = false;
+        (self.sending, self.dest) = outer;
+        r
+    }
+
+    /// The arguments of a call: they go to another task only for the call that `fg` starts.
+    fn arguments(&mut self, args: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let task = std::mem::replace(&mut self.spawned, false);
+        let outer = self.sending;
+        self.sending &= task;
+        let r = args(self);
+        self.sending = outer;
+        r
+    }
+
+    fn written_local(&self, p: Place) -> bool {
+        match p {
+            Place::Local(l) => !self.inferred.contains(&l),
+            Place::Global(g) => !self.written.inferred_globals.contains(&g),
+        }
+    }
+
     /// Address of a field or element of `obj`.
     fn part_address(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
         let mutable = matches!(ty, Type::Ref(true, _));
         let own = self.through_ref(obj);
-        for l in self.roots(obj)? {
+        for l in in_order(&self.roots(obj)?) {
             self.alive(l, span)?;
             if self.borrowed_mut.contains(&l) || (mutable && self.borrowed.contains(&l)) {
                 return Err(self.conflict("borrow", l, span));
@@ -301,16 +541,24 @@ impl Func<'_> {
     }
 
     fn stmts(&mut self, stmts: &mut [TStmt]) -> R<()> {
-        // a borrow declared in this block ends after its last use
+        // a borrow declared in this block ends after its last use: the last statement that mentions
+        // each variable, found once (`stmt` only changes the statement it checks)
+        let mut last: HashMap<usize, usize> = HashMap::new();
+        if stmts.iter().any(|s| matches!(s, TStmt::Store(Place::Local(_), _))) {
+            for (j, s) in stmts.iter().enumerate() {
+                mentioned(s, &mut |l| {
+                    last.insert(l, j);
+                });
+            }
+        }
         let mut declared = Vec::new();
         for i in 0..stmts.len() {
             if let TStmt::Store(Place::Local(l), _) = &stmts[i] {
                 declared.push(*l);
             }
             self.stmt(&mut stmts[i])?;
-            let rest = &stmts[i + 1..];
             declared.retain(|&l| {
-                let used = rest.iter().any(|s| mentions(s, l));
+                let used = last.get(&l).is_some_and(|&j| j > i);
                 if !used {
                     self.views.remove(&l);
                     self.refs.remove(&l);
@@ -324,6 +572,7 @@ impl Func<'_> {
     fn stmt(&mut self, s: &mut TStmt) -> R<()> {
         self.borrowed.clear();
         self.borrowed_mut.clear();
+        self.dest = None;
         match s {
             TStmt::Store(place, e) => {
                 if let (Type::Ref(mutable, _), Place::Local(l)) = (e.ty, *place) {
@@ -342,7 +591,8 @@ impl Func<'_> {
                         _ => None,
                     };
                     if self.declared(*place).is_owned() {
-                        self.expr(e, Mode::Consume)?;
+                        let written = self.written_local(*place);
+                        self.into(written, e, Mode::Consume)?;
                         if let Place::Local(l) = place {
                             self.state.moved.remove(l);
                         }
@@ -376,7 +626,8 @@ impl Func<'_> {
                     }
                 }
                 if target.is_owned() {
-                    self.expr(e, Mode::Consume)?;
+                    let written = self.written_local(*place);
+                    self.into(written, e, Mode::Consume)?;
                     if let Place::Local(l) = *place {
                         if let Some(v) = self.viewer(l) {
                             return Err(Diagnostic::new(
@@ -403,7 +654,8 @@ impl Func<'_> {
             }
             TStmt::Poke(ptr, value) => {
                 let to_string = matches!(ptr.ty, Type::Ref(_, t) if t.is_owned());
-                self.expr(value, if to_string { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(ptr);
+                self.into(written, value, if to_string { Mode::Consume } else { Mode::Borrow })?;
                 if let TKind::Load(Place::Local(r)) = ptr.kind {
                     if let Some(v) = self.viewer(r) {
                         return Err(Diagnostic::new(
@@ -414,18 +666,20 @@ impl Func<'_> {
                 }
                 self.through(ptr)?;
             }
-            TStmt::SetField(obj, _, value) => {
+            TStmt::SetField(obj, k, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
                 self.change(obj, value.span)?;
                 let owned = value.ty.is_owned();
-                self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_field(obj.ty, *k);
+                self.into(written, value, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TStmt::SetIndex(obj, index, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
                 self.change(obj, value.span)?;
                 self.expr(index, Mode::Borrow)?;
                 let owned = value.ty.is_owned();
-                self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(obj);
+                self.into(written, value, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TStmt::Print(args) => {
                 for a in args {
@@ -488,10 +742,10 @@ impl Func<'_> {
                 self.expr(error, Mode::Consume)?;
                 self.state = dead();
             }
-            TStmt::Spawn(call) => self.expr(call, Mode::Borrow)?,
+            TStmt::Spawn(call) => self.send(call, Mode::Borrow, true)?,
             TStmt::Send(channel, value) => {
                 self.expr(channel, Mode::Borrow)?;
-                self.expr(value, Mode::Consume)?;
+                self.send(value, Mode::Consume, false)?;
             }
             TStmt::Select { cases, default } => {
                 // the channels and the values to send are evaluated before waiting
@@ -500,7 +754,7 @@ impl Func<'_> {
                         TOp::Receive(c, _) => self.expr(c, Mode::Borrow)?,
                         TOp::Send(c, v) => {
                             self.expr(c, Mode::Borrow)?;
-                            self.expr(v, Mode::Consume)?;
+                            self.send(v, Mode::Consume, false)?;
                         }
                         TOp::Timeout(d) => self.expr(d, Mode::Borrow)?,
                     }
@@ -547,7 +801,7 @@ impl Func<'_> {
     /// The value that leaves the function.
     fn result(&mut self, e: &mut TExpr) -> R<()> {
         if self.ret.is_owned() {
-            return self.expr(e, Mode::Consume);
+            return self.into(self.written_ret, e, Mode::Consume);
         }
         if self.ret == Type::Str && !matches!(self.view(e), View::Static) {
             return Err(Diagnostic::new("cannot return a borrowed 'str'", e.span)
@@ -575,6 +829,13 @@ impl Func<'_> {
     }
 
     fn view(&self, e: &TExpr) -> View {
+        match &e.kind {
+            // the names that `typeof` gives
+            TKind::AnyCall("typeof", _) => return View::Static,
+            // what comes out of an `any` is a copy
+            TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => return View::Temporary,
+            _ => {}
+        }
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }
@@ -616,6 +877,8 @@ impl Func<'_> {
                 // moved further down, or right here: only a loop gets back to this point
                 let when = if at.start >= span.start { ", in an earlier iteration" } else { "" };
                 let copy = if self.locals[l].1 == Type::String { "; copy it there with String(...)" } else { "" };
+                // a value that another task has cannot be shared with it: `checked` does not make it an `any`
+                let when = if self.sent.contains(&at) { format!("{when}, to another task") } else { when.to_string() };
                 Err(Diagnostic::new(format!("use of moved value '{}'", self.name(l)), span)
                     .with_note_at(format!("moved at line {{line}}{when}{copy}"), at))
             }
@@ -647,7 +910,7 @@ impl Func<'_> {
                     }
                     let mut all = self.refs.get(&l).map(|x| x.owners.clone()).unwrap_or_default();
                     all.insert(l);
-                    for x in all {
+                    for x in in_order(&all) {
                         if self.borrowed_mut.contains(&x) || (mutable && self.borrowed.contains(&x)) {
                             return Err(self.conflict("borrow", x, span));
                         }
@@ -676,6 +939,9 @@ impl Func<'_> {
                         ));
                     }
                     self.state.moved.insert(l, span);
+                    if self.sending {
+                        self.sent.insert(span);
+                    }
                     e.kind = TKind::Move(Place::Local(l));
                 } else if self.locals[l].1.is_owned() {
                     self.borrowed.insert(l);
@@ -691,8 +957,12 @@ impl Func<'_> {
                     return Ok(());
                 }
                 if consume {
-                    return Err(Diagnostic::new("cannot move out of a variable that functions use", span)
-                        .with_note("copy it with String(...)"));
+                    let note = if e.ty.is_text() {
+                        "copy it with String(...)"
+                    } else {
+                        "copy it with clone() (a change to the copy is not seen by the functions), or borrow it with '&'"
+                    };
+                    return Err(Diagnostic::new("cannot move out of a variable that functions use", span).with_note(note));
                 }
                 // a function may replace the global while we read it: use a copy
                 if self.volatile.contains(g) && e.ty.is_text() {
@@ -745,6 +1015,8 @@ impl Func<'_> {
                     self.part(&o, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
+                } else if consume && e.ty.is_owned() {
+                    self.copy_part(&o, e, span)?;
                 } else {
                     self.part(&o, e.ty, consume, span)?;
                 }
@@ -758,6 +1030,8 @@ impl Func<'_> {
                     self.part(&o, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
+                } else if consume && e.ty.is_owned() {
+                    self.copy_part(&o, e, span)?;
                 } else {
                     self.part(&o, e.ty, consume, span)?;
                 }
@@ -776,9 +1050,34 @@ impl Func<'_> {
                 self.borrowed_mut.remove(local);
             }
             TKind::Nil => {}
+            // a list, map or struct goes inside: it is moved as in any other place
+            TKind::ToAny(a) => {
+                let moves = a.ty.inner().is_compound();
+                self.expr(a, if moves { mode } else { Mode::Borrow })?;
+            }
+            // what comes out of an `any` as a typed list, map or struct is a copy: another task cannot get it
+            TKind::FromAny(a, ..) if self.sending && matches!(e.ty.inner(), Type::List(_) | Type::Map(..) | Type::Struct(..)) => {
+                let text = self.text(a);
+                let name = match Self::root_of(a) {
+                    Some(Place::Local(l)) => self.name(l).to_string(),
+                    _ => text.clone(),
+                };
+                return Err(Diagnostic::new(
+                    format!("another task cannot get a part of '{name}': Fogu 0.8 shares '{text}' with it, and it would get a copy here; send {text}.clone() to send a copy (what the other task changes in it is not seen here), or send what the task needs to find it"),
+                    span,
+                ));
+            }
+            TKind::FromAny(a, ..) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
+            TKind::AnyCall(name, args) => {
+                // the others only look at the value
+                let keeps = matches!(*name, "set_field" | "set_index" | "pair");
+                for a in args {
+                    self.expr(a, if keeps && matches!(a.kind, TKind::ToAny(_)) { Mode::Consume } else { Mode::Borrow })?;
+                }
+            }
             TKind::Some(a) => self.expr(a, mode)?,
             TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
+            TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a, _) => self.expr(a, Mode::Borrow)?,
             TKind::Coalesce(a, b) => {
                 // the result keeps whichever it chooses: both sides are moved
                 let mode = if e.ty.is_compound() { Mode::Consume } else { mode };
@@ -798,7 +1097,8 @@ impl Func<'_> {
             TKind::Push(o, v) => {
                 self.change(o, span)?;
                 let owned = v.ty.is_owned() && o.ty != Type::Bytes;
-                self.expr(v, if owned { Mode::Consume } else { Mode::Borrow })?;
+                let written = self.written_place(o);
+                self.into(written, v, if owned { Mode::Consume } else { Mode::Borrow })?;
             }
             TKind::Pop(o) => {
                 self.replaceable(o, e.ty, span)?;
@@ -835,13 +1135,15 @@ impl Func<'_> {
                 self.expr(v, Mode::Borrow)?;
             }
             TKind::New(inits, ctor) => {
-                for v in inits {
-                    self.expr(v, Mode::Consume)?;
+                for (k, v) in inits.iter_mut().enumerate() {
+                    let written = self.written_field(e.ty, k);
+                    self.into(written, v, Mode::Consume)?;
                 }
                 if let Some((f, args)) = ctor {
                     let params = self.signatures[*f].clone();
-                    for (a, p) in args.iter_mut().zip(params.into_iter().skip(1)) {
-                        self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    let inferred = self.written.inferred[*f];
+                    for (k, (a, p)) in args.iter_mut().zip(params.into_iter().skip(1)).enumerate() {
+                        self.into(!inferred.contains(&(k + 1)), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
                     }
                 }
             }
@@ -857,21 +1159,36 @@ impl Func<'_> {
             }
             TKind::CallValue(f, args) => {
                 let Type::Fn(t) = f.ty else { unreachable!("checked: a function") };
+                let task = std::mem::replace(&mut self.spawned, false);
                 self.expr(f, Mode::Borrow)?;
-                for (a, p) in args.iter_mut().zip(&t.params) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                self.spawned = task;
+                self.arguments(|c| {
+                    for (a, p) in args.iter_mut().zip(&t.params) {
+                        c.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Extern(_, args) => {
-                for a in args {
-                    self.expr(a, Mode::Borrow)?;
-                }
+                self.arguments(|c| {
+                    for a in args {
+                        c.expr(a, Mode::Borrow)?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
-                for (a, p) in args.iter_mut().zip(params) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                let inferred = self.written.inferred[*id];
+                // the references last (`a.set(a.name)`: the copy of the field is made before the call, and
+                // only then is `a` lent to it); a view or a move of what a reference takes is still refused
+                let (refs, values): (Vec<_>, Vec<_>) = args.iter_mut().zip(params).enumerate().partition(|(_, (_, p))| matches!(p, Type::Ref(..)));
+                self.arguments(|c| {
+                    for (k, (a, p)) in values.into_iter().chain(refs) {
+                        c.into(!inferred.contains(&k), a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                    }
+                    Ok(())
+                })?;
             }
             TKind::Ternary(c, a, b) => {
                 self.expr(c, Mode::Borrow)?;
@@ -903,39 +1220,77 @@ impl Func<'_> {
     }
 }
 
-/// Does the statement use the variable `l`?
-fn mentions(s: &TStmt, l: usize) -> bool {
-    let is = |p: &Place| matches!(p, Place::Local(x) if *x == l);
-    let any = |v: &[TStmt]| v.iter().any(|s| mentions(s, l));
-    match s {
-        TStmt::Store(p, e) | TStmt::Assign(p, e) => is(p) || uses(e, l),
-        TStmt::Poke(p, v) | TStmt::SetField(p, _, v) => uses(p, l) || uses(v, l),
-        TStmt::SetIndex(o, i, v) => uses(o, l) || uses(i, l) || uses(v, l),
-        TStmt::Print(args) => args.iter().any(|e| uses(e, l)),
-        TStmt::Expr(e) => uses(e, l),
-        TStmt::If(c, a, b) => uses(c, l) || any(a) || any(b),
-        TStmt::Loop { cond, body, step } => cond.iter().any(|c| uses(c, l)) || any(body) || any(step),
-        TStmt::Return(e, _) => e.iter().any(|e| uses(e, l)),
-        TStmt::ReturnPair(v, e, _) => v.iter().any(|v| uses(v, l)) || uses(e, l),
-        TStmt::StorePair(v, e, call) => v.iter().any(is) || is(e) || uses(call, l),
-        TStmt::Spawn(call) => uses(call, l),
-        TStmt::Send(c, v) => uses(c, l) || uses(v, l),
-        TStmt::Select { cases, default } => {
-            cases.iter().any(|c| {
-                let op = match &c.op {
-                    TOp::Receive(ch, p) => is(p) || uses(ch, l),
-                    TOp::Send(ch, v) => uses(ch, l) || uses(v, l),
-                    TOp::Timeout(d) => uses(d, l),
-                };
-                op || any(&c.body)
-            }) || default.as_ref().is_some_and(|b| any(b))
+/// Calls `see` with each variable that the statement uses (a variable may come more than once).
+fn mentioned(s: &TStmt, see: &mut dyn FnMut(usize)) {
+    let is = |p: &Place, see: &mut dyn FnMut(usize)| {
+        if let Place::Local(x) = p {
+            see(*x)
         }
-        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => false,
+    };
+    let all = |v: &[TStmt], see: &mut dyn FnMut(usize)| v.iter().for_each(|s| mentioned(s, see));
+    match s {
+        TStmt::Store(p, e) | TStmt::Assign(p, e) => {
+            is(p, see);
+            used(e, see)
+        }
+        TStmt::Poke(p, v) | TStmt::SetField(p, _, v) => [p, v].into_iter().for_each(|e| used(e, see)),
+        TStmt::SetIndex(o, i, v) => [o, i, v].into_iter().for_each(|e| used(e, see)),
+        TStmt::Print(args) => args.iter().for_each(|e| used(e, see)),
+        TStmt::Expr(e) => used(e, see),
+        TStmt::If(c, a, b) => {
+            used(c, see);
+            all(a, see);
+            all(b, see)
+        }
+        TStmt::Loop { cond, body, step } => {
+            cond.iter().for_each(|c| used(c, see));
+            all(body, see);
+            all(step, see)
+        }
+        TStmt::Return(e, _) => e.iter().for_each(|e| used(e, see)),
+        TStmt::ReturnPair(v, e, _) => {
+            v.iter().for_each(|v| used(v, see));
+            used(e, see)
+        }
+        TStmt::StorePair(v, e, call) => {
+            v.iter().for_each(|p| is(p, see));
+            is(e, see);
+            used(call, see)
+        }
+        TStmt::Spawn(call) => used(call, see),
+        TStmt::Send(c, v) => {
+            used(c, see);
+            used(v, see)
+        }
+        TStmt::Select { cases, default } => {
+            for c in cases {
+                match &c.op {
+                    TOp::Receive(ch, p) => {
+                        is(p, see);
+                        used(ch, see)
+                    }
+                    TOp::Send(ch, v) => {
+                        used(ch, see);
+                        used(v, see)
+                    }
+                    TOp::Timeout(d) => used(d, see),
+                }
+                all(&c.body, see)
+            }
+            if let Some(b) = default {
+                all(b, see)
+            }
+        }
+        TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => {}
     }
 }
 
-fn uses(e: &TExpr, l: usize) -> bool {
-    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if *x == l))
+/// Calls `see` with each variable that `e` loads, moves or takes the address of.
+fn used(e: &TExpr, see: &mut dyn FnMut(usize)) {
+    if let TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) = e.kind {
+        see(x)
+    }
+    children(e).into_iter().for_each(|c| used(c, see))
 }
 
 /// Is there a part of `e` that satisfies `hit`?
@@ -947,6 +1302,7 @@ pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
+        TKind::ToAny(a) | TKind::FromAny(a, ..) | TKind::Split(a) => vec![a],
         TKind::Field(a, _) | TKind::FieldAddr(a, _) | TKind::Pop(a) | TKind::TempRef(a) => vec![a],
         TKind::Index(a, b) | TKind::IndexAddr(a, b) | TKind::Push(a, b) | TKind::Contains(a, b) | TKind::Bind(_, a, b) => vec![a, b],
         TKind::ListNew(v) => v.iter().collect(),
@@ -957,13 +1313,20 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::New(v, c) => v.iter().chain(c.iter().flat_map(|c| &c.1)).collect(),
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
-        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) => args.iter().collect(),
+        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
         TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
-        TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
+        TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a, _) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
     }
+}
+
+/// The variables in the order they were declared: the first one found wrong is always the same.
+fn in_order(set: &HashSet<usize>) -> Vec<usize> {
+    let mut v: Vec<usize> = set.iter().copied().collect();
+    v.sort_unstable();
+    v
 }
 
 fn temporary(span: Span) -> Diagnostic {

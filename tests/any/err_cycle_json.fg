@@ -1,0 +1,6 @@
+import json from "fogu:json"
+fn main() {
+    let o = { a: 1 }
+    o.me = o
+    print(json.stringify(o))
+}

@@ -1,0 +1,8 @@
+// THE RULE, S-B: given to a parameter written list<int>, and used after it (0.8.9: [1, 9, 2])
+fn f(l: list<int>) { l.push(9) print(l) }
+fn main() {
+    let a = [1]
+    f(a)
+    a.push(2)
+    print(a)
+}

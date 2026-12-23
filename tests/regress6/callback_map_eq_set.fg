@@ -1,0 +1,24 @@
+// Class 3: a user `equals` adds keys to it while `==` of two maps walks that same map.
+// Either the walk goes on over what was there (as in Fogu 0.8), or it stops with a clear error.
+struct K {
+    n: int = 0
+    h = nil
+    new(n: int) { self.n = n }
+    equals(other) {
+        let h = self.h
+        if h == nil { return true }
+        self.h = nil
+        for i in 0..200 { h.m["new" + str(i)] = { junk: i } }
+        return true
+    }
+}
+fn main() {
+    let h = { m: {} }
+    for name in ["a", "b", "c", "d"] {
+        let k = new K(len(name))
+        k.h = h
+        h.m[name] = k
+    }
+    let other = { a: new K(1), b: new K(1), c: new K(1), d: new K(1) }
+    print(h.m == other, len(h.m))
+}

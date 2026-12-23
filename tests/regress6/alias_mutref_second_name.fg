@@ -1,0 +1,10 @@
+// Class 14: a list with a second name is shared, as in 0.8.9; a &mut list<int> of it would change a
+// copy, so it is refused when it compiles (never a silent copy).
+fn push(l: &mut list<int>, x: int) { l.push(x) }
+fn main() {
+    let l = [1]
+    let b = l
+    push(&mut b, 3)
+    print(l)
+    print(b)
+}

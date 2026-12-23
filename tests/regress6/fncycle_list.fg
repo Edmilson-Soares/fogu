@@ -1,0 +1,21 @@
+// Class 11: cycles through typed function fields of a struct held in an `any`: a field list<fn(): any> with a closure that keeps the struct.
+// FOGU_MEMCHECK=1 must say `0 strings live`, and N=20000 (the default) must finish in 2 s (maxtime).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+struct L {
+    fs: list<fn(): any> = []
+    t: String = ""
+    add(f: fn(): any) { self.fs.push(f) }
+}
+fn main() {
+    let n = count()
+    for i in 0..n {
+        let l: any = new L()
+        l.t = "x" + str(i)
+        l.add(fn(): any { return l })
+    }
+    print("done")
+}

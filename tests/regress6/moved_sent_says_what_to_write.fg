@@ -1,0 +1,11 @@
+struct P {
+    x = 0
+}
+fn main() {
+    let p = new P()
+    let c = chan<P>(1)
+    c <- p
+    let q = <-c ?? new P()
+    q.x = 4
+    print(p.x)
+}

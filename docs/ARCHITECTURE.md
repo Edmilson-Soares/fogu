@@ -52,6 +52,7 @@ A program also leaves behind what it does not use of the standard modules writte
 | | |
 |---|---|
 | `tests/m1` to `tests/m5` | programs of each milestone, in JIT and native, with several pass configurations, checking output and memory; and programs the compiler has to refuse |
+| `tests/any` | programs with values of any type, whose output is that of Fogu 0.8.9 |
 | unit tests | inside `src/` |
 | `examples/`, `bench/programs/` | programs with a known result; `bench/` also measures the compiler |
 

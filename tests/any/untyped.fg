@@ -1,0 +1,34 @@
+// What has no type of its own is of any type.
+fn nothing() { return nil }
+fn early(n) { if n > 1 { return n } }
+fn either(n) { if n > 1 { return "big" } return n }
+fn twice(x) { return x + x }
+
+fn main() {
+    let p = nil
+    print(p)
+    p = 3
+    print(p + 1)
+    let l = []
+    let m = {}
+    print(l, m, len(l), len(m))
+    l.push(1)
+    l.push("a")
+    m.a = l
+    print(l, m)
+    print([1, 2.0], [1, nil], [[1], ["a"]])
+    print(nothing(), early(1), early(2), either(1), either(2))
+    print(twice(2), twice("a"), twice(1.5))
+    const c = chan(3)
+    c <- 1
+    c <- "two"
+    c <- nil
+    close(c)
+    print(<-c, <-c, <-c, <-c)
+    print(true ? 1 : "b", false ? 1 : "b")
+    let ints = []
+    for i in 0..4 { ints.push(i * i) }
+    let sum = 0
+    for i in ints { sum += i }
+    print(ints, sum, ints.map(fn(x) { return x + 0.5 }))
+}

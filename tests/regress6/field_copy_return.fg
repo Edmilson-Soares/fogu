@@ -1,0 +1,45 @@
+// Class 15: a method returns a field of an owned type (list, map, bytes, String, struct, optional) whose
+// type is written: it returns a copy, deep as clone() gives, and the field keeps its value. Fogu 0.8.9 has
+// no written types and returns the field itself, so there `l.push(4)` changes `b.items` too: a written type
+// is what asks for the copy
+struct In { tags: list<int> = [] }
+struct Bag {
+    items: list<int> = []
+    names: map<str, int> = {}
+    data: bytes = bytes([1, 2])
+    title: String = "t"
+    inner: In = new In()
+    maybe: In? = nil
+    nested: list<list<int>> = []
+    fn all(): list<int> { return self.items }
+    fn table(): map<str, int> { return self.names }
+    fn raw(): bytes { return self.data }
+    fn name(): String { return self.title }
+    fn part(): In { return self.inner }
+    fn opt(): In? { return self.maybe }
+    fn deep(): list<list<int>> { return self.nested }
+}
+fn main() {
+    let b = new Bag()
+    b.items.push(3)
+    b.names["a"] = 1
+    b.inner.tags.push(7)
+    b.maybe = new In()
+    b.nested.push([1])
+    let l = b.all()
+    l.push(4)
+    let m = b.table()
+    m["b"] = 2
+    let d = b.raw()
+    let n = b.name()
+    let p = b.part()
+    p.tags.push(8)
+    let o = b.opt()
+    let e = b.deep()
+    e[0].push(2)
+    print(l, b.items)
+    print(m, b.names)
+    print(d, n)
+    print(p.tags, b.inner.tags)
+    print(o != nil, e, b.nested)
+}

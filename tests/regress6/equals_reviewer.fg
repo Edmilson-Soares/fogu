@@ -1,0 +1,19 @@
+// Class 10: the reviewer's program as written (a field `name = ""` that is given a text later), as in
+// Fogu 0.8.9: a.equals(a) for contains(a); b.equals(a), b.equals(b) for index_of(b).
+struct K {
+    name = ""
+    equals(other) {
+        print(`${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+fn main() {
+    let l = [k("a"), k("b"), k("c")]
+    print(l.contains(k("a")))
+    print(l.index_of(k("b")))
+}

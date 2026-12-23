@@ -1,0 +1,24 @@
+fn add(l) { l.push(9) }
+fn main() {
+    let xs = [1, 2]
+    let ys = xs
+    ys.push(3)
+    print(xs, ys, xs == ys)
+    add(xs)
+    print(ys)
+    let o = { z: 1, a: 2 }
+    let p = o
+    p.k = 3
+    print(o, p)
+    let only = [1, 2, 3]
+    let total = 0
+    for x in only { total += x }
+    print(total, only)
+    let t = { name: "t", kids: [] }
+    let k = { name: "k", parent: t }
+    t.kids.push(k)
+    print(t, k.parent.kids[0].name)
+    print(t == t, t == { name: "t", kids: [k] })
+    const z = t
+    print(z.kids[0].parent.name)
+}

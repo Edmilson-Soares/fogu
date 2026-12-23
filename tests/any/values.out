@@ -1,0 +1,10 @@
+1 500 nil
+1 5 {timeout: 5}
+1 500 {retries: 5}
+1 500 nil
+nothing k map int list str float
+10
+20 {left: {left: nil, right: {right: {v: 10}, v: 4}, v: 2}, right: {v: 3}, v: 1}
+t t f f
+both
+neither

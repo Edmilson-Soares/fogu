@@ -124,6 +124,17 @@ impl Parser {
             _ => self.error("expected a name"),
         }
     }
+    /// After a `.`, also a reserved word is an ordinary name: `o.type`.
+    fn member(&mut self) -> R<(String, Span)> {
+        match self.peek().clone() {
+            Tok::Ident(s) => {
+                let span = self.span();
+                self.bump();
+                Ok((s, span))
+            }
+            _ => self.ident(),
+        }
+    }
     fn module_path(&mut self) -> R<String> {
         match self.peek().clone() {
             Tok::Str(s) => {
@@ -1030,6 +1041,12 @@ impl Parser {
                 r = Expr { kind: ExprKind::Try(Box::new(r)), span: span.to(self.prev_span()) };
                 continue;
             }
+            if !call && self.is("?.") {
+                self.toks[self.pos].tok = Tok::Punct(".");
+                self.split.insert(self.pos);
+                r = Expr { kind: ExprKind::Try(Box::new(r)), span: span.to(self.prev_span()) };
+                continue;
+            }
             let group = matches!(self.toks[self.pos - 1].tok, Tok::Punct(")"));
             if self.is("(") && !self.nl() && (call || group || matches!(r.kind, ExprKind::Index(..))) {
                 chain += 1;
@@ -1054,7 +1071,7 @@ impl Parser {
                 continue;
             }
             self.bump();
-            let (name, _) = self.ident()?;
+            let (name, _) = self.member()?;
             let kind = if self.is("(") && !self.nl() {
                 ExprKind::MethodCall(Box::new(r), name, self.arguments()?)
             } else {

@@ -1,0 +1,14 @@
+fn work(l, done: chan<int>) { l.push(9) done <- len(l) }
+struct Bag {
+    items: list<int> = [1]
+    fn go() {
+        let done = chan<int>(1)
+        fg work(self.items, done)
+        print(<-done ?? -1)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.go()
+    print(b.items)
+}

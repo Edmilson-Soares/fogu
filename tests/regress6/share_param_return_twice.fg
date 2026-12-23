@@ -1,0 +1,9 @@
+// CRITICAL 1: the result of the same function changed twice: both changes reach the list, as in 0.8.9
+fn second(g) { return g[1] }
+fn main() {
+    let g = [[1], [2]]
+    second(g).push(3)
+    let x = second(g)
+    x.push(4)
+    print(g, x)
+}

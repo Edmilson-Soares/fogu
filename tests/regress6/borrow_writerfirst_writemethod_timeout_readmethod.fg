@@ -1,0 +1,127 @@
+// Class 8 (writer first): task W takes the struct held by an `any` with a changing method that waits before it replaces the tags;
+// task A then borrows it with a reading method looping over self.tags and waits (timeout) inside; W changes it while A waits.
+// Expected: A sees one state, before or after the change, never a mix; or a clear run-time
+// error. Never a crash or a read of freed memory. With 1 core and FOGU_CORES=4.
+struct P {
+    tags: list<String> = []
+    log: list<int> = []
+    name: String = "x"
+    add(s: String) { self.tags.push(s) }
+    refill() {
+        self.tags = []
+        for i in 0..50 { self.tags.push(`junk-number-${i}-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz`) }
+    }
+    refill_later(go: chan<int>, done: chan<int>) {
+        <-go
+        self.refill()
+        done <- 1
+    }
+    rename() { self.name = "renamed by the other task, " + "a long name on the heap" }
+    count(): int {
+        let n = 0
+        for t in self.tags { n += len(t) }
+        return n
+    }
+    // a reading method that waits inside its loop
+    total(c: chan<int>): int {
+        let n = 0
+        for t in self.tags {
+            select {
+                case <-timeout(20ms):
+            }
+            n += len(t)
+        }
+        return n
+    }
+    // a changing method that waits inside its loop over its own list
+    consume(c: chan<int>): int {
+        let n = 0
+        for t in self.tags {
+            select {
+                case <-timeout(20ms):
+            }
+            n += len(t)
+            self.log.push(n)
+        }
+        return n
+    }
+    // a reading method that keeps a view of a field across the wait
+    show(c: chan<int>): int {
+        let s: str = self.name
+        select {
+                case <-timeout(20ms):
+            }
+        print(s)
+        return len(s)
+    }
+}
+fn read_ref(p: &P, c: chan<int>): int {
+    let n = 0
+    for t in p.tags {
+        select {
+                case <-timeout(20ms):
+            }
+        n += len(t)
+    }
+    return n
+}
+fn read_mut(p: &mut P, c: chan<int>): int {
+    let n = 0
+    for t in p.tags {
+        select {
+                case <-timeout(20ms):
+            }
+        n += len(t)
+        p.log.push(n)
+    }
+    return n
+}
+fn show_ref(p: &P, c: chan<int>): int {
+    let s: str = p.name
+    select {
+                case <-timeout(20ms):
+            }
+    print(s)
+    return len(s)
+}
+fn replace_mut(p: &mut P) {
+    p.tags = []
+    for i in 0..50 { p.tags.push(`junk-number-${i}-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy`) }
+}
+// writers that take the struct first and wait before they change it
+fn replace_later(p: &mut P, go: chan<int>, done: chan<int>) {
+    <-go
+    replace_mut(p)
+    done <- 1
+}
+fn rename_later(p: &mut P, go: chan<int>, done: chan<int>) {
+    <-go
+    p.name = "renamed by the writer, " + "a long name on the heap"
+    done <- 1
+}
+fn task_w(m: any, go: chan<int>, done: chan<int>) {
+    m.p.refill_later(go, done)
+}
+fn task_a(m: any, c: chan<int>, out: chan<int>) {
+    out <- m.p.total(c)
+}
+fn task_b(m: any, go: chan<int>, done: chan<int>) {
+    <-go
+    print("unused")
+    done <- 1
+}
+fn main() {
+    let m = { p: new P() }
+    for i in 0..8 { m.p.add(`item-number-${i}-xxxxxxxxxxxxxxxxxxxxxxxxxxxx`) }
+    m.p.name = "the name before, " + "long enough to be on the heap"
+    const go: chan<int> = chan(0)
+    const done: chan<int> = chan(0)
+    const c: chan<int> = chan(0)
+    const out: chan<int> = chan(1)
+    fg task_w(m, go, done)
+    fg task_a(m, c, out)
+    go <- 1
+    <-done
+    print(<-out ?? -1)
+    print(len(m.p.tags))
+}

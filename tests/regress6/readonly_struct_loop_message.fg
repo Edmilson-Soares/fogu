@@ -1,0 +1,8 @@
+struct P {
+    x = 0
+}
+fn main() {
+    let ps = [new P(), new P()]
+    for p in ps { p.x = 3 }
+    print(ps[0].x)
+}

@@ -1,0 +1,34 @@
+// Class 10: contains with a user equals works as in Fogu 0.8.9: the equals of the ARGUMENT is called,
+// on the elements in order, and the search stops at the first equal one. Expected: what 0.8.9 prints.
+struct K {
+    name = nil
+    equals(other) {
+        print(`  ${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+fn list(names) {
+    let l = []
+    for n in names { l.push(k(n)) }
+    return l
+}
+fn main() {
+    let l = list(["a", "b", "c"])
+    print("contains a")
+    print(l.contains(k("a")))
+    print("contains c")
+    print(l.contains(k("c")))
+    print("contains z")
+    print(l.contains(k("z")))
+    print("contains in an empty list")
+    let e = []
+    print(e.contains(k("a")))
+    print("contains with a duplicate")
+    let d = list(["x", "b", "b"])
+    print(d.contains(k("b")))
+}

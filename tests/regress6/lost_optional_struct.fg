@@ -1,0 +1,28 @@
+struct In { tags: list<int> = [] }
+struct Out { inner: In? = nil }
+struct Top {
+    o: Out? = nil
+    fn get(): Out? { return self.o }
+}
+fn main() {
+    let t = new Top()
+    let o = new Out()
+    o.inner = new In()
+    t.o = o
+    let g = t.get()
+    if g != nil {
+        // 0.9 knows a variable is not nil after `if x != nil`, not a field: the field is in a variable
+        let i = g.inner
+        if i != nil {
+            i.tags.push(1)
+        }
+    }
+    // 0.9 does not print a struct: print the list inside it
+    let o2 = t.o
+    if o2 != nil {
+        let i2 = o2.inner
+        if i2 != nil {
+            print(i2.tags)
+        }
+    }
+}

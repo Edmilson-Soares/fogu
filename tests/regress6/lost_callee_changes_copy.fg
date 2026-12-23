@@ -1,0 +1,13 @@
+fn put(l, x) { l.push(x) }
+struct Bag {
+    items: list<int> = []
+    fn add(x: int) {
+        let l = self.items
+        put(l, x)
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(3)
+    print(b.items)
+}

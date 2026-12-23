@@ -1,0 +1,25 @@
+// THE RULE, S-B: the same four places without written types share the list, as Fogu 0.8.9 does (its
+// output is the same)
+struct S { xs = [] }
+fn f(l) { l.push(9) }
+fn main() {
+    let s = new S()
+    let a = [1]
+    s.xs = a
+    a.push(3)
+    print(s.xs, a)
+    let a2 = [1]
+    f(a2)
+    a2.push(2)
+    print(a2)
+    let outer = []
+    let a3 = [1]
+    outer.push(a3)
+    a3.push(2)
+    print(outer, a3)
+    let m = {}
+    let a4 = [1]
+    m["k"] = a4
+    a4.push(2)
+    print(m, a4)
+}

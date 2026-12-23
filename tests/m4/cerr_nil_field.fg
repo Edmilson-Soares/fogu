@@ -1,0 +1,6 @@
+struct P { n: int = 0 }
+fn main() {
+    let p = new P()
+    p.n = nil
+    print(p.n)
+}

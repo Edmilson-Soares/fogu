@@ -1,0 +1,29 @@
+// tasks that use the same struct of an any one after the other, or only read it at the same time
+struct P {
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    total(c: chan<int>): int {
+        let n = 0
+        for t in self.tags {
+            <-c
+            n += len(t)
+        }
+        return n
+    }
+}
+fn reader(m: any, c: chan<int>, out: chan<int>) { out <- m.p.total(c) }
+fn main() {
+    let m = { p: new P() }
+    for i in 0..4 { m.p.add(`item-${i}`) }
+    const c: chan<int> = chan(0)
+    const out: chan<int> = chan(2)
+    fg reader(m, c, out)
+    fg reader(m, c, out)
+    for i in 0..8 { c <- 1 }
+    print((<-out ?? 0) + (<-out ?? 0))
+    // both ended: it changes again
+    m.p.add("more")
+    fg reader(m, c, out)
+    for i in 0..5 { c <- 1 }
+    print(<-out ?? 0)
+}

@@ -1,0 +1,17 @@
+// SERIOUS 2: a struct element copied, then a method that changes it
+struct P {
+    n: int = 0
+    fn bump() { self.n += 1 }
+}
+struct W {
+    ps: list<P> = [new P()]
+    fn go() {
+        let p = self.ps[0]
+        p.bump()
+    }
+}
+fn main() {
+    let w = new W()
+    w.go()
+    print(w.ps[0].n)
+}

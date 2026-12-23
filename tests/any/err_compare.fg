@@ -1,0 +1,4 @@
+fn main() {
+    const m = { a: 1 }
+    print(m.a < "x")
+}

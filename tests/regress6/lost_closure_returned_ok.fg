@@ -1,0 +1,9 @@
+fn counter() {
+    let xs = []
+    return fn(x) { xs.push(x) return len(xs) }
+}
+fn main() {
+    let f = counter()
+    f(1)
+    print(f(2))
+}

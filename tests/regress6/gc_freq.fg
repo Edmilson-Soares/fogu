@@ -1,0 +1,25 @@
+// The collector does not walk a big live structure again and again: 200,000 live cycles, and a loop that
+// makes text and drops references to them (0.8.9: 1 s, 80 MB). Argument: the turns of the loop (400000).
+import io from "fogu:io"
+fn main() {
+    let n = 400000
+    if len(io.process.args) > 0 { n = int(io.process.args[0]) }
+    let rows = 200000
+    let db: any = []
+    let prev: any = nil
+    for i in 0..rows {
+        let row = { id: i, prev: prev }
+        row.me = row
+        db.push(row)
+        prev = row
+    }
+    let sum = 0
+    let pad = "y"
+    for i in 0..10 { pad = pad + pad }
+    for i in 0..n {
+        let r = db[(i * 7) % rows]
+        let s = pad + str(i)
+        sum += len(s) + r.id
+    }
+    print(sum)
+}

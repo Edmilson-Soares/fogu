@@ -1,0 +1,13 @@
+// SERIOUS 2: the same inside a for loop
+struct Bag {
+    items: list<int> = []
+    fn add(xs: list<int>) {
+        let l = self.items
+        for x in xs { l.push(x) }
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add([1, 2])
+    print(b.items)
+}

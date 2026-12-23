@@ -1,0 +1,39 @@
+// the other order: task B runs a method that only reads P and waits in its loop; task A then runs a
+// method that changes P
+struct P {
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    refill() {
+        self.tags = []
+        for i in 0..50 { self.tags.push(`junk-number-${i}-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz`) }
+    }
+    total(c: chan<int>): int {
+        let n = 0
+        for t in self.tags {
+            <-c
+            n += len(t)
+        }
+        return n
+    }
+}
+fn task_a(m: any, go: chan<int>, done: chan<int>) {
+    <-go
+    m.p.refill()
+    done <- 1
+}
+fn task_b(m: any, c: chan<int>, out: chan<int>) { out <- m.p.total(c) }
+fn main() {
+    let m = { p: new P() }
+    for i in 0..8 { m.p.add(`item-number-${i}-xxxxxxxxxxxxxxxxxxxxxxxxxxxx`) }
+    const go: chan<int> = chan(0)
+    const done: chan<int> = chan(0)
+    const c: chan<int> = chan(0)
+    const out: chan<int> = chan(1)
+    fg task_b(m, c, out)
+    fg task_a(m, go, done)
+    c <- 1
+    go <- 1
+    <-done
+    for i in 0..7 { c <- 1 }
+    print(<-out ?? -1)
+}

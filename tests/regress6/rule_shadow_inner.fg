@@ -1,0 +1,13 @@
+// a variable of an inner block with the name of an outer one: what the outer one does after the block is
+// not a use of the inner one, so `let b = a` there is a move and `&mut b` changes the one list there is
+fn add(l: &mut list<int>) { l.push(9) }
+fn main() {
+    let a = [1]
+    {
+        let a = [5]
+        let b = a
+        add(&mut b)
+        print(b)
+    }
+    print(a)
+}

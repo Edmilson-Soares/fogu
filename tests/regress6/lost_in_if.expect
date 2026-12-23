@@ -1,0 +1,1 @@
+refuse 'l' is a copy of self.items, so this change is lost

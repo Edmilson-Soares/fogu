@@ -1,0 +1,12 @@
+// Class 4/7: json.stringify of a chain of 200000 maps in an `any`, in main.
+// Expected: the text, or a clear run-time error (never a crash).
+import json from "fogu:json"
+fn check(n: int): bool {
+    let a: any = nil
+    for i in 0..n { a = { next: a } }
+    let s = json.stringify(a)
+    return len(s) == 9 * n + 4
+}
+fn main() {
+    print(check(5), check(200000))
+}

@@ -1,0 +1,16 @@
+index_of b
+  b.equals(a)
+  b.equals(b)
+1
+index_of a
+  a.equals(a)
+0
+index_of z
+  z.equals(a)
+  z.equals(b)
+  z.equals(c)
+-1
+index_of with duplicates
+  a.equals(q)
+  a.equals(a)
+1

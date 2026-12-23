@@ -1,0 +1,13 @@
+// SERIOUS 2 (round 5): a copy of a field changed inside an if, and never read: the change is lost, refused
+struct Bag {
+    items: list<int> = []
+    fn add(x: int) {
+        let l = self.items
+        if x > 0 { l.push(x) }
+    }
+}
+fn main() {
+    let b = new Bag()
+    b.add(1)
+    print(b.items)
+}

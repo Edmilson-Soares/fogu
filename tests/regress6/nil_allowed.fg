@@ -1,0 +1,39 @@
+// Class 9, the positive side: nil into `any`, into `T?` and into a pointer `*T` still compiles and runs.
+extern fn strtoll(s: str, end: *mut u8, base: i32): i64
+struct P {
+    n: int = 0
+    next: P? = nil
+    extra = nil
+}
+fn maybe(b: bool): int? {
+    if b { return 1 }
+    return nil
+}
+fn name(b: bool): String? {
+    if b { return "x" + "y" }
+    return nil
+}
+fn give(x: any): any { return x }
+fn opt(x: int?): int { return x ?? -1 }
+fn main() {
+    let a: any = nil
+    let o: int? = nil
+    let s: String? = nil
+    let p = new P()
+    p.next = nil
+    p.extra = nil
+    let l: list<int?> = [1, nil]
+    l.push(nil)
+    let m: map<str, String?> = { "a": nil }
+    m["b"] = nil
+    const c: chan<any> = chan(2)
+    c <- nil
+    let ptr: *u8 = nil
+    let pm: *mut u8 = nil
+    print(a, o ?? 0, s ?? "none", p.next == nil, p.extra, len(l), len(m), typeof(<-c ?? nil))
+    print(maybe(false) ?? 0, name(false) ?? "none", give(nil), opt(nil), ptr == nil, pm == nil)
+    unsafe { print(strtoll("12", nil, 10)) }
+    a = 1
+    a = nil
+    print(a)
+}

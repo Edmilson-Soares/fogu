@@ -1,0 +1,8 @@
+// a list without a type that went to another task and is used after it is refused: the task cannot share it
+fn f(l: list<int>) { print(l) }
+
+fn main() {
+    let l = [1]
+    fg f(l)
+    print(l)
+}

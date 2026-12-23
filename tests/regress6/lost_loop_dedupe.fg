@@ -1,0 +1,14 @@
+struct S {
+    seen: list<int> = []
+    fn feed(xs: list<int>) {
+        let l = self.seen
+        for x in xs {
+            if !l.contains(x) { l.push(x) }
+        }
+    }
+}
+fn main() {
+    let s = new S()
+    s.feed([1, 2, 1, 3])
+    print(s.seen)
+}

@@ -1,0 +1,20 @@
+// Consts outside the functions, read by tasks.
+import json from "fogu:json"
+const config = { name: "svc", limits: { max: 3, list: [1, "two"] } }
+const table = [config, 1]
+
+fn worker(i, out) {
+    out <- config.limits.max * i + len(table[0].limits.list)
+}
+
+fn main() {
+    const out = chan(8)
+    for i in 0..8 { fg worker(i, out) }
+    let sum = 0
+    for i in 0..8 { sum += <-out }
+    print(sum, config, table[1])
+    print(json.stringify(config))
+    let copy = config.clone()
+    copy.name = "copy"
+    print(copy.name, config.name)
+}

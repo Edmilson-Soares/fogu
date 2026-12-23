@@ -1,0 +1,8 @@
+fn b(g) { return g[0] }
+fn a(g) { return b(g) }
+fn main() {
+    let g = [[1], [2]]
+    let r = a(g)
+    r.push(9)
+    print(g)
+}

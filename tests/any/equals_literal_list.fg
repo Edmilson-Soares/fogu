@@ -1,0 +1,20 @@
+// a list literal of structs is an any once contains or index_of is called on it, as the same list made
+// with push: the argument's equals is called, from the first element, until one is equal (as 0.8.9)
+struct K {
+    name = ""
+    equals(other) {
+        print(`${self.name}.equals(${other.name})`)
+        return self.name == other.name
+    }
+}
+fn k(name) {
+    let x = new K()
+    x.name = name
+    return x
+}
+fn main() {
+    let l = [k("a"), k("b"), k("c")]
+    print(l.contains(k("b")))
+    print(l.index_of(k("c")))
+    print(l.contains(k("z")))
+}

@@ -1,0 +1,36 @@
+// Class 4: a chain of structs N, each with an untyped field `next`, 200000 long, in an `any`: `chan` inside a task.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let head: any = nil
+    for i in 0..n {
+        let x = new N()
+        x.v = i
+        x.next = head
+        head = x
+    }
+    return head
+}
+fn size(n: int): int {
+    let l = 3
+    for i in 0..n { l += len("N{next: , v: }") + len(str(i)) }
+    return l
+}
+fn work(out: chan<int>) {
+    const ch: chan<any> = chan(1)
+    ch <- build(200000)
+    let got = <-ch
+    print(typeof(got))
+    got = nil
+    ch <- build(200000)
+    print("sent twice")
+    out <- 1
+}
+fn main() {
+    const out: chan<int> = chan(1)
+    fg work(out)
+    print(<-out ?? -1)
+}

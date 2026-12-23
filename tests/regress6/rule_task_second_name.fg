@@ -1,0 +1,11 @@
+// THE RULE, S-A: b is a second name of a, and b goes to another task while a is used after it. Fogu
+// 0.8.9 shares the list with the task; a task cannot get a shared list, and a copy would go unseen: refused
+fn work(l: list<int>, c: chan<int>) { l.push(99) c <- len(l) }
+fn main() {
+    let a = [1, 2]
+    const c: chan<int> = chan(1)
+    let b = a
+    fg work(b, c)
+    print(<-c ?? -1)
+    print(a)
+}

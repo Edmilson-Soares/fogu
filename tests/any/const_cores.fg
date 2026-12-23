@@ -1,0 +1,51 @@
+// a const any that keeps typed fields with values of any, read by tasks on every core
+struct In {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+}
+struct S {
+    items: list<any> = []
+    named: map<str, any> = {}
+    maybe: any? = nil
+    inner: In = new In()
+    f: fn(): any = fn() { return nil }
+    ch: chan<int> = chan(8)
+    add(x) { self.items.push(x) self.named[`k${len(self.items)}`] = x self.maybe = x self.inner.add(x) }
+    set(f: fn(): any) { self.f = f }
+}
+fn make(): any {
+    let s = new S()
+    s.add({ a: 1, list: [1, 2, 3] })
+    s.add([4, 5])
+    let kept: any = { n: [7, 8] }
+    s.set(fn(): any { return kept })
+    return s
+}
+const c: any = make()
+fn work(i: int, out: chan<int>) {
+    let sum = 0
+    for n in 0..20000 {
+        let l = c.items
+        let x = l[0]
+        sum += len(x.list) + len(l[1])
+        let m = c.named
+        sum += len(m["k1"].list) + len(c.maybe)
+        sum += len(c.inner.items[0].list)
+        sum += len(c.f().n)
+    }
+    const ch: chan<int> = c.ch
+    ch <- i
+    out <- sum
+}
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..8 { fg work(i, out) }
+    let total = 0
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total)
+    const ch: chan<int> = c.ch
+    let seen = 0
+    for i in 0..8 { seen += <-ch ?? 0 }
+    print(seen)
+    print(c.items, c.named, c.maybe, c.inner)
+}

@@ -1,0 +1,10 @@
+// THE RULE, S-A: a list that goes to another task and is not used after it by any of its names is a
+// move: allowed
+fn work(l: list<int>, c: chan<int>) { l.push(99) c <- len(l) }
+fn main() {
+    let a = [1, 2]
+    const c: chan<int> = chan(1)
+    let b = a
+    fg work(b, c)
+    print(<-c ?? -1)
+}

@@ -1,0 +1,7 @@
+// Class 6: reading a missing key of a typed map<K, V> is an error, as in 0.9.0-beta.1 (not nil).
+fn main() {
+    let m: map<str, int> = { "a": 1 }
+    print(m["a"])
+    print(m["nope"])
+    print("not reached")
+}
