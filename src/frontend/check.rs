@@ -1847,7 +1847,7 @@ impl<'a> Checker<'a> {
     ) -> R<()> {
         let (value, error) = names;
         if matches!(init.kind, ExprKind::Try(_)) {
-            return fail("'?' already takes the error: write 'const v = f()?'", init.span);
+            return fail("'?' already takes the error: write 'const v = f()?', or 'f()?' alone when f returns only error", init.span);
         }
         let call = self.expr(fr, init)?;
         let Type::Fallible(ty) = call.ty else {
@@ -3868,7 +3868,7 @@ impl<'a> Checker<'a> {
                         None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
                         None => {
                             return fail(
-                                "'?' needs a function that returns (T, error) or error: write 'return value, nil', or annotate it, e.g. ': (int, error)'",
+                                "'?' needs a function that returns (T, error) or error: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'",
                                 e.span,
                             )
                         }
