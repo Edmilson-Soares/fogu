@@ -1189,15 +1189,32 @@ impl Installed {
         // the store is what every compilation verifies, also when the copy is already there
         verified(&self.name, &self.folder, &self.integrity, self.place)?;
         let same = |folder: &Path| integrity(folder).is_ok_and(|sum| sum == self.integrity);
-        if !copy.is_dir() || !same(&copy) {
-            // what was built there came from other files
-            let _ = std::fs::remove_dir_all(into);
-            let new = into.with_file_name(format!("{}.{}.new", into.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+        if !same(&copy) {
+            // made whole under another name, and then given its name: a copy that has its name is complete, and
+            // nothing here deletes one that is. Another `fogu` may be doing the same at the same time
+            let beside = |kind: &str| into.with_file_name(format!("{}.{}.{kind}", into.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+            let new = beside("new");
             let _ = std::fs::remove_dir_all(&new);
             let made = self.copy_to(&new).and_then(|_| {
-                std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
-                // another `fogu` may be doing the same: the files have to be the same
-                std::fs::rename(&new, &copy).or_else(|e| if same(&copy) { Ok(()) } else { Err(format!("{}: {e}", copy.display())) })
+                if copy.is_dir() && !same(&copy) {
+                    // a copy that is not the package any more: what was built from it leaves with it, under
+                    // another name first
+                    let old = beside("old");
+                    let _ = std::fs::remove_dir_all(&old);
+                    std::fs::rename(into, &old).map_err(|e| self.cannot(into, e))?;
+                    // if another `fogu` had just put a good one there, it goes back and is the one in use
+                    if same(&old.join(".package")) && std::fs::rename(&old, into).is_ok() {
+                        return Ok(());
+                    }
+                    let _ = std::fs::remove_dir_all(&old);
+                }
+                std::fs::create_dir_all(into).map_err(|e| self.cannot(into, e))?;
+                match std::fs::rename(&new, &copy) {
+                    Ok(()) => Ok(()),
+                    // the one of another `fogu` is there, and it is the package
+                    Err(_) if same(&copy) => Ok(()),
+                    Err(e) => Err(self.cannot(&copy, e)),
+                }
             });
             let _ = std::fs::remove_dir_all(&new);
             made?;
@@ -1206,42 +1223,59 @@ impl Installed {
         Ok(copy)
     }
 
+    /// The copy could not be written: a problem of the folder of the project, not of the package nor of the
+    /// store, of which this says nothing.
+    fn cannot(&self, path: &Path, e: std::io::Error) -> String {
+        format!("cannot write {}: {e}\n  (the copy of the package '{}' from which its native code is built, in the build folder of the project)", path.display(), self.name)
+    }
+
     /// Writes the files in `to` while they are summed.
     fn copy_to(&self, to: &Path) -> Result<(), String> {
         use std::io::Write;
         let refuse = |problem: Problem| refusal(&self.name, &self.folder, &self.integrity, &problem, self.place);
         let mut out: Option<(PathBuf, std::fs::File)> = None;
+        // what could not be written, which is not a problem of what is read
+        let mut unwritten: Option<String> = None;
         let now = checksum(&self.folder, &mut |piece| {
-            match piece {
+            let written = match piece {
                 Piece::File(name) => {
                     let file = to.join(name);
                     let made = std::fs::create_dir_all(file.parent().unwrap_or(to)).and_then(|_| std::fs::File::create(&file));
-                    let made = made.map_err(|e| format!("{}: {e}", file.display()))?;
                     // a script that the build of the package runs can still run. Who may run a file is not in
                     // the checksum; what the file has is
                     #[cfg(unix)]
-                    {
+                    let made = made.and_then(|made| {
                         use std::os::unix::fs::PermissionsExt;
                         if std::fs::metadata(self.folder.join(name)).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
-                            made.set_permissions(std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", file.display()))?;
+                            made.set_permissions(std::fs::Permissions::from_mode(0o755))?;
                         }
+                        Ok(made)
+                    });
+                    match made {
+                        Ok(made) => Ok(out = Some((file, made))),
+                        Err(e) => Err(self.cannot(&file, e)),
                     }
-                    out = Some((file, made));
                 }
                 Piece::Bytes(bytes) => {
                     let (file, out) = out.as_mut().expect("the name comes first");
-                    out.write_all(bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+                    out.write_all(bytes).map_err(|e| self.cannot(file, e))
                 }
-            }
-            Ok(())
-        })
-        .map_err(|e| refuse(Problem::Unusable(e)))?;
+            };
+            written.map_err(|e| {
+                unwritten = Some(e);
+                String::new()
+            })
+        });
         drop(out);
+        if let Some(e) = unwritten {
+            return Err(e);
+        }
+        let now = now.map_err(|e| refuse(Problem::Unusable(e)))?;
         if now != self.integrity {
             return Err(refuse(Problem::Changed(now, Vec::new())));
         }
         // a package may have no files in its folders, and the folder has to exist
-        std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))
+        std::fs::create_dir_all(to).map_err(|e| self.cannot(to, e))
     }
 }
 

@@ -84,14 +84,25 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
 }
 
 /// `home` is `<package>@<key>`: what was built of the same package with another checksum, or by another
-/// compiler, is of no use any more.
+/// compiler, is of no use any more. Nor is `<package>`, where it was built before the checksum was in the name,
+/// nor what another `fogu` was making an hour ago and left (`<package>@<key>.<process>.new`).
 fn forget_others(home: &Path) {
     let (Some(parent), Some(own)) = (home.parent(), home.file_name().and_then(|n| n.to_str())) else { return };
     let Some((package, _)) = own.rsplit_once('@') else { return };
+    let key = |text: &str| text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit());
     for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
         let other = e.file_name().to_string_lossy().into_owned();
-        let same_package = other.rsplit_once('@').is_some_and(|(p, key)| p == package && key.len() == 16);
-        if other != own && same_package && e.file_type().is_ok_and(|t| t.is_dir()) {
+        let left = || e.metadata().and_then(|m| m.modified()).is_ok_and(|then| then.elapsed().is_ok_and(|age| age.as_secs() > 3600));
+        let useless = match other.rsplit_once('@') {
+            None => other == package,
+            Some((name, rest)) if name == package => match rest.split('.').collect::<Vec<_>>().as_slice() {
+                [other_key] => key(other_key) && other != own,
+                [other_key, process, "new" | "old"] => key(other_key) && process.bytes().all(|b| b.is_ascii_digit()) && left(),
+                _ => false,
+            },
+            Some(_) => false,
+        };
+        if useless && e.file_type().is_ok_and(|t| t.is_dir()) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
