@@ -45,9 +45,10 @@
 #   checktime S      `fogu check` must finish in S seconds (a check that is linear in the size of the program)
 #   maxtime S [N]    the -O2 executable (no gmalloc, FOGU_MEMCHECK=1) must finish in S seconds, with
 #                    FOGU_CORES=N if N is given
-#   timecmp X N A B  the CPU time (user + sys) of the -O2 executable at FOGU_CORES=N with the arguments A must be
-#                    at most X times that with the arguments B (commas for spaces), the best of 2 runs each: a
-#                    bound that the load of the machine changes for both runs alike
+#   timecmp X N A B [F] the CPU time (user + sys) of the -O2 executable at FOGU_CORES=N with the arguments A must
+#                    be at most X times that with the arguments B (commas for spaces), the best of 2 runs each: a
+#                    bound that the load of the machine changes for both runs alike. F: at least F seconds as the
+#                    base (a short run takes 0.3 s one time and 0.6 the next)
 #
 # Each program is run with `fogu run`, and as executables built with `-O0 --no-opt` and with `-O2`;
 # on macOS each executable is also run with DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib.
@@ -199,7 +200,7 @@ for name in $names; do
   fi
   tc=$(opt timecmp); [ -n "$REGRESS_QUICK" ] && tc=""
   if [ -n "$tc" ] && [ -x "$tmp/O2" ]; then
-    set -- $tc; x=$1; tn=$2; ta=$3; tb=$4; cpus=""
+    set -- $tc; x=$1; tn=$2; ta=$3; tb=$4; tf=${5:-0}; cpus=""
     for a in $ta $tb; do
       best=""
       for k in 1 2; do
@@ -211,7 +212,8 @@ for name in $names; do
       cpus="$cpus $best"
     done
     set -- $cpus
-    if [ "$(echo "$1 > $2 * $x" | bc)" = 1 ]; then why="CPU $1 s with $ta > $x x $2 s with $tb"; note "timecmp FOGU_CORES=$tn"; fi
+    tbase=$2; [ "$(echo "$tbase < $tf" | bc)" = 1 ] && tbase=$tf
+    if [ "$(echo "$1 > $tbase * $x" | bc)" = 1 ]; then why="CPU $1 s with $ta > $x x $tbase s ($2 s with $tb, at least $tf s)"; note "timecmp FOGU_CORES=$tn"; fi
     echo "  timecmp $name FOGU_CORES=$tn: $ta -> $1 s, $tb -> $2 s" | tee -a "$results"
   fi
   rc=$(opt rsscmp); [ -n "$REGRESS_QUICK" ] && rc=""

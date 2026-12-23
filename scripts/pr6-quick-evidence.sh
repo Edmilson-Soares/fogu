@@ -53,16 +53,20 @@ regress6() {
 }
 
 # a copy of a suite's run.sh that runs each program in the two modes, in a folder of links to the suite
-prep_suite() { # suite modes (jit, or both): a folder of links to the suite, with a run.sh of those modes
-  s=$1; m=$2; d=$out/suites/$s
-  case $m in jit) loop='"jit -O2"'; list='jit:-O2' ;; *) loop='"jit -O2" "build run -O2"'; list='jit:-O2 build:run:-O2' ;; esac
+prep_suite() { # suite modes (jit, build, or both) [folder]: links to the suite, with a run.sh of those modes
+  s=$1; m=$2; d=$out/suites/${3:-$s}
+  case $m in
+    jit) loop='"jit -O2"'; list='jit:-O2' ;;
+    build) loop='"build run -O2"'; list='build:run:-O2' ;;
+    *) loop='"jit -O2" "build run -O2"'; list='jit:-O2 build:run:-O2' ;;
+  esac
   mkdir -p "$d"
   for f in "$here/tests/$s"/*; do ln -s "$f" "$d/$(basename "$f")"; done
   rm "$d/run.sh"
   LOOP=$loop LIST=$list perl -pe 's/for mode in [^;]*; do/for mode in $ENV{LOOP}; do/; s/modes="(?!check)[^"]*"/modes="$ENV{LIST}"/' \
     "$here/tests/$s/run.sh" >"$d/run.sh"
 }
-run_suite() { # suite cores
+run_suite() { # folder cores
   s=$1; n=$2; d=$out/suites/$s
   FOGU_CORES=$n FOGU=$fogu sh "$d/run.sh" >"$d/log" 2>&1; r=$?
   echo "$s FOGU_CORES=$n: exit $r, $(grep -c '^done' "$d/log") done, $(grep -c '^FAIL' "$d/log") FAIL lines"
@@ -71,10 +75,11 @@ run_suite() { # suite cores
 }
 suites() {
   rm -rf "$out/suites"
-  for s in m1 m2 m3 m4 m5 std; do prep_suite $s both; done
+  for s in m1 m2 m3 m4 m5; do prep_suite $s both; done
+  prep_suite std jit std-jit; prep_suite std build std-build
   prep_suite any jit
   {
-    for s in m1 m4 m5 std; do run_suite $s 1 & done
+    for s in m1 m4 m5 std-jit std-build; do run_suite $s 1 & done
     for s in m2 m3 any; do run_suite $s 4 & done
     wait
   } >"$out/suites.detail"
@@ -134,8 +139,9 @@ collector() {
   # M2: gc_freq_x, CPU with 200000 live rows at most 4 x that with 2000, at 4 cores
   FOGU_CORES=4 /usr/bin/time -p "$b/gc_freq_x" 200000 >/dev/null 2>"$b/e5"; a=$(cpu "$b/e5")
   FOGU_CORES=4 /usr/bin/time -p "$b/gc_freq_x" 2000 >/dev/null 2>"$b/e6"; c=$(cpu "$b/e6")
-  echo "M2 gc_freq_x FOGU_CORES=4: 200000 -> $a s, 2000 -> $c s (bound 4 x)"
-  [ "$(echo "$a <= $c * 4" | bc)" = 1 ] || r=1
+  [ "$(echo "$c < 0.5" | bc)" = 1 ] && c2=0.5 || c2=$c
+  echo "M2 gc_freq_x FOGU_CORES=4: 200000 -> $a s, 2000 -> $c s (bound 4 x max(that, 0.5 s))"
+  [ "$(echo "$a <= $c2 * 4" | bc)" = 1 ] || r=1
   # M3: libgmalloc on small programs (DYLD_INSERT_LIBRARIES set in the child, as regress6's limit.pl does)
   if [ -f /usr/lib/libgmalloc.dylib ]; then
     for p in "gc_xcore 1000" "gc_big_text 30"; do
@@ -154,9 +160,9 @@ echo "pr6-quick: $(cd "$here" && git rev-parse --short HEAD), fogu $(shasum "$fo
 start=$(now)
 # the budgets add up to 300 s: the quick tier never takes more than 5 minutes
 part regress6 45
-part suites 170
+part suites 185
 part diff089 45
-part classes 15
-part collector 20
+part classes 10
+part collector 15
 total=$(perl -e 'printf "%.1f", $ARGV[1] - $ARGV[0]' "$start" "$(now)")
 if [ -z "$failed" ]; then echo "pr6-quick: PASS in $total s" | tee -a "$log"; else echo "pr6-quick: FAIL$failed in $total s" | tee -a "$log"; exit 1; fi
