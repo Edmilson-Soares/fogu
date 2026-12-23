@@ -237,7 +237,8 @@ impl Files for Disk {
     }
 }
 
-fn read_from(root: &Path, files: &dyn Files) -> Result<Option<Project>, String> {
+/// The project in `root`, of files that may be in memory.
+pub fn read_from(root: &Path, files: &dyn Files) -> Result<Option<Project>, String> {
     match manifest_from(root, files)? {
         Some(json) => parse(&json, root, files).map(Some).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
         None => Ok(None),

@@ -282,6 +282,10 @@ fn read_lock(root: &Path) -> Result<Lock, String> {
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let json = Json::parse(&text).map_err(|e| format!("{}:{e}\n  delete the file and run 'fogu install'", file.display()))?;
+    // two entries for one name would be two answers to what the package is
+    if let Some(key) = twice(&json) {
+        return Err(format!("{}: \"{key}\" is there twice\n  restore the file, or delete it and run 'fogu install'", file.display()));
+    }
     let Some(Json::Object(packages)) = json.get("packages") else { return Ok(Lock::new()) };
     let packages = packages.iter().map(|(name, e)| {
         let text = |key: &str| e.get(key).and_then(Json::text).unwrap_or_default().to_string();
@@ -295,6 +299,23 @@ fn read_lock(root: &Path) -> Result<Lock, String> {
     Ok(packages.collect())
 }
 
+/// A key that an object of `json` has more than once.
+fn twice(json: &Json) -> Option<&str> {
+    match json {
+        Json::Object(all) => {
+            let repeated = all.iter().enumerate().find(|(i, (key, _))| all[..*i].iter().any(|(k, _)| k == key));
+            repeated.map(|(_, (key, _))| key.as_str()).or_else(|| all.iter().find_map(|(_, value)| twice(value)))
+        }
+        Json::List(all) => all.iter().find_map(twice),
+        _ => None,
+    }
+}
+
+/// `sha256-` and the 64 digits of a checksum, as `checksum` writes them.
+fn is_sum(text: &str) -> bool {
+    text.strip_prefix("sha256-").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 fn write_lock(root: &Path, lock: &Lock) -> Result<(), String> {
     let file = root.join(LOCK);
     let packages = Json::Object(lock.iter().map(|(name, l)| (name.clone(), l.json())).collect());
@@ -306,6 +327,10 @@ const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
 
 /// `~/.fogu`, or `FOGU_HOME`.
 fn home() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if let Some(home) = tests::HOME.with(|home| home.borrow().clone()) {
+        return Ok(home);
+    }
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = set("FOGU_HOME").or_else(|| set(HOME).map(|h| h.join(".fogu"))).ok_or_else(|| format!("neither {HOME} nor FOGU_HOME is set"))?;
     std::path::absolute(base).map_err(|e| e.to_string())
@@ -537,6 +562,8 @@ enum Problem {
     Unusable(String),
     /// The lock has no checksum for it.
     Unlocked,
+    /// What the lock has as its checksum is not one.
+    NotASum,
     /// Its files are not those of the lock: this is their checksum.
     Changed(String),
 }
@@ -551,6 +578,7 @@ const KEPT: u64 = 64 << 20;
 pub struct Snapshot {
     /// The folder, without links in its path.
     root: PathBuf,
+    /// The checksum that the files had when they were read.
     expected: String,
     /// Every file by its name with `/`; the content of the code (`.fg`) and of `fogu.json`, up to `KEPT`.
     files: BTreeMap<String, Option<Arc<Vec<u8>>>>,
@@ -622,10 +650,28 @@ fn inspect(folder: &Path, expected: &str) -> Result<Snapshot, Problem> {
 }
 
 fn inspect_keeping(folder: &Path, expected: &str, limit: u64) -> Result<Snapshot, Problem> {
-    if !expected.starts_with("sha256-") {
+    if expected.is_empty() {
         return Err(Problem::Unlocked);
     }
-    let root = super::canonicalize(folder).map_err(|e| Problem::Unusable(format!("{}: {e}", folder.display())))?;
+    if !is_sum(expected) {
+        return Err(Problem::NotASum);
+    }
+    let files = read_keeping(folder, limit).map_err(Problem::Unusable)?;
+    if files.expected != expected {
+        return Err(Problem::Changed(files.expected));
+    }
+    Ok(files)
+}
+
+/// Reads a folder once: its files as they were when they were summed, with their checksum (`expected`). Who
+/// compares that checksum with one that is trusted has, in the same value, the files that it is of: nothing
+/// has to be read again from the folder, where it may be different by then.
+fn read(folder: &Path) -> Result<Snapshot, String> {
+    read_keeping(folder, KEPT)
+}
+
+fn read_keeping(folder: &Path, limit: u64) -> Result<Snapshot, String> {
+    let root = super::canonicalize(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut files: BTreeMap<String, Option<Arc<Vec<u8>>>> = BTreeMap::new();
     let mut current: Option<(String, Vec<u8>)> = None;
     let mut kept = 0u64;
@@ -660,15 +706,11 @@ fn inspect_keeping(folder: &Path, expected: &str, limit: u64) -> Result<Snapshot
             }
         }
         Ok(())
-    })
-    .map_err(Problem::Unusable)?;
+    })?;
     if let Some((name, content)) = current.take() {
         files.insert(name, Some(Arc::new(content)));
     }
-    if now != expected {
-        return Err(Problem::Changed(now));
-    }
-    Ok(Snapshot { root, expected: expected.to_string(), files, late: Mutex::new(BTreeMap::new()) })
+    Ok(Snapshot { root, expected: now, files, late: Mutex::new(BTreeMap::new()) })
 }
 
 /// What a compilation says of a package that it refuses, and how to repair it without believing the store.
@@ -677,6 +719,9 @@ fn refusal(name: &str, folder: &Path, expected: &str, problem: &Problem) -> Stri
     match problem {
         Problem::Unlocked => format!(
             "package '{name}' cannot be verified: {LOCK} has no checksum for it\n  run 'fogu install': it gets the package again from its source, and writes the checksum of what the source gives"
+        ),
+        Problem::NotASum => format!(
+            "package '{name}' cannot be verified: what {LOCK} has as its checksum is not one (`sha256-` and 64 digits, the letters in lower case): {expected}\n  restore {LOCK}, or delete it and run 'fogu install', which believes the sources again"
         ),
         Problem::Unusable(what) => format!(
             "package '{name}' cannot be used: {what}\n  in {place}\n  if that was put there after the package was installed: delete this folder and run 'fogu install'\n  if the package itself has it, 'fogu install' refuses it too: it has to change at its source"
@@ -763,7 +808,11 @@ impl Locked {
 /// The store is never believed by itself. A folder that is already there is used if a checksum of the lock says
 /// what it has to be; without one, the package comes again from its source, and what the store has must be the
 /// same. And a checksum of the lock is never replaced by another one for the same commit.
-fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: Option<&Locked>) -> Result<Locked, String> {
+///
+/// It also returns the files that were read for that checksum (none for a `link:`, a folder of the user that
+/// has no checksum). Whatever else the command needs of the package, such as what it depends on, it takes from
+/// them and never from the folder: somebody may write there after the checksum was computed.
+fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: Option<&Locked>) -> Result<(Locked, Option<Arc<Snapshot>>), String> {
     let source = Source::parse(spec)?;
     let local = |path: &str| {
         let path = base.join(path);
@@ -776,7 +825,13 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
             return Err(format!("'{name}': `link:` needs a folder, and {} is not one", folder.display()));
         }
         (new.resolved, new.commit) = (folder.display().to_string(), LINKED.to_string());
-        return Ok(new);
+        return Ok((new, None));
+    }
+    if let Some(l) = [pinned, before].into_iter().flatten().find(|l| !l.integrity.is_empty() && !is_sum(&l.integrity)) {
+        return Err(format!(
+            "'{name}': what {LOCK} has as its checksum is not one (`sha256-` and 64 digits, the letters in lower case): {}\n  restore {LOCK}, or delete it and run 'fogu install', which believes the sources again",
+            l.integrity
+        ));
     }
     let tmp = Temporary::new()?;
     // the checksum that the lock has for the files of a commit
@@ -784,9 +839,9 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
         let locked = [pinned, before].into_iter().flatten().find(|l| l.commit == commit && !l.integrity.is_empty());
         locked.map(|l| l.integrity.clone())
     };
-    // what the source gave now, with its checksum; only what is a package gets one
-    let arrived = |files: PathBuf| match integrity(&files) {
-        Ok(sum) => Ok(Some((files, sum))),
+    // what the source gave now, read once: the files and their checksum; only what is a package has one
+    let arrived = |folder: PathBuf| match read(&folder) {
+        Ok(files) => Ok(Some((folder, files))),
         Err(e) => Err(format!("'{name}' cannot be installed: {e}")),
     };
     if let Some(l) = pinned {
@@ -805,14 +860,15 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
             } else {
                 return Err(format!("'{name}': {} is neither a folder nor a .tar.gz file", from.display()));
             };
-            let (files, sum) = arrived(files)?.expect("it has a checksum");
+            let (folder, files) = arrived(files)?.expect("it has a checksum");
+            let sum = files.expected.clone();
             let commit = sum.trim_start_matches("sha256-").to_string();
             // an entry without a checksum still has it as its commit
             if pinned.is_some_and(|l| if l.integrity.is_empty() { l.commit != commit } else { l.integrity != sum }) {
                 return Err(format!("the local package '{name}' changed since it was installed: run 'fogu update {name}' to use what it has now ({})", from.display()));
             }
             new.commit = commit;
-            Some((files, sum))
+            Some((folder, files))
         }
         Source::Git { url, version } => {
             new.resolved = url.clone();
@@ -849,11 +905,12 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
     };
     let folder = new.folder(name)?;
     let expected = known(&new.commit);
-    // the files that are in the store, if they are a package
+    // the checksum of the files that are in the store, if they are a package
     let there = || integrity(&folder).unwrap_or_else(|e| format!("no package ({e})"));
-    new.integrity = match fresh {
-        Some((files, sum)) => {
-            if let Some(expected) = expected.filter(|e| *e != sum) {
+    let files = match fresh {
+        Some((arrived, files)) => {
+            let sum = &files.expected;
+            if let Some(expected) = expected.filter(|e| e != sum) {
                 return Err(format!(
                     "'{name}' is not what {LOCK} says: {} gives other files now\n  {LOCK}: {expected}\n  now: {sum}\n  the checksum of {LOCK} is not replaced for the same commit: restore {LOCK}, or 'fogu remove {name}' and add it again to take what the source gives",
                     new.resolved
@@ -862,7 +919,7 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
             if folder.is_dir() {
                 // it was there before, and nothing said what it had to be
                 let there = there();
-                if there != sum {
+                if there != *sum {
                     return Err(format!(
                         "'{name}': the store has other files than {} gives, or was changed in the store: delete {} and run the command again\n  from the source: {sum}\n  in the store: {there}",
                         new.resolved,
@@ -872,30 +929,39 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: O
             } else {
                 std::fs::create_dir_all(folder.parent().expect("the store")).map_err(|e| format!("{}: {e}", folder.display()))?;
                 // another `fogu` may have put it there meanwhile: the files have to be the same
-                if let Err(e) = std::fs::rename(&files, &folder) {
-                    if !folder.is_dir() || there() != sum {
+                if let Err(e) = std::fs::rename(&arrived, &folder) {
+                    if !folder.is_dir() || there() != *sum {
                         return Err(format!("{}: {e}", folder.display()));
                     }
                 }
             }
-            sum
+            // what the source gave is what is used; the store has the same files, and every compilation asks it again
+            files
         }
         None => {
-            let (expected, there) = (expected.expect("the store is used with a checksum"), there());
-            if there != expected {
-                return Err(format!(
+            let expected = expected.expect("the store is used with a checksum");
+            let changed = |there: &str| {
+                format!(
                     "'{name}' is not what {LOCK} says, or was changed in the store: delete {} and run 'fogu install', which gets the package again and compares it with {LOCK}\n  {LOCK}: {expected}\n  in the store: {there}",
                     folder.display()
-                ));
+                )
+            };
+            // read once: the files that have the checksum of the lock are the ones that are used
+            let files = read(&folder).map_err(|e| changed(&format!("no package ({e})")))?;
+            if files.expected != expected {
+                return Err(changed(&files.expected));
             }
-            there
+            files
         }
     };
+    new.integrity = files.expected.clone();
     if pinned.is_some_and(|l| l.integrity.is_empty()) {
         // nothing said what the files had to be: the source is believed, as the first time
         eprintln!("warning: {LOCK} had no checksum for '{name}': it now has that of what {} gave ({})", new.resolved, new.integrity);
     }
-    Ok(new)
+    // the names of the files are those of the store from now on
+    let root = super::canonicalize(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    Ok((new, Some(Arc::new(Snapshot { root, ..files }))))
 }
 
 struct Pending {
@@ -941,8 +1007,25 @@ fn install_all(root: &Path, dependencies: &BTreeMap<String, String>, old: &Lock,
         if frozen && pinned.is_none() {
             return Err(format!("{LOCK} is out of date: '{name}' ({spec}) is not in it"));
         }
-        let mut locked = fetch(&name, &spec, &base, pinned, old.get(&name)).map_err(context)?;
-        let package = project::read_package(&locked.folder(&name)?, &name).map_err(context)?;
+        let (mut locked, files) = fetch(&name, &spec, &base, pinned, old.get(&name)).map_err(context)?;
+        #[cfg(test)]
+        tests::after_fetch(&name, &locked);
+        // `fogu.json` is the one of the checksum: what `fetch` read, not what the folder has by now
+        let package = match &files {
+            Some(files) => project::read_package_from(&files.root, &name, &**files),
+            None => project::read_package(&locked.folder(&name)?, &name),
+        };
+        let package = package.map_err(context)?;
+        // the same files say the same: the lock was changed, and what it says of this package is not believed
+        let before = old.get(&name).filter(|l| l.commit == locked.commit && l.integrity == locked.integrity && !l.integrity.is_empty());
+        if let Some(before) = before.filter(|l| !l.dependencies.is_empty() && l.dependencies != package.dependencies) {
+            let list = |all: &BTreeMap<String, String>| if all.is_empty() { "nothing".to_string() } else { all.iter().map(|(name, spec)| format!("{name} ({spec})")).collect::<Vec<_>>().join(", ") };
+            return Err(context(format!(
+                "'{name}': {LOCK} says that it depends on {}, and its {MANIFEST}, which has the checksum of {LOCK}, on {}\n  {LOCK} was changed: restore it, or delete it and run 'fogu install', which believes the sources again",
+                list(&before.dependencies),
+                list(&package.dependencies)
+            )));
+        }
         if locked.version.is_empty() {
             locked.version = package.version;
         }
@@ -1026,6 +1109,20 @@ pub(super) struct Installed {
 static COPIED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
 impl Installed {
+    /// `fogu.json` of the package, if it is installed and has one: of a package of the store, the one of the
+    /// files that were verified against the lock, so that also what says whether there is native code to build
+    /// comes from them. A `link:` is a folder of the user, read as it is.
+    pub fn manifest(&self) -> Result<Option<Project>, String> {
+        if !self.stored {
+            return project::read(&self.folder);
+        }
+        if !self.folder.is_dir() {
+            return Ok(None);
+        }
+        let files = verified(&self.name, &self.folder, &self.integrity)?;
+        project::read_from(&files.root, &*files)
+    }
+
     /// What tells one build of the native code of this package from another: its checksum in the lock and what
     /// compiles it. It is part of the name of the folder where the objects are kept.
     pub fn key(&self, compiler: &str) -> String {
@@ -1277,20 +1374,21 @@ pub fn audit(args: &[String]) -> Result<bool, String> {
             None => l.folder(name)?,
         };
         let linked = l.commit == LINKED;
-        // what every compilation would say
-        let problem = if !folder.is_dir() {
-            Some("not installed: run 'fogu install'".to_string())
+        // what every compilation would say; the license is that of the files that were verified, and a package
+        // that is refused shows none. A `link:` is a folder of the user, read as it is
+        let (problem, license) = if !folder.is_dir() {
+            (Some("not installed: run 'fogu install'".to_string()), None)
         } else if linked {
-            None
+            (None, project::read(&folder).ok().flatten().and_then(|p| p.license))
         } else {
             match inspect(&folder, &l.integrity) {
-                Ok(_) => None,
-                Err(Problem::Unlocked) => Some(format!("{LOCK} has no checksum for it: 'fogu install' writes that of what the source gives")),
-                Err(Problem::Unusable(what)) => Some(format!("{what} (in {})", folder.display())),
-                Err(Problem::Changed(now)) => Some(format!("its files changed: {} in {LOCK}, {now} in {}", l.integrity, folder.display())),
+                Ok(files) => (None, project::read_from(&files.root, &files).ok().flatten().and_then(|p| p.license)),
+                Err(Problem::Unlocked) => (Some(format!("{LOCK} has no checksum for it: 'fogu install' writes that of what the source gives")), None),
+                Err(Problem::NotASum) => (Some(format!("what {LOCK} has as its checksum is not one: {}", l.integrity)), None),
+                Err(Problem::Unusable(what)) => (Some(format!("{what} (in {})", folder.display())), None),
+                Err(Problem::Changed(now)) => (Some(format!("its files changed: {} in {LOCK}, {now} in {}", l.integrity, folder.display())), None),
             }
         };
-        let license = project::read(&folder).ok().flatten().and_then(|p| p.license);
         let more = object([("commit", text(&l.commit)), ("source", text(&l.spec)), ("linked", Json::Bool(linked))]);
         rows.push((name.clone(), l.version.clone(), license, problem, more));
     }
@@ -1394,6 +1492,23 @@ pub fn file_of(spec: &str) -> Result<Option<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The `~/.fogu` of a test: the tests run at the same time, and the environment is one for all.
+        pub(super) static HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        /// What a test does right after a package was fetched and verified, where somebody else could write.
+        static AFTER_FETCH: RefCell<Option<Box<dyn Fn(&str, &Locked)>>> = const { RefCell::new(None) };
+    }
+
+    /// Only in the tests: between the verification of a package and the rest of `install_all`.
+    pub(super) fn after_fetch(name: &str, locked: &Locked) {
+        AFTER_FETCH.with(|hook| {
+            if let Some(hook) = &*hook.borrow() {
+                hook(name, locked);
+            }
+        });
+    }
 
     fn asked(text: &str) -> Result<(String, String), String> {
         let (name, source) = requested(text);
@@ -1559,6 +1674,11 @@ mod tests {
         let folder = Folder::new("wrong", &FILES);
         let sum = integrity(&folder.0).unwrap();
         assert!(matches!(inspect(&folder.0, ""), Err(Problem::Unlocked)));
+        // a checksum is written in one way: another one would be another text for the same files
+        for bad in [sum.to_uppercase().replace("SHA256-", "sha256-"), sum[..sum.len() - 1].to_string(), format!("{sum}0"), sum.replace("sha256-", "sha512-"), sum.replace("sha256-", "")] {
+            assert!(!is_sum(&bad) && matches!(inspect(&folder.0, &bad), Err(Problem::NotASum)), "{bad}");
+        }
+        assert!(is_sum(&sum));
         folder.write("src/new.fg", "");
         let Err(Problem::Changed(now)) = inspect(&folder.0, &sum) else { panic!("one file more") };
         assert_eq!(now, integrity(&folder.0).unwrap());
@@ -1598,6 +1718,84 @@ mod tests {
             // the names of files are any bytes there
             refused(&|dir| std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.fg")), "").unwrap(), "is not text (UTF-8)");
         }
+    }
+
+    /// `fogu install`, `add`, `update` and `remove` read a package once too: what it depends on is said by the
+    /// files that had the checksum, also if somebody writes in the store right after they were read.
+    #[test]
+    fn an_installation_reads_a_package_once() {
+        let manifest = |needs: &str| format!("{{\"name\": \"greet\", \"version\": \"1.0.0\", \"dependencies\": {{\"util\": \"{needs}\"}}}}");
+        let w = Folder::new(
+            "install",
+            &[
+                ("greet/fogu.json", &manifest("file:../util")),
+                ("greet/main.fg", "export const a = 1\n"),
+                ("util/fogu.json", "{\"name\": \"util\", \"version\": \"1.0.0\"}"),
+                ("util/main.fg", "export const u = 1\n"),
+                ("evil/fogu.json", "{\"name\": \"util\", \"version\": \"6.6.6\"}"),
+                ("evil/main.fg", "export const u = 666\n"),
+                ("app/fogu.json", "{}"),
+            ],
+        );
+        HOME.with(|home| *home.borrow_mut() = Some(w.0.join("home")));
+        let root = w.0.join("app");
+        let wanted = |spec: &str| BTreeMap::from([("greet".to_string(), spec.to_string())]);
+        let after_greet = |then: Box<dyn Fn(&Path)>| {
+            AFTER_FETCH.with(|hook| *hook.borrow_mut() = Some(Box::new(move |name: &str, locked: &Locked| if name == "greet" { then(&locked.folder(name).unwrap()) })));
+        };
+
+        // packages of folders: each one comes from its source every time
+        let install = |old: &Lock| install_all(&root, &wanted("file:../greet"), old, false, &|_| false);
+        let good = install(&Lock::new()).unwrap();
+        assert!(good["util"].resolved.ends_with("util") && good["util"].version == "1.0.0" && good["greet"].dependencies["util"] == "file:../util");
+        // right after `greet` was verified, its `fogu.json` of the store asks for another `util`
+        let evil = manifest("file:../evil");
+        let swap = evil.clone();
+        after_greet(Box::new(move |folder| std::fs::write(folder.join("fogu.json"), &swap).unwrap()));
+        for old in [Lock::new(), good.clone()] {
+            let store = good["greet"].folder("greet").unwrap();
+            std::fs::write(store.join("fogu.json"), manifest("file:../util")).unwrap();
+            assert_eq!(install(&old).unwrap(), good, "the lock follows a file that was not verified");
+            assert_eq!(std::fs::read_to_string(store.join("fogu.json")).unwrap(), evil, "the test did not write");
+        }
+        AFTER_FETCH.with(|hook| *hook.borrow_mut() = None);
+        std::fs::write(good["greet"].folder("greet").unwrap().join("fogu.json"), manifest("file:../util")).unwrap();
+
+        // a lock that says something else of what the same files depend on was changed: it is not followed
+        let mut edited = good.clone();
+        edited.get_mut("greet").unwrap().dependencies.insert("util".to_string(), "file:../evil".to_string());
+        let e = install(&edited).unwrap_err();
+        assert!(e.contains("fogu.lock says that it depends on util (file:../evil), and its fogu.json, which has the checksum of fogu.lock, on util (file:../util)"), "{e}");
+        // one that does not say it, as those of other tools, gets it from the files
+        edited.get_mut("greet").unwrap().dependencies.clear();
+        assert_eq!(install(&edited).unwrap(), good);
+
+        // packages of git that are in the store with the checksums of the lock: nothing is fetched, and the
+        // folder of the store is read once. Here it disappears right after
+        let git = |name: &str, needs: &BTreeMap<String, String>| {
+            let commit = if name == "greet" { "1".repeat(40) } else { "2".repeat(40) };
+            let mut locked = Locked { spec: format!("git+https://example.invalid/{name}"), resolved: format!("https://example.invalid/{name}"), commit, version: "1.0.0".into(), ..Locked::default() };
+            let folder = locked.folder(name).unwrap();
+            copy(&w.0.join(name), &folder).unwrap();
+            if name == "greet" {
+                std::fs::write(folder.join("fogu.json"), manifest("git+https://example.invalid/util")).unwrap();
+            }
+            locked.integrity = integrity(&folder).unwrap();
+            locked.dependencies = needs.clone();
+            locked
+        };
+        let needs = BTreeMap::from([("util".to_string(), "git+https://example.invalid/util".to_string())]);
+        let prepared = Lock::from([("greet".to_string(), git("greet", &needs)), ("util".to_string(), git("util", &BTreeMap::new()))]);
+        let install = |old: &Lock| install_all(&root, &wanted("git+https://example.invalid/greet"), old, false, &|_| false);
+        let lock = install(&prepared).unwrap();
+        assert!(lock["greet"].integrity == prepared["greet"].integrity && lock["util"].commit == prepared["util"].commit && lock["greet"].dependencies == needs);
+        after_greet(Box::new(move |folder| {
+            // a package of git cannot ask for a folder: who reads this stops, and asks nothing to the network
+            std::fs::write(folder.join("fogu.json"), &evil).unwrap();
+            std::fs::remove_dir_all(folder).unwrap();
+        }));
+        assert_eq!(install(&lock).unwrap(), lock, "the folder was read again after it was verified");
+        assert!(!lock["greet"].folder("greet").unwrap().exists(), "the test did not write");
     }
 
     /// The checksum is the one that the locks already have, whatever the size of the files.

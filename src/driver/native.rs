@@ -55,8 +55,8 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
         return Err(format!("{}: \"link\": {name}: there is no package with this name", project.root.join(MANIFEST).display()));
     }
     for installed in packages {
-        // only to know whether there is something to build: what is built is read after it is verified
-        let Some(mut package) = project::read(&installed.folder)?.filter(|p| !p.link.is_empty()) else { continue };
+        // of the files that were verified: a package of the lock may have native code also if nothing imports it
+        let Some(mut package) = installed.manifest()?.filter(|p| !p.link.is_empty()) else { continue };
         if installed.downloaded && !allowed.contains(&&installed.name) {
             return Err(format!(
                 "the package '{}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{}\": \"package\" }}\n",
@@ -71,6 +71,8 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
             let home = folder.join(&name);
             forget_others(&home);
             let root = installed.private_copy(&home)?;
+            // the copy is in `build/` of the project, which is trusted as the project is, and was just summed:
+            // its `fogu.json` has the paths of the copy, and is the same text as the verified one
             package = project::read(&root)?.ok_or_else(|| format!("{}: there is no {MANIFEST}", root.display()))?;
         }
         // the authorisations of a package are for nobody
@@ -363,7 +365,8 @@ fn has_libraries(input: &Path) -> bool {
     let Ok(input) = super::canonicalize(input) else { return false };
     let Ok(Some(project)) = project::find(input.parent().unwrap_or(&input)) else { return false };
     let packages = packages::installed(&project).unwrap_or_default();
-    !project.link.is_empty() || packages.iter().any(|p| matches!(project::read(&p.folder), Ok(Some(p)) if !p.link.is_empty()))
+    // a package that is not what the lock says is refused where the libraries are built, with its reason
+    !project.link.is_empty() || packages.iter().any(|p| p.manifest().map_or(true, |p| p.is_some_and(|p| !p.link.is_empty())))
 }
 
 /// The C names in strings, because a header may already declare them with another type.

@@ -625,6 +625,183 @@ fn a_package_is_reached_by_its_name() {
     assert_eq!(w.ok("app", &["run"]), "original\n");
 }
 
+/// `fogu.lock` is what is trusted, so it is read strictly: no key twice, a checksum as `fogu` writes it, and
+/// nothing about a package that its own files, the ones of the checksum, say otherwise.
+#[test]
+fn the_lock_is_read_strictly() {
+    let w = World::new("packages_strict");
+    w.publish("util", "util", None, "");
+    w.publish("other", "other", None, "");
+    let (util, other) = (w.url("util"), w.url("other"));
+    w.publish("greet", "original", None, &format!("\"util\": \"{util}\""));
+    w.ok("app", &["add", &w.url("greet")]);
+    w.main("import { version } from \"greet\"\nfn main() { print(version()) }\n");
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    let lock = w.read("app/fogu.lock");
+    // of `greet`, the first entry
+    let sum = lock[lock.find("sha256-").unwrap()..][..71].to_string();
+    let refused = |changed: String, message: &str, commands: &[&[&str]]| {
+        w.write("app/fogu.lock", &changed);
+        for args in commands {
+            let o = w.fogu("app", args);
+            let said = format!("{}{}", stdout(&o), stderr(&o));
+            assert!(code(&o) != 0 && said.contains(message), "{message}, {args:?}: {said}");
+            assert!(!stdout(&o).lines().any(|line| line == "original"), "{message}, {args:?}: it ran");
+            assert_eq!(w.read("app/fogu.lock"), changed, "{message}, {args:?}: the lock was written");
+        }
+    };
+    let compiles: [&[&str]; 4] = [&["run"], &["check"], &["build", "-o", "built"], &["audit"]];
+    let installs: [&[&str]; 3] = [&["install"], &["install", "--frozen"], &["update"]];
+    let all = [&compiles[..], &installs[..], &[&["list"]]].concat();
+
+    // two entries for one name, and one key twice in an entry: which one counts?
+    let second = "\"packages\": {\n    \"greet\": { \"spec\": \"x\", \"resolved\": \"x\", \"commit\": \"x\", \"integrity\": \"\" },";
+    refused(lock.replacen("\"packages\": {", second, 1), "fogu.lock: \"greet\" is there twice", &all);
+    refused(lock.replacen("\"integrity\": ", "\"integrity\": \"\",\n      \"integrity\": ", 1), "fogu.lock: \"integrity\" is there twice", &all);
+
+    // a checksum in capitals, or with a digit less, is not the text that `fogu` writes
+    let checked = [&compiles[..], &installs[..]].concat();
+    let capitals = sum.to_uppercase().replace("SHA256-", "sha256-");
+    assert_ne!(capitals, sum);
+    refused(lock.replace(&sum, &capitals), "what fogu.lock has as its checksum is not one", &checked);
+    refused(lock.replace(&sum, &sum[..70]), "what fogu.lock has as its checksum is not one", &checked);
+
+    // the lock says that `greet` depends on another package than its files, which have its checksum, say
+    let changed = lock.replace(&util, &other);
+    assert_ne!(changed, lock);
+    refused(changed, "'greet': fogu.lock says that it depends on util (", &installs);
+
+    w.write("app/fogu.lock", &lock);
+    assert!(w.ok("app", &["install"]).contains("nothing changed"));
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock));
+}
+
+/// A package of git with a submodule: git has the commit of the submodule and not its files, and nothing is
+/// fetched for it. The package is what its own repository has.
+#[test]
+fn a_submodule_is_not_fetched() {
+    let w = World::new("packages_submodule");
+    w.publish("inner", "inner", None, "");
+    w.publish("outer", "outer", None, "");
+    let inner = w.dir.path("inner").display().to_string();
+    w.git("outer", &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &inner, "vendor/inner"]);
+    w.git("outer", &["commit", "-q", "-m", "a submodule"]);
+    assert!(w.dir.path("outer/vendor/inner/src/lib.fg").is_file(), "the repository has the submodule");
+    let commit = w.git("outer", &["rev-parse", "HEAD"]);
+    w.ok("app", &["add", &w.url("outer")]);
+    let store = w.dir.path(&format!("home/fogu_modules/outer@{}", &commit[..12]));
+    assert!(store.join(".gitmodules").is_file() && store.join("src/lib.fg").is_file());
+    let files = |folder: PathBuf| std::fs::read_dir(folder).map_or(0, |all| all.count());
+    assert_eq!(files(store.join("vendor/inner")), 0, "the files of the submodule were fetched");
+    w.main("import { version } from \"outer\"\nfn main() { print(version()) }\n");
+    assert_eq!(w.ok("app", &["run"]), "outer\n");
+    assert!(w.ok("app", &["audit"]).contains("0 problem(s)"));
+    w.main("import { version } from \"outer/vendor/inner/src/lib\"\nfn main() { print(version()) }\n");
+    w.fails("app", &["run"], "not found");
+}
+
+/// An archive whose members try to leave the folder where it is opened: a name with `..`, an absolute name, a
+/// link and then a file with its name, a folder that is a link, and a hard link to a file outside. Whatever
+/// the `tar` of the system does with each one, nothing outside the store is written, and what enters the store
+/// is a package: regular files of its own.
+#[cfg(unix)]
+#[test]
+fn an_archive_does_not_write_outside() {
+    use std::os::unix::fs::MetadataExt;
+    let w = World::new("packages_archives");
+    /// A member of a tar file: `kind` is `0` for a file, `1` for a hard link, `2` for a symbolic link.
+    fn member(prefix: &str, name: &str, kind: u8, link: &str, content: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        let mut put = |at: usize, text: &[u8]| header[at..at + text.len()].copy_from_slice(text);
+        put(0, name.as_bytes());
+        put(100, b"0000644\0");
+        put(108, b"0000000\0");
+        put(116, b"0000000\0");
+        put(124, format!("{:011o}\0", content.len()).as_bytes());
+        put(136, b"00000000000\0");
+        put(148, b"        ");
+        put(156, &[kind]);
+        put(157, link.as_bytes());
+        put(257, b"ustar\0");
+        put(263, b"00");
+        put(345, prefix.as_bytes());
+        let sum: u32 = header.iter().map(|b| *b as u32).sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut out = header.to_vec();
+        out.extend(content);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out
+    }
+    /// The same bytes as a gzip file, without compressing them.
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+        let blocks: Vec<&[u8]> = data.chunks(65535).collect();
+        for (i, block) in blocks.iter().enumerate() {
+            out.push((i + 1 == blocks.len()) as u8);
+            out.extend((block.len() as u16).to_le_bytes());
+            out.extend((!(block.len() as u16)).to_le_bytes());
+            out.extend(*block);
+        }
+        let mut crc = !0u32;
+        for byte in data {
+            crc ^= *byte as u32;
+            (0..8).for_each(|_| crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 });
+        }
+        out.extend((!crc).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out
+    }
+    // the archive is opened in home/.tmp/<process>/files: four folders up is the folder of this test
+    let root = fogu::driver::canonicalize(&w.dir.path("")).unwrap().display().to_string();
+    let file = |name: &str, text: &str| member("", name, b'0', "", text.as_bytes());
+    let cases: Vec<(&str, Vec<Vec<u8>>)> = vec![
+        ("dots", vec![file("dots/../../../../../escaped.fg", "escaped")]),
+        ("absolute", vec![member(&root, "escaped.fg", b'0', "", b"escaped")]),
+        ("through", vec![member("", "through/link", b'2', "../../../../../secret.txt", b""), file("through/link", "written through the link")]),
+        ("folder", vec![member("", "folder/up", b'2', "../../../../..", b""), file("folder/up/escaped.fg", "escaped")]),
+        ("hard", vec![member("", "hard/same", b'1', "../../../../secret.txt", b""), file("hard/same", "written through the hard link")]),
+    ];
+    w.write("secret.txt", "secret");
+    for (case, hostile) in cases {
+        let mut tar = file(&format!("{case}/fogu.json"), &format!("{{\"name\": \"{case}\", \"version\": \"0.1.0\"}}"));
+        tar.extend(file(&format!("{case}/main.fg"), "export fn version(): str { return \"runs\" }\n"));
+        hostile.iter().for_each(|m| tar.extend(m));
+        tar.resize(tar.len() + 1024, 0);
+        std::fs::write(w.dir.path(&format!("{case}.tar.gz")), gzip(&tar)).unwrap();
+        let o = w.fogu("app", &["add", &format!("../{case}.tar.gz")]);
+        let said = format!("exit {}: {}{}", code(&o), stdout(&o), stderr(&o));
+        // outside the store
+        assert!(!w.dir.path("escaped.fg").exists() && !w.dir.path("home/escaped.fg").exists(), "{case}: a file was written outside; {said}");
+        let secret = w.dir.path("secret.txt");
+        assert_eq!((w.read("secret.txt").as_str(), std::fs::metadata(&secret).unwrap().nlink()), ("secret", 1), "{case}: a file outside was written or linked; {said}");
+        assert!(!w.dir.path("home/.tmp").exists(), "{case}: something temporary was left; {said}");
+        // inside it: a package or nothing
+        fn only_files(folder: &Path) -> bool {
+            std::fs::read_dir(folder).unwrap().flatten().all(|e| {
+                let kind = e.file_type().unwrap();
+                (kind.is_file() && e.metadata().unwrap().nlink() == 1) || (kind.is_dir() && only_files(&e.path()))
+            })
+        }
+        if w.dir.path("home/fogu_modules").is_dir() {
+            assert!(only_files(&w.dir.path("home/fogu_modules")), "{case}: the store has something that is not a file of its own; {said}");
+        }
+        if code(&o) == 0 {
+            w.main(&format!("import {{ version }} from \"{case}\"\nfn main() {{ print(version()) }}\n"));
+            assert_eq!(w.ok("app", &["run"]), "runs\n", "{case}");
+            assert!(w.ok("app", &["audit"]).contains("0 problem(s)"), "{case}");
+            w.ok("app", &["remove", case]);
+        } else {
+            assert!(!w.dir.path("app/fogu.lock").exists() || !w.read("app/fogu.lock").contains(case), "{case}: refused, and in the lock; {said}");
+        }
+        if std::env::var_os("FOGU_SHOW_ARCHIVES").is_some() {
+            eprintln!("{case}: {}", said.lines().next().unwrap_or_default());
+        }
+    }
+    // another kind of archive is not opened at all
+    w.write("pack.zip", "PK");
+    w.fails("app", &["add", "../pack.zip"], "is neither a folder nor a .tar.gz file");
+}
+
 /// A server of this computer, with what that of Fogu 0.8 answers.
 #[test]
 fn packages_of_the_server() {
