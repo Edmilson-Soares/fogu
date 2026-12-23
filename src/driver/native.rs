@@ -1,9 +1,11 @@
 //! `link` in `fogu.json`: libraries of other languages, for the functions declared with `extern fn`.
 //!
 //! What is compiled stays in `build/.native/<target>/<package>/<name>/` of the project that is being
-//! built, also for its packages: the store of packages never changes.
+//! built, also for its packages: the store of packages never changes. For a package of the store, `<package>`
+//! is its name, `@` and a key made of its checksum in `fogu.lock`, and the compilers read a verified copy of its
+//! files that is in that folder (`.package`), not the store.
 
-use super::packages::{self, Installed};
+use super::packages;
 use super::project::{self, Project, MANIFEST};
 use super::target::{System, Target};
 use super::toolchain::Toolchain;
@@ -52,19 +54,58 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
     if let Some(name) = allowed.iter().find(|n| !packages.iter().any(|p| p.name == ***n)) {
         return Err(format!("{}: \"link\": {name}: there is no package with this name", project.root.join(MANIFEST).display()));
     }
-    for Installed { name, folder, downloaded, stored } in packages {
-        let Some(mut package) = project::read(&folder)?.filter(|p| !p.link.is_empty()) else { continue };
-        if downloaded && !allowed.contains(&&name) {
+    for installed in packages {
+        // of the files that were verified: a package of the lock may have native code also if nothing imports it
+        let Some(mut package) = installed.manifest()?.filter(|p| !p.link.is_empty()) else { continue };
+        if installed.downloaded && !allowed.contains(&&installed.name) {
             return Err(format!(
-                "the package '{name}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{name}\": \"package\" }}\n"
+                "the package '{}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{}\": \"package\" }}\n",
+                installed.name, installed.name
             ));
+        }
+        let mut name = installed.name.clone();
+        if installed.stored {
+            // its code is compiled even if no file imports the package: from a verified copy of its own, and
+            // what is built of it is kept by its checksum, so that an object of other files is never linked
+            name = format!("{name}@{}", installed.key(&compiler.command_line()));
+            let home = folder.join(&name);
+            forget_others(&home);
+            let root = installed.private_copy(&home)?;
+            // the copy is in `build/` of the project, which is trusted as the project is, and was just summed:
+            // its `fogu.json` has the paths of the copy, and is the same text as the verified one
+            package = project::read(&root)?.ok_or_else(|| format!("{}: there is no {MANIFEST}", root.display()))?;
         }
         // the authorisations of a package are for nobody
         package.link.retain(|_, source| source != "package");
         package.name = name;
-        build(&package, stored, &mut args)?;
+        build(&package, installed.stored, &mut args)?;
     }
     Ok(args)
+}
+
+/// `home` is `<package>@<key>`: what was built of the same package with another checksum, or by another
+/// compiler, is of no use any more. Nor is `<package>`, where it was built before the checksum was in the name,
+/// nor what another `fogu` was making an hour ago and left (`<package>@<key>.<process>.new`).
+fn forget_others(home: &Path) {
+    let (Some(parent), Some(own)) = (home.parent(), home.file_name().and_then(|n| n.to_str())) else { return };
+    let Some((package, _)) = own.rsplit_once('@') else { return };
+    let key = |text: &str| text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let other = e.file_name().to_string_lossy().into_owned();
+        let left = || e.metadata().and_then(|m| m.modified()).is_ok_and(|then| then.elapsed().is_ok_and(|age| age.as_secs() > 3600));
+        let useless = match other.rsplit_once('@') {
+            None => other == package,
+            Some((name, rest)) if name == package => match rest.split('.').collect::<Vec<_>>().as_slice() {
+                [other_key] => key(other_key) && other != own,
+                [other_key, process, "new" | "old"] => key(other_key) && process.bytes().all(|b| b.is_ascii_digit()) && left(),
+                _ => false,
+            },
+            Some(_) => false,
+        };
+        if useless && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 struct Builder<'a> {
@@ -335,7 +376,8 @@ fn has_libraries(input: &Path) -> bool {
     let Ok(input) = super::canonicalize(input) else { return false };
     let Ok(Some(project)) = project::find(input.parent().unwrap_or(&input)) else { return false };
     let packages = packages::installed(&project).unwrap_or_default();
-    !project.link.is_empty() || packages.iter().any(|p| matches!(project::read(&p.folder), Ok(Some(p)) if !p.link.is_empty()))
+    // a package that is not what the lock says is refused where the libraries are built, with its reason
+    !project.link.is_empty() || packages.iter().any(|p| p.manifest().map_or(true, |p| p.is_some_and(|p| !p.link.is_empty())))
 }
 
 /// The C names in strings, because a header may already declare them with another type.

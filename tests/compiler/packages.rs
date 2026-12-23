@@ -164,6 +164,119 @@ fn the_store_and_the_lock_are_verified() {
     w.fails("app", &["install"], "invalid entry 'greet'");
 }
 
+/// Every command that compiles the code of a package compares its files with `fogu.lock` first: a package that
+/// changed in the store after `fogu install` is refused, and nothing of it runs.
+#[test]
+fn a_package_that_changed_is_never_compiled() {
+    const REFUSED: &str = "package 'greet' is not what fogu.lock says";
+    const COMMANDS: [&[&str]; 7] = [&["run"], &["jit"], &["check"], &["build", "-o", "built"], &["build", "run", "-o", "built"], &["test"], &["--compile"]];
+    let w = World::new("packages_changed");
+    w.write("greet/notes.txt", "nobody imports this\n");
+    let commit = w.publish("greet", "original", None, "");
+    w.ok("app", &["add", &w.url("greet")]);
+    w.main("import { version } from \"greet\"\nfn main() { print(version()) }\n");
+    w.write("app/main.test.fg", "import { equal } from \"fogu:test\"\nimport { version } from \"greet\"\n\nfn test_version() {\n    equal(version(), \"original\")\n}\n");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let (lib, lock) = (w.read(&format!("{store}/src/lib.fg")), w.read("app/fogu.lock"));
+    let products = || {
+        for made in ["app/built", "app/built.exe", "app/dist", "app/build"] {
+            let path = w.dir.path(made);
+            let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        }
+    };
+    // `all`: every command, which takes its time
+    let works = |all: bool| {
+        for args in COMMANDS.iter().filter(|_| all) {
+            let o = w.fogu("app", args);
+            assert_eq!(code(&o), 0, "{args:?}: {}{}", stdout(&o), stderr(&o));
+        }
+        assert_eq!(w.ok("app", &["run"]), "original\n");
+        assert!(w.ok("app", &["test"]).contains("1 passed, 0 failed"));
+        assert!(w.ok("app", &["audit"]).contains("0 problem(s)"));
+        products();
+    };
+    let refused = |what: &str, message: &str| {
+        for args in COMMANDS {
+            let o = w.fogu("app", args);
+            let said = format!("{}{}", stdout(&o), stderr(&o));
+            assert_ne!(code(&o), 0, "{what}, {args:?}: {said}");
+            // the repair: of the store, or of a copy that the project has
+            let repair = said.contains("run 'fogu install'") || said.contains("to use the package of fogu.lock: delete ");
+            assert!(said.contains(message) && repair, "{what}, {args:?}: {said}");
+            let ran = stdout(&o).lines().any(|line| line == "original" || line == "changed!" || line.contains("1 passed"));
+            assert!(!ran, "{what}, {args:?}: it ran: {}", stdout(&o));
+            for folder in ["app/built", "app/built.exe", "app/dist", "app/build"] {
+                assert!(!w.dir.path(folder).exists(), "{what}, {args:?}: left {folder}");
+            }
+        }
+    };
+    works(true);
+
+    // a file with other code, of the same size and with the same date
+    let file = w.dir.path(&format!("{store}/src/lib.fg"));
+    let date = std::fs::metadata(&file).unwrap().modified().unwrap();
+    w.write(&format!("{store}/src/lib.fg"), &lib.replace("original", "changed!"));
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(date).unwrap();
+    refused("a changed file", REFUSED);
+    assert_eq!(code(&w.fogu("app", &["audit"])), 1);
+    w.write(&format!("{store}/src/lib.fg"), &lib);
+    works(false);
+
+    // one more file, and one less: also those that no file imports
+    w.write(&format!("{store}/src/extra.fg"), "export const extra = 1\n");
+    refused("a new file", REFUSED);
+    std::fs::remove_file(w.dir.path(&format!("{store}/src/extra.fg"))).unwrap();
+    std::fs::remove_file(w.dir.path(&format!("{store}/notes.txt"))).unwrap();
+    refused("a file that is gone", REFUSED);
+    w.write(&format!("{store}/notes.txt"), "nobody imports this\n");
+    works(false);
+
+    // the checksum does not see links, so a package has none (more in `a_package_has_no_links`)
+    #[cfg(unix)]
+    {
+        w.write("outside.fg", "export const extra = 1\n");
+        std::os::unix::fs::symlink(w.dir.path("outside.fg"), w.dir.path(&format!("{store}/src/extra.fg"))).unwrap();
+        refused("a link to outside", "package 'greet' cannot be used: src/extra.fg is a symbolic link");
+        std::fs::remove_file(w.dir.path(&format!("{store}/src/extra.fg"))).unwrap();
+        works(false);
+    }
+
+    // the lock: another checksum, none, no entry, no file
+    let at = lock.find("sha256-").unwrap() + 7;
+    w.write("app/fogu.lock", &lock.replace(&lock[at..at + 64], &"0".repeat(64)));
+    refused("another checksum in the lock", REFUSED);
+    w.write("app/fogu.lock", &lock.replace(&lock[at - 7..at + 64], ""));
+    refused("no checksum in the lock", "fogu.lock has no checksum for it");
+    w.write("app/fogu.lock", "{ \"lockfileVersion\": 1, \"packages\": {} }\n");
+    refused("not in the lock", "package 'greet' is not installed");
+    std::fs::remove_file(w.dir.path("app/fogu.lock")).unwrap();
+    refused("no lock", "package 'greet' is not installed");
+    // a copy in the project does not replace the lock for a dependency
+    w.write("app/fogu_modules/greet/src/lib.fg", &lib.replace("original", "changed!"));
+    w.write("app/fogu_modules/greet/fogu.json", &w.read(&format!("{store}/fogu.json")));
+    refused("no lock, and a copy in the project", "package 'greet' is not installed");
+    w.write("app/fogu.lock", &lock);
+    refused("a copy in the project that is not what the lock says", REFUSED);
+    w.write("app/fogu_modules/greet/src/lib.fg", &lib);
+    w.write("app/fogu_modules/greet/notes.txt", "nobody imports this\n");
+    works(false);
+    std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
+    works(false);
+
+    // the packages of the user (`-g`), for a file in no project, and a file of a package
+    w.write("alone/a.fg", "import { version } from \"greet\"\nfn main() { print(version()) }\n");
+    w.ok("alone", &["add", "-g", &w.url("greet")]);
+    assert_eq!(w.ok("alone", &["a.fg"]), "original\n");
+    w.write(&format!("{store}/src/lib.fg"), &lib.replace("original", "changed!"));
+    for args in [&["a.fg"][..], &["check", "a.fg"], &["build", "-o", "built", "a.fg"], &["greet/src/lib.fg"]] {
+        let o = w.fogu("alone", args);
+        assert!(code(&o) != 0 && stderr(&o).contains(REFUSED) && stdout(&o).is_empty(), "{args:?}: {}{}", stdout(&o), stderr(&o));
+    }
+    assert!(!w.dir.path("alone/built").exists() && !w.dir.path("alone/built.exe").exists());
+    w.write(&format!("{store}/src/lib.fg"), &lib);
+    assert_eq!(w.ok("alone", &["a.fg"]), "original\n");
+}
+
 /// The text that Fogu 0.8.9 writes, also for the checksum.
 #[test]
 fn the_lock_of_0_8() {
@@ -266,10 +379,12 @@ fn other_places() {
     assert!(o.status.success(), "{}", stderr(&o));
     w.ok("app", &["add", "../plain.tar.gz"]);
     assert_eq!(w.ok("app", &["run"]), "archive\n");
+    // a copy in the project: of a dependency, it has to be what the lock says
     lib("app/fogu_modules/plain", "own copy");
+    w.fails("app", &["run"], "package 'plain' is not what fogu.lock says");
+    w.ok("app", &["remove", "plain"]);
     assert_eq!(w.ok("app", &["run"]), "own copy\n");
     std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
-    w.ok("app", &["remove", "plain"]);
 
     // for a file that is in no project
     w.write("alone/a.fg", uses);
@@ -287,15 +402,498 @@ fn other_places() {
     assert_eq!(w.ok("alone", &["tool/tools/say.fg", "a", "-b"]), "[a, -b]\n");
 }
 
+/// A package has only folders and regular files. `fogu add`, `fogu audit` and the compilation ask the same
+/// function what a package is: what one of them accepts, the others accept, for every kind of source.
 #[cfg(unix)]
 #[test]
-fn an_archive_stays_in_its_folder() {
+fn a_package_has_no_links() {
+    use std::os::unix::fs::symlink;
+    const ONLY: &str = "a package has only folders and regular files";
     let w = World::new("packages_links");
-    w.write("pack/bad/main.fg", "");
-    std::os::unix::fs::symlink("../../secret", w.dir.path("pack/bad/out")).unwrap();
-    let o = Command::new("tar").args(["-czf", "bad.tar.gz", "-C", "pack", "bad"]).current_dir(w.dir.path("")).output().unwrap();
+    let uses = |name: &str| w.main(&format!("import {{ version }} from \"{name}\"\nfn main() {{ print(version()) }}\n"));
+    // a link to outside, with a complete path, to nothing, to a file of the package, to a folder above, to its own folder
+    let links = [("outside", "out", "../../secret"), ("absolute", "hosts.fg", "/etc/hosts"), ("nothing", "dangling", "/nonexistent/x"), ("inside", "src/config.fg", "release.fg"), ("above", "lnk", ".."), ("itself", "src/self", ".")];
+    for (case, link, target) in links {
+        let folder = format!("pack/{case}");
+        w.write(&format!("{folder}/fogu.json"), &format!("{{\"name\": \"{case}\", \"version\": \"0.1.0\", \"entry\": \"src/lib.fg\"}}"));
+        w.write(&format!("{folder}/src/lib.fg"), "export fn version(): str { return \"runs\" }\n");
+        w.write(&format!("{folder}/src/release.fg"), "export const debug = false\n");
+        symlink(target, w.dir.path(&format!("{folder}/{link}"))).unwrap();
+        let o = Command::new("tar").args(["-czf", &format!("{case}.tar.gz"), "-C", "pack", case]).current_dir(w.dir.path("")).output().unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+        w.git(&folder, &["init", "-q", "-b", "main"]);
+        w.git(&folder, &["add", "."]);
+        w.git(&folder, &["commit", "-q", "-m", case]);
+        // an archive and a repository are what their author made: with a link they are no package
+        let refused = format!("'{case}' cannot be installed: {link} is a symbolic link, and {ONLY}");
+        w.fails("app", &["add", &format!("../{case}.tar.gz")], &refused);
+        w.fails("app", &["add", &w.url(&folder)], &refused);
+    }
+    assert!(!w.dir.path("home/fogu_modules").exists() && !w.dir.path("home/.tmp").exists() && !w.dir.path("app/fogu.lock").exists(), "nothing is installed");
+    for (case, link, _) in links {
+        // a folder is copied without its links: what is installed is a package, and it runs
+        w.ok("app", &["add", &format!("../pack/{case}")]);
+        uses(case);
+        assert_eq!(w.ok("app", &["run"]), "runs\n", "{case}");
+        assert!(w.ok("app", &["audit"]).contains("0 problem(s)"), "{case}");
+        let stored = std::fs::read_dir(w.dir.path("home/fogu_modules")).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with(&format!("{case}@"))).unwrap().path();
+        assert!(stored.join("src/lib.fg").is_file() && stored.join(link).symlink_metadata().is_err(), "{case}: the link was copied");
+        w.ok("app", &["remove", case]);
+    }
+
+    // what appears in the store after the installation: the checksum sees no link, so none is accepted
+    w.write("greet/src/other.fg", "export const other = 1\n");
+    let commit = w.publish("greet", "original", None, "");
+    w.ok("app", &["add", &w.url("greet")]);
+    uses("greet");
+    let store = w.dir.path(&format!("home/fogu_modules/greet@{}", &commit[..12]));
+    let refused = |what: &str, message: &str| {
+        for args in [&["run"][..], &["jit"], &["check"], &["build", "-o", "built"], &["test"], &["--compile"]] {
+            let o = w.fogu("app", args);
+            let said = format!("{}{}", stdout(&o), stderr(&o));
+            assert!(code(&o) != 0 && said.contains("package 'greet' cannot be used: ") && said.contains(message), "{what}, {args:?}: {said}");
+            assert!(!stdout(&o).lines().any(|line| line == "original"), "{what}, {args:?}: it ran");
+        }
+        // and `fogu audit` says the same
+        let o = w.fogu("app", &["audit"]);
+        assert!(code(&o) == 1 && stdout(&o).contains("FAIL  greet@0.1.0") && stdout(&o).contains(message), "{what}: audit: {}", stdout(&o));
+    };
+    let fine = || {
+        assert_eq!(w.ok("app", &["run"]), "original\n");
+        assert!(w.ok("app", &["audit"]).contains("0 problem(s)"));
+    };
+    w.write("app/main.test.fg", "import { equal } from \"fogu:test\"\nimport { version } from \"greet\"\n\nfn test_version() {\n    equal(version(), \"original\")\n}\n");
+    fine();
+    // one more name for a file of the package: nothing of the checksum changes, and another file is chosen
+    symlink("other.fg", store.join("src/alias.fg")).unwrap();
+    refused("a link to a file of the package", &format!("src/alias.fg is a symbolic link, and {ONLY}"));
+    std::fs::remove_file(store.join("src/alias.fg")).unwrap();
+    fine();
+    symlink(w.dir.path("pack"), store.join("more")).unwrap();
+    refused("a link to a folder outside", &format!("more is a symbolic link, and {ONLY}"));
+    std::fs::remove_file(store.join("more")).unwrap();
+    fine();
+    // what is neither a file nor a folder: the compiler would wait for it
+    let o = Command::new("mkfifo").arg(store.join("src/pipe.fg")).output().unwrap();
     assert!(o.status.success(), "{}", stderr(&o));
-    w.fails("app", &["add", "../bad.tar.gz"], "the link out goes out of the package");
+    refused("a pipe", &format!("src/pipe.fg is not a regular file, and {ONLY}"));
+    std::fs::remove_file(store.join("src/pipe.fg")).unwrap();
+    fine();
+    // `src\other.fg` in the folder of the package had the checksum of `other.fg` in `src`
+    std::fs::rename(store.join("src/other.fg"), store.join("src\\other.fg")).unwrap();
+    refused("a name with a `\\`", "has a `\\`");
+    std::fs::rename(store.join("src\\other.fg"), store.join("src/other.fg")).unwrap();
+    fine();
+}
+
+/// The store is not believed by itself: what it has is compared with a checksum of the lock or, without one,
+/// with what the source gives. And a checksum of the lock is never replaced for the same commit.
+#[test]
+fn the_store_is_not_believed_by_itself() {
+    let w = World::new("packages_store");
+    let commit = w.publish("greet", "original", None, "");
+    let url = w.url("greet");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let lib = w.read("greet/src/lib.fg");
+    let plant = || w.write(&format!("{store}/src/lib.fg"), &lib.replace("original", "planted!"));
+    let clean = || w.write(&format!("{store}/src/lib.fg"), &lib);
+    w.main("import { version } from \"greet\"\nfn main() { print(version()) }\n");
+
+    // a folder that was in the store before the package was ever added
+    w.write(&format!("{store}/fogu.json"), &w.read("greet/fogu.json"));
+    plant();
+    w.fails("app", &["add", &url], "the store has other files than");
+    assert!(!w.dir.path("app/fogu.lock").exists() && !w.read("app/fogu.json").contains("greet"), "a refusal writes nothing");
+    std::fs::remove_dir_all(w.dir.path(&store)).unwrap();
+    w.ok("app", &["add", &url]);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    let lock = w.read("app/fogu.lock");
+
+    // the repair that a compilation asks for: without the folder, the package comes again and is compared
+    plant();
+    w.fails("app", &["run"], "to repair: delete ");
+    std::fs::remove_dir_all(w.dir.path(&store)).unwrap();
+    w.ok("app", &["install"]);
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock.clone()));
+
+    // asking again for the same commit does not write the checksum of what the store has now
+    plant();
+    for args in [&["install"][..], &["update"], &["update", "greet"], &["add", &url], &["get", &url]] {
+        w.fails("app", args, "or was changed in the store: delete ");
+        assert_eq!(w.read("app/fogu.lock"), lock, "{args:?}");
+    }
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    clean();
+    assert!(w.ok("app", &["update"]).contains("nothing changed"));
+    assert_eq!(w.read("app/fogu.lock"), lock);
+
+    // an entry of the lock without a checksum: `fogu audit` says it, the package comes again from its source,
+    // and the command says that the source was believed
+    let at = lock.find("sha256-").unwrap();
+    let without = lock.replace(&lock[at..at + 71], "");
+    w.write("app/fogu.lock", &without);
+    let o = w.fogu("app", &["audit"]);
+    assert!(code(&o) == 1 && stdout(&o).contains("FAIL  greet@0.1.0  fogu.lock has no checksum for it"), "{}", stdout(&o));
+    plant();
+    w.fails("app", &["install"], "the store has other files than");
+    assert_eq!(w.read("app/fogu.lock"), without);
+    clean();
+    let o = w.fogu("app", &["install"]);
+    assert!(code(&o) == 0 && stderr(&o).contains("warning: fogu.lock had no checksum for 'greet': it now has that of what"), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock));
+    assert!(!w.dir.path("home/.tmp").exists(), "nothing temporary is left");
+}
+
+/// What is compiled is what was verified: the code of a package is read once, for its checksum, and the
+/// compiler reads it from there. Somebody who writes in its folder after that changes nothing.
+#[test]
+fn what_is_compiled_is_what_was_verified() {
+    use fogu::frontend::modules;
+    let w = World::new("packages_once");
+    let commit = w.publish("greet", "original", None, "");
+    w.ok("app", &["add", &w.url("greet")]);
+    // a copy in the project is verified as the store is, and this process needs no FOGU_HOME for it
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    for file in ["fogu.json", "src/lib.fg"] {
+        w.write(&format!("app/fogu_modules/greet/{file}"), &w.read(&format!("{store}/{file}")));
+    }
+    let src = "import { version } from \"greet\"\nfn main() { print(version()) }\n";
+    w.main(src);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+
+    // verified here; then the file changes, before the compiler asks for it
+    let package = fogu::driver::packages::locate(&w.dir.path("app"), "greet").unwrap();
+    w.write("app/fogu_modules/greet/src/lib.fg", &w.read(&format!("{store}/src/lib.fg")).replace("original", "changed!"));
+    let file = w.dir.path("app/main.fg").display().to_string();
+    let mut sources = modules::Sources::default();
+    let program = modules::load(src, &file, modules::Start::Main, &|_| Ok(package.clone()), &mut sources);
+    let program = format!("{:?}", program.unwrap_or_else(|d| panic!("{}", sources.render(&d))));
+    assert!(program.contains("original") && !program.contains("changed!"), "the compiler read the folder again: {program}");
+    // a process reads a package once, however many files it compiles (`fogu test`): the answer is the first one
+    let again = fogu::driver::packages::locate(&w.dir.path("app"), "greet").unwrap();
+    assert!(std::sync::Arc::ptr_eq(package.files.as_ref().unwrap(), again.files.as_ref().unwrap()), "the package was read twice");
+    // another `fogu` verifies again, and refuses
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+}
+
+/// A file of the store is reached by the name of its package, which verifies it; and a name is the name that
+/// was written, also where the names of files do not tell capitals apart.
+#[test]
+fn a_package_is_reached_by_its_name() {
+    let w = World::new("packages_names");
+    let commit = w.publish("greet", "original", None, "");
+    w.ok("app", &["add", &w.url("greet")]);
+    let manifest = w.read("app/fogu.json");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let changed = w.read(&format!("{store}/src/lib.fg")).replace("original", "changed!");
+    let uses = |from: &str| w.main(&format!("import {{ version }} from \"{from}\"\nfn main() {{ print(version()) }}\n"));
+
+    // by its path: the lock is not asked, so the file is refused
+    uses(&format!("../{store}/src/lib"));
+    for args in [&["run"][..], &["jit"], &["check"], &["build", "-o", "built"], &["--compile"]] {
+        let o = w.fogu("app", args);
+        assert!(code(&o) != 0 && stderr(&o).contains("is a file of the store of packages") && stdout(&o).is_empty(), "{args:?}: {}{}", stdout(&o), stderr(&o));
+    }
+    uses("greet");
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+
+    // a copy in the project that is not the package, asked for with other capitals
+    w.write("app/fogu_modules/greet/fogu.json", &w.read(&format!("{store}/fogu.json")));
+    w.write("app/fogu_modules/greet/src/lib.fg", &changed);
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    if w.dir.path("app/fogu_modules/Greet").is_dir() {
+        uses("Greet");
+        w.fails("app", &["run"], "package 'Greet' not found");
+        uses("greet");
+    }
+
+    // a name that the lock has is the package of the lock, also out of `dependencies`; `fogu install` takes it
+    // out of the lock, and then the copy is code of the project
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"dependencies\": {} }\n");
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    w.ok("app", &["install"]);
+    assert!(!w.read("app/fogu.lock").contains("greet"));
+    assert_eq!(w.ok("app", &["run"]), "changed!\n");
+
+    // a dependency comes from the lock and from nowhere else: not from `libs/`, not from a copy
+    w.write("app/fogu.json", &manifest);
+    std::fs::remove_file(w.dir.path("app/fogu.lock")).unwrap();
+    w.write("libs/greet/fogu.json", "{}");
+    w.write("libs/greet/main.fg", &changed);
+    w.fails("app", &["run"], "package 'greet' is not installed: run 'fogu install'\n  (there is no fogu.lock)");
+    std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
+    w.fails("app", &["run"], "package 'greet' is not installed: run 'fogu install'\n  (there is no fogu.lock)");
+    w.ok("app", &["install"]);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+}
+
+/// `fogu.lock` is what is trusted, so it is read strictly: no key twice, a checksum as `fogu` writes it, and
+/// nothing about a package that its own files, the ones of the checksum, say otherwise.
+#[test]
+fn the_lock_is_read_strictly() {
+    let w = World::new("packages_strict");
+    w.publish("util", "util", None, "");
+    w.publish("other", "other", None, "");
+    let (util, other) = (w.url("util"), w.url("other"));
+    w.publish("greet", "original", None, &format!("\"util\": \"{util}\""));
+    w.ok("app", &["add", &w.url("greet")]);
+    w.main("import { version } from \"greet\"\nfn main() { print(version()) }\n");
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    let lock = w.read("app/fogu.lock");
+    // of `greet`, the first entry
+    let sum = lock[lock.find("sha256-").unwrap()..][..71].to_string();
+    let refused = |changed: String, message: &str, commands: &[&[&str]]| {
+        w.write("app/fogu.lock", &changed);
+        for args in commands {
+            let o = w.fogu("app", args);
+            let said = format!("{}{}", stdout(&o), stderr(&o));
+            assert!(code(&o) != 0 && said.contains(message), "{message}, {args:?}: {said}");
+            assert!(!stdout(&o).lines().any(|line| line == "original"), "{message}, {args:?}: it ran");
+            assert_eq!(w.read("app/fogu.lock"), changed, "{message}, {args:?}: the lock was written");
+        }
+    };
+    let compiles: [&[&str]; 4] = [&["run"], &["check"], &["build", "-o", "built"], &["audit"]];
+    let installs: [&[&str]; 3] = [&["install"], &["install", "--frozen"], &["update"]];
+    let all = [&compiles[..], &installs[..], &[&["list"]]].concat();
+
+    // two entries for one name, and one key twice in an entry: which one counts?
+    let second = "\"packages\": {\n    \"greet\": { \"spec\": \"x\", \"resolved\": \"x\", \"commit\": \"x\", \"integrity\": \"\" },";
+    refused(lock.replacen("\"packages\": {", second, 1), "'greet' is repeated", &all);
+    refused(lock.replacen("\"integrity\": ", "\"integrity\": \"\",\n      \"integrity\": ", 1), "'integrity' is repeated", &all);
+
+    // a checksum in capitals, or with a digit less, is not the text that `fogu` writes
+    let checked = [&compiles[..], &installs[..]].concat();
+    let capitals = sum.to_uppercase().replace("SHA256-", "sha256-");
+    assert_ne!(capitals, sum);
+    refused(lock.replace(&sum, &capitals), "what fogu.lock has as its checksum is not one", &checked);
+    refused(lock.replace(&sum, &sum[..70]), "what fogu.lock has as its checksum is not one", &checked);
+
+    // the lock says that `greet` depends on another package than its files, which have its checksum, say
+    let changed = lock.replace(&util, &other);
+    assert_ne!(changed, lock);
+    refused(changed, "'greet': fogu.lock says that it depends on util (", &installs);
+
+    w.write("app/fogu.lock", &lock);
+    assert!(w.ok("app", &["install"]).contains("nothing changed"));
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock));
+}
+
+/// What a refusal says is true of the package that it refuses, and the repair that it gives works for it.
+#[test]
+fn a_refusal_says_how_to_repair() {
+    let w = World::new("packages_repair");
+    w.publish("util", "util", None, "");
+    let commit = w.publish("greet", "original", None, &format!("\"util\": \"{}\"", w.url("util")));
+    let url = w.url("greet");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let uses = "import { version } from \"greet\"\nfn main() { print(version()) }\n";
+    w.ok("app", &["add", &url]);
+    w.main(uses);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    let lock = w.read("app/fogu.lock");
+    let lib = w.read(&format!("{store}/src/lib.fg"));
+
+    // files that the system writes in the folders that somebody opens: named, and not accepted
+    w.write(&format!("{store}/.DS_Store"), "");
+    w.fails("app", &["run"], "\n  the folder has '.DS_Store', which the system may have written: delete that file\n  to repair: delete ");
+    let o = w.fogu("app", &["audit"]);
+    assert!(code(&o) == 1 && stdout(&o).contains("; the folder has '.DS_Store', which the system may have written"), "{}", stdout(&o));
+    w.write(&format!("{store}/src/._lib.fg"), "");
+    w.fails("app", &["run"], "the folder has '.DS_Store', 'src/._lib.fg', which the system may have written: delete those files");
+    for file in [".DS_Store", "src/._lib.fg"] {
+        std::fs::remove_file(w.dir.path(&format!("{store}/{file}"))).unwrap();
+    }
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+
+    // `--frozen` writes nothing, so it does not say that the lock now has a checksum
+    let at = lock.find("sha256-").unwrap();
+    let without = lock.replace(&lock[at..at + 71], "");
+    w.write("app/fogu.lock", &without);
+    let o = w.fogu("app", &["install", "--frozen"]);
+    assert!(code(&o) != 0 && stderr(&o).contains("fogu.lock has no checksum for 'greet': run 'fogu install' without --frozen") && !stderr(&o).contains("warning"), "{}", stderr(&o));
+    assert_eq!(w.read("app/fogu.lock"), without);
+    w.write("app/fogu.lock", &lock);
+
+    // a copy in the project that was changed: how to go back, and how to keep it; `fogu install` says it too
+    for file in ["fogu.json", "src/lib.fg"] {
+        w.write(&format!("app/fogu_modules/greet/{file}"), &w.read(&format!("{store}/{file}")));
+    }
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    assert!(w.ok("app", &["install"]).contains("nothing changed"));
+    w.write("app/fogu_modules/greet/src/lib.fg", &lib.replace("original", "patched"));
+    let copy = "package 'greet' is not what fogu.lock says: the copy that the project has of it has other files";
+    let keep = "to keep what the copy has: 'fogu add greet@link:./fogu_modules/greet'";
+    for args in [&["run"][..], &["install"]] {
+        let o = w.fogu("app", args);
+        assert!(code(&o) != 0 && stderr(&o).contains(copy) && stderr(&o).contains("to use the package of fogu.lock: delete ") && stderr(&o).contains(keep), "{args:?}: {}", stderr(&o));
+    }
+    assert_eq!(w.fogu("app", &["audit"]).status.code(), Some(1));
+    w.ok("app", &["add", "greet@link:./fogu_modules/greet"]);
+    assert_eq!(w.ok("app", &["run"]), "patched\n");
+    let linked = w.read("app/fogu.lock");
+    assert!(linked.contains("\"util\"") && linked.contains("\"commit\": \"link\""), "what the copy depends on stays in the lock: {linked}");
+    assert!(w.ok("app", &["audit"]).contains("0 problem(s)"));
+    std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
+    w.ok("app", &["add", &url]);
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock));
+
+    // a package of the user is installed with `-g`
+    w.write("alone/a.fg", uses);
+    w.ok("alone", &["add", "-g", &url]);
+    assert_eq!(w.ok("alone", &["a.fg"]), "original\n");
+    w.write(&format!("{store}/src/lib.fg"), &lib.replace("original", "changed!"));
+    w.fails("alone", &["a.fg"], "and run 'fogu install -g', which gets the package again");
+    std::fs::remove_dir_all(w.dir.path(&store)).unwrap();
+    w.fails("alone", &["a.fg"], "package 'greet' is not installed: run 'fogu install -g'");
+    w.ok("alone", &["install", "-g"]);
+    assert_eq!(w.ok("alone", &["a.fg"]), "original\n");
+
+    // the names of the files of a package are those of its checksum, in every system
+    w.publish("names", "names", None, "");
+    w.write("names/src/lib.fg", "import { extra } from \"./Extra\"\nexport fn version(): str { return extra() }\n");
+    w.write("names/src/extra.fg", "export fn extra(): str { return \"extra\" }\n");
+    w.git("names", &["add", "."]);
+    w.git("names", &["commit", "-q", "-m", "another capital"]);
+    w.ok("app", &["add", &w.url("names")]);
+    w.main("import { version } from \"names\"\nfn main() { print(version()) }\n");
+    let o = w.fogu("app", &["run"]);
+    assert!(code(&o) != 0 && stderr(&o).contains("module './Extra' not found") && stderr(&o).contains("the package has 'src/extra.fg': the names of its files are compared exactly"), "{}", stderr(&o));
+    w.write("entry/fogu.json", "{\"name\": \"entry\", \"version\": \"0.1.0\", \"entry\": \"src/Lib.fg\"}");
+    w.write("entry/src/lib.fg", "export fn version(): str { return \"entry\" }\n");
+    w.git("entry", &["init", "-q", "-b", "main"]);
+    w.git("entry", &["add", "."]);
+    w.git("entry", &["commit", "-q", "-m", "entry"]);
+    w.ok("app", &["add", &w.url("entry")]);
+    w.main("import { version } from \"entry\"\nfn main() { print(version()) }\n");
+    let o = w.fogu("app", &["run"]);
+    let said = "package 'entry': its fogu.json says that its entry is 'src/Lib.fg', and the package has no file with this name";
+    assert!(code(&o) != 0 && stderr(&o).contains(said) && stderr(&o).contains("the package has 'src/lib.fg'"), "{}", stderr(&o));
+}
+
+/// A package of git with a submodule: git has the commit of the submodule and not its files, and nothing is
+/// fetched for it. The package is what its own repository has.
+#[test]
+fn a_submodule_is_not_fetched() {
+    let w = World::new("packages_submodule");
+    w.publish("inner", "inner", None, "");
+    w.publish("outer", "outer", None, "");
+    let inner = w.dir.path("inner").display().to_string();
+    w.git("outer", &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &inner, "vendor/inner"]);
+    w.git("outer", &["commit", "-q", "-m", "a submodule"]);
+    assert!(w.dir.path("outer/vendor/inner/src/lib.fg").is_file(), "the repository has the submodule");
+    let commit = w.git("outer", &["rev-parse", "HEAD"]);
+    w.ok("app", &["add", &w.url("outer")]);
+    let store = w.dir.path(&format!("home/fogu_modules/outer@{}", &commit[..12]));
+    assert!(store.join(".gitmodules").is_file() && store.join("src/lib.fg").is_file());
+    let files = |folder: PathBuf| std::fs::read_dir(folder).map_or(0, |all| all.count());
+    assert_eq!(files(store.join("vendor/inner")), 0, "the files of the submodule were fetched");
+    w.main("import { version } from \"outer\"\nfn main() { print(version()) }\n");
+    assert_eq!(w.ok("app", &["run"]), "outer\n");
+    assert!(w.ok("app", &["audit"]).contains("0 problem(s)"));
+    w.main("import { version } from \"outer/vendor/inner/src/lib\"\nfn main() { print(version()) }\n");
+    w.fails("app", &["run"], "not found");
+}
+
+/// An archive whose members try to leave the folder where it is opened: a name with `..`, an absolute name, a
+/// link and then a file with its name, a folder that is a link, and a hard link to a file outside. Whatever
+/// the `tar` of the system does with each one, nothing outside the store is written, and what enters the store
+/// is a package: regular files of its own.
+#[cfg(unix)]
+#[test]
+fn an_archive_does_not_write_outside() {
+    use std::os::unix::fs::MetadataExt;
+    let w = World::new("packages_archives");
+    /// A member of a tar file: `kind` is `0` for a file, `1` for a hard link, `2` for a symbolic link.
+    fn member(prefix: &str, name: &str, kind: u8, link: &str, content: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        let mut put = |at: usize, text: &[u8]| header[at..at + text.len()].copy_from_slice(text);
+        put(0, name.as_bytes());
+        put(100, b"0000644\0");
+        put(108, b"0000000\0");
+        put(116, b"0000000\0");
+        put(124, format!("{:011o}\0", content.len()).as_bytes());
+        put(136, b"00000000000\0");
+        put(148, b"        ");
+        put(156, &[kind]);
+        put(157, link.as_bytes());
+        put(257, b"ustar\0");
+        put(263, b"00");
+        put(345, prefix.as_bytes());
+        let sum: u32 = header.iter().map(|b| *b as u32).sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut out = header.to_vec();
+        out.extend(content);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out
+    }
+    /// The same bytes as a gzip file, without compressing them.
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+        let blocks: Vec<&[u8]> = data.chunks(65535).collect();
+        for (i, block) in blocks.iter().enumerate() {
+            out.push((i + 1 == blocks.len()) as u8);
+            out.extend((block.len() as u16).to_le_bytes());
+            out.extend((!(block.len() as u16)).to_le_bytes());
+            out.extend(*block);
+        }
+        let mut crc = !0u32;
+        for byte in data {
+            crc ^= *byte as u32;
+            (0..8).for_each(|_| crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 });
+        }
+        out.extend((!crc).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out
+    }
+    // the archive is opened in home/.tmp/<process>/files: four folders up is the folder of this test
+    let root = fogu::driver::canonicalize(&w.dir.path("")).unwrap().display().to_string();
+    let file = |name: &str, text: &str| member("", name, b'0', "", text.as_bytes());
+    let cases: Vec<(&str, Vec<Vec<u8>>)> = vec![
+        ("dots", vec![file("dots/../../../../../escaped.fg", "escaped")]),
+        ("absolute", vec![member(&root, "escaped.fg", b'0', "", b"escaped")]),
+        ("through", vec![member("", "through/link", b'2', "../../../../../secret.txt", b""), file("through/link", "written through the link")]),
+        ("folder", vec![member("", "folder/up", b'2', "../../../../..", b""), file("folder/up/escaped.fg", "escaped")]),
+        ("hard", vec![member("", "hard/same", b'1', "../../../../secret.txt", b""), file("hard/same", "written through the hard link")]),
+    ];
+    w.write("secret.txt", "secret");
+    for (case, hostile) in cases {
+        let mut tar = file(&format!("{case}/fogu.json"), &format!("{{\"name\": \"{case}\", \"version\": \"0.1.0\"}}"));
+        tar.extend(file(&format!("{case}/main.fg"), "export fn version(): str { return \"runs\" }\n"));
+        hostile.iter().for_each(|m| tar.extend(m));
+        tar.resize(tar.len() + 1024, 0);
+        std::fs::write(w.dir.path(&format!("{case}.tar.gz")), gzip(&tar)).unwrap();
+        let o = w.fogu("app", &["add", &format!("../{case}.tar.gz")]);
+        let said = format!("exit {}: {}{}", code(&o), stdout(&o), stderr(&o));
+        // outside the store
+        assert!(!w.dir.path("escaped.fg").exists() && !w.dir.path("home/escaped.fg").exists(), "{case}: a file was written outside; {said}");
+        let secret = w.dir.path("secret.txt");
+        assert_eq!((w.read("secret.txt").as_str(), std::fs::metadata(&secret).unwrap().nlink()), ("secret", 1), "{case}: a file outside was written or linked; {said}");
+        assert!(!w.dir.path("home/.tmp").exists(), "{case}: something temporary was left; {said}");
+        // inside it: a package or nothing
+        fn only_files(folder: &Path) -> bool {
+            std::fs::read_dir(folder).unwrap().flatten().all(|e| {
+                let kind = e.file_type().unwrap();
+                (kind.is_file() && e.metadata().unwrap().nlink() == 1) || (kind.is_dir() && only_files(&e.path()))
+            })
+        }
+        if w.dir.path("home/fogu_modules").is_dir() {
+            assert!(only_files(&w.dir.path("home/fogu_modules")), "{case}: the store has something that is not a file of its own; {said}");
+        }
+        if code(&o) == 0 {
+            w.main(&format!("import {{ version }} from \"{case}\"\nfn main() {{ print(version()) }}\n"));
+            assert_eq!(w.ok("app", &["run"]), "runs\n", "{case}");
+            assert!(w.ok("app", &["audit"]).contains("0 problem(s)"), "{case}");
+            w.ok("app", &["remove", case]);
+        } else {
+            assert!(!w.dir.path("app/fogu.lock").exists() || !w.read("app/fogu.lock").contains(case), "{case}: refused, and in the lock; {said}");
+        }
+        if std::env::var_os("FOGU_SHOW_ARCHIVES").is_some() {
+            eprintln!("{case}: {}", said.lines().next().unwrap_or_default());
+        }
+    }
+    // another kind of archive is not opened at all
+    w.write("pack.zip", "PK");
+    w.fails("app", &["add", "../pack.zip"], "is neither a folder nor a .tar.gz file");
 }
 
 /// A server of this computer, with what that of Fogu 0.8 answers.
@@ -471,12 +1069,96 @@ fn links_the_c_of_a_package_if_the_project_allows_it() {
     // the store did not change
     w.ok("app", &["install", "--frozen"]);
 
+    // the C of a package is compiled even if no file imports it: it is verified as its Fogu code is
+    let stored = std::fs::read_dir(w.dir.path("home/fogu_modules")).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("sum@")).unwrap().path();
+    w.write("app/main.fg", "extern fn native_add(a: int, b: int): int\nfn main() { unsafe { print(native_add(2, 3)) } }\n");
+    w.prints("app", "5\n");
+    std::fs::write(stored.join("c/add.h"), "#define EXTRA 1\n").unwrap();
+    for mode in [&["run"][..], &["jit"], &["build"], &["build", "run"]] {
+        let o = w.fogu("app", mode);
+        assert!(code(&o) != 0 && stderr(&o).contains("package 'sum' is not what fogu.lock says") && stdout(&o).is_empty(), "{mode:?}: {}{}", stdout(&o), stderr(&o));
+    }
+    std::fs::write(stored.join("c/add.h"), "#define EXTRA 0\n").unwrap();
+    w.write("app/main.fg", main);
+    w.prints("app", "5\n");
+
     // a local folder is code of the same person
     for source in ["file:../sum", "link:../sum"] {
         w.write("app/fogu.json", &format!("{{ \"dependencies\": {{ \"sum\": \"{source}\" }} }}"));
         w.ok("app", &["install"]);
         w.prints("app", "5\n");
     }
+}
+
+/// What is built of the native code of a package is kept by the checksum of the package, and built from a
+/// copy of the verified files: an object of another version, or of other files, is never linked.
+#[test]
+fn the_objects_of_a_package_are_those_of_its_files() {
+    let w = World::new("native_versions");
+    // two versions in archives, which keep the dates of the files: those of the second one are older than what
+    // is built of the first
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for (version, extra) in [(1, 100), (2, 0)] {
+        let files = [
+            ("fogu.json", format!("{{ \"name\": \"sum\", \"version\": \"{version}.0.0\", \"entry\": \"src/lib.fg\", \"link\": {{ \"add\": \"./c\" }} }}")),
+            ("src/lib.fg", ADD.to_string()),
+            ("c/add.c", ADD_C.to_string()),
+            ("c/add.h", format!("#define EXTRA {extra}\n")),
+            ("tools/make.sh", "#!/bin/sh\n".to_string()),
+        ];
+        for (file, text) in files {
+            w.write(&format!("v{version}/sum/{file}"), &text);
+            std::fs::File::options().write(true).open(w.dir.path(&format!("v{version}/sum/{file}"))).unwrap().set_modified(old).unwrap();
+        }
+        #[cfg(unix)]
+        std::fs::set_permissions(w.dir.path(&format!("v{version}/sum/tools/make.sh")), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // without the `._` files that the tar of macOS adds, which have the names of the C files
+        let o = Command::new("tar").env("COPYFILE_DISABLE", "1").args(["-czf", &format!("sum-{version}.tar.gz"), "-C", &format!("v{version}"), "sum"]).current_dir(w.dir.path("")).output().unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+    }
+    w.write("app/main.fg", "import { add } from \"sum\"\nfn main() { print(add(2, 3)) }\n");
+    w.ok("app", &["add", "sum@../sum-1.tar.gz"]);
+    w.prints("app", "105\n");
+    w.ok("app", &["add", "sum@../sum-2.tar.gz"]);
+    w.prints("app", "5\n");
+
+    // the compilers read a copy that is in the project, and it is summed before each use
+    let inside = |folder: PathBuf, start: &str| std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with(start));
+    let target = inside(w.dir.path("app/build/.native"), "").unwrap();
+    let copy = inside(target.clone(), "sum@").expect("a folder with the checksum in its name").join(".package");
+    assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");
+    assert_eq!(std::fs::read_dir(&target).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("sum")).count(), 1, "what was built of the other version is gone");
+    // a file that can run, such as a script that the build of the package starts, is one in the copy too
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = |file: &str| std::fs::metadata(copy.join(file)).unwrap().permissions().mode() & 0o111 != 0;
+        assert!(runs("tools/make.sh") && !runs("c/add.h"));
+    }
+    std::fs::write(copy.join("c/add.h"), "#define EXTRA 7\n").unwrap();
+    w.prints("app", "5\n");
+    assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");
+
+    // what is left behind goes: where it was built before the checksum was in the name, and what a `fogu` that
+    // stopped was making; not what one may be making now
+    let (before, left, now) = (target.join("sum"), target.join("sum@0123456789abcdef.1.new"), target.join("sum@0123456789abcdef.2.new"));
+    for folder in [&before, &left, &now] {
+        std::fs::create_dir_all(folder.join("add")).unwrap();
+    }
+    #[cfg(unix)]
+    std::fs::File::open(&left).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+    w.prints("app", "5\n");
+    assert!(!before.exists() && now.exists() && (cfg!(not(unix)) || !left.exists()));
+
+    // the copy cannot be written: it is the folder of the project that has a problem, not the package
+    std::fs::remove_dir_all(w.dir.path("app/build")).unwrap();
+    w.write("app/build", "a file");
+    for args in [&["run"][..], &["jit"]] {
+        let o = w.fogu("app", args);
+        assert!(code(&o) != 0 && stderr(&o).contains("cannot write ") && !stderr(&o).contains("delete") && !stderr(&o).contains("fogu install"), "{args:?}: {}", stderr(&o));
+    }
+    std::fs::remove_file(w.dir.path("app/build")).unwrap();
+    w.prints("app", "5\n");
 }
 
 /// Only where the languages are installed, unless `FOGU_REQUIRE_NATIVE` (such as `zig,go`, set in CI) names

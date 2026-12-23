@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The tag of a release is `v` and this; also in Cargo.toml and Cargo.lock.
-const VERSION: &str = "0.9.0-beta.1";
+pub(super) const VERSION: &str = "0.9.0-beta.1";
 
 const USAGE: &str = "\
 fogu - experimental compiler (Rust + Inkwell + LLVM)
@@ -398,8 +398,10 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             return finish(run_script(&project, &name, &rest));
         }
         if first.ends_with(".fg") && !is_path(&first) && !Path::new(&first).exists() {
-            if let Some(file) = packages::file_of(&first) {
-                args[0] = file.display().to_string();
+            match packages::file_of(&first) {
+                Ok(Some(file)) => args[0] = file.display().to_string(),
+                Ok(None) => {}
+                Err(e) => return finish(Err(e)),
             }
         }
         if code.is_some() || folder || first.ends_with(".fg") {
