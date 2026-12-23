@@ -508,7 +508,8 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     // before anything that gives the turn to another task, which would start its own here
     let mut out = std::mem::take(OUT.get());
     net::count_operation();
-    let body = if view(data).is_empty() { bytes(body) } else { view(data) };
+    let text = without_mark(bytes(body));
+    let body = if view(data).is_empty() { &text[..] } else { view(data) };
     if what > 0 {
         out.extend_from_slice(format!("content-length: {}\r\n", body.len()).as_bytes());
     }
@@ -523,6 +524,80 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     }
     net::write(id, &out).unwrap_or_else(|why| problem(Fail { status: 0, why }))
 }
+
+// ---- the mark of the errors of `http.problem` ----
+
+/// What starts the text of an error that `http.problem` made, and only of those: the client sees their status
+/// and message, and a 500 for any other error. It is made once in each process from the random source of the
+/// system, so that no text from outside can have it; without that source there is none, and no error is
+/// public. A fixed text would let a client make its own: `?name=%01http%01404`.
+fn made_mark(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<std::ffi::CString> {
+    let mut random = [0u8; 16];
+    fill(&mut random).ok()?;
+    let mut mark = b"\x01http:".to_vec();
+    for b in random {
+        mark.extend_from_slice(format!("{b:02x}").as_bytes());
+    }
+    mark.push(1);
+    std::ffi::CString::new(mark).ok()
+}
+fn mark() -> &'static [u8] {
+    static MARK: std::sync::OnceLock<Option<std::ffi::CString>> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| made_mark(getrandom::fill)).as_deref().map_or(b"", |m| m.to_bytes())
+}
+/// The mark, or "" if the system had no random bytes.
+#[no_mangle]
+pub extern "C" fn fogu_http_mark() -> Str {
+    let mark = mark();
+    // the zero after it is in the CString
+    if mark.is_empty() { c"".as_ptr() } else { mark.as_ptr().cast() }
+}
+
+/// Without the mark, which no message that leaves the program may carry: a body made from `err.message`
+/// of a problem would give it to the client, who could then make public errors.
+fn without_mark(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let mark = mark();
+    if mark.is_empty() || !text.windows(mark.len()).any(|w| w == mark) {
+        return text.into();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.windows(mark.len()).position(|w| w == mark) {
+        out.extend_from_slice(&rest[..at]);
+        rest = &rest[at + mark.len()..];
+    }
+    out.extend_from_slice(rest);
+    out.into()
+}
+
+/// An error for the log of the server, on one line: the real mark becomes "problem: ", and the control
+/// characters and `\\` are escaped, so that a request cannot write lines of its own there.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_logged(message: Str) -> Str {
+    let message = bytes(message);
+    let mark = mark();
+    let out = &mut OUT_LOG.get().0;
+    out.clear();
+    let mut i = 0;
+    while i < message.len() {
+        if !mark.is_empty() && message[i..].starts_with(mark) {
+            out.extend_from_slice(b"problem: ");
+            i += mark.len();
+            continue;
+        }
+        match message[i] {
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            c @ (0..=0x1f | 0x7f) => out.extend_from_slice(format!("\\x{c:02x}").as_bytes()),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    OUT_LOG.get().pointer()
+}
+per_thread! { static OUT_LOG: Buffer = Buffer::new(); }
 
 // ---- the servers of the program: what their connections, on any core, have in common ----
 
@@ -767,6 +842,28 @@ pub unsafe extern "C" fn fogu_http_encode(text: Str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn problem_mark() {
+        let made = super::made_mark(getrandom::fill).unwrap();
+        let other = super::made_mark(getrandom::fill).unwrap();
+        assert_eq!(made.to_bytes().len(), 1 + 5 + 32 + 1);
+        assert!(made.to_bytes().starts_with(b"\x01http:") && made.to_bytes().ends_with(b"\x01"));
+        assert_ne!(made, other);
+        // without random bytes there is no mark, never a fixed one
+        assert!(super::made_mark(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
+        let mark = super::mark();
+        assert_eq!(mark, super::mark());
+        let text = [&b"a"[..], mark, b"b", mark].concat();
+        assert_eq!(&super::without_mark(&text)[..], b"ab");
+        assert_eq!(&super::without_mark(b"\x01http\x01404: x")[..], b"\x01http\x01404: x");
+        let logged = |m: &[u8]| unsafe {
+            let c = std::ffi::CString::new(m).unwrap();
+            std::ffi::CStr::from_ptr(super::fogu_http_logged(c.as_ptr())).to_bytes().to_vec()
+        };
+        assert_eq!(logged(&[mark, b"404: x"].concat()), b"problem: 404: x");
+        assert_eq!(logged(b"\x01http\x01404: a\nb\\c\x7f"), b"\\x01http\\x01404: a\\nb\\\\c\\x7f");
+    }
+
     use super::*;
 
     /// It gives `step` bytes each time.

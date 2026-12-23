@@ -27,6 +27,8 @@ extern fn fogu_http_server(): int
 extern fn fogu_http_close(server: int, closed: int)
 extern fn fogu_http_is_closed(server: int): int
 extern fn fogu_http_busy(server: int, by: int): int
+extern fn fogu_http_mark(): *u8
+extern fn fogu_http_logged(message: str): *u8
 extern fn fogu_tls_warm()
 
 // For `fogu_http_read`.
@@ -174,10 +176,11 @@ export fn redirect(to: str): Response {
 }
 
 // An error for a handler to return: the client receives that status, and `{"error": message}`. Only these
-// errors are for the client, and the mark at the start of the text says so: no other text has it, also one
-// that starts with "404: ". Until an error has a code of its own.
-const PUBLIC = "\u{1}http\u{1}"
-export fn problem(status: int, message: str): error { return error(`${PUBLIC}${status}: ${message}`) }
+// errors are for the client: their text starts with a mark that the runtime made at random when the program
+// started, so no text from outside can have it, also one that starts with "404: ". If the system has no
+// random source there is no mark, and every error is a 500. Until an error has a code of its own.
+fn mark(): String { unsafe { return String(fogu_http_mark()) } }
+export fn problem(status: int, message: str): error { return error(`${mark()}${status}: ${message}`) }
 
 fn explained(status: int, message: str): Response {
     let body = data.object()
@@ -186,17 +189,18 @@ fn explained(status: int, message: str): Response {
 }
 
 // The answer to an error. One that does not come from `problem` is for who runs the server, not for the client:
-// whatever its text says, the client sees a 500 "internal error".
+// whatever its text says, the client sees a 500 "internal error". The log has it on one line.
 fn failure(message: str): Response {
-    if message.starts_with(PUBLIC) {
-        const given = message.slice(len(PUBLIC))
+    const marked = mark()
+    if marked != "" && message.starts_with(marked) {
+        const given = message.slice(len(marked))
         if given.slice(3, 5) == ": " {
             let status = 0
             for digit in given.slice(0, 3).chars() { status = status * 10 + "0123456789".index_of(digit) }
             if status >= 400 && status < 600 { return explained(status, given.slice(5)) }
         }
     }
-    stderr.writeLine("http: " + message.replace(PUBLIC, ""))
+    unsafe { stderr.writeLine("http: " + String(fogu_http_logged(message))) }
     return explained(500, "internal error")
 }
 

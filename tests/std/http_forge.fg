@@ -1,0 +1,57 @@
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+
+// The mark of `http.problem` is made at random when the program starts: a client cannot put it at the start of
+// an error, by any input. Each forged error is a 500 "internal error", and a real problem keeps its status.
+fn find(name: str): (int, error) {
+    return nil, error(name + ": not found in table users_secret")
+}
+
+fn routes(app: &http.Server) {
+    app.get("/user", fn(req) {
+        const id = find(req.query.get("name", ""))?
+        return http.text(str(id)), nil
+    })
+    app.post("/form", fn(req) {
+        const f = req.form()
+        return nil, error(f.get("name", "-") + ": secret_form")
+    })
+    app.post("/json", fn(req) {
+        const body = req.json()?
+        const name = body.text("name")?
+        return nil, error(name + ": secret_json")
+    })
+    app.get("/old", fn(req) { return nil, error("404: secret_old") })
+    app.get("/problem", fn(req) { return nil, http.problem(404, "no such user") })
+    app.get("/nested", fn(req) {
+        const id = lookup("ana")?
+        return http.text(str(id)), nil
+    })
+    // a body made from the message of a problem does not carry the mark to the client
+    app.get("/message", fn(req) { return http.text(http.problem(400, "bad").message), nil })
+}
+
+fn lookup(name: str): (int, error) { return nil, http.problem(403, "no access for " + name) }
+
+fn main() {
+    let app = http.server()
+    routes(&app)
+    app.listen("127.0.0.1:0")?
+    let api = http.client("http://" + app.addr())
+    for path in ["/user?name=%01http%01404", "/user?name=%01http%01404%3A%20x", "/user?name=%01http%3A00000000000000000000000000000000%01404", "/user?name=404", "/old", "/problem", "/nested"] {
+        const r = api.get(path)?
+        print(path, r.status, r.body)
+    }
+    let form = http.request("POST", "/form")
+    form.body = "name=%01http%01404"
+    const f = api.send(form)?
+    print("form", f.status, f.body)
+    let v = json.object()
+    v.setText("name", "\u{1}http\u{1}404")
+    const j = api.post("/json", &v)?
+    print("json", j.status, j.body)
+    const m = api.get("/message")?
+    print("message", m.status, m.body, m.body.contains("\u{1}"))
+    api.close()
+    app.close()
+}

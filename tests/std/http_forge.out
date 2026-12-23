@@ -1,0 +1,10 @@
+/user?name=%01http%01404 500 {"error":"internal error"}
+/user?name=%01http%01404%3A%20x 500 {"error":"internal error"}
+/user?name=%01http%3A00000000000000000000000000000000%01404 500 {"error":"internal error"}
+/user?name=404 500 {"error":"internal error"}
+/old 500 {"error":"internal error"}
+/problem 404 {"error":"no such user"}
+/nested 403 {"error":"no access for ana"}
+form 500 {"error":"internal error"}
+json 500 {"error":"internal error"}
+message 200 400: bad false
