@@ -1,7 +1,9 @@
 //! `link` in `fogu.json`: libraries of other languages, for the functions declared with `extern fn`.
 //!
 //! What is compiled stays in `build/.native/<target>/<package>/<name>/` of the project that is being
-//! built, also for its packages: the store of packages never changes.
+//! built, also for its packages: the store of packages never changes. For a package of the store, `<package>`
+//! is its name, `@` and a key made of its checksum in `fogu.lock`, and the compilers read a verified copy of its
+//! files that is in that folder (`.package`), not the store.
 
 use super::packages;
 use super::project::{self, Project, MANIFEST};
