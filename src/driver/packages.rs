@@ -1571,11 +1571,17 @@ fn library(dir: &Path, home: &Path, name: &str) -> Option<PathBuf> {
 
 /// `fogu name/file.fg`: a file of an installed package.
 pub fn file_of(spec: &str) -> Result<Option<PathBuf>, String> {
+    use crate::frontend::modules::Files;
     let (name, file) = project::split_package(spec);
     let Some(file) = file.filter(|f| project::is_package_name(name) && !f.split('/').any(|part| part == "..")) else { return Ok(None) };
     // a package that is not what its lock says is an error, not a file that does not exist
     let package = find(Path::new("."), name)?;
-    Ok(package.map(|p| p.root.join(file)).filter(|f| f.is_file()))
+    // of a verified package, a file is one that its checksum has: the folder is not asked
+    let has = |p: &crate::frontend::modules::Package| match &p.files {
+        Some(files) => files.has(&file.replace('\\', "/")),
+        None => p.root.join(file).is_file(),
+    };
+    Ok(package.filter(has).map(|p| p.root.join(file)))
 }
 
 #[cfg(test)]
