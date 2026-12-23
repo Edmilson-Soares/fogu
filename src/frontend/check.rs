@@ -1894,10 +1894,17 @@ impl<'a> Checker<'a> {
     fn stmt(&mut self, fr: &mut Frame, s: &Stmt, out: &mut Vec<TStmt>) -> R<()> {
         match &s.kind {
             // `const _ = f()`: the result is discarded on purpose, as many times as needed
-            StmtKind::Let { name, ty: None, init, .. }
+            // (with or without a type; `_` is not a variable after it)
+            StmtKind::Let { name, ty, init, .. }
                 if name == "_" && matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) =>
             {
-                let v = self.value(fr, init)?;
+                let v = match ty {
+                    Some(t) => {
+                        let want = annotation(t, &self.names)?;
+                        self.value_as(fr, init, want)?
+                    }
+                    None => self.value(fr, init)?,
+                };
                 out.push(TStmt::Expr(v));
             }
             StmtKind::Let { name, mutable, ty, init } => {
