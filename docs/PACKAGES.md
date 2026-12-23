@@ -237,9 +237,11 @@ error: package 'greet' is not what fogu.lock says: its files changed after it wa
 ```
 
 - **What is summed is what is compiled.** The code of the package (`.fg`) and its `fogu.json` stay in memory as they were read for the checksum, and the compiler reads them from there, never again from the folder: somebody who writes in the store during a compilation changes nothing of it. Up to 64 MB of code are kept for each package; a file beyond that, or with another extension, is read when it is imported, together with the whole package again, and is refused if the checksum is not the same.
-- **Every time.** The files are read in each process that compiles, once for each package, however many files import it. The dates and the sizes of the files are not looked at, and nothing in the disk remembers that a folder was verified: whoever can write in the store could write that too. It costs the reading of the whole folder of each package that is used, imported files or not: a few milliseconds for each megabyte (0.15 s for a package of 63 MB in 4000 files, 0.25 s for one file of 300 MB, in a machine that had read them before), and the memory does not grow with the size of the files.
-- **Native code** (`link`) of a package is built from a copy of its files in `build/.native/` of the project, written from the same bytes that were summed, and summed again before each use. What is built is kept in a folder with the checksum in its name, so that an object made from other files, or from another version, is never linked. It is verified also when no file imports the package.
-- **A copy in `fogu_modules/` of the project** of a package of the lock has to be exactly the package: the same files, byte by byte, with nothing more (no `.git`, no `.DS_Store`). To change a package, take it out of `dependencies` and of the lock (`fogu remove`) and keep the copy, or use a folder with `link:`.
+- **Every time.** The files are read in each process that compiles, once for each package, however many files import it. The dates and the sizes of the files are not looked at, and nothing in the disk remembers that a folder was verified: whoever can write in the store could write that too. It costs the reading of the whole folder of each package that is used, imported files or not; the memory does not grow with the size of the files. See [what it costs](#what-it-costs).
+- **Native code** (`link`) of a package is built from a copy of its files in `build/.native/` of the project, written from the same bytes that were summed, and summed again before each use. What is built is kept in a folder with the checksum in its name, so that an object made from other files, or from another version, is never linked. It is verified also when no file imports the package: a program that has `extern fn` verifies every package of `fogu.lock`, because any of them may have native code. A package with native code is read twice in each run (the store and the copy), and each project has its own copy. If the copy cannot be written, the error is `cannot write <path>`, and says nothing of the store.
+- **A copy in `fogu_modules/` of the project** of a package of the lock has to be exactly the package: the same files, byte by byte, with nothing more (no `.git`, no `.DS_Store`). If it is not, every compilation refuses it, `fogu audit` says it, and `fogu install` ends with the same refusal. To go back to the package, delete the copy. To keep a copy that you changed, run `fogu add <name>@link:./fogu_modules/<name>`: it becomes a folder of the project, which is not verified, and what it depends on stays installed. (`fogu remove <name>` is not the way: it also takes out of the lock what the package depends on.)
+- **Files that the system writes.** `.DS_Store`, `._*`, `Thumbs.db` and `desktop.ini` in the folder of a package are files more, and the package is refused as with any other. The message, and `fogu audit`, name them and say to delete them.
+- **Exact names.** Inside a verified package, a file is found by the name that the checksum has, the same in every system: `import "./Extra"` does not find `extra.fg`, also where the system does not tell capitals apart, and a name with accents has to be written in the same way as the file (the letter with its accent as one character, or as two: NFC and NFD are two names). The same for the `entry` of its `fogu.json`. The error names the file that the package has.
 - **By name only.** A file of the store is reached by the name of its package. An import by path that ends in the store (`"../../.fogu/fogu_modules/..."`) is refused.
 - `link:` packages and `libs/` are folders of the user that change in place: they have no checksum and are not verified.
 - `fogu audit` says of each package what a compilation would say, and its exit code is 1 if any would be refused.
@@ -252,16 +254,39 @@ The store is never believed by itself.
 - Without a checksum to compare with (a package that is added, or an entry of the lock that has none), the package always comes from its source again, and a folder that is already in the store for the same commit has to have the same files, or the command stops and names it.
 - An entry of the lock without a checksum is the only case where what the source gives now is believed without a comparison, as when the package was added. `fogu install` says it: `warning: fogu.lock had no checksum for 'greet': it now has that of what <source> gave`.
 
+- **One reading.** `fogu install`, `add`, `update` and `remove` read each package once: the checksum, and what the package depends on, come from the same bytes. What is written in the store after that changes nothing of the lock.
+- **The lock is read strictly.** A key twice, or two entries for one name, is an error. A checksum is `sha256-` and 64 digits with the letters in lower case; anything else is said to be no checksum. And if the lock records what a package depends on, and the files with the same commit and checksum say something else, the lock was changed by hand: it is an error and nothing is written (a lock that records nothing gets it from the files).
+- `fogu install --frozen` writes nothing, so an entry without a checksum is an error there: run `fogu install` once without it.
+- A package of the user (`-g`) is repaired with `fogu install -g`; the messages say so.
+- A git submodule is not fetched: the package is what its own repository has. Only `.tar.gz` and `.tgz` archives are opened.
+
 So the repair of a package that changed in the store, `delete the folder and run 'fogu install'`, never accepts what was there.
+
+### What it costs
+
+Every run reads the whole folder of each package it uses. Measured on a MacBook Pro (Intel Core i7-1068NG7, 8 threads, 32 GB, macOS), with the files already in the memory of the system; "busy" is with other builds running on the same machine.
+
+| | quiet | busy |
+|---|---|---|
+| `fogu check`, a package of 63 MB in 4000 files | 0.17 to 0.28 s | about 1.4 s |
+| `fogu test`, 10 test files that import it | 0.76 to 0.92 s | 5.6 s |
+| `fogu run`, a package with one file of 300 MB | 0.27 s | not measured |
+| `fogu check` with a package of two small files | 0.03 s | not measured |
+
+Before the files were verified, the first two took 0.06 s and 0.3 s. Known costs that are not removed yet:
+
+- `fogu test` runs each test in a process of its own, and each one verifies the packages again (`fogu test` itself reads them once for all the test files). Giving the verified files to those processes is not done.
+- A package with native code is read twice (the store, then its copy in `build/`), and the copy is made once for each project and target.
 
 ### What this protects, and what it does not
 
 `fogu.lock` and the program `fogu` are what is trusted; the store is not.
 
 - Protected: a package that changed in the store after it was installed, between two runs or during one (for its code; for its native code, from the moment its copy is made); a store that somebody filled before the package was installed; an object left by another version.
-- Not protected: somebody who can also write `fogu.lock`, the project or its `build/` folder, or replace `fogu` itself. A lock that says the checksum of other files is obeyed.
+- Not protected: somebody who can also write `fogu.lock`, the project or its `build/` folder, or replace `fogu` itself. A lock that says the checksum of other files is obeyed. The copy from which native code is built is in `build/`: it is summed, and then the compilers of C, Rust, Zig and Go read it; who writes there between the two is who can write in the project.
+- Not verified at all: a file of the store that is run by its path (`fogu ~/.fogu/fogu_modules/<folder>/x.fg`); `fogu <package>/<file.fg>` is.
 - The first time a package is added, the source is believed: the checksum says that the files are the same later, not that they are good.
-- An archive is opened by the `tar` of the system before its files are looked at. `tar` is told not to keep the owner and the permissions of the archive, and the versions that were tried (bsdtar 3.5) refuse the names that leave the folder; others were not tried.
+- An archive is opened by the `tar` of the system before its files are looked at, and nothing lists it first. `tar` is told not to keep the owner and the permissions of the archive. The tests have archives whose members try to leave the folder (a name with `..`, an absolute name, a link and then a file with its name, a folder that is a link, a hard link to a file outside) and require that nothing outside the store is written, whatever `tar` does; here they ran with bsdtar 3.5, which refuses them. With GNU tar they run in CI only (Linux), and with the `tar` of Windows they do not run.
 - `fogu --watch` starts a new `fogu` for each run, and `fogu test` one for each test after it compiled the test files: each of them verifies the packages again. `fogu test` itself reads each package once for all the test files.
 
 ## Publishing a library
