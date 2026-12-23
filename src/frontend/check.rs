@@ -788,7 +788,11 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 }
                 // no zero value: an empty channel would be shared by nothing, and U+0000 is not a valid char
                 Type::Chan(t) if f.default.is_none() => {
-                    // the type as it is written (`String`, not the `str` of a key)
+                    // the type as it is written (`String`, not the `str` of a key); a struct may be imported
+                    // under another name, which is not known here, so then there is no example
+                    if has_struct(*t) {
+                        return fail(format!("field '{}' needs a default value: a new channel of its type, '= chan<...>()'", f.name), f.span);
+                    }
                     let written = f.ty.as_ref().map_or_else(|| format!("chan<{}>", t.name()), |w| w.0.clone());
                     return fail(format!("field '{}' needs a default value, e.g. = {written}()", f.name), f.span)
                 }
@@ -1425,6 +1429,17 @@ pub fn global_root(e: &TExpr) -> bool {
     match &e.kind {
         TKind::Load(Place::Global(_)) => true,
         TKind::Field(o, _) | TKind::Index(o, _) => global_root(o),
+        _ => false,
+    }
+}
+
+/// A struct anywhere in the type.
+fn has_struct(t: Type) -> bool {
+    match t {
+        Type::Struct(..) => true,
+        Type::List(t) | Type::Array(t, _) | Type::Optional(t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => has_struct(*t),
+        Type::Map(k, v) => has_struct(*k) || has_struct(*v),
+        Type::Fn(f) => f.params.iter().any(|p| has_struct(*p)) || has_struct(f.ret),
         _ => false,
     }
 }

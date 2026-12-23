@@ -1,0 +1,7 @@
+// the element type is from a module: the hint gives no example, which would name it wrongly
+import * as m from "./lib"
+struct B { c: chan<m.P> }
+fn main() {
+    const b = new B()
+    print("ok")
+}
