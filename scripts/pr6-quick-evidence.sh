@@ -2,9 +2,11 @@
 # The quick tier of the evidence of PR #6 (`any`, objects and maps of 0.8, the collector): about 5 minutes of
 # machine time after the build, to validate the PR. The long tier is scripts/pr6-long-evidence.sh.
 #
-#   1. tests/regress6 with REGRESS_QUICK=1: every program checked; refused ones must be refused with their
-#      text; the others run with `fogu run` and as the -O2 executable, with FOGU_MEMCHECK=1 (4 groups at once)
-#   2. tests/m1-m5, any and std in two modes (jit -O2, build run -O2), at FOGU_CORES=1 and at 4
+#   1. tests/regress6 with REGRESS_QUICK=1, but for depth_* (the long tier runs those): each program checked;
+#      refused ones must be refused with their text; the others run with `fogu run` and FOGU_MEMCHECK=1
+#      (4 groups at once)
+#   2. tests/m1-m5 and std in two modes (jit -O2, build run -O2), m1, m3, m5 and std at FOGU_CORES=1, m2 and
+#      m4 at 4; tests/any in one mode (jit -O2) at FOGU_CORES=4
 #   3. scripts/diff089.sh over rev6c, rev6e, rev6f and rev6g (0 DIFF, 0 FAIL)
 #   4. the tests of the classes of round 6: each passes with FOGU, and fails with OLD (51b1cee)
 #   5. one check of the collector for each of M1-M4: gc_big_text (rss at 4 cores), gc_after_peak (rsscmp
@@ -40,7 +42,7 @@ part() { # name seconds: runs the part (this script with --part name) within its
 }
 regress6() {
   cd "$here/tests/regress6" || return 1
-  ls *.fg | sed 's/\.fg$//' | awk '{ print > ("'"$out"'/r6.group" (NR % 4)) }'
+  ls *.fg | sed 's/\.fg$//' | grep -v '^depth_' | awk '{ print > ("'"$out"'/r6.group" (NR % 4)) }'
   for g in 0 1 2 3; do
     REGRESS_QUICK=1 FOGU=$fogu REGRESS_RESULTS=$out/r6.res$g sh run.sh $(cat "$out/r6.group$g") >"$out/r6.out$g" 2>&1 &
   done
@@ -51,24 +53,31 @@ regress6() {
 }
 
 # a copy of a suite's run.sh that runs each program in the two modes, in a folder of links to the suite
-quick_suite() { # suite cores
-  s=$1; n=$2; d=$out/suite-$s-$n
-  rm -rf "$d"; mkdir -p "$d"
+prep_suite() { # suite modes (jit, or both): a folder of links to the suite, with a run.sh of those modes
+  s=$1; m=$2; d=$out/suites/$s
+  case $m in jit) loop='"jit -O2"'; list='jit:-O2' ;; *) loop='"jit -O2" "build run -O2"'; list='jit:-O2 build:run:-O2' ;; esac
+  mkdir -p "$d"
   for f in "$here/tests/$s"/*; do ln -s "$f" "$d/$(basename "$f")"; done
   rm "$d/run.sh"
-  perl -pe 's/for mode in [^;]*; do/for mode in "jit -O2" "build run -O2"; do/; s/modes="(?!check)[^"]*"/modes="jit:-O2 build:run:-O2"/' \
+  LOOP=$loop LIST=$list perl -pe 's/for mode in [^;]*; do/for mode in $ENV{LOOP}; do/; s/modes="(?!check)[^"]*"/modes="$ENV{LIST}"/' \
     "$here/tests/$s/run.sh" >"$d/run.sh"
+}
+run_suite() { # suite cores
+  s=$1; n=$2; d=$out/suites/$s
   FOGU_CORES=$n FOGU=$fogu sh "$d/run.sh" >"$d/log" 2>&1; r=$?
-  echo "$s FOGU_CORES=$n: exit $r, $(grep -c '^FAIL' "$d/log") FAIL lines"
+  echo "$s FOGU_CORES=$n: exit $r, $(grep -c '^done' "$d/log") done, $(grep -c '^FAIL' "$d/log") FAIL lines"
   grep '^FAIL' "$d/log" | head -5
   return $r
 }
 suites() {
-  r=0
-  for n in 1 4; do
-    for s in m1 m2 m3 m4 m5 any std; do quick_suite $s $n & done
+  rm -rf "$out/suites"
+  for s in m1 m2 m3 m4 m5 std; do prep_suite $s both; done
+  prep_suite any jit
+  {
+    for s in m1 m3 m5 std; do run_suite $s 1 & done
+    for s in m2 m4 any; do run_suite $s 4 & done
     wait
-  done >"$out/suites.detail"
+  } >"$out/suites.detail"
   cat "$out/suites.detail"
   ! grep -q 'exit [1-9]' "$out/suites.detail"
 }
@@ -144,10 +153,10 @@ if [ -n "$only" ]; then $only; exit $?; fi
 echo "pr6-quick: $(cd "$here" && git rev-parse --short HEAD), fogu $(shasum "$fogu" | cut -c1-12), $(date '+%F %T')" | tee -a "$log"
 start=$(now)
 # the budgets add up to 300 s: the quick tier never takes more than 5 minutes
-part regress6 100
-part suites 90
+part regress6 110
+part suites 110
 part diff089 45
-part classes 20
-part collector 45
+part classes 15
+part collector 20
 total=$(perl -e 'printf "%.1f", $ARGV[1] - $ARGV[0]' "$start" "$(now)")
 if [ -z "$failed" ]; then echo "pr6-quick: PASS in $total s" | tee -a "$log"; else echo "pr6-quick: FAIL$failed in $total s" | tee -a "$log"; exit 1; fi

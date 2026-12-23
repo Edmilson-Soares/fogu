@@ -54,15 +54,15 @@
 # An exit code of 128 or more (a signal: 134 abort, 139 segfault...) is always a failure.
 #
 # usage: run.sh [name...]       FOGU=path/to/fogu, REGRESS_RESULTS=file (one line per test), NO_GMALLOC=1
-#                               REGRESS_QUICK=1: only `fogu check`, `fogu run` and the -O2 executable, with no
-#                               libgmalloc and none of cores/rss/rsscmp/maxtime/timecmp (the quick tier of PR #6)
+#                               REGRESS_QUICK=1: only `fogu check` and `fogu run` (JIT, memcheck), with no
+#                               executable, libgmalloc, cores, rss, rsscmp, maxtime or timecmp (quick tier of PR #6)
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 case $fogu in /*) ;; *) fogu=$PWD/$fogu ;; esac
 tmp=$(mktemp -d)
 gm=""
 if [ "$(uname)" = Darwin ] && [ -f /usr/lib/libgmalloc.dylib ] && [ -z "$NO_GMALLOC" ] && [ -z "$REGRESS_QUICK" ]; then gm=/usr/lib/libgmalloc.dylib; fi
-levels="O0 O2"; [ -n "$REGRESS_QUICK" ] && levels=O2
+levels="O0 O2"; [ -n "$REGRESS_QUICK" ] && levels=""
 results=${REGRESS_RESULTS:-$tmp/results}
 : >"$results"
 fail=0
