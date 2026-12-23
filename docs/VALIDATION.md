@@ -4,6 +4,8 @@ This page says, for each property that Fôgu claims, which tests check it and wh
 
 It describes the branch `main` at commit `dd6a764` (2026-12-23), version 0.9.0-beta.1 on the way to beta.2. Every count was taken from the tree at that commit with `ls` and `grep`; where something could not be checked, it says **not verified**.
 
+Eight scripts arrive in the repository together with this page and were not in `main` at `dd6a764`: `scripts/same.py`, `guard.sh`, `leaks.sh`, `fuzz.py`, `flow.py`, `arith.py`, and `bench/cores.py` (with its 5 programs) and `bench/sizes.py`. They were written on 16–17 December on a branch that was never merged; section 8 has what they gave then, and section 9 what they give now.
+
 ## Three kinds of claim
 
 They are kept apart in the whole page.
@@ -34,9 +36,15 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | `link` with Rust and C | `scripts/native.sh [fogu]` | `examples/native` in 4 modes, then `fogu test` |
 | Programs for another system | `scripts/cross.sh build <target> <folder>`, then `scripts/cross.sh run <folder>` on that system | 10 programs of `tests/std`, each at `-O0` and `-O2` |
 | The same failure in every mode | `FOGU=bin/fogu scripts/err-modes.sh [m1 m3 ...]` | section 3. Not in the CI |
+| The same program in memory and as an executable | `scripts/same.py [--fogu bin/fogu] [program.fg]...` | exit code, output, errors and the files left behind, `fogu run` against executables at `-O0` and `-O2`. Not in the CI |
+| Reads of freed memory | `FOGU=bin/fogu scripts/guard.sh [program.fg]...` | the programs of `tests/` that end well, with Guard Malloc (macOS) or valgrind (Linux). Not in the CI |
+| Memory that nobody points to at the end | `FOGU=bin/fogu scripts/leaks.sh [program.fg]...` | the same programs with `leaks` (macOS) or valgrind (Linux). Not in the CI |
+| Random programs about ownership | `scripts/fuzz.py [--fogu bin/fogu] --seed 1 --count 100 [--guard]` | each accepted program in 5 configurations, with the count of live values and, with `--guard`, guarded memory. Not in the CI |
+| Random programs about one `T?` | `scripts/flow.py [--fogu bin/fogu] --seed 1 --count 200` | **does not run with the compiler of `main`**: section 6 |
+| Integers at the edges of each type | `scripts/arith.py [--fogu bin/fogu] --seed 1 --count 60` | each operation in 3 forms, at `-O0` and `-O2`, against what Python gives. Not in the CI |
 | VS Code extension | `cd editors/vscode && npm ci && npm test` | 26 tests in `test/*.test.ts`, without VS Code |
 | VS Code extension, inside VS Code | `editors/vscode/test/e2e/run.sh` | 4 suites; needs VS Code and a built extension. Not in the CI |
-| Benchmarks | `python3 bench/bench.py`, `bench/programs_bench.py`, `bench/scale.py`, `bench/deep.py` | section 4, condition 6. Not in the CI |
+| Benchmarks and sizes | `python3 bench/bench.py`, `bench/programs_bench.py`, `bench/scale.py`, `bench/deep.py`, `bench/cores.py [--runs 7]`, `bench/sizes.py program...` | section 4, condition 6. Not in the CI |
 
 What the suites of programs hold (files `*.fg`; in `m5` each program is a folder with `main.fg`):
 
@@ -90,16 +98,16 @@ The column "Checked by" says that the tests are in the tree. That they pass is t
 | The lexer and the parser accept and refuse what the language says | `lexer.rs` (10 tests), `parser.rs` (16 tests) | No grammar is written down to compare with. No fuzzer that is guided by coverage |
 | Whatever the source text, the compiler answers with a program or an error with a position: no panic, no hang | `robust.rs` (7 tests): 20 mutations of each file of `examples/` and `tests/m1`–`m4` (the test requires more than 200 files), 40 of each program of `tests/m5`, every prefix of one program, and limits for nesting and long expressions | The seeds are fixed, so each run tries the same texts. Only the front end and Fôgu's own passes are reached: the mutated programs are not given to LLVM and are not run. There is no `fuzz/` folder and no cargo-fuzz, libFuzzer or AFL target |
 | The type rules: inference, no implicit conversion, constants, scopes, returns, calls, `main` | `check.rs` (17 tests); the 189 `cerr_*` programs; 5 `err_*` of `tests/m1` that are refused at compile time | No proof of soundness. A `cerr_*` test only looks for the message, once, in one mode. The compiler reports one error at a time, so each program tests one rule |
-| Ownership, moves, views and references (`docs/M2.md`, `docs/M3.md`) | `tests/m2`: 51 programs refused and 9 that run; among the 85 refused of `tests/m3`, those about fields, elements, optionals and loops; `tests/m4`: `cerr_moved`, `cerr_moved_send`, `cerr_select_moved`, `cerr_borrow_param`; `tests/std`: `cerr_bytes_borrow`, `cerr_bytes_moved`, `cerr_keep_ref`, `cerr_callback_kept`, `cerr_temporary` | An accepted program is judged by its output and by the count of live values. No suite and no CI job runs a program under AddressSanitizer, valgrind or guarded memory, so a read of freed memory that does not change the output is not seen. No generator of random programs for ownership is in `main`. Pointers inside `unsafe` are not checked, by design |
-| A program gives the same result in memory (`fogu run`) and as an executable, at every level of optimisation | Every program that runs, in the 6 modes (85 programs). `integration.rs`: the 20 examples and 6 programs of `bench/programs` in 11 configurations of passes, in memory and as executables. `gen.rs`: 200 random cases in memory and 200 as executables, each compared with an interpreter written in Rust for the test. `lowering.rs` (26 tests, 20 of them one small program each) | The random programs have only integers, variables, conditions, loops and function calls: no text, lists, structs, ownership or tasks. No test runs a program at `-O1` (one test only makes an object file with it), and `-O3` is only in 2 of the 11 configurations of the tests of the compiler. Known differences between modes are in section 3 |
+| Ownership, moves, views and references (`docs/M2.md`, `docs/M3.md`) | `tests/m2`: 51 programs refused and 9 that run; among the 85 refused of `tests/m3`, those about fields, elements, optionals and loops; `tests/m4`: `cerr_moved`, `cerr_moved_send`, `cerr_select_moved`, `cerr_borrow_param`; `tests/std`: `cerr_bytes_borrow`, `cerr_bytes_moved`, `cerr_keep_ref`, `cerr_callback_kept`, `cerr_temporary` | An accepted program is judged by its output and by the count of live values. No suite and no CI job runs a program with guarded memory, so in the CI a read of freed memory that does not change the output is not seen. `scripts/guard.sh` and `scripts/fuzz.py --guard` do it by hand, on macOS only (sections 8 and 9); the valgrind side of those scripts never ran. Pointers inside `unsafe` are not checked, by design |
+| A program gives the same result in memory (`fogu run`) and as an executable, at every level of optimisation | Every program that runs, in the 6 modes (85 programs). `integration.rs`: the 20 examples and 6 programs of `bench/programs` in 11 configurations of passes, in memory and as executables. `gen.rs`: 200 random cases in memory and 200 as executables, each compared with an interpreter written in Rust for the test. `lowering.rs` (26 tests, 20 of them one small program each) | The random programs of the tests have only integers, variables, conditions, loops and function calls: no text, lists, structs, ownership or tasks. `scripts/fuzz.py` makes random programs with those, by hand (section 9: 22 ran). No test runs a program at `-O1` (one test only makes an object file with it), and `-O3` is only in 2 of the 11 configurations of the tests of the compiler. Known differences between modes are in section 3 |
 | Fôgu's IR stays valid after each pass, and the passes keep the meaning | 26 unit tests in `src/ir` (`ssa` 10, `opt` 8, `cfg` 4, `sccp` 3, `gvn` 1); `ir.rs` (3 tests): random modules interpreted before and after the passes, and each kind of invalid IR that the verifier must refuse; `lowering.rs`: the verifiers accept every program in every configuration | The seeds are fixed. What LLVM does after Fôgu's IR is checked only by the results of the programs |
 
 ### Memory
 
 | Property | Checked by | Not checked |
 |---|---|---|
-| A program that ends well has freed every value (`FOGU_MEMCHECK=1`) | Every program that runs in `m2` to `m5` and `std`, and the 6 of `m1` (run by `tests/m2/run.sh`): 85 programs × 6 modes must print `fogu: 0 strings live`. With several cores: see Tasks | The line says "strings", and the number is the count of values that are alive: one for each text, list, map, `bytes`, channel, struct and cell (`value` and `drop_value` in `crates/fogu-std/src/runtime/memory.rs`). It does **not** count the memory behind a value (the items of a list, the keys and values of a map, the data of `bytes`, the buffer of a channel), the stacks of tasks, or files and sockets. It is read once, at the end: memory that grows and is freed before the end is not seen. In a program that ends with tasks still alive the line is always 0 (`docs/M4.md`). A program that ends with an error frees nothing and is not counted. One leak that was corrected (261431a, section 5) was never seen by this count |
-| No read of freed memory, no double free | Indirectly: the programs that the compiler refuses, and the results of the programs that run | No tool looks for it: see Ownership above |
+| A program that ends well has freed every value (`FOGU_MEMCHECK=1`) | Every program that runs in `m2` to `m5` and `std`, and the 6 of `m1` (run by `tests/m2/run.sh`): 85 programs × 6 modes must print `fogu: 0 strings live`. With several cores: see Tasks | The line says "strings", and the number is the count of values that are alive: one for each text, list, map, `bytes`, channel, struct and cell (`value` and `drop_value` in `crates/fogu-std/src/runtime/memory.rs`). It does **not** count the memory behind a value (the items of a list, the keys and values of a map, the data of `bytes`, the buffer of a channel), the stacks of tasks, or files and sockets. It is read once, at the end: memory that grows and is freed before the end is not seen. In a program that ends with tasks still alive the line is always 0 (`docs/M4.md`). A program that ends with an error frees nothing and is not counted. One leak that was corrected (261431a, section 5) was never seen by this count; `scripts/leaks.sh` sees that kind, by hand |
+| No read of freed memory, no double free | Indirectly: the programs that the compiler refuses, and the results of the programs that run. By hand: `scripts/guard.sh` and `scripts/fuzz.py --guard` (sections 8 and 9) | In the CI no tool looks for it. By hand, only on macOS x86_64 |
 | A request for more memory than there is ends with `error: out of memory` | The code path exists (`out_of_memory` in the runtime) | No test in `main`. No test makes an allocation fail on purpose |
 
 ### Errors at run time
@@ -156,8 +164,9 @@ On other systems: the Windows job runs all of `tests/std`; for the cross targets
 
 ### What no test does
 
-- No fuzzing guided by coverage, of the compiler or of any parser of the standard library.
-- No sanitizer: no AddressSanitizer, no ThreadSanitizer, no valgrind, in the CI or in a script of `main`.
+- No fuzzing guided by coverage, of the compiler or of any parser of the standard library. `scripts/fuzz.py` makes random programs from a seed, by hand.
+- No ThreadSanitizer and no other detector of races, anywhere. No AddressSanitizer. Guarded memory and the search for leaks are scripts that are run by hand on macOS (`scripts/guard.sh`, `scripts/leaks.sh`), not jobs of the CI; on Linux they would use valgrind, and that never ran.
+- No real limit of memory: macOS ignores `ulimit -v`, and nothing was tried on Linux.
 - No test that makes an allocation, a file or a socket fail on purpose.
 - No run that lasts hours, and no test with thousands of connections.
 - No benchmark in the CI, and no check that a change did not make programs slower.
@@ -175,7 +184,7 @@ A failure should have the same message and the same exit code in memory and as a
 | `m5` | 1 | `jit -O0`, `build run -O2` | exit code 1, the output, and the `.msg` in the errors |
 | `std` | 12 | `jit -O0`, `build run -O2` | exit code 1, and the `.msg` in the errors |
 
-`scripts/err-modes.sh` does the rest. Each of the 46 programs runs 8 times: `jit -O0`, `jit -O2`, `build run -O0` and `build run -O2`, each with `FOGU_CORES=1` and with `FOGU_CORES=4`. The 8 runs must agree on the exit code, on every byte of the errors and on every byte of the output; the exit code must be 1, and the errors must have the text of the `.msg` if there is one. Nothing is taken out before comparing and no program is left out. A run that does not end in 60 seconds is a `TIMEOUT`, not a pass and not a difference. The script takes the compiler from `FOGU`, and takes the suites as arguments, so that each part is short:
+`scripts/err-modes.sh` does the rest. Each of the 46 programs runs 8 times: `jit -O0`, `jit -O2`, `build run -O0` and `build run -O2`, each with `FOGU_CORES=1` and with `FOGU_CORES=4`. The 8 runs must agree on the exit code, on every byte of the errors and on every byte of the output; the exit code must be 1, and the errors must have the text of the `.msg` if there is one. Nothing is taken out before comparing. A run that does not end in 60 seconds is a `TIMEOUT`, not a pass and not a difference. Two programs are in a list of known differences inside the script, each with its reason and with what is still compared; they still run their 8 times, their line (`KNOWN`) is printed on every run with the reason and with whether they differed this time, and one that differs in what is still compared is a `DIFF` like any other. The script takes the compiler from `FOGU`, and takes the suites as arguments, so that each part is short:
 
     FOGU=bin/fogu scripts/err-modes.sh m1
     FOGU=bin/fogu scripts/err-modes.sh m3 m4 m5 std
@@ -186,21 +195,21 @@ A failure should have the same message and the same exit code in memory and as a
 
 The compiler was **not** that of `main`: it was the one of the branch `v09-std-safety` at `8367142`, which is `main` (`dd6a764`) with pull request #26 (section 7). `fogu --version` prints `fogu 0.9.0-beta.1`; the sha256 of the executable is `4b3bbd6bb8e810ee5953aac4254415f03b4860c67a6acc1fbfdbfe419dbe0196`. The programs were those of `main` at `dd6a764`. The numbers have to be taken again with a compiler of `main`.
 
-| Suite | Programs | Runs | OK | DIFF | WRONG | TIMEOUT |
-|---|---|---|---|---|---|---|
-| `m1` | 16 | 128 | 16 | 0 | 0 | 0 |
-| `m2` | 0 | 0 | — | — | — | — |
-| `m3` | 10 | 80 | 10 | 0 | 0 | 0 |
-| `m4` | 7 | 56 | 5 | 2 | 0 | 0 |
-| `m5` | 1 | 8 | 1 | 0 | 0 | 0 |
-| `std` | 12 | 96 | 12 | 0 | 0 | 0 |
-| | 46 | 368 | 44 | 2 | 0 | 0 |
+| Suite | Programs | Runs | OK | KNOWN | DIFF | WRONG | TIMEOUT |
+|---|---|---|---|---|---|---|---|
+| `m1` | 16 | 128 | 16 | 0 | 0 | 0 | 0 |
+| `m2` | 0 | 0 | — | — | — | — | — |
+| `m3` | 10 | 80 | 10 | 0 | 0 | 0 | 0 |
+| `m4` | 7 | 56 | 5 | 2 | 0 | 0 | 0 |
+| `m5` | 1 | 8 | 1 | 0 | 0 | 0 | 0 |
+| `std` | 12 | 96 | 12 | 0 | 0 | 0 | 0 |
+| | 46 | 368 | 44 | 2 | 0 | 0 | 0 |
 
-In the 44 programs that are OK, the message, the exit code and the output were the same in the 8 runs. The script ends with an error because of the two below; they are not hidden and not excused in the script. `m4` was run four times: the same two programs differed each time, `err_stack_print` always in the output only, and `err_stack` in the output only once and in the exit code and the errors too the other three times.
+In the 44 programs that are OK, the message, the exit code and the output were the same in the 8 runs. **With the list of known differences the script ends with exit code 0 today.** Before the list was written, the same two programs were `DIFF` in each of four runs of `m4`: `err_stack_print` always in the output only, and `err_stack` in the output only once and in the exit code and the errors too the other three times. In the run of this table both differed again in what is not compared.
 
 ### Known differences
 
-**`tests/m4/err_stack`: with several cores the error may not be seen at all.** The program starts a task that overflows its stack, and `main` does not wait for it. On one core the task runs first: `error: stack overflow in a task`, exit code 1, every time. On several cores `main` goes on, prints `unreachable`, and ends; if it ends before the task overflows, the program has ended, with exit code 0 and no message. `docs/M4.md` says so ("wait for the tasks that matter"); it is a property of the language today, and the test was written for one core. The script shows it as a difference in the output (`unreachable` is printed only with several cores) and, in some runs, in the exit code and the errors. The same executables, 100 runs each:
+**`tests/m4/err_stack`: with several cores the error may not be seen at all.** In the list: only the 4 runs with one core are compared, in everything. The program starts a task that overflows its stack, and `main` does not wait for it. On one core the task runs first: `error: stack overflow in a task`, exit code 1, every time. On several cores `main` goes on, prints `unreachable`, and ends; if it ends before the task overflows, the program has ended, with exit code 0 and no message. `docs/M4.md` says so ("wait for the tasks that matter"); it is a property of the language today, and the test was written for one core. The script shows it as a difference in the output (`unreachable` is printed only with several cores) and, in some runs, in the exit code and the errors. The same executables, 100 runs each:
 
 | | `FOGU_CORES=1` | 2 | 4 | 8 |
 |---|---|---|---|---|
@@ -211,12 +220,14 @@ In the 44 programs that are OK, the message, the exit code and the output were t
 
 `tests/m4/run.sh` runs this program only on one core. `err_stack_print`, where `main` waits for the task, gave the message and exit code 1 in its 8 runs.
 
-**`tests/m4/err_stack_print`: how much is printed before the stack ends depends on the mode.** The message and the exit code are the same in the 8 runs. The output is not: the program prints a line for each level of recursion, and the level where the 512 KB of a task's stack end depends on the size of each call, which is not the same code in every mode. Last level printed: 10909 with `-O0` (in memory and as an executable), 10910 with `jit -O2`, 16366 with `build run -O2`. The number of cores changes nothing. That `-O2` is not the same code in memory and in an executable is seen here; why was **not verified**.
+**`tests/m4/err_stack_print`: how much is printed before the stack ends depends on the mode.** In the list: the 8 runs are compared in the exit code and in the errors, not in the output. The message and the exit code are the same in the 8 runs. The output is not: the program prints a line for each level of recursion, and the level where the 512 KB of a task's stack end depends on the size of each call, which is not the same code in every mode. Last level printed: 10909 with `-O0` (in memory and as an executable), 10910 with `jit -O2`, 16366 with `build run -O2`. The number of cores changes nothing. That `-O2` is not the same code in memory and in an executable is seen here; why was **not verified**.
 
 Seen while preparing this page, outside the 46 programs:
 
 - **A crash is reported in two ways.** When a program is ended by the system (as by the open defect B01 of section 6), `fogu run` ends with the code of the signal (139) and writes nothing, since the program runs inside the compiler; `fogu build run` writes `program terminated by the system: signal: 11 (SIGSEGV)` and ends with 1.
 - **A stack overflow in `main`** (not in a task) is not an error of Fôgu. `fogu run`: exit code 134, with a message of the Rust runtime (`thread 'main' has overflowed its stack`), and what was printed before is kept. `fogu build run`: `signal: 11 (SIGSEGV)`, exit code 1, and what was printed before and was still in the buffer is lost.
+
+Both are in the list of section 6, with their severity.
 
 ## 4. The conditions of `docs/RELEASE.md`
 
@@ -233,7 +244,8 @@ Shown today:
 Not shown:
 
 - **One known critical defect is open in `main`:** a field of type `list`, `map` or `chan` without a default value is a null pointer, and using it ends the program by a signal (B01, section 6). It is a read of a null pointer, not a use after free. Its correction is in pull request #27. `docs/RELEASE.md` says that one known critical defect stops a release, also a beta.
-- That there is no other. No tool looks for reads of freed memory or for races (section 2). The notes of 0.9.0-beta.1 tell of runs of the ownership tests with guarded memory on macOS: no script in `main` does them, so nobody can repeat them from this repository.
+- That there is no other. In the CI no tool looks for reads of freed memory, and nothing anywhere looks for races (section 2).
+- By hand, on one macOS machine, there are the runs with guarded memory and with `leaks` of sections 8 and 9; their scripts are in `scripts/`, so they can be repeated. One result of section 9 is not a pass: with guarded memory `tests/std/tls` prints another error in one of its lines.
 
 ### Condition 2: no wrong result, and the same result in memory and as an executable
 
@@ -241,12 +253,13 @@ Shown today:
 
 - 85 programs give the output that is written down in 6 modes; 20 examples and 6 more programs in 11 configurations; 400 random cases agree with an interpreter (section 2).
 - 44 of the 46 programs that end with an error give the same message, exit code and output in 8 ways of running (section 3), with the compiler named there.
+- By hand, with the same compiler (section 9): `scripts/same.py`, 138 programs, no difference in exit code, output, errors or files between `fogu run` and the executables at `-O0` and `-O2`; `scripts/arith.py`, 200 operations at the edges of 8 integer types, all as Python gives.
 
 Not shown, or known to differ:
 
 - The four differences of section 3: what is printed before a stack overflow in a task; an error in a task that `main` does not wait for, on several cores; how a crash is reported; a stack overflow in `main`.
-- The open defects of section 6 that lose a result (B03, B09).
-- Random programs with text, lists, structs or tasks: there are none.
+- The open defects of section 6 that lose a result (B03, B09), and the right programs that are refused there.
+- Random programs with text, lists, structs or tasks: the tests have none; `scripts/fuzz.py` made 22 that ran, by hand (section 9).
 
 ### Condition 3: the tests of the runtime and of several cores pass, repeated, with 1 to 16 cores
 
@@ -260,6 +273,8 @@ Not shown:
 - "1 to 16": the core counts that are used are 1, 2, 3, 4, 8, 16 and 32. No test uses 5 to 7 or 9 to 15.
 - "The tests of the runtime": 11 programs that run, `wake` and 5 that end with an error run with more than one core as part of a suite. The other 18 programs of `tests/m4` do not.
 - "Repeated": 6 times at most, and only for 2 programs. No script repeats a suite N times and writes down how many times it passed, with the commit and the machine. One run of the CI for each commit is the only record.
+- `bench/cores.py` is the nearest thing: 5 programs, each `--runs` times with 1, 2, 4 and 8 cores (not 16), and for each it prints the exit code and the first word of the output beside the times. It is a measurement, not a test: it has no expected output and its exit code says nothing. Its results of 16–17 December are in section 8, for a compiler that has a correction that `main` does not have (the open defect of 100,000 waiting tasks, section 6); with a compiler of `main` two of its programs do not end in a time that can be waited for, so it was not run again.
+- The repeated runs of section 8 that say "by hand" (400 of 400, 480 of 480) have no script: they cannot be repeated from this repository.
 - For the errors, section 3 has one run of each suite with 1 and 4 cores (four of `m4`), and 100 runs of one program with 1, 2, 4 and 8.
 - No detector of races.
 
@@ -267,14 +282,16 @@ Not shown:
 
 Shown today:
 
-- The scripts are in `bench/`: `bench.py` (the passes and the time of a build), `programs_bench.py` with `measure.py` (the 6 programs of `bench/programs`), `scale.py` with `gen_scale.py` (the cost of a pass as the program grows) and `deep.py` (long chains of values). `scripts/wake_bench.fg` measures a server by hand.
+- The scripts are in `bench/`: `bench.py` (the passes and the time of a build), `programs_bench.py` with `measure.py` (the 6 programs of `bench/programs`), `scale.py` with `gen_scale.py` (the cost of a pass as the program grows), `deep.py` (long chains of values), `cores.py` (5 programs with 1, 2, 4 and 8 cores: best and median time, CPU time, peak memory, and the load of the machine beside each line) and `sizes.py` (what is inside an executable: its size, its sections, the code by origin and the libraries of the system that it needs). `scripts/wake_bench.fg` measures a server by hand.
+- **Sizes: yes, for one executable at a time.** `bench/sizes.py` ran for this page (section 9): `print("hello")` at `-O2` is 390,632 bytes and needs only `libSystem`. The same script gave 390,608 bytes on 17 December (section 8).
+- **Benchmarks of 0.9: recorded once**, on 16–17 December (section 8), with the commit, the machine and the load.
 
 Not shown:
 
-- **No result of 0.9 is recorded.** The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists.
-- No script in `main` measures the size of an executable.
-- Whether the scripts of `bench/` still run with 0.9.0-beta.1 was **not verified** for this page: none was run.
-- No result has its commit, system and processor beside it, as `docs/RELEASE.md` asks.
+- Those numbers are of a compiler that is not `main`: it has corrections that never reached `main` (section 6), and one of them is what makes two of the five programs of `bench/cores.py` end. With the compiler of section 3, the program `many` with 20,000 tasks instead of 100,000 took 61 seconds, so `bench/cores.py` was not run again: exists, not rerun.
+- `bench/sizes.py` does not build the program, and does not measure the time to start or the peak memory. The comparison with Fôgu 0.8.9 of section 8 (start time, peak memory, size with gzip) was made by hand around it.
+- `bench/cores.py` prints the version, the system and the number of threads, not the commit: `fogu --version` has no commit in it.
+- The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists. `bench/bench.py`, `programs_bench.py`, `scale.py` and `deep.py` were not run for this page: whether they still run was **not verified**.
 
 ### Condition 7: the known limits are published, with how serious each is
 
@@ -284,7 +301,9 @@ Not shown: whether the site has the same list was **not verified** here (the sit
 
 ## 5. Defects found and corrected
 
-Only defects whose correction is in `main`, with the commit and the test that keeps each from coming back. Those corrected in open pull requests are in section 7.
+Only defects whose correction is in `main`, with the commit and the test that keeps each from coming back. Those corrected in open pull requests are in section 7, and those corrected only on a branch that was never merged are in section 6, as open.
+
+Several were found on 16–17 December on a branch named `v09-validation`, and reached `main` as the same change with another hash. The commit in the table is the one of `main`; on that branch they were: 5e97013 (here 08a0895), 5d51040 (290e29e), 238073c (c453aea), 24451f7 (8b76fd2), 17fab11 (261431a) and 5878062 (c614183). 451d625 and 9c19035 are the same commit in both.
 
 **Critical:** freed memory, a wrong result, or a crash without an error, in a program that the compiler accepts. **Serious:** memory that grows, a program that does not end, a result or a secret that is lost or shown, or a right program that is refused or does not build. **Minor:** the rest.
 
@@ -292,12 +311,12 @@ Only defects whose correction is in `main`, with the commit and the test that ke
 |---|---|---|---|---|
 | Critical | A view of a checked `String?` read freed text: `if o != nil { let v: str = o  o = "x" + str(2)  print(v) }` | the borrow looked at the declared type, and did not know `String?` | 451d625 | `tests/m3/cerr_opt_view`, `cerr_opt_view_return`, `cerr_opt_view_ternary` |
 | Critical | Freeing or copying a long chain of values overflowed the stack (fewer than 1,000,000 structs in `main`, 100,000 in a task) | the code that frees a value called itself for what was inside | 08a0895 | `tests/m4/deep_values`, `deep_resources`, `deep_cores` |
-| Critical | After a loop that might not run, or that left with `break`, a `T?` was read as if the body had checked it: exit by a signal, or a wrong number with `int?`. The same with the error of a pair | what the body knew was still believed after the loop | c453aea | `tests/m3/cerr_opt_for`, `cerr_opt_for_break`, `cerr_opt_for_continue`, `cerr_opt_for_int`, `cerr_opt_while_break`, `cerr_pair_loop`, `opt_loops` |
+| Critical | After a loop that might not run, or that left with `break`, a `T?` was read as if the body had checked it: after `for i in 0..0 { s = "x" }`, `len(s)` read a `nil` (exit by a signal), and with `int?` it printed -1. The same with the error of a pair: `const p, e = f()  while c() { if e != nil { return } }  print(p.n)` | what the body knew was still believed after the loop | c453aea | `tests/m3/cerr_opt_for`, `cerr_opt_for_break`, `cerr_opt_for_continue`, `cerr_opt_for_int`, `cerr_opt_while_break`, `cerr_pair_loop`, `opt_loops` |
 | Critical | `${s}` in a template, with `s` a `String?` that is `nil`, ended by a signal | templates did not look at the type | 8b76fd2 | `tests/m3/opt_template`, `cerr_template_opt`, `cerr_template_list` |
 | Critical | `for x in g[i]`: a body that changed `i` went on in another list; a negative index was counted again from the end of a list that the body made longer | the index was evaluated again in each pass | fc36f0d, 33113b5 | `tests/m3/for_index` |
 | Serious | `const r = &make()` never freed the temporary | an expression that the check did not know was accepted; now it is refused | 451d625 | `tests/m3/cerr_ref_temp_call` |
 | Serious | A loop over a list whose body adds an element never ended | the loop also visited what its body added | eb17fd3 | `tests/m3/for_changes` |
-| Serious | A task that started others and always found a value in its channel never gave them a turn: 20,000 tasks kept 84 MB. A loop of `select` with `default` did not end on one core | starting a task, and taking `default`, never gave a turn | c614183 | `tests/m4/turns` |
+| Serious | A task that started others and always found a value in its channel never gave them a turn: in `for i in 0..n { fg w(d, i)  t += <-d ?? 0 }` no task ended before `main`, and 20,000 kept 84 MB (now 1 MB). `loop { select { case v = <-d: return  default: {} } }` did not end on one core | starting a task, and taking `default`, never gave a turn | c614183 | `tests/m4/turns` |
 | Serious | A `?` in an operation of a `select` lost a block of memory each time | the block was made before the operations were evaluated | 261431a | `tests/m4/select_try` runs that path; the loss itself is seen only with a tool of the system (`leaks`), which no suite runs |
 | Serious | Keys could be chosen so that all fell in one place of a `map`, and stop a core | the hash had no secret start | 9c19035 | unit test `chosen_keys_spread` (`crates/fogu-std/src/runtime/map.rs`) |
 | Serious | Timers that ended while their core was busy went on in the reverse order | not written in the commit | b5fe98f | `tests/m4/late`, `late_deadline` |
@@ -307,6 +326,8 @@ Only defects whose correction is in `main`, with the commit and the test that ke
 | Serious | Windows, several cores: a core that waited for sockets was not woken by another, and a server fell from tens of thousands of requests a second to about 2100 | the wake-up of Windows did nothing | 0018b65 | `tests/std/wake` (945c408) |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
+| Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
+| Minor | The test of a stack overflow inside `print` could pass without the error being seen: `main` did not wait for the task | the test | 290e29e | `tests/m4/err_stack_print` |
 | Minor | A library of `link` brought TLS into every program on macOS and Windows (about 1.4 MB on macOS) | the question "does the program use TLS" was skipped | a15bddf | `links_c_without_tls_that_is_not_used` (`tests/compiler/packages.rs`) |
 | Minor | `math.round` gave another result on Windows | the C library of the system | 21a8514 | unit test `round_is_exact` (`crates/fogu-std/src/base/math.rs`) |
 
@@ -329,7 +350,15 @@ At `dd6a764`. The severities are those of section 5; "Limit" is something the de
 | Minor | **B04.** A `repeat` with a huge count ends inside the runtime without the error `out of memory` | pull request #26 |
 | Minor | **B08.** `path.safeJoin` accepts the names that Windows reserves (`con.txt`) | pull request #26 |
 | Minor | **B09.** `fs.readText` replaces bytes that are not UTF-8, without an error | pull request #26 |
-| Minor | A stack overflow in `main` is not an error of Fôgu, and an executable loses what it had printed (section 3). Reproduced | open |
+| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, is refused: `error: too many function instances: annotate the parameter types`, also when every type is annotated. Reproduced: a chain of 90 runs, a chain of 150 is refused | corrected only on the branch `v09-validation` (a1f69ea), which was never merged |
+| Serious | Many tasks that wait for the same channel: the time grows much faster than their number. Reproduced with `bench/cores/many.fg` and fewer tasks: 5,000 in 2.0 s, 10,000 in 10.9 s, 20,000 in 61.6 s, 40,000 not ended after 100 s | corrected only on the branch `v09-validation` (309ab15), where 100,000 took under 2 s |
+| Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Reproduced. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
+| Minor | `x != nil && f(&mut x)` is refused: `cannot borrow as '&mut' 'x' while it is borrowed`. With two `if` it works. Reproduced | open |
+| Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8`. Reproduced | open |
+| Minor | A function with very many variables is slow to compile: 5,000 in 0.5 s, 20,000 in 5.3 s (21.8 s on 17 December, on a busier machine and with a program that was not kept) | open |
+| Minor | With guarded memory (`scripts/guard.sh`), `tests/std/tls` prints `the other side closed the connection before TLS started` where it should print `the certificate is not signed by an authority that is trusted`: 4 runs of 4. Without it, 5 of 5 are right, and no read of freed memory is reported. Found on 2026-12-23; the cause was not looked for | open |
+| Minor | A stack overflow in `main` (not in a task) is not an error of Fôgu, and the two ways of running differ. `fogu run`: exit code 134 with a message of the Rust runtime (`thread 'main' has overflowed its stack`), and what was printed before is kept. `fogu build run`: `program terminated by the system: signal: 11 (SIGSEGV)`, exit code 1, and what was printed and still in the buffer is lost; the executable started by itself ends with 139 and no message. In a task the same overflow is an error of Fôgu with exit code 1. Reproduced with `fn f(n: int): int { const l = [n] return f(n + 1) + l[0] }` | open |
+| Minor | A program that the system ends is reported in two ways: `fogu run` ends with the code of the signal (139) and no message, because the program runs inside the compiler; `fogu build run` writes `program terminated by the system: signal: 11 (SIGSEGV)` and ends with 1. Reproduced with B01 | open |
 
 ### Limits
 
@@ -338,6 +367,7 @@ At `dd6a764`. The severities are those of section 5; "Limit" is something the de
 | Serious for a server | An error at run time (an index, a missing key, an overflow, a division by zero, a conversion) ends the whole process, not the task | `docs/M1.md`, `docs/M4.md` |
 | Serious | With several cores, an error in a task that `main` does not wait for may never be seen: exit code 0 (section 3) | `docs/M4.md` |
 | Minor | An error at run time does not say the file or the line | seen in every message of section 3 |
+| Not investigated | `-O2` is not the same code in memory and in an executable: the same recursion reaches level 10910 with `fogu run -O2` and 16366 with `fogu build run -O2` before the 512 KB of a task's stack end (10909 with both at `-O0`). No different result is known to come from it | section 3 |
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
@@ -365,13 +395,125 @@ Three pull requests are open and are **not in `main`**. Nothing in this section 
 
 The counts in this table were taken from the branches on 2026-12-23 and may change before the merge.
 
+## 8. Runs of 16–17 December 2026
+
+These runs were made in one night on a branch named `v09-validation`, before most of what section 5 lists was in `main`. They are kept as they were written down then. **They are evidence for the compilers named here, not for `main` of today:**
+
+- The compiler called "final" had four changes that never reached `main`: `*o = v` through `&mut T?` (e12e55d with 1090ec0), more than 100 functions in a row (a1f69ea) and many tasks that wait on one channel (309ab15). They are open defects in section 6. Every other change of that branch is in `main` with another hash (the list is at the top of section 5).
+- "By hand" and "not in the repository" mean that the run cannot be repeated from this repository.
+- 25a60f3 is a commit of that branch only: 1090ec0 with the expected output of one test.
+
+**Where.** One machine: macOS 26.7.3 (25G342), x86_64, Intel i7-1068NG7 (4 cores, 8 threads), 32 GB, shared with other work: every time has its load beside it. Night of 16 to 17 December 2026.
+
+**Compilers.** The first sha256 was written down cut.
+
+| Name | Commit | sha256 of `bin/fogu` |
+|---|---|---|
+| base | 88eed48, 0.9.0-beta.1 before that work | `38766ad3…` |
+| loops | 24451f7 | `a5e66dce308d4f5ef271accaa93c1c2b19126ceb9c225e731e6ad9ea3f9e2365` |
+| final | 5878062 | `41a42099daa6d97cda2b55eed3499ea9239dc2790499f40119f208945bcc3583` |
+
+### What passed
+
+With the final compiler, unless it says another. "JIT" is `fogu run`.
+
+| Area | What | How to repeat | Result |
+|---|---|---|---|
+| All the suites | unit tests, m1 to m5, std and compiler tests; m4 includes 2 to 32 cores, repeated | `scripts/bazel.sh test //...` | 8 of 8 pass (load 10 to 128) |
+| `T?` through branches, loops and `&mut` | random programs with one read that nothing protects | `scripts/flow.py --seed 5000 --count 3000` | 294 end well, 2706 refused, 0 read a `nil` (25a60f3); seeds 9000 to 9499 on the final one, 0. Control: the compiler of e12e55d fails 13 of 300 |
+| Ownership | random programs, JIT against executable, with Guard Malloc | `scripts/fuzz.py --guard --seed 7000 --count 40` | 22 ran, 18 refused, 0 differences. Earlier compilers: 92 ran in seeds 1–12, 100–159, 1000–1069 and 5000–5069, 0 differences |
+| Views of text | 311 programs: source of the view × change × place | not in the repository; the cases that failed are tests | 76 right, 235 refused (451d625) |
+| Freed memory | the programs of `tests/` with Guard Malloc | `scripts/guard.sh` | 78 programs, 0 failures. `deep_values` is too large for it |
+| Lost memory | the same with `leaks` | `scripts/leaks.sh` | 74 programs, 0 failures. It skips those that end with live tasks |
+| Long chains | 10,000 to 1,000,000 linked structs, freed and copied in `main` and in tasks, 1 and 4 cores | `bench/deep.py` | each freed once; 1,000,000 take 342 MB (5e97013) |
+| Leaving halfway | `?` after a file was written, with half a struct, half a list, half the arguments, and in a `select` | `tests/m4/deep_resources.fg`, `tests/m4/select_try.fg` | nothing lost. A file or connection is not closed by its owner: section 6 |
+| Damaged and extreme sources | 100,000 nested or repeated pieces; 750 mutants | `tests/compiler/robust.rs` has the smaller ones | always an error with a place, no crash and no hang (base), but see section 6 |
+| Integers | the edges of 8 types: folded, named and at run time, -O0 and -O2, against Python | `scripts/arith.py --seed 2 --count 200` | 200 operations, 1200 runs, 0 bad |
+| Memory against executable | exit code, output, errors and files of every program in `tests/` and `examples/`, -O0 and -O2, and signals | `scripts/same.py` | 138 programs, 0 differences. It leaves out those whose output depends on the time, the process or the port, and `err_stack_print`, where the depth depends on -O |
+| Many tasks | 100,000 waiting on a channel; 100,000 on timers; 1, 2, 4 and 8 cores | `bench/cores.py` | none lost; the table of cores below |
+| End with live tasks | 220 tasks alive when `main` ends, 100 runs for each of 1, 2, 4 and 16 cores | by hand | 400 of 400, exit 0 |
+| Blocking calls | 40 tasks, each writes, reads, runs `sleep 0.2` and deletes; 1, 2, 4 and 16 cores | by hand | right; 0.4 to 1.1 s instead of 8 s |
+| Deadlock | 50 blocked tasks, 1, 2, 4 and 16 cores | `tests/m4/err_deadlock*.fg` | reported every time |
+| Error in a task, `main` waits | index and stack overflow, 1, 2, 4 and 16 cores | `tests/m4/err_stack*.fg` | 480 of 480: message and exit 1 |
+| Little memory | `ulimit -n 12` with 16 cores; a request for too many bytes | by hand | an error and exit 1. macOS ignores `ulimit -v` |
+
+Two rows need a word today. "All the suites" were 8 targets then; `main` has 9. And "Error in a task, `main` waits" names `err_stack*.fg`, but in `tests/m4/err_stack.fg` `main` does not wait: section 3 has what that program does with several cores.
+
+### Cores
+
+`bench/cores.py --runs 5`, executables of -O2, real time with the start of the process, load 26 to 46. With that load the numbers are only good to compare inside the table.
+
+| Program | 1 core | 2 | 4 | 8 | Peak memory, MB |
+|---|---|---|---|---|---|
+| `hello`, best / median ms | 22 / 24 | 22 / 25 | 21 / 25 | 23 / 25 | 1, 1, 1, 1 |
+| `split`, best / median ms | 1006 / 1629 | 734 / 817 | 462 / 526 | 340 / 355 | 1, 1, 1, 1 |
+| `waiting`, best / median ms | 913 / 978 | 479 / 576 | 348 / 378 | 325 / 382 | 1, 1, 1, 1 |
+| `many`, best / median ms | 1665 / 1957 | 133 / 139 | 175 / 185 | 262 / 295 | 398, 10, 46, 107 |
+| `sleepers`, best / median ms | 1784 / 1898 | 1105 / 1181 | 774 / 910 | 879 / 929 | 397, 96, 161, 174 |
+
+`many` gains more than the cores can give. With one core all the tasks exist before `main` goes on (398 MB); with several a task gets its memory only when a core takes it, and fewer exist at the same time (10 MB with 2). That is read from the code and fits the memory; it was not measured apart.
+
+The rows of `many` and `sleepers` are of a compiler with 309ab15, which `main` does not have.
+
+### An empty program
+
+`print("hello")`, by `bench/sizes.py`. The 0.8 is 0.8.9, `fogu build --compile`, with a temporary home.
+
+| | 0.8.9 | 0.9 (-O2) |
+|---|---|---|
+| Executable | 20,568,108 bytes | 390,608 bytes |
+| With gzip | 8,040,023 | 168,508 |
+| Needs | libSystem, libiconv, CoreFoundation, CoreServices, Security, SystemConfiguration | libSystem |
+| Start to end, 40 runs, load 11 | best 21.8 ms, median 26.3 ms | best 10.0 ms, median 12.3 ms |
+| Peak memory, 1 run | 5.2 MB | 0.6 MB |
+| The compiler | 67,945,472 bytes | 71,045,664 bytes |
+| sha256 of hello | `985f73f1236e0576…` | `1c84a1cae234d2ca…` |
+
+The one of 0.8.9 is a fixed runtime of 20,567,896 bytes and 212 bytes of program. In the one of 0.9 the code is 241,216 bytes: Rust core 88,213, Rust std 60,038, gimli 43,393, rustc_demangle 17,531, addr2line 12,866, alloc 9,307, the runtime of Fôgu 8,407 and the program 2,016. gimli, addr2line and rustc_demangle are there for the backtraces of Rust.
+
+### What that night left open, and what happened to it
+
+| Then | Today |
+|---|---|
+| "No critical or serious defect is known to be open at 5878062" | Not true of `main`: two of the corrections of that night are not in it, and a review of 0.9.0-beta.1 found more (section 6) |
+| A stack overflow in `main` of an executable: exit 139, no message, the buffer lost | Still so (section 6) |
+| `x != nil && f(&mut x)` refused; a source that is not UTF-8 has no line; 20,000 variables are slow to compile | Still so (section 6) |
+| A task stays on its core; nothing closes a connection by itself; the order of the lines of tasks | Still so (limits of section 6) |
+| "These commits have not been through the CI" | Those that are in `main` have: the run of the CI in [Evidence](#evidence) is of `dd6a764` |
+| The CI runs 8 programs on 32-bit ARM | 10 now (`tls` and `https` came with those modules), and still no test of `m1` to `m5` |
+| Nothing by hand on Linux, on Windows or on ARM; no ThreadSanitizer; no real limit of memory; nothing that runs for hours | Still so (section 2) |
+| `switch` was on another branch: run `scripts/flow.py` again when it arrives, with `switch` in it | `switch` is not in `main`, and `flow.py` does not run with `main` at all (section 9) |
+
+## 9. The same scripts on 23 December 2026
+
+The scripts of section 8 were run again for this page, by hand, each part in under five minutes. The compiler was the one of section 3 (the branch `v09-std-safety` at `8367142`, sha256 `4b3bbd6bb8e810ee5953aac4254415f03b4860c67a6acc1fbfdbfe419dbe0196`): **not `main`**, but `main` with pull request #26. The programs were those of `main` at `dd6a764`. Same machine as section 3, with a load of 5 to 78.
+
+| Script | Command | Result | On 16–17 December |
+|---|---|---|---|
+| `scripts/arith.py` | `--seed 2 --count 200` | 200 operations, 0 bad | the same |
+| `scripts/fuzz.py` | `--seed 7000 --count 40 --guard` | 22 ran (4 of them ended with an error of the program, as they should), 18 refused, 0 failures | the same counts |
+| `scripts/flow.py` | `--seed 5000 --count 30` | **could not run**: 4 refused as expected, 26 refused for another reason, exit code 2. Its programs write through a `&mut T?`, which `main` refuses (section 6) | 3000 programs, 0 read a `nil`, with a compiler that had e12e55d and 1090ec0 |
+| `scripts/guard.sh` | the programs of each suite, by name, in four parts | 85 programs that end well: 81 passed. `tests/m4/deep_values` says in its first line that it is not for this script. `tests/m4/deep_cores` had not ended after 40 seconds and was stopped: a timeout, not a failure and not a pass (the script has no limit of its own). `tests/std/https` failed once (`the other side closed the connection before TLS started`) and passed when run again. **`tests/std/tls` printed a wrong line in 4 runs of 4** (section 6); no read of freed memory was reported in any | 78 programs, 0 failures |
+| `scripts/leaks.sh` | the same, in four parts | 74 programs, 0 failures (it skips those that end with live tasks) | 74 programs, 0 failures |
+| `scripts/same.py` | the programs of `tests/` and `examples/` by name, in four parts, without those that the script itself leaves out | 138 programs, 0 differences. The 7 small programs that the script adds when it is called without arguments (signals among them) were **not run** | 138 programs, 0 differences, called without arguments |
+| `bench/sizes.py` | on `print("hello")` built with `-O2` | 390,632 bytes, 168,426 with gzip; needs only `libSystem`. Code by origin, in bytes: Rust core 88,222, Rust std 60,054, gimli 43,402, rustc_demangle 17,534, addr2line 12,866, alloc 9,316, the runtime of Fôgu 8,311, the program 2,000 | 390,608 bytes |
+| `bench/cores.py` | — | **exists, not rerun**: its programs `many` and `sleepers` have 100,000 tasks, and with this compiler 20,000 tasks of `many` took 61.6 seconds on one core (section 6) | the table of section 8 |
+| `bench/deep.py`, `bench/bench.py`, `bench/programs_bench.py`, `bench/scale.py` | — | not rerun | `deep.py`: section 8 |
+
+What these runs are not: none is of a compiler of `main`; none was on Linux or on Windows, where `guard.sh` and `leaks.sh` would use valgrind and have never run; and the two `--guard` runs see a read of freed memory only if the program does it in that run.
+
+**Which of them can go in the CI.** `fuzz.py`, `same.py` and `arith.py` use only Python and end with an exit code: they should work on Linux, macOS and Windows, and have run only on macOS. `flow.py` too, when `main` accepts its programs. `guard.sh` and `leaks.sh` are for macOS and Linux. `scripts/err-modes.sh` needs only a shell. `bench/` is not for the CI: shared machines give no times. None of them is in the CI today.
+
 ## Evidence
 
 | What | Compiler | System | Result |
 |---|---|---|---|
 | The whole CI: the 12 jobs of the `build` workflow | `dd6a764` | GitHub Actions, run [51212462593](https://github.com/Edmilson-Soares/fogu/actions/runs/51212462593), 2026-12-23 | every job ended well. In the job of Linux x86_64: `Executed 9 out of 9 tests: 9 tests pass`. In the job of Windows: 52 unit tests, 122 tests of the compiler and the 5 suites `m1` to `m5` passed, then `tests/std`, and the examples (40 runs) with each C compiler |
-| `scripts/err-modes.sh`, the 6 suites | the branch `v09-std-safety` at `8367142`, sha256 `4b3bbd6b…dbe0196`; not `main` | macOS 26.7.3, x86_64, i7-1068NG7, load 6 to 25; 2026-12-23 | 46 programs, 368 runs: 44 OK, 2 DIFF (section 3) |
+| `scripts/err-modes.sh`, the 6 suites | the branch `v09-std-safety` at `8367142`, sha256 `4b3bbd6b…dbe0196`; not `main` | macOS 26.7.3, x86_64, i7-1068NG7, load 6 to 25; 2026-12-23 | 46 programs, 368 runs: 44 OK, 2 KNOWN, 0 DIFF, exit code 0 (section 3) |
 | `tests/m4/err_stack`, executables at `-O0` and `-O2`, 100 runs for each of 1, 2, 4 and 8 cores | the same | the same | the table of section 3 |
 | B01, B03 and the stack overflow in `main`, each with `jit -O0` and `build run -O2` | the same | the same | sections 3 and 6 |
+| The other defects of section 6 that say "Reproduced" | the same | the same | section 6 |
+| `scripts/arith.py`, `fuzz.py --guard`, `guard.sh`, `leaks.sh`, `same.py`, `bench/sizes.py` | the same | the same, load 5 to 78 | section 9 |
+| The runs of 16–17 December | three compilers of the branch `v09-validation`, with their sha256 | macOS 26.7.3, x86_64, i7-1068NG7 | section 8; not for `main` |
 
-What was **not** done for this page: no suite was run by hand, so "tests pass" rests on the CI run above; no benchmark was run; nothing was run on Linux or Windows outside the CI; `fogu --version` does not print a commit, so the tie between the executable and `8367142` is the folder where it was built, and its sha256.
+What was **not** done for this page: nothing was built, so no run here is of a compiler of `main`; no suite of `tests/` was run by hand with its `run.sh`, so "tests pass" rests on the CI run above; no benchmark of times was run; nothing was run on Linux or Windows outside the CI; `fogu --version` does not print a commit, so the tie between the executable and `8367142` is the folder where it was built, and its sha256.
