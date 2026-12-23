@@ -548,6 +548,8 @@ struct Frame {
     returns: Vec<(Type, Span)>,
     /// The function returns `(T, error)`.
     fallible: bool,
+    /// The function has a `return value` that is not `nil` (for the hints of `?`).
+    returns_value: bool,
     /// Compound results that are only valid after the error is checked.
     unchecked: Vec<(usize, usize)>,
     /// `T?` locals known not to be `nil` at this point.
@@ -785,7 +787,9 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 }
                 // no zero value: an empty channel would be shared by nothing, and U+0000 is not a valid char
                 Type::Chan(t) if f.default.is_none() => {
-                    return fail(format!("field '{}' needs a default value, e.g. = chan<{}>()", f.name, t.name()), f.span)
+                    // the type as it is written (`String`, not the `str` of a key)
+                    let written = f.ty.as_ref().map_or_else(|| format!("chan<{}>", t.name()), |w| w.0.clone());
+                    return fail(format!("field '{}' needs a default value, e.g. = {written}()", f.name), f.span)
                 }
                 Type::Char if f.default.is_none() => {
                     return fail(format!("field '{}' needs a default value, e.g. = 'a'", f.name), f.span)
@@ -1083,19 +1087,31 @@ fn always_exits(stmts: &[Stmt]) -> bool {
 }
 
 fn has_return_pair(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::ReturnPair(..) => true,
-        StmtKind::Select { cases, default } => {
-            cases.iter().any(|c| has_return_pair(&c.body)) || default.as_ref().is_some_and(|b| has_return_pair(b))
-        }
-        StmtKind::If { then, els, .. } => has_return_pair(then) || has_return_pair(els),
-        StmtKind::While { body, .. }
-        | StmtKind::Loop { body }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForIn { body, .. }
-        | StmtKind::Block(body)
-        | StmtKind::Unsafe(body) => has_return_pair(body),
-        _ => false,
+    any_stmt(stmts, &|k| matches!(k, StmtKind::ReturnPair(..)))
+}
+
+/// `return value` with a value that is not `nil`, anywhere in the body.
+fn returns_value(stmts: &[Stmt]) -> bool {
+    any_stmt(stmts, &|k| matches!(k, StmtKind::Return(Some(e)) if !matches!(e.kind, ExprKind::Nil)))
+}
+
+/// A statement of the body, also inside blocks, that satisfies `f` (not inside functions that are values).
+fn any_stmt(stmts: &[Stmt], f: &dyn Fn(&StmtKind) -> bool) -> bool {
+    stmts.iter().any(|s| {
+        f(&s.kind)
+            || match &s.kind {
+                StmtKind::Select { cases, default } => {
+                    cases.iter().any(|c| any_stmt(&c.body, f)) || default.as_ref().is_some_and(|b| any_stmt(b, f))
+                }
+                StmtKind::If { then, els, .. } => any_stmt(then, f) || any_stmt(els, f),
+                StmtKind::While { body, .. }
+                | StmtKind::Loop { body }
+                | StmtKind::For { body, .. }
+                | StmtKind::ForIn { body, .. }
+                | StmtKind::Block(body)
+                | StmtKind::Unsafe(body) => any_stmt(body, f),
+                _ => false,
+            }
     })
 }
 
@@ -1522,6 +1538,7 @@ impl<'a> Checker<'a> {
                 t => t,
             },
             fallible,
+            returns_value: returns_value(&f.body),
             ..Frame::default()
         };
         for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate() {
@@ -2129,8 +2146,14 @@ impl<'a> Checker<'a> {
                     let t = self.expr(fr, e)?;
                     not_fallible(&t)?;
                     if carries_error(t.ty) {
+                        let call = matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..));
                         return fail(
-                            "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'",
+                            if call {
+                                "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'"
+                            } else {
+                                // `const _ = c ? f() : g()` is a variable `_`, once per block; a call is discarded as often as needed
+                                "this error is ignored: check it with 'const e = ...' and 'if e != nil', or discard each call on purpose with 'const _ = f()'"
+                            },
                             t.span,
                         );
                     }
@@ -3862,12 +3885,23 @@ impl<'a> Checker<'a> {
                 let ty = match call.ty {
                     Type::Fallible(ty) => *ty,
                     Type::Error if matches!(inner.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) => Type::Unit,
+                    // a recursive call of a function without an annotation: its type is not known yet
+                    Type::Unknown => {
+                        return fail("'?' on a call whose type is not known yet (a recursive call): annotate the function, e.g. ': error' or ': (int, error)'", e.span)
+                    }
                     _ => return fail("'?' needs a call that returns (T, error) or error", e.span),
                 };
                 if fr.in_function && !fr.fallible && fr.declared_ret != Some(Type::Error) {
                     match fr.declared_ret {
                         // a function without an annotation that passes an error up returns `error`
                         None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
+                        // it returns a value: it can only return it with the error, as a pair
+                        None if fr.returns_value => {
+                            return fail(
+                                "'?' needs a function that returns (T, error) or error: this one returns a value, so return it with the error, 'return value, nil'",
+                                e.span,
+                            )
+                        }
                         None => {
                             return fail(
                                 "'?' needs a function that returns (T, error) or error: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'",
