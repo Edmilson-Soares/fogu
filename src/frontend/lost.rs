@@ -231,10 +231,13 @@ impl<'a> Analysis<'a> {
                 preds[s].push(i);
             }
         }
+        // which variables are used later: what a variable holds is kept only while it is (a function of 4000
+        // copies that are never used is linear: lost_linear)
+        let live = liveness(g, &preds, f.locals.len());
         // forward: what each variable may hold on entry to each point
         let mut start: State = HashMap::new();
         for (k, t) in f.params.iter().enumerate() {
-            if compound(t.inner()) || *t == Type::Any {
+            if (compound(t.inner()) || *t == Type::Any) && live[g.entry].has(k) {
                 start.insert(k, Holds::Param(k));
             }
         }
@@ -261,13 +264,13 @@ impl<'a> Analysis<'a> {
             for &s in &g.nodes[i].succ {
                 let changed = match &mut entry[s] {
                     None => {
-                        entry[s] = Some(out.clone());
+                        entry[s] = Some(out.iter().filter(|(k, _)| live[s].has(**k)).map(|(k, v)| (*k, v.clone())).collect());
                         true
                     }
                     Some(e) => {
                         let mut changed = false;
                         for (k, v) in &out {
-                            if !e.contains_key(k) {
+                            if live[s].has(*k) && !e.contains_key(k) {
                                 e.insert(*k, v.clone());
                                 changed = true;
                             }
@@ -699,6 +702,86 @@ impl<'a> Analysis<'a> {
 }
 
 /// Bits over the variables that matter.
+/// The variables that each node may use before it gives them a new value, or that a later node may: a
+/// backward pass over the graph (the variables of each node are what its expressions load, move or lend).
+fn liveness(g: &Graph, preds: &[Vec<usize>], width: usize) -> Vec<Bits> {
+    let n = g.nodes.len();
+    let mut uses: Vec<Bits> = Vec::with_capacity(n);
+    let mut defs: Vec<Bits> = Vec::with_capacity(n);
+    for node in &g.nodes {
+        let (mut u, mut d) = (Bits::new(width), Bits::new(width));
+        let mut exprs: Vec<&TExpr> = Vec::new();
+        match &node.item {
+            Item::Nothing => {}
+            Item::Cond(c) => exprs.push(c),
+            Item::Receive(Place::Local(l)) => d.insert(*l),
+            Item::Receive(_) => {}
+            Item::Select(cases) => {
+                for c in cases.iter() {
+                    match &c.op {
+                        TOp::Receive(ch, _) => exprs.push(ch),
+                        TOp::Send(ch, v) => exprs.extend([ch, v]),
+                        TOp::Timeout(t) => exprs.push(t),
+                    }
+                }
+            }
+            Item::Stmt(s) => match s {
+                TStmt::Store(p, e) | TStmt::Assign(p, e) => {
+                    exprs.push(e);
+                    if let (Place::Local(l), TStmt::Store(..)) = (p, s) {
+                        d.insert(*l);
+                    }
+                }
+                TStmt::SetField(o, _, v) => exprs.extend([o, v]),
+                TStmt::SetIndex(o, i, v) => exprs.extend([o, i, v]),
+                TStmt::Poke(a, v) => exprs.extend([a, v]),
+                TStmt::Print(args) => exprs.extend(args.iter()),
+                TStmt::Expr(e) | TStmt::Spawn(e) => exprs.push(e),
+                TStmt::Send(c, v) => exprs.extend([c, v]),
+                TStmt::StorePair(_, _, call) => exprs.push(call),
+                TStmt::Return(e, _) => exprs.extend(e.iter()),
+                TStmt::ReturnPair(v, e, _) => {
+                    exprs.extend(v.iter());
+                    exprs.push(e);
+                }
+                TStmt::If(..) | TStmt::Loop { .. } | TStmt::Select { .. } | TStmt::Drop { .. } | TStmt::Break | TStmt::Continue => {}
+            },
+        }
+        while let Some(e) = exprs.pop() {
+            if let TKind::Load(Place::Local(l)) | TKind::Move(Place::Local(l)) | TKind::AddrOf(Place::Local(l)) = &e.kind {
+                if *l < width {
+                    u.insert(*l);
+                }
+            }
+            exprs.extend(children(e));
+        }
+        uses.push(u);
+        defs.push(d);
+    }
+    let mut live_in: Vec<Bits> = uses.clone();
+    let mut work: Vec<usize> = (0..n).collect();
+    let mut queued = vec![true; n];
+    while let Some(i) = work.pop() {
+        queued[i] = false;
+        let mut out = Bits::new(width);
+        for &s in &g.nodes[i].succ {
+            out.or(&live_in[s]);
+        }
+        out.minus(&defs[i]);
+        out.or(&uses[i]);
+        if out != live_in[i] {
+            live_in[i] = out;
+            for &q in &preds[i] {
+                if !queued[q] {
+                    queued[q] = true;
+                    work.push(q);
+                }
+            }
+        }
+    }
+    live_in
+}
+
 #[derive(Clone, PartialEq)]
 struct Bits(Vec<u64>);
 
