@@ -564,8 +564,20 @@ enum Problem {
     Unlocked,
     /// What the lock has as its checksum is not one.
     NotASum,
-    /// Its files are not those of the lock: this is their checksum.
-    Changed(String),
+    /// Its files are not those of the lock: this is their checksum, and the files that the system may have
+    /// written there by itself (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`).
+    Changed(String, Vec<String>),
+}
+
+/// Where a package of a lock is, which says how it is repaired.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// In the store, for the lock of a project.
+    Store,
+    /// In the store, for the lock of the user (`-g`).
+    Global,
+    /// A copy that a project has in its `fogu_modules/`.
+    Copy,
 }
 
 /// How much of the code of one package is kept in memory when it is verified. A file beyond this is read again
@@ -658,7 +670,12 @@ fn inspect_keeping(folder: &Path, expected: &str, limit: u64) -> Result<Snapshot
     }
     let files = read_keeping(folder, limit).map_err(Problem::Unusable)?;
     if files.expected != expected {
-        return Err(Problem::Changed(files.expected));
+        let system = |name: &&String| {
+            let last = name.rsplit('/').next().unwrap_or(name);
+            [".DS_Store", "Thumbs.db", "desktop.ini"].contains(&last) || last.starts_with("._")
+        };
+        let strays = files.files.keys().filter(system).cloned().collect();
+        return Err(Problem::Changed(files.expected, strays));
     }
     Ok(files)
 }
@@ -714,21 +731,39 @@ fn read_keeping(folder: &Path, limit: u64) -> Result<Snapshot, String> {
 }
 
 /// What a compilation says of a package that it refuses, and how to repair it without believing the store.
-fn refusal(name: &str, folder: &Path, expected: &str, problem: &Problem) -> String {
-    let place = folder.display();
+fn refusal(name: &str, folder: &Path, expected: &str, problem: &Problem, place: Place) -> String {
+    let shown = folder.display();
+    let install = if place == Place::Global { "fogu install -g" } else { "fogu install" };
     match problem {
         Problem::Unlocked => format!(
-            "package '{name}' cannot be verified: {LOCK} has no checksum for it\n  run 'fogu install': it gets the package again from its source, and writes the checksum of what the source gives"
+            "package '{name}' cannot be verified: {LOCK} has no checksum for it\n  run '{install}': it gets the package again from its source, and writes the checksum of what the source gives"
         ),
         Problem::NotASum => format!(
-            "package '{name}' cannot be verified: what {LOCK} has as its checksum is not one (`sha256-` and 64 digits, the letters in lower case): {expected}\n  restore {LOCK}, or delete it and run 'fogu install', which believes the sources again"
+            "package '{name}' cannot be verified: what {LOCK} has as its checksum is not one (`sha256-` and 64 digits, the letters in lower case): {expected}\n  restore {LOCK}, or delete it and run '{install}', which believes the sources again"
+        ),
+        Problem::Unusable(what) if place == Place::Copy => format!(
+            "package '{name}' cannot be used: {what}\n  in {shown}, the copy that the project has of it\n  to use the package of {LOCK}: delete that folder\n  to keep what the copy has: 'fogu add {name}@link:./{MODULES}/{name}' in the folder of the project; it is then a folder of the project, which is not verified"
         ),
         Problem::Unusable(what) => format!(
-            "package '{name}' cannot be used: {what}\n  in {place}\n  if that was put there after the package was installed: delete this folder and run 'fogu install'\n  if the package itself has it, 'fogu install' refuses it too: it has to change at its source"
+            "package '{name}' cannot be used: {what}\n  in {shown}\n  if that was put there after the package was installed: delete this folder and run '{install}'\n  if the package itself has it, '{install}' refuses it too: it has to change at its source"
         ),
-        Problem::Changed(now) => format!(
-            "package '{name}' is not what {LOCK} says: its files changed after it was installed\n  {LOCK}: {expected}\n  {place}: {now}\n  to repair: delete {place} and run 'fogu install', which gets the package again and compares it with {LOCK}\n  (if it is {LOCK} that changed, restore it)"
-        ),
+        Problem::Changed(now, strays) => {
+            // the files that the system writes in the folders that somebody opens: they are named, not accepted
+            let strays = match &strays[..] {
+                [] => String::new(),
+                [one] => format!("\n  the folder has '{one}', which the system may have written: delete that file"),
+                many => format!("\n  the folder has '{}', which the system may have written: delete those files", many.join("', '")),
+            };
+            if place == Place::Copy {
+                format!(
+                    "package '{name}' is not what {LOCK} says: the copy that the project has of it has other files\n  {LOCK}: {expected}\n  {shown}: {now}{strays}\n  to use the package of {LOCK}: delete {shown}\n  to keep what the copy has: 'fogu add {name}@link:./{MODULES}/{name}' in the folder of the project; it is then a folder of the project, which is not verified"
+                )
+            } else {
+                format!(
+                    "package '{name}' is not what {LOCK} says: its files changed after it was installed\n  {LOCK}: {expected}\n  {shown}: {now}{strays}\n  to repair: delete {shown} and run '{install}', which gets the package again and compares it with {LOCK}\n  (if it is {LOCK} that changed, restore it)"
+                )
+            }
+        }
     }
 }
 
@@ -742,14 +777,14 @@ static VERIFIED: Mutex<Vec<Arc<Snapshot>>> = Mutex::new(Vec::new());
 /// The files are read and summed in every process that uses them. Their dates and sizes prove nothing, because
 /// who changes a file can keep both; and a note in the disk that a folder was already verified would be one
 /// more file that who writes in the store can write.
-fn verified(name: &str, folder: &Path, expected: &str) -> Result<Arc<Snapshot>, String> {
+fn verified(name: &str, folder: &Path, expected: &str, place: Place) -> Result<Arc<Snapshot>, String> {
     let all = || VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(root) = super::canonicalize(folder) {
         if let Some(known) = all().iter().find(|s| s.root == root && s.expected == expected) {
             return Ok(known.clone());
         }
     }
-    let snapshot = Arc::new(inspect(folder, expected).map_err(|problem| refusal(name, folder, expected, &problem))?);
+    let snapshot = Arc::new(inspect(folder, expected).map_err(|problem| refusal(name, folder, expected, &problem, place))?);
     all().push(snapshot.clone());
     Ok(snapshot)
 }
@@ -787,17 +822,18 @@ impl Locked {
     /// The folder to compile from, and its verified files: the copy that the project has in `fogu_modules/`, or
     /// the store. A `link:` is a folder of the user, with no checksum, and is read from the disk.
     fn usable(&self, root: &Path, name: &str) -> Result<(PathBuf, Option<Arc<Snapshot>>), String> {
-        let folder = match own_copy(root, name) {
-            Some(own) => own,
-            None => self.folder(name)?,
+        let global = home().is_ok_and(|home| home == root);
+        let (folder, place) = match own_copy(root, name) {
+            Some(own) => (own, Place::Copy),
+            None => (self.folder(name)?, if global { Place::Global } else { Place::Store }),
         };
         if !folder.is_dir() {
-            return Err(format!("package '{name}' is not installed: run 'fogu install'"));
+            return Err(format!("package '{name}' is not installed: run 'fogu install{}'", if global { " -g" } else { "" }));
         }
         if self.commit == LINKED {
             return Ok((folder, None));
         }
-        let files = verified(name, &folder, &self.integrity)?;
+        let files = verified(name, &folder, &self.integrity, place)?;
         Ok((files.root.clone(), Some(files)))
     }
 }
@@ -1007,6 +1043,10 @@ fn install_all(root: &Path, dependencies: &BTreeMap<String, String>, old: &Lock,
         if frozen && pinned.is_none() {
             return Err(format!("{LOCK} is out of date: '{name}' ({spec}) is not in it"));
         }
+        if frozen && pinned.is_some_and(|l| l.integrity.is_empty() && l.commit != LINKED) {
+            // it would have to be written, and `--frozen` writes nothing
+            return Err(format!("{LOCK} has no checksum for '{name}': run 'fogu install' without --frozen, which gets the package from its source and writes its checksum; then keep that {LOCK}"));
+        }
         let (mut locked, files) = fetch(&name, &spec, &base, pinned, old.get(&name)).map_err(context)?;
         #[cfg(test)]
         tests::after_fetch(&name, &locked);
@@ -1103,6 +1143,7 @@ pub(super) struct Installed {
     pub stored: bool,
     /// The checksum of `fogu.lock`.
     integrity: String,
+    place: Place,
 }
 
 /// The packages whose copies were verified by this process, for their native code.
@@ -1119,7 +1160,7 @@ impl Installed {
         if !self.folder.is_dir() {
             return Ok(None);
         }
-        let files = verified(&self.name, &self.folder, &self.integrity)?;
+        let files = verified(&self.name, &self.folder, &self.integrity, self.place)?;
         project::read_from(&files.root, &*files)
     }
 
@@ -1146,7 +1187,7 @@ impl Installed {
             return Ok(copy);
         }
         // the store is what every compilation verifies, also when the copy is already there
-        verified(&self.name, &self.folder, &self.integrity)?;
+        verified(&self.name, &self.folder, &self.integrity, self.place)?;
         let same = |folder: &Path| integrity(folder).is_ok_and(|sum| sum == self.integrity);
         if !copy.is_dir() || !same(&copy) {
             // what was built there came from other files
@@ -1168,7 +1209,7 @@ impl Installed {
     /// Writes the files in `to` while they are summed.
     fn copy_to(&self, to: &Path) -> Result<(), String> {
         use std::io::Write;
-        let refuse = |problem: Problem| refusal(&self.name, &self.folder, &self.integrity, &problem);
+        let refuse = |problem: Problem| refusal(&self.name, &self.folder, &self.integrity, &problem, self.place);
         let mut out: Option<(PathBuf, std::fs::File)> = None;
         let now = checksum(&self.folder, &mut |piece| {
             match piece {
@@ -1197,7 +1238,7 @@ impl Installed {
         .map_err(|e| refuse(Problem::Unusable(e)))?;
         drop(out);
         if now != self.integrity {
-            return Err(refuse(Problem::Changed(now)));
+            return Err(refuse(Problem::Changed(now, Vec::new())));
         }
         // a package may have no files in its folders, and the folder has to exist
         std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))
@@ -1208,11 +1249,11 @@ impl Installed {
 pub(super) fn installed(p: &Project) -> Result<Vec<Installed>, String> {
     let package = |(name, l): (String, Locked)| {
         let downloaded = !Source::parse(&l.spec)?.is_local();
-        let folder = match own_copy(&p.root, &name) {
-            Some(own) => own,
-            None => l.folder(&name)?,
+        let (folder, place) = match own_copy(&p.root, &name) {
+            Some(own) => (own, Place::Copy),
+            None => (l.folder(&name)?, Place::Store),
         };
-        Ok(Installed { name, folder, downloaded, stored: l.commit != LINKED, integrity: l.integrity })
+        Ok(Installed { name, folder, downloaded, stored: l.commit != LINKED, integrity: l.integrity, place })
     };
     read_lock(&p.root)?.into_iter().map(package).collect()
 }
@@ -1319,7 +1360,15 @@ pub fn install(args: &[String]) -> Result<(), String> {
     let old = read_lock(&p.root)?;
     let frozen = !rest.is_empty();
     let new = install_all(&p.root, &p.dependencies, &old, frozen, &|_| false)?;
-    save(&p, false, &old, if frozen { &old } else { &new })
+    save(&p, false, &old, if frozen { &old } else { &new })?;
+    // a copy that the project has of a package, and that is not the package: every compilation refuses it,
+    // and `fogu audit` says it, so this does not end as if all was well
+    for (name, l) in new.iter().filter(|(_, l)| l.commit != LINKED) {
+        if let Some(own) = own_copy(&p.root, name) {
+            inspect(&own, &l.integrity).map_err(|problem| refusal(name, &own, &l.integrity, &problem, Place::Copy))?;
+        }
+    }
+    Ok(())
 }
 
 /// Moves to the latest versions that `fogu.json` allows.
@@ -1386,7 +1435,10 @@ pub fn audit(args: &[String]) -> Result<bool, String> {
                 Err(Problem::Unlocked) => (Some(format!("{LOCK} has no checksum for it: 'fogu install' writes that of what the source gives")), None),
                 Err(Problem::NotASum) => (Some(format!("what {LOCK} has as its checksum is not one: {}", l.integrity)), None),
                 Err(Problem::Unusable(what)) => (Some(format!("{what} (in {})", folder.display())), None),
-                Err(Problem::Changed(now)) => (Some(format!("its files changed: {} in {LOCK}, {now} in {}", l.integrity, folder.display())), None),
+                Err(Problem::Changed(now, strays)) => {
+                    let strays = if strays.is_empty() { String::new() } else { format!("; the folder has '{}', which the system may have written", strays.join("', '")) };
+                    (Some(format!("its files changed: {} in {LOCK}, {now} in {}{strays}", l.integrity, folder.display())), None)
+                }
             }
         };
         let more = object([("commit", text(&l.commit)), ("source", text(&l.spec)), ("linked", Json::Bool(linked))]);
@@ -1680,17 +1732,18 @@ mod tests {
         }
         assert!(is_sum(&sum));
         folder.write("src/new.fg", "");
-        let Err(Problem::Changed(now)) = inspect(&folder.0, &sum) else { panic!("one file more") };
+        let Err(Problem::Changed(now, strays)) = inspect(&folder.0, &sum) else { panic!("one file more") };
+        assert!(strays.is_empty());
         assert_eq!(now, integrity(&folder.0).unwrap());
-        let e = verified("p", &folder.0, &sum).err().unwrap();
+        let e = verified("p", &folder.0, &sum, Place::Store).err().unwrap();
         assert!(e.starts_with("package 'p' is not what fogu.lock says: its files changed after it was installed") && e.contains(&sum) && e.contains(&now), "{e}");
         std::fs::remove_file(folder.0.join("src/new.fg")).unwrap();
         // one process reads a package once
-        let (first, again) = (verified("p", &folder.0, &sum).unwrap(), verified("p", &folder.0, &sum).unwrap());
+        let (first, again) = (verified("p", &folder.0, &sum, Place::Store).unwrap(), verified("p", &folder.0, &sum, Place::Store).unwrap());
         assert!(Arc::ptr_eq(&first, &again));
         folder.write("src/lib.fg", "changed after it was verified");
-        assert!(Arc::ptr_eq(&first, &verified("p", &folder.0, &sum).unwrap()));
-        assert!(verified("p", &folder.0, &now).is_err(), "another checksum is another question");
+        assert!(Arc::ptr_eq(&first, &verified("p", &folder.0, &sum, Place::Store).unwrap()));
+        assert!(verified("p", &folder.0, &now, Place::Store).is_err(), "another checksum is another question");
     }
 
     /// A package has folders and regular files, with names that are text without `\`.
@@ -1706,7 +1759,7 @@ mod tests {
             assert!(e.contains(message), "{e}");
             let Err(Problem::Unusable(same)) = inspect(&folder.0, &sum) else { panic!("{message}") };
             assert_eq!(same, e);
-            let said = refusal("p", &folder.0, &sum, &Problem::Unusable(same));
+            let said = refusal("p", &folder.0, &sum, &Problem::Unusable(same), Place::Store);
             assert!(said.starts_with("package 'p' cannot be used: ") && !said.contains("changed"), "{said}");
         };
         refused(&|dir| std::os::unix::fs::symlink("lib.fg", dir.join("src/alias.fg")).unwrap(), "src/alias.fg is a symbolic link, and a package has only folders and regular files");
