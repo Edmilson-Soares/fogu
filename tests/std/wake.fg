@@ -1,11 +1,17 @@
 import * as net from "fogu:net"
 import * as time from "fogu:time"
+import * as process from "fogu:process"
 
 // A core that waits for a socket must wake as soon as another core gives one of its tasks something:
 // with FOGU_CORES, the round trip between two cores is far below a timer tick (15.6 ms on Windows).
-// The limit is a time, and a machine that is busy with other work can be late by itself: the measure is
-// taken again, up to TRIES times, and one that is under the limit is enough. Without the wake, every
-// round waits for the tick, so no try passes.
+// The limit is a time, and a machine that is busy with other work can be late by itself. So there are two
+// checks, on measures of ROUNDS round trips, up to TRIES of them:
+// - the median of every measure is under the limit, with no second chance: a busy machine does not move the
+//   median (it stays near 0.3 ms), and without the wake every round waits for the tick, so the median is the
+//   tick. A measure with a late median ends the test at once;
+// - the 99th percentile is under the limit in one measure at least: it is what a busy machine moves, so a late
+//   one is said in the errors and the measure is taken again.
+// What this does not find: wakes lost in fewer than about 1 round in 100.
 const ROUNDS = 3000
 const LIMIT_US = 5000
 const TRIES = 3
@@ -42,7 +48,8 @@ fn main() {
     let tries = 0
     let best = -1
     let median = 0
-    while tries < TRIES && (best < 0 || best >= LIMIT_US) {
+    let worst_median = 0
+    while tries < TRIES && worst_median < LIMIT_US && (best < 0 || best >= LIMIT_US) {
         let times: list<int> = []
         for i in 0..ROUNDS {
             const t = time.monotonic()
@@ -51,15 +58,19 @@ fn main() {
             times.push(int((time.monotonic() - t) * 1000000.0))
         }
         const sorted = times.sort()
+        const p50 = sorted[ROUNDS / 2]
         const p99 = sorted[ROUNDS * 99 / 100]
+        if p50 > worst_median { worst_median = p50 }
         if best < 0 || p99 < best {
             best = p99
-            median = sorted[ROUNDS / 2]
+            median = p50
         }
         tries += 1
+        if p99 >= LIMIT_US { process.stderr.writeLine(`wake: measure ${tries} was late: p50 ${p50} us, p99 ${p99} us`) }
     }
     close(a)
+    const fine = best < LIMIT_US && worst_median < LIMIT_US
     print("answers", good == ROUNDS * tries)
-    print("p99 under 5 ms", best < LIMIT_US)
-    if best >= LIMIT_US { print("p50", median, "us, p99", best, "us, the best of", tries, "tries") }
+    print("p99 under 5 ms", fine)
+    if !fine { print("p50", median, "us, p99", best, "us, the best of", tries, "tries; worst p50", worst_median, "us") }
 }
