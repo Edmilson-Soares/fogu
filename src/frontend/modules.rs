@@ -471,6 +471,14 @@ impl Loader<'_> {
         if root.is_some_and(|r| !found.starts_with(&r.path)) || (root.is_none() && !is_path(spec)) {
             return outside();
         }
+        // the files of the store are only reached by the name of their package, which verifies them
+        if is_path(spec) {
+            let store = crate::driver::packages::store_folder;
+            if let Some(folder) = store(&found).filter(|folder| store(from).as_ref() != Some(folder)) {
+                return Err(Diagnostic::new(format!("'{spec}' is a file of the store of packages ({})", folder.display()), span)
+                    .with_note("import the package by its name: its files are compared with fogu.lock"));
+            }
+        }
         Ok(found)
     }
 

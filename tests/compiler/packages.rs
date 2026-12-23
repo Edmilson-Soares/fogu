@@ -574,6 +574,57 @@ fn what_is_compiled_is_what_was_verified() {
     w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
 }
 
+/// A file of the store is reached by the name of its package, which verifies it; and a name is the name that
+/// was written, also where the names of files do not tell capitals apart.
+#[test]
+fn a_package_is_reached_by_its_name() {
+    let w = World::new("packages_names");
+    let commit = w.publish("greet", "original", None, "");
+    w.ok("app", &["add", &w.url("greet")]);
+    let manifest = w.read("app/fogu.json");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let changed = w.read(&format!("{store}/src/lib.fg")).replace("original", "changed!");
+    let uses = |from: &str| w.main(&format!("import {{ version }} from \"{from}\"\nfn main() {{ print(version()) }}\n"));
+
+    // by its path: the lock is not asked, so the file is refused
+    uses(&format!("../{store}/src/lib"));
+    for args in [&["run"][..], &["jit"], &["check"], &["build", "-o", "built"], &["--compile"]] {
+        let o = w.fogu("app", args);
+        assert!(code(&o) != 0 && stderr(&o).contains("is a file of the store of packages") && stdout(&o).is_empty(), "{args:?}: {}{}", stdout(&o), stderr(&o));
+    }
+    uses("greet");
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+
+    // a copy in the project that is not the package, asked for with other capitals
+    w.write("app/fogu_modules/greet/fogu.json", &w.read(&format!("{store}/fogu.json")));
+    w.write("app/fogu_modules/greet/src/lib.fg", &changed);
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    if w.dir.path("app/fogu_modules/Greet").is_dir() {
+        uses("Greet");
+        w.fails("app", &["run"], "package 'Greet' not found");
+        uses("greet");
+    }
+
+    // a name that the lock has is the package of the lock, also out of `dependencies`; `fogu install` takes it
+    // out of the lock, and then the copy is code of the project
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"dependencies\": {} }\n");
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    w.ok("app", &["install"]);
+    assert!(!w.read("app/fogu.lock").contains("greet"));
+    assert_eq!(w.ok("app", &["run"]), "changed!\n");
+
+    // a dependency comes from the lock and from nowhere else: not from `libs/`, not from a copy
+    w.write("app/fogu.json", &manifest);
+    std::fs::remove_file(w.dir.path("app/fogu.lock")).unwrap();
+    w.write("libs/greet/fogu.json", "{}");
+    w.write("libs/greet/main.fg", &changed);
+    w.fails("app", &["run"], "package 'greet' is not installed: run 'fogu install'\n  (there is no fogu.lock)");
+    std::fs::remove_dir_all(w.dir.path("app/fogu_modules")).unwrap();
+    w.fails("app", &["run"], "package 'greet' is not installed: run 'fogu install'\n  (there is no fogu.lock)");
+    w.ok("app", &["install"]);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+}
+
 /// A server of this computer, with what that of Fogu 0.8 answers.
 #[test]
 fn packages_of_the_server() {

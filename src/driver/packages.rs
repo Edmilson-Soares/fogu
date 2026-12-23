@@ -717,9 +717,25 @@ pub fn snapshot_of(file: &Path) -> Option<(PathBuf, Arc<dyn crate::frontend::mod
     Some((found.root.clone(), found.clone() as Arc<dyn crate::frontend::modules::Files>))
 }
 
-/// The copy of a package that a project has in its `fogu_modules/`.
+/// The folder of the store that has `file`, a path without links.
+pub fn store_folder(file: &Path) -> Option<PathBuf> {
+    let store = super::canonicalize(&home().ok()?.join(MODULES)).ok()?;
+    let inside = file.strip_prefix(&store).ok()?;
+    Some(store.join(inside.components().next()?))
+}
+
+/// The copy of a package that a project has in its `fogu_modules/`, with exactly this name: where capitals do
+/// not count in the names of files, `Greet` would also open the folder of `greet`.
 fn own_copy(root: &Path, name: &str) -> Option<PathBuf> {
-    Some(root.join(MODULES).join(name)).filter(|f| f.is_dir())
+    let mut folder = root.join(MODULES);
+    for part in name.split('/') {
+        let listed = std::fs::read_dir(&folder).ok()?.flatten().any(|e| e.file_name() == part);
+        if !listed {
+            return None;
+        }
+        folder.push(part);
+    }
+    Some(folder).filter(|f| f.is_dir())
 }
 
 impl Locked {
