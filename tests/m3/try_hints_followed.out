@@ -3,5 +3,8 @@ nil error: bad 2 error: odd 5
 nil error: bad 2
 3 nil
 nil error: too big
+1
+error: odd 3 nil nil
+error: odd 3 error: bad 2 nil
 3 nil
 0 error: odd 5

@@ -1455,11 +1455,18 @@ fn carries_error(t: Type) -> bool {
 /// returns give: a value (so a pair is meant), only errors and `nil` (so `: error` is), or nothing known.
 fn try_hint(returns: &[(Type, Span)], short: bool) -> String {
     let start = "'?' needs a function that returns (T, error) or error";
-    let value = returns.iter().map(|r| r.0).find(|t| !matches!(t, Type::Error | Type::Optional(Type::Unknown) | Type::Unknown));
+    // `return` alone gives `Unit`, and `return nil` an unknown `T?`: neither is a value
+    let value = returns.iter().map(|r| r.0).find(|t| !matches!(t, Type::Error | Type::Optional(Type::Unknown) | Type::Unknown | Type::Unit));
     let unknown = returns.iter().any(|r| r.0 == Type::Unknown);
+    let bare = returns.iter().any(|r| r.0 == Type::Unit);
     match value {
         Some(v) if short => format!("{start}: this one returns {}; write it as 'fn(...) {{ return value, nil }}'", v.name()),
         Some(v) => format!("{start}: this one returns {}, so return it with the error, 'return value, nil'", v.name()),
+        // a `=>` function has no annotation
+        None if short => format!("{start}: write it as 'fn(...): error {{ return ... }}'"),
+        None if !unknown && bare => {
+            format!("{start}: this one returns nothing, so annotate it ': error', and write 'return nil' for each 'return' and at its end")
+        }
         None if !unknown && !returns.is_empty() => format!("{start}: this one returns only error or nil, so annotate it ': error'"),
         None => format!("{start}: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'"),
     }
