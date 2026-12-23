@@ -1,0 +1,28 @@
+// A function without a return annotation that returns `error(...)` and `nil` returns `error`;
+// one that passes an error up with `?` does too.
+fn inferred(n: int) {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn both(a: int, b: int) {
+    inferred(a)?
+    inferred(b)?
+    return nil
+}
+fn main() {
+    const e = inferred(1)
+    if e != nil {
+        print(e)
+    }
+    print(inferred(0))
+    print(both(0, 0), both(0, 2), both(3, 0))
+    // checked, then replaced and checked again
+    let f = inferred(4)
+    print(f)
+    f = inferred(0)
+    print(f == nil)
+    // discarded on purpose
+    const _ = inferred(5)
+    inferred(0)?
+    print("end")
+}

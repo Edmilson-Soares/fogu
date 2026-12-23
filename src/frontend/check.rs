@@ -1417,6 +1417,11 @@ pub fn global_root(e: &TExpr) -> bool {
     }
 }
 
+/// A value that is an error, or may be one: it is not ignored.
+fn carries_error(t: Type) -> bool {
+    matches!(t, Type::Error | Type::Optional(Type::Error))
+}
+
 /// An error is not ignored: the pair can only be received with `v, err` or `?`.
 fn not_fallible(t: &TExpr) -> R<()> {
     if matches!(t.ty, Type::Fallible(_)) {
@@ -1516,6 +1521,8 @@ impl<'a> Checker<'a> {
                     (Some(a), b) if a.is_text() && b.is_text() => Type::String,
                     (Some(a), Type::Unknown) => a,
                     (Some(Type::Unknown), b) => b,
+                    // an error already can be nil: `return error(...)` and `return nil` give `error`
+                    (Some(Type::Error), Type::Optional(Type::Unknown)) | (Some(Type::Optional(Type::Unknown)), Type::Error) => Type::Error,
                     (Some(Type::Optional(Type::Unknown)), b @ Type::Optional(_)) => b,
                     (Some(a @ Type::Optional(_)), Type::Optional(Type::Unknown)) => a,
                     (Some(Type::Optional(Type::Unknown)), b) => Type::Optional(intern(b)),
@@ -2080,7 +2087,7 @@ impl<'a> Checker<'a> {
                 _ => {
                     let t = self.expr(fr, e)?;
                     not_fallible(&t)?;
-                    if t.ty == Type::Error {
+                    if carries_error(t.ty) {
                         return fail(
                             "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'",
                             t.span,
@@ -3809,9 +3816,6 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Duration(_) => fail("a duration is only used in 'timeout(...)' for now", e.span),
             ExprKind::Try(inner) => {
-                if fr.in_function && !fr.fallible && fr.declared_ret != Some(Type::Error) {
-                    return fail("'?' needs a function that returns (T, error) or error", e.span);
-                }
                 let call = self.expr(fr, inner)?;
                 // `f()?` with `f(): error` stops on the error and gives nothing
                 let ty = match call.ty {
@@ -3819,6 +3823,19 @@ impl<'a> Checker<'a> {
                     Type::Error if matches!(inner.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) => Type::Unit,
                     _ => return fail("'?' needs a call that returns (T, error) or error", e.span),
                 };
+                if fr.in_function && !fr.fallible && fr.declared_ret != Some(Type::Error) {
+                    match fr.declared_ret {
+                        // a function without an annotation that passes an error up returns `error`
+                        None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
+                        None => {
+                            return fail(
+                                "'?' needs a function that returns (T, error) or error: write 'return value, nil', or annotate it, e.g. ': (int, error)'",
+                                e.span,
+                            )
+                        }
+                        Some(_) => return fail("'?' needs a function that returns (T, error) or error", e.span),
+                    }
+                }
                 t(TKind::Try(Box::new(call), scoped(fr, 0)), ty)
             }
             ExprKind::Template(parts) => {
@@ -4079,7 +4096,7 @@ fn convert_returns(stmts: &mut [TStmt], ret: Type, span: Span) -> R<()> {
     for s in stmts {
         match s {
             // the `nil` of an inferred `return` adopts the final type
-            TStmt::Return(Some(v), _) if matches!(v.kind, TKind::Nil) && matches!(ret, Type::Optional(_)) => v.ty = ret,
+            TStmt::Return(Some(v), _) if matches!(v.kind, TKind::Nil) && matches!(ret, Type::Optional(_) | Type::Error) => v.ty = ret,
             TStmt::Return(Some(v), _) => {
                 let dummy = TExpr { kind: TKind::Bool(false), ty: Type::Bool, span };
                 let taken = std::mem::replace(v, dummy);
