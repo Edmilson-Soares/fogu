@@ -1658,8 +1658,11 @@ impl<'a> Checker<'a> {
             };
             // a global that functions use may be read there; a local with the same name is checked
             let global = |e: &str| fr.scopes.last().and_then(|sc| sc.get(e)).is_some_and(|v| matches!(v.place, Place::Global(_)));
-            // an exported variable is read by who imports it
-            let exported = |e: &str| self.prog.exported_vars.contains(e);
+            // an error made here and exported, `export const NotFound = error("not found")`, is for the
+            // importers to check; an exported pair, or an exported result of a call that may fail, is
+            // checked like a local
+            let made = matches!(&s.kind, StmtKind::Let { init, .. } if matches!(&init.kind, ExprKind::Call(n, _) if n == "error"));
+            let exported = |e: &str| made && self.prog.exported_vars.contains(e);
             if let Some(error) = received.filter(|e| *e != "_" && !global(e) && !exported(e)) {
                 if let Some(why) = unchecked_error(error, &stmts[i + 1..]) {
                     return fail(why, s.span);

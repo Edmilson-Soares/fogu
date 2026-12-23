@@ -1,0 +1,6 @@
+// the importer reads only the text: the exported error is lost
+import * as m from "./lib"
+fn main() {
+    print(m.s.len(), m.s)
+    print("end")
+}
