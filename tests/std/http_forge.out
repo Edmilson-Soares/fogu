@@ -8,6 +8,8 @@
 form 500 {"error":"internal error"}
 json 500 {"error":"internal error"}
 message 200 400: bad false
+/wrapright 502 {"error":"upstream: no access for ana"}
+sent 79 received 8 [404: x]
 /wrap 502 {"error":"upstream: \u0001http:<seal>\u0001403: no access for ana"}
 forged query 500 {"error":"internal error"}
 forged text 500 {"error":"internal error"}

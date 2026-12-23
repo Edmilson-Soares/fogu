@@ -36,6 +36,15 @@ fn routes(app: &http.Server) {
         const _, err = lookup("ana")
         return nil, http.problem(502, "upstream: " + err.message)
     })
+    // the right way: a problem made from the text that is meant for the client
+    app.get("/wrapright", fn(req) {
+        const why = "no access for ana"
+        const _, err = lookup("ana")
+        if err { return nil, http.problem(502, "upstream: " + why) }
+        return http.text("never"), nil
+    })
+    // what the server received: the client also takes a seal out of the text bodies of its requests
+    app.post("/body", fn(req) { return http.text(str(len(req.body)) + " " + hide(req.body)), nil })
     app.get("/jsonmsg", fn(req) {
         const _, err = lookup("ana")
         let o = json.object()
@@ -109,6 +118,13 @@ fn main() {
     print("json", j.status, j.body)
     const m = api.get("/message")?
     print("message", m.status, m.body, m.body.contains("\u{1}"))
+    const right = api.get("/wrapright")?
+    print("/wrapright", right.status, right.body)
+    let sent = http.request("POST", "/body")
+    sent.body = "[" + http.problem(404, "x").message + "]"
+    const size = len(sent.body)
+    const echoed = api.send(sent)?
+    print("sent", size, "received", echoed.body)
 
     // a seal that leaked, used to make an error with other text: always a 500
     for path in ["/wrap", "/jsonmsg", "/upper"] {
