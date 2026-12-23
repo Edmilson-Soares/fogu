@@ -1,5 +1,5 @@
 #!/bin/sh
-# M3 tests: like those of M2 (JIT, native, no leaks; `cerr_*` refused).
+# M3 tests: like those of M2 (JIT, native, no leaks; `cerr_*` refused; `err_*` exit 1, and print their `.out` and `.msg` if they have them).
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 fail=0
@@ -13,8 +13,12 @@ for f in "$dir"/*.fg; do
         echo "FAIL $name: exit $got"; head -5 "$tmp/err"; fail=1
       fi ;;
     err_*)
+      # exit 1; and, when they exist, what it printed before (`.out`) and the message (`.msg`)
       $fogu jit "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
-      [ $got = 1 ] || { echo "FAIL $name: exit $got"; head -5 "$tmp/err"; fail=1; } ;;
+      if [ $got != 1 ] || { [ -f "${f%.fg}.out" ] && ! cmp -s "$tmp/out" "${f%.fg}.out"; } \
+        || { [ -f "${f%.fg}.msg" ] && ! grep -qF -- "$(cat "${f%.fg}.msg")" "$tmp/err"; }; then
+        echo "FAIL $name: exit $got"; head -5 "$tmp/out" "$tmp/err"; fail=1
+      fi ;;
     *)
       for mode in "jit -O0" "jit -O2" "build run -O0" "build run -O2" "build run --gvn --sccp -O2" "build run --no-opt -O0"; do
         FOGU_MEMCHECK=1 $fogu $mode "$f" >"$tmp/out" 2>"$tmp/err"; got=$?
