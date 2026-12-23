@@ -8,12 +8,16 @@ fn main() {
         const n = parseInt(req.params["n"])?
         return nil, http.problem(n, ": x")
     })
+    // in the log a text that says "problem: " is not shown as a verified problem
+    app.get("/fake", fn(req) { return nil, error("problem: 404: fake") })
     app.listen("127.0.0.1:0")?
     let api = http.client("http://" + app.addr())
     for n in ["5", "6", "40", "-404", "99999", "399", "600", "400", "599", "404"] {
         const r = api.get("/s/" + n)?
         print(n, r.status, r.body)
     }
+    const fake = api.get("/fake")?
+    print("fake", fake.status, fake.body)
     // not sealed, so its text is only the status and the message
     print(http.problem(5, "x").message, http.problem(600, "x").message)
     api.close()

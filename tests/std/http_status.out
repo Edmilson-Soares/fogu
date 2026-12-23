@@ -8,4 +8,5 @@
 400 400 {"error":": x"}
 599 599 {"error":": x"}
 404 404 {"error":": x"}
+fake 500 {"error":"internal error"}
 5: x 600: x

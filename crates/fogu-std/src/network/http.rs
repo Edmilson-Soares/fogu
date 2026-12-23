@@ -637,14 +637,18 @@ fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 const LOGGED: usize = 4096;
 
 /// An error for the log of the server, on one line: a problem whose seal verifies is shown as "problem: " and
-/// its text; anything else as it is, with the control characters escaped (also those of Unicode: C1, U+2028,
-/// U+2029), so that a request can neither write lines of its own there nor pass for a verified problem.
+/// its text, and any other error as "error: " and its text, which may say anything, also "problem: ". Both
+/// with the control characters escaped (also those of Unicode: C1, U+2028, U+2029, and the format characters
+/// that reorder or hide text: U+200B..U+200F, U+202A..U+202E, U+2060..U+2069, U+FEFF), so that a request can
+/// neither write lines of its own there, nor hide or move what is around it, nor pass for a verified problem.
 fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
     out.clear();
     let mut text = message;
     if verifies(key, message) {
         out.extend_from_slice(b"problem: ");
         text = &message[SEAL..];
+    } else {
+        out.extend_from_slice(b"error: ");
     }
     let mut end = text.len().min(LOGGED);
     while end < text.len() && end > 0 && text[end] & 0xC0 == 0x80 {
@@ -657,7 +661,12 @@ fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
             '\r' => out.extend_from_slice(b"\\r"),
             '\t' => out.extend_from_slice(b"\\t"),
             '\\' => out.extend_from_slice(b"\\\\"),
-            '\0'..='\x1f' | '\x7f'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+            '\0'..='\x1f'
+            | '\x7f'..='\u{9f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => {
                 out.extend_from_slice(format!("\\u{{{:x}}}", c as u32).as_bytes())
             }
             c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
@@ -962,11 +971,26 @@ mod tests {
         assert_eq!(out, b"problem: 404: no such user");
         let lookalike = [&b"\x01http:"[..], &[b'0'; 64], b"\x01404: x"].concat();
         super::logged(Some(&key), &lookalike, &mut out);
-        assert_eq!(out, [&b"\\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        assert_eq!(out, [&b"error: \\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        // a text that says it is a problem is not shown as one
+        super::logged(Some(&key), b"problem: 404: x", &mut out);
+        assert_eq!(out, b"error: problem: 404: x");
+        super::logged(None, &message, &mut out);
+        assert!(out.starts_with(b"error: \\u{1}http:"));
         super::logged(Some(&key), "a\nb\\c\x7f\u{85}\u{9b}\u{2028}\u{2029}é".as_bytes(), &mut out);
-        assert_eq!(std::str::from_utf8(&out).unwrap(), "a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        // the format characters, at both ends of each range, and those next to them that are kept
+        let format = "\u{200a}\u{200b}\u{200f}\u{2010}\u{202a}\u{202e}\u{202f}\u{205f}\u{2060}\u{2069}\u{206a}\u{feff}";
+        super::logged(Some(&key), format.as_bytes(), &mut out);
+        assert_eq!(
+            std::str::from_utf8(&out).unwrap(),
+            "error: \u{200a}\\u{200b}\\u{200f}\u{2010}\\u{202a}\\u{202e}\u{202f}\u{205f}\\u{2060}\\u{2069}\u{206a}\\u{feff}"
+        );
+        let sealed_format = super::sealed(Some(&key), "404: a\u{202e}b".as_bytes());
+        super::logged(Some(&key), &sealed_format, &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "problem: 404: a\\u{202e}b");
         super::logged(Some(&key), "é".repeat(3000).as_bytes(), &mut out);
-        assert_eq!(std::str::from_utf8(&out).unwrap(), "é".repeat(2048) + "…(1904 bytes more)");
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: ".to_string() + &"é".repeat(2048) + "…(1904 bytes more)");
     }
 
     use super::*;
