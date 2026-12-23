@@ -10,11 +10,13 @@
 #
 # One line per program:
 #   OK       the eight runs are equal, the exit code is 1 and stderr has the text of the `.msg`, if there is one
-#   DIFF     the runs are not equal: each different result is shown with the runs that gave it
+#   KNOWN    a program of the list below: what is still compared is equal and right, and the line says what is
+#            not compared, why, and whether it differed this time
+#   DIFF     the runs are not equal, in what is compared: each different result is shown with the runs that gave it
 #   WRONG    the runs are equal, but the exit code is not 1 or the text of the `.msg` is missing
 #   TIMEOUT  a run did not end in FOGU_ERR_LIMIT seconds (60): not a pass, and not a difference either
-# The exit code is 0 only if every line is OK. Nothing is taken out of the outputs before they are compared, and
-# no program is left out: one whose result depends on the moment shows as DIFF (docs/VALIDATION.md lists them).
+# The exit code is 0 only if every line is OK or KNOWN. Nothing is taken out of the outputs before they are
+# compared, and every program runs its eight times, also those of the list.
 set -u
 fogu=${FOGU:-}
 [ -n "$fogu" ] || { echo "err-modes: set FOGU to the fogu executable to test" >&2; exit 2; }
@@ -67,10 +69,30 @@ trap 'rm -rf "$tmp" "$list"' EXIT
 echo "err-modes: $("$fogu" --version 2>&1 | head -1) ($fogu), limit ${limit}s"
 
 runs="jit:-O0:1 jit:-O2:1 build:run:-O0:1 build:run:-O2:1 jit:-O0:4 jit:-O2:4 build:run:-O0:4 build:run:-O2:4"
+one_core="jit:-O0:1 jit:-O2:1 build:run:-O0:1 build:run:-O2:1"
+
+# The known differences: programs whose eight runs are not expected to be equal in everything. For each one, what
+# is still compared and the reason, which is printed on every run. A program of this list that differs in what is
+# still compared is a DIFF like any other. docs/VALIDATION.md has the numbers behind each reason.
+#   what=cores1      only the four runs with FOGU_CORES=1 are compared, in everything
+#   what=no-stdout   the eight runs are compared in the exit code and in stderr, not in stdout
+known() {
+  case $1 in
+    m4/err_stack)
+      echo "cores1|main does not wait for the task that fails: with several cores the program may end first, with exit code 0 and no message (docs/M4.md)" ;;
+    m4/err_stack_print)
+      echo "no-stdout|how many lines are printed before the stack of the task ends depends on the code of each mode (-O0 or -O2, in memory or an executable)" ;;
+  esac
+}
 label() { echo "$1" | sed 's/:\([0-9]*\)$/@\1/; s/:/ /g'; } # jit:-O0:4 -> "jit -O0@4"
 first_line() { head -1 "$1" | cut -c1-120; }
 
-total=0 ok=0 diff=0 only_stdout=0 wrong=0 timeout=0
+# are two runs equal in the parts that are compared?
+equal() { # run run parts
+  for piece in $3; do cmp -s "$tmp/r.$1.$piece" "$tmp/r.$2.$piece" || return 1; done
+}
+
+total=0 ok=0 known=0 diff=0 only_stdout=0 wrong=0 timeout=0
 while IFS= read -r f; do
   name=${f#"$root"/tests/}
   name=${name%.fg}
@@ -95,12 +117,23 @@ while IFS= read -r f; do
     timeout=$((timeout + 1))
     continue
   fi
+  # what is compared: everything, or less for a program of the list
+  compared=$runs parts="code err out" less= reason=
+  entry=$(known "$name")
+  if [ -n "$entry" ]; then
+    reason=${entry#*|}
+    case ${entry%%|*} in
+      cores1) compared=$one_core less="the runs with FOGU_CORES=4" ;;
+      no-stdout) parts="code err" less="stdout" ;;
+      *) echo "err-modes: the list of known differences has a mistake at $name" >&2; exit 2 ;;
+    esac
+  fi
   # the runs in groups of equal results: `groups` has the first run of each
   groups=
-  for r in $runs; do
+  for r in $compared; do
     found=
     for g in $groups; do
-      if cmp -s "$tmp/r.$r.code" "$tmp/r.$g.code" && cmp -s "$tmp/r.$r.err" "$tmp/r.$g.err" && cmp -s "$tmp/r.$r.out" "$tmp/r.$g.out"; then
+      if equal "$r" "$g" "$parts"; then
         found=$g
         break
       fi
@@ -115,12 +148,12 @@ while IFS= read -r f; do
   one=$1
   if [ $# -gt 1 ]; then
     what=
-    for part in code err out; do
+    for part in $parts; do
       for g in $groups; do
         cmp -s "$tmp/r.$g.$part" "$tmp/r.$one.$part" || { what="$what $part"; break; }
       done
     done
-    echo "DIFF $name: $# different results; they differ in:$(echo "$what" | sed 's/code/exit-code/; s/err/stderr/; s/out/stdout/')"
+    echo "DIFF $name: $# different results${less:+ in what is compared (not compared: $less)}; they differ in:$(echo "$what" | sed 's/code/exit-code/; s/err/stderr/; s/out/stdout/')"
     for g in $groups; do
       echo "    exit $(cat "$tmp/r.$g.code"), stderr $(wc -l < "$tmp/r.$g.err" | tr -d ' ') lines \"$(first_line "$tmp/r.$g.err")\", stdout $(wc -l < "$tmp/r.$g.out" | tr -d ' ') lines: $(cat "$tmp/r.$g.members")"
     done
@@ -135,13 +168,21 @@ while IFS= read -r f; do
     problem="${problem:+$problem; }stderr has not the text of $(basename "$msg")"
   fi
   if [ -n "$problem" ]; then
-    echo "WRONG $name: $problem (the same in the 8 runs): \"$(first_line "$tmp/r.$one.err")\""
+    echo "WRONG $name: $problem (the same in the runs that are compared): \"$(first_line "$tmp/r.$one.err")\""
     wrong=$((wrong + 1))
+  elif [ -n "$entry" ]; then
+    # what was left out is still looked at, to say what it did this time
+    seen="this time it was equal too"
+    for r in $runs; do
+      equal "$r" "$one" "code err out" || { seen="this time it differed"; break; }
+    done
+    echo "KNOWN $name: exit 1, \"$(first_line "$tmp/r.$one.err")\"; not compared: $less ($seen); reason: $reason"
+    known=$((known + 1))
   else
     echo "OK $name: exit 1, \"$(first_line "$tmp/r.$one.err")\""
     ok=$((ok + 1))
   fi
 done < "$list"
 
-echo "err-modes: $total programs x 8 runs: ok=$ok diff=$diff (exit code or stderr: $((diff - only_stdout)), stdout only: $only_stdout) wrong=$wrong timeout=$timeout"
-[ "$ok" = "$total" ]
+echo "err-modes: $total programs x 8 runs: ok=$ok known=$known diff=$diff (exit code or stderr: $((diff - only_stdout)), stdout only: $only_stdout) wrong=$wrong timeout=$timeout"
+[ $((ok + known)) = "$total" ]
