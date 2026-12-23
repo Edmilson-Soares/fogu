@@ -484,6 +484,64 @@ fn a_package_has_no_links() {
     fine();
 }
 
+/// The store is not believed by itself: what it has is compared with a checksum of the lock or, without one,
+/// with what the source gives. And a checksum of the lock is never replaced for the same commit.
+#[test]
+fn the_store_is_not_believed_by_itself() {
+    let w = World::new("packages_store");
+    let commit = w.publish("greet", "original", None, "");
+    let url = w.url("greet");
+    let store = format!("home/fogu_modules/greet@{}", &commit[..12]);
+    let lib = w.read("greet/src/lib.fg");
+    let plant = || w.write(&format!("{store}/src/lib.fg"), &lib.replace("original", "planted!"));
+    let clean = || w.write(&format!("{store}/src/lib.fg"), &lib);
+    w.main("import { version } from \"greet\"\nfn main() { print(version()) }\n");
+
+    // a folder that was in the store before the package was ever added
+    w.write(&format!("{store}/fogu.json"), &w.read("greet/fogu.json"));
+    plant();
+    w.fails("app", &["add", &url], "the store has other files than");
+    assert!(!w.dir.path("app/fogu.lock").exists() && !w.read("app/fogu.json").contains("greet"), "a refusal writes nothing");
+    std::fs::remove_dir_all(w.dir.path(&store)).unwrap();
+    w.ok("app", &["add", &url]);
+    assert_eq!(w.ok("app", &["run"]), "original\n");
+    let lock = w.read("app/fogu.lock");
+
+    // the repair that a compilation asks for: without the folder, the package comes again and is compared
+    plant();
+    w.fails("app", &["run"], "to repair: delete ");
+    std::fs::remove_dir_all(w.dir.path(&store)).unwrap();
+    w.ok("app", &["install"]);
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock.clone()));
+
+    // asking again for the same commit does not write the checksum of what the store has now
+    plant();
+    for args in [&["install"][..], &["update"], &["update", "greet"], &["add", &url], &["get", &url]] {
+        w.fails("app", args, "or was changed in the store: delete ");
+        assert_eq!(w.read("app/fogu.lock"), lock, "{args:?}");
+    }
+    w.fails("app", &["run"], "package 'greet' is not what fogu.lock says");
+    clean();
+    assert!(w.ok("app", &["update"]).contains("nothing changed"));
+    assert_eq!(w.read("app/fogu.lock"), lock);
+
+    // an entry of the lock without a checksum: `fogu audit` says it, the package comes again from its source,
+    // and the command says that the source was believed
+    let at = lock.find("sha256-").unwrap();
+    let without = lock.replace(&lock[at..at + 71], "");
+    w.write("app/fogu.lock", &without);
+    let o = w.fogu("app", &["audit"]);
+    assert!(code(&o) == 1 && stdout(&o).contains("FAIL  greet@0.1.0  fogu.lock has no checksum for it"), "{}", stdout(&o));
+    plant();
+    w.fails("app", &["install"], "the store has other files than");
+    assert_eq!(w.read("app/fogu.lock"), without);
+    clean();
+    let o = w.fogu("app", &["install"]);
+    assert!(code(&o) == 0 && stderr(&o).contains("warning: fogu.lock had no checksum for 'greet': it now has that of what"), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!((w.ok("app", &["run"]).as_str(), w.read("app/fogu.lock")), ("original\n", lock));
+    assert!(!w.dir.path("home/.tmp").exists(), "nothing temporary is left");
+}
+
 /// What is compiled is what was verified: the code of a package is read once, for its checksum, and the
 /// compiler reads it from there. Somebody who writes in its folder after that changes nothing.
 #[test]

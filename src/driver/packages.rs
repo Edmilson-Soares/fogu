@@ -741,8 +741,13 @@ impl Locked {
     }
 }
 
-/// Puts the package in the store. With `pinned`, exactly that version. `base`: where the local paths begin.
-fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result<Locked, String> {
+/// Puts the package in the store. With `pinned`, exactly that version. `before`: what the lock had for this
+/// name, also when another version is asked for. `base`: where the local paths begin.
+///
+/// The store is never believed by itself. A folder that is already there is used if a checksum of the lock says
+/// what it has to be; without one, the package comes again from its source, and what the store has must be the
+/// same. And a checksum of the lock is never replaced by another one for the same commit.
+fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>, before: Option<&Locked>) -> Result<Locked, String> {
     let source = Source::parse(spec)?;
     let local = |path: &str| {
         let path = base.join(path);
@@ -758,8 +763,22 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
         return Ok(new);
     }
     let tmp = Temporary::new()?;
-    // a folder is always compared with its copy: it may have changed
-    let copied = match &source {
+    // the checksum that the lock has for the files of a commit
+    let known = |commit: &str| {
+        let locked = [pinned, before].into_iter().flatten().find(|l| l.commit == commit && !l.integrity.is_empty());
+        locked.map(|l| l.integrity.clone())
+    };
+    // what the source gave now, with its checksum; only what is a package gets one
+    let arrived = |files: PathBuf| match integrity(&files) {
+        Ok(sum) => Ok(Some((files, sum))),
+        Err(e) => Err(format!("'{name}' cannot be installed: {e}")),
+    };
+    if let Some(l) = pinned {
+        (new.commit, new.version) = (l.commit.clone(), l.version.clone());
+    }
+    let stored = |new: &Locked| Ok::<bool, String>(!new.commit.is_empty() && known(&new.commit).is_some() && new.folder(name)?.is_dir());
+    let fresh = match &source {
+        // a folder is always compared with its copy: it may have changed
         Source::Copy { path } => {
             let from = local(path)?;
             new.resolved = from.display().to_string();
@@ -770,20 +789,15 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
             } else {
                 return Err(format!("'{name}': {} is neither a folder nor a .tar.gz file", from.display()));
             };
-            let sum = integrity(&files).map_err(|e| format!("'{name}' cannot be installed: {e}"))?;
-            if pinned.is_some_and(|l| l.integrity != sum) {
+            let (files, sum) = arrived(files)?.expect("it has a checksum");
+            let commit = sum.trim_start_matches("sha256-").to_string();
+            // an entry without a checksum still has it as its commit
+            if pinned.is_some_and(|l| if l.integrity.is_empty() { l.commit != commit } else { l.integrity != sum }) {
                 return Err(format!("the local package '{name}' changed since it was installed: run 'fogu update {name}' to use what it has now ({})", from.display()));
             }
-            new.commit = sum.trim_start_matches("sha256-").to_string();
-            Some(files)
+            new.commit = commit;
+            Some((files, sum))
         }
-        _ => None,
-    };
-    if let Some(l) = pinned {
-        (new.commit, new.version) = (l.commit.clone(), l.version.clone());
-    }
-    let there = !new.commit.is_empty() && new.folder(name)?.is_dir();
-    let files = match &source {
         Source::Git { url, version } => {
             new.resolved = url.clone();
             let mut commit = pinned.map(|l| l.commit.clone());
@@ -791,16 +805,16 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
                 (commit, new.version) = resolve(url, version)?;
             }
             new.commit = commit.clone().unwrap_or_default();
-            if there || (commit.is_some() && new.folder(name)?.is_dir()) {
+            if stored(&new)? {
                 None
             } else {
                 new.commit = clone(url, version, commit, &tmp.0)?;
-                Some(tmp.0.clone())
+                arrived(tmp.0.clone())?
             }
         }
         Source::Archive { url } => {
             new.resolved = url.clone();
-            if there {
+            if stored(&new)? {
                 None
             } else {
                 let file = tmp.0.join("package.tar.gz");
@@ -812,26 +826,58 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
                     return Err(format!("'{name}' is not what {LOCK} says: the archive {url} changed"));
                 }
                 new.commit = commit;
-                Some(unpack(&file, &tmp.0)?)
+                arrived(unpack(&file, &tmp.0)?)?
             }
         }
-        _ => copied,
+        Source::Link { .. } => unreachable!("it returned above"),
     };
     let folder = new.folder(name)?;
-    if let Some(files) = files.filter(|_| !folder.is_dir()) {
-        // only what is a package enters the store
-        integrity(&files).map_err(|e| format!("'{name}' cannot be installed: {e}"))?;
-        std::fs::create_dir_all(folder.parent().expect("the store")).map_err(|e| format!("{}: {e}", folder.display()))?;
-        // another `fogu` may have put it there meanwhile: the files are the same
-        std::fs::rename(&files, &folder).or_else(|e| if folder.is_dir() { Ok(()) } else { Err(format!("{}: {e}", folder.display())) })?;
-    }
-    new.integrity = integrity(&folder)?;
-    let expected = match &source {
-        Source::Copy { .. } => Some(format!("sha256-{}", new.commit)),
-        _ => pinned.map(|l| l.integrity.clone()).filter(|i| !i.is_empty()),
+    let expected = known(&new.commit);
+    // the files that are in the store, if they are a package
+    let there = || integrity(&folder).unwrap_or_else(|e| format!("no package ({e})"));
+    new.integrity = match fresh {
+        Some((files, sum)) => {
+            if let Some(expected) = expected.filter(|e| *e != sum) {
+                return Err(format!(
+                    "'{name}' is not what {LOCK} says: {} gives other files now\n  {LOCK}: {expected}\n  now: {sum}\n  the checksum of {LOCK} is not replaced for the same commit: restore {LOCK}, or 'fogu remove {name}' and add it again to take what the source gives",
+                    new.resolved
+                ));
+            }
+            if folder.is_dir() {
+                // it was there before, and nothing said what it had to be
+                let there = there();
+                if there != sum {
+                    return Err(format!(
+                        "'{name}': the store has other files than {} gives, or was changed in the store: delete {} and run the command again\n  from the source: {sum}\n  in the store: {there}",
+                        new.resolved,
+                        folder.display()
+                    ));
+                }
+            } else {
+                std::fs::create_dir_all(folder.parent().expect("the store")).map_err(|e| format!("{}: {e}", folder.display()))?;
+                // another `fogu` may have put it there meanwhile: the files have to be the same
+                if let Err(e) = std::fs::rename(&files, &folder) {
+                    if !folder.is_dir() || there() != sum {
+                        return Err(format!("{}: {e}", folder.display()));
+                    }
+                }
+            }
+            sum
+        }
+        None => {
+            let (expected, there) = (expected.expect("the store is used with a checksum"), there());
+            if there != expected {
+                return Err(format!(
+                    "'{name}' is not what {LOCK} says, or was changed in the store: delete {} and run 'fogu install', which gets the package again and compares it with {LOCK}\n  {LOCK}: {expected}\n  in the store: {there}",
+                    folder.display()
+                ));
+            }
+            there
+        }
     };
-    if expected.is_some_and(|e| e != new.integrity) {
-        return Err(format!("'{name}' is not what {LOCK} says, or was changed in the store: delete {} and run 'fogu install'", folder.display()));
+    if pinned.is_some_and(|l| l.integrity.is_empty()) {
+        // nothing said what the files had to be: the source is believed, as the first time
+        eprintln!("warning: {LOCK} had no checksum for '{name}': it now has that of what {} gave ({})", new.resolved, new.integrity);
     }
     Ok(new)
 }
@@ -879,7 +925,7 @@ fn install_all(root: &Path, dependencies: &BTreeMap<String, String>, old: &Lock,
         if frozen && pinned.is_none() {
             return Err(format!("{LOCK} is out of date: '{name}' ({spec}) is not in it"));
         }
-        let mut locked = fetch(&name, &spec, &base, pinned).map_err(context)?;
+        let mut locked = fetch(&name, &spec, &base, pinned, old.get(&name)).map_err(context)?;
         let package = project::read_package(&locked.folder(&name)?, &name).map_err(context)?;
         if locked.version.is_empty() {
             locked.version = package.version;
