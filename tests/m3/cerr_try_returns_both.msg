@@ -1,0 +1,1 @@
+to return a value and an error, return pairs, 'return value, nil' and 'return nil, err'

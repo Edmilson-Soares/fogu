@@ -1596,7 +1596,13 @@ impl<'a> Checker<'a> {
                     (Some(a @ Type::Optional(t)), b) if *t == b || (*t == Type::String && b == Type::Str) => a,
                     (Some(a), b @ Type::Optional(t)) if *t == a || (*t == Type::String && a == Type::Str) => b,
                     (Some(a), b) => {
-                        return fail(format!("'{}' returns both {} and {}", f.name, a.name(), b.name()), at)
+                        // `check()?` (or `return error(...)`) and `return 5`: a value with its error is a pair
+                        let hint = if a == Type::Error || b == Type::Error {
+                            ": to return a value and an error, return pairs, 'return value, nil' and 'return nil, err'"
+                        } else {
+                            ""
+                        };
+                        return fail(format!("'{}' returns both {} and {}{hint}", f.name, a.name(), b.name()), at);
                     }
                 });
             }
@@ -2179,13 +2185,19 @@ impl<'a> Checker<'a> {
                     let t = self.expr(fr, e)?;
                     not_fallible(&t)?;
                     if carries_error(t.ty) {
-                        let call = matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..));
+                        let is_call = |e: &Expr| matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..));
+                        let calls = match &e.kind {
+                            ExprKind::Ternary(_, a, b) => is_call(a) || is_call(b),
+                            _ => false,
+                        };
                         return fail(
-                            if call {
+                            if is_call(e) {
                                 "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'"
-                            } else {
+                            } else if calls {
                                 // `const _ = c ? f() : g()` is a variable `_`, once per block; a call is discarded as often as needed
                                 "this error is ignored: check it with 'const e = ...' and 'if e != nil', or discard each call on purpose with 'const _ = f()'"
+                            } else {
+                                "this error is ignored: the statement does nothing with it; check it with 'if e != nil', or remove the statement"
                             },
                             t.span,
                         );
