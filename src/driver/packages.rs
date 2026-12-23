@@ -282,10 +282,7 @@ fn read_lock(root: &Path) -> Result<Lock, String> {
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let json = Json::parse(&text).map_err(|e| format!("{}:{e}\n  delete the file and run 'fogu install'", file.display()))?;
-    // two entries for one name would be two answers to what the package is
-    if let Some(key) = twice(&json) {
-        return Err(format!("{}: \"{key}\" is there twice\n  restore the file, or delete it and run 'fogu install'", file.display()));
-    }
+    // a key twice, or two entries for one name, are refused where the file is read: `Json::parse`
     let Some(Json::Object(packages)) = json.get("packages") else { return Ok(Lock::new()) };
     let packages = packages.iter().map(|(name, e)| {
         let text = |key: &str| e.get(key).and_then(Json::text).unwrap_or_default().to_string();
@@ -297,18 +294,6 @@ fn read_lock(root: &Path) -> Result<Lock, String> {
         (name.clone(), Locked { spec, resolved, commit, version: text("version"), integrity: text("integrity"), dependencies })
     });
     Ok(packages.collect())
-}
-
-/// A key that an object of `json` has more than once.
-fn twice(json: &Json) -> Option<&str> {
-    match json {
-        Json::Object(all) => {
-            let repeated = all.iter().enumerate().find(|(i, (key, _))| all[..*i].iter().any(|(k, _)| k == key));
-            repeated.map(|(_, (key, _))| key.as_str()).or_else(|| all.iter().find_map(|(_, value)| twice(value)))
-        }
-        Json::List(all) => all.iter().find_map(twice),
-        _ => None,
-    }
 }
 
 /// `sha256-` and the 64 digits of a checksum, as `checksum` writes them.
@@ -1753,6 +1738,14 @@ mod tests {
         folder.write("data/table.txt", "other\n");
         assert_eq!(files.read("data/table.txt").unwrap(), "1 2 3\n");
         assert!(files.read("data/none.txt").is_err());
+        // for the message of a file that is not there: one that has the same letters
+        assert_eq!((files.like("src/LIB.fg"), files.like("src/lib.fg"), files.like("src/none.fg")), (Some("src/lib.fg".to_string()), None, None));
+        // an accent is one character with its letter, or one after it: the folder keeps one of the two
+        let (one, two) = ("caf\u{e9}.fg", "cafe\u{301}.fg");
+        let accents = Folder::new("accents", &[("fogu.json", "{}"), (one, "")]);
+        let files = read(&accents.0).unwrap();
+        let kept = if files.has(one) { one } else { two };
+        assert_eq!(files.like(if kept == one { two } else { one }).as_deref(), Some(kept));
     }
 
     /// Beyond what is kept, the code is read as the other files are: never without its checksum.
