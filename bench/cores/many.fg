@@ -1,0 +1,19 @@
+// 100 000 tasks alive at the same time, all waiting; then each one answers. Prints how many answered, and the
+// milliseconds to create them and to end them.
+import * as time from "fogu:time"
+fn one(start: chan<int>, out: chan<int>) {
+    const x = <-start
+    out <- 1
+}
+fn main() {
+    const start = chan<int>(0)
+    const out = chan<int>(1000)
+    const t0 = time.monotonic()
+    for i in 0..100000 { fg one(start, out) }
+    const t1 = time.monotonic()
+    close(start)
+    let all = 0
+    for i in 0..100000 { all += <-out ?? 0 }
+    const t2 = time.monotonic()
+    print(all, int((t1 - t0) * 1000.0), int((t2 - t1) * 1000.0))
+}

@@ -1,0 +1,13 @@
+// 100 000 tasks that sleep the same time. Prints how many woke, and the milliseconds of everything.
+import * as time from "fogu:time"
+fn one(out: chan<int>) {
+    select { case <-timeout(100ms): out <- 1 }
+}
+fn main() {
+    const out = chan<int>(1000)
+    const t0 = time.monotonic()
+    for i in 0..100000 { fg one(out) }
+    let all = 0
+    for i in 0..100000 { all += <-out ?? 0 }
+    print(all, int((time.monotonic() - t0) * 1000.0))
+}
