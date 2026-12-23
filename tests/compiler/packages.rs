@@ -768,6 +768,46 @@ fn links_the_c_of_a_package_if_the_project_allows_it() {
     }
 }
 
+/// What is built of the native code of a package is kept by the checksum of the package, and built from a
+/// copy of the verified files: an object of another version, or of other files, is never linked.
+#[test]
+fn the_objects_of_a_package_are_those_of_its_files() {
+    let w = World::new("native_versions");
+    // two versions in archives, which keep the dates of the files: those of the second one are older than what
+    // is built of the first
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for (version, extra) in [(1, 100), (2, 0)] {
+        let files = [
+            ("fogu.json", format!("{{ \"name\": \"sum\", \"version\": \"{version}.0.0\", \"entry\": \"src/lib.fg\", \"link\": {{ \"add\": \"./c\" }} }}")),
+            ("src/lib.fg", ADD.to_string()),
+            ("c/add.c", ADD_C.to_string()),
+            ("c/add.h", format!("#define EXTRA {extra}\n")),
+        ];
+        for (file, text) in files {
+            w.write(&format!("v{version}/sum/{file}"), &text);
+            std::fs::File::options().write(true).open(w.dir.path(&format!("v{version}/sum/{file}"))).unwrap().set_modified(old).unwrap();
+        }
+        // without the `._` files that the tar of macOS adds, which have the names of the C files
+        let o = Command::new("tar").env("COPYFILE_DISABLE", "1").args(["-czf", &format!("sum-{version}.tar.gz"), "-C", &format!("v{version}"), "sum"]).current_dir(w.dir.path("")).output().unwrap();
+        assert!(o.status.success(), "{}", stderr(&o));
+    }
+    w.write("app/main.fg", "import { add } from \"sum\"\nfn main() { print(add(2, 3)) }\n");
+    w.ok("app", &["add", "sum@../sum-1.tar.gz"]);
+    w.prints("app", "105\n");
+    w.ok("app", &["add", "sum@../sum-2.tar.gz"]);
+    w.prints("app", "5\n");
+
+    // the compilers read a copy that is in the project, and it is summed before each use
+    let inside = |folder: PathBuf, start: &str| std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.path()).find(|p| p.file_name().unwrap().to_string_lossy().starts_with(start));
+    let target = inside(w.dir.path("app/build/.native"), "").unwrap();
+    let copy = inside(target.clone(), "sum@").expect("a folder with the checksum in its name").join(".package");
+    assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");
+    assert_eq!(std::fs::read_dir(&target).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("sum")).count(), 1, "what was built of the other version is gone");
+    std::fs::write(copy.join("c/add.h"), "#define EXTRA 7\n").unwrap();
+    w.prints("app", "5\n");
+    assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");
+}
+
 /// Only where the languages are installed.
 #[test]
 fn links_zig_and_go() {

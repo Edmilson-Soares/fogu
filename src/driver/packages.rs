@@ -1006,13 +1006,78 @@ pub(super) struct Installed {
     integrity: String,
 }
 
+/// The packages whose copies were verified by this process, for their native code.
+static COPIED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
 impl Installed {
-    /// Before its native code is built: `locate` only sees the packages that the code imports.
-    pub fn verify(&self) -> Result<(), String> {
-        if self.stored {
-            verified(&self.name, &self.folder, &self.integrity)?;
+    /// What tells one build of the native code of this package from another: its checksum in the lock and what
+    /// compiles it. It is part of the name of the folder where the objects are kept.
+    pub fn key(&self, compiler: &str) -> String {
+        let mut hash = Sha256::new();
+        for part in [self.integrity.as_str(), compiler, super::cli::VERSION] {
+            hash.update(part.as_bytes());
+            hash.update([0]);
         }
-        Ok(())
+        hex(hash)[..16].to_string()
+    }
+
+    /// For the native code of a package of the store: a copy of its files in `into`, a folder of the project,
+    /// made of the same bytes that were summed and found to be those of the lock. The compilers of C, Rust, Zig
+    /// and Go read the copy, so who writes in the store changes nothing of what is built; and the copy is summed
+    /// again before each use. `locate` only sees the packages that the code imports, and this one may be none.
+    pub fn private_copy(&self, into: &Path) -> Result<PathBuf, String> {
+        let copy = into.join(".package");
+        let known = (copy.clone(), self.integrity.clone());
+        let all = || COPIED.lock().unwrap_or_else(|e| e.into_inner());
+        if all().contains(&known) {
+            return Ok(copy);
+        }
+        // the store is what every compilation verifies, also when the copy is already there
+        verified(&self.name, &self.folder, &self.integrity)?;
+        let same = |folder: &Path| integrity(folder).is_ok_and(|sum| sum == self.integrity);
+        if !copy.is_dir() || !same(&copy) {
+            // what was built there came from other files
+            let _ = std::fs::remove_dir_all(into);
+            let new = into.with_file_name(format!("{}.{}.new", into.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+            let _ = std::fs::remove_dir_all(&new);
+            let made = self.copy_to(&new).and_then(|_| {
+                std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+                // another `fogu` may be doing the same: the files have to be the same
+                std::fs::rename(&new, &copy).or_else(|e| if same(&copy) { Ok(()) } else { Err(format!("{}: {e}", copy.display())) })
+            });
+            let _ = std::fs::remove_dir_all(&new);
+            made?;
+        }
+        all().push(known);
+        Ok(copy)
+    }
+
+    /// Writes the files in `to` while they are summed.
+    fn copy_to(&self, to: &Path) -> Result<(), String> {
+        use std::io::Write;
+        let refuse = |problem: Problem| refusal(&self.name, &self.folder, &self.integrity, &problem);
+        let mut out: Option<(PathBuf, std::fs::File)> = None;
+        let now = checksum(&self.folder, &mut |piece| {
+            match piece {
+                Piece::File(name) => {
+                    let file = to.join(name);
+                    let made = std::fs::create_dir_all(file.parent().unwrap_or(to)).and_then(|_| std::fs::File::create(&file));
+                    out = Some((file.clone(), made.map_err(|e| format!("{}: {e}", file.display()))?));
+                }
+                Piece::Bytes(bytes) => {
+                    let (file, out) = out.as_mut().expect("the name comes first");
+                    out.write_all(bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| refuse(Problem::Unusable(e)))?;
+        drop(out);
+        if now != self.integrity {
+            return Err(refuse(Problem::Changed(now)));
+        }
+        // a package may have no files in its folders, and the folder has to exist
+        std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))
     }
 }
 

@@ -3,7 +3,7 @@
 //! What is compiled stays in `build/.native/<target>/<package>/<name>/` of the project that is being
 //! built, also for its packages: the store of packages never changes.
 
-use super::packages::{self, Installed};
+use super::packages;
 use super::project::{self, Project, MANIFEST};
 use super::target::{System, Target};
 use super::toolchain::Toolchain;
@@ -53,21 +53,44 @@ pub fn libraries(input: &Path, compiler: &Toolchain, target: Option<&Target>, re
         return Err(format!("{}: \"link\": {name}: there is no package with this name", project.root.join(MANIFEST).display()));
     }
     for installed in packages {
+        // only to know whether there is something to build: what is built is read after it is verified
         let Some(mut package) = project::read(&installed.folder)?.filter(|p| !p.link.is_empty()) else { continue };
-        // its code is compiled even if no file imports the package
-        installed.verify()?;
-        let Installed { name, downloaded, stored, .. } = installed;
-        if downloaded && !allowed.contains(&&name) {
+        if installed.downloaded && !allowed.contains(&&installed.name) {
             return Err(format!(
-                "the package '{name}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{name}\": \"package\" }}\n"
+                "the package '{}' has native code, and to build it can run commands of its author\n  if you trust it, add to {MANIFEST}:\n\n    \"link\": {{ \"{}\": \"package\" }}\n",
+                installed.name, installed.name
             ));
+        }
+        let mut name = installed.name.clone();
+        if installed.stored {
+            // its code is compiled even if no file imports the package: from a verified copy of its own, and
+            // what is built of it is kept by its checksum, so that an object of other files is never linked
+            name = format!("{name}@{}", installed.key(&compiler.command_line()));
+            let home = folder.join(&name);
+            forget_others(&home);
+            let root = installed.private_copy(&home)?;
+            package = project::read(&root)?.ok_or_else(|| format!("{}: there is no {MANIFEST}", root.display()))?;
         }
         // the authorisations of a package are for nobody
         package.link.retain(|_, source| source != "package");
         package.name = name;
-        build(&package, stored, &mut args)?;
+        build(&package, installed.stored, &mut args)?;
     }
     Ok(args)
+}
+
+/// `home` is `<package>@<key>`: what was built of the same package with another checksum, or by another
+/// compiler, is of no use any more.
+fn forget_others(home: &Path) {
+    let (Some(parent), Some(own)) = (home.parent(), home.file_name().and_then(|n| n.to_str())) else { return };
+    let Some((package, _)) = own.rsplit_once('@') else { return };
+    for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let other = e.file_name().to_string_lossy().into_owned();
+        let same_package = other.rsplit_once('@').is_some_and(|(p, key)| p == package && key.len() == 16);
+        if other != own && same_package && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 struct Builder<'a> {
