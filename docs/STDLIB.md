@@ -503,7 +503,7 @@ A `Stream` has the functions of a `tcp.Stream`, `writeLine`, and:
 | `ca` `optionalClient` | clients have to show a certificate signed by `ca`; with `optionalClient`, they can also show none |
 | `alpn` `timeout` | 10 s, for TLS to start |
 
-A certificate or a key is text in PEM or the name of a file. A key with a password is not supported.
+A certificate or a key is text in PEM or the name of a file. A key with a password is not supported. An error never shows the value given, as it could be a key: not even the name of a file that is not there (it says `not PEM text, and no such file`). A value with lines, or of more than 4096 bytes, is never the name of a file.
 
 - The end of the connection without the end of TLS is an error of `read` and `readAll`: someone may have cut what was missing.
 - A certificate that says that it is of an authority (`CA:TRUE`, as `openssl req -x509` makes it) is refused as the one of a server: `selfSigned` makes one that is good for both.
