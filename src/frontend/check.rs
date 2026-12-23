@@ -1630,7 +1630,12 @@ impl<'a> Checker<'a> {
         }
         // as the annotation `(error, error)` is refused
         if fallible && value == Type::Error {
-            return fail("a function cannot return (error, error)", f.span);
+            let fix = "return the error alone (': error', with 'return error(...)' and 'return nil'), or, for two errors, a struct with two error fields";
+            // a parameter without a type: it is these arguments that make the value an error
+            if f.params.iter().any(|p| p.ty.is_none()) && span != f.span {
+                return fail(format!("with these arguments, '{}' would return (error, error): {fix}", f.name), span);
+            }
+            return fail(format!("a function cannot return (error, error): {fix}"), f.span);
         }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ret != Type::Unit && !always_returns(&f.body) {
