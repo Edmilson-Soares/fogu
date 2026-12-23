@@ -833,11 +833,14 @@ fn the_objects_of_a_package_are_those_of_its_files() {
             ("src/lib.fg", ADD.to_string()),
             ("c/add.c", ADD_C.to_string()),
             ("c/add.h", format!("#define EXTRA {extra}\n")),
+            ("tools/make.sh", "#!/bin/sh\n".to_string()),
         ];
         for (file, text) in files {
             w.write(&format!("v{version}/sum/{file}"), &text);
             std::fs::File::options().write(true).open(w.dir.path(&format!("v{version}/sum/{file}"))).unwrap().set_modified(old).unwrap();
         }
+        #[cfg(unix)]
+        std::fs::set_permissions(w.dir.path(&format!("v{version}/sum/tools/make.sh")), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         // without the `._` files that the tar of macOS adds, which have the names of the C files
         let o = Command::new("tar").env("COPYFILE_DISABLE", "1").args(["-czf", &format!("sum-{version}.tar.gz"), "-C", &format!("v{version}"), "sum"]).current_dir(w.dir.path("")).output().unwrap();
         assert!(o.status.success(), "{}", stderr(&o));
@@ -854,6 +857,13 @@ fn the_objects_of_a_package_are_those_of_its_files() {
     let copy = inside(target.clone(), "sum@").expect("a folder with the checksum in its name").join(".package");
     assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");
     assert_eq!(std::fs::read_dir(&target).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("sum")).count(), 1, "what was built of the other version is gone");
+    // a file that can run, such as a script that the build of the package starts, is one in the copy too
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = |file: &str| std::fs::metadata(copy.join(file)).unwrap().permissions().mode() & 0o111 != 0;
+        assert!(runs("tools/make.sh") && !runs("c/add.h"));
+    }
     std::fs::write(copy.join("c/add.h"), "#define EXTRA 7\n").unwrap();
     w.prints("app", "5\n");
     assert_eq!(std::fs::read_to_string(copy.join("c/add.h")).unwrap(), "#define EXTRA 0\n");

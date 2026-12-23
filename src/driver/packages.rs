@@ -1078,7 +1078,17 @@ impl Installed {
                 Piece::File(name) => {
                     let file = to.join(name);
                     let made = std::fs::create_dir_all(file.parent().unwrap_or(to)).and_then(|_| std::fs::File::create(&file));
-                    out = Some((file.clone(), made.map_err(|e| format!("{}: {e}", file.display()))?));
+                    let made = made.map_err(|e| format!("{}: {e}", file.display()))?;
+                    // a script that the build of the package runs can still run. Who may run a file is not in
+                    // the checksum; what the file has is
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if std::fs::metadata(self.folder.join(name)).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+                            made.set_permissions(std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", file.display()))?;
+                        }
+                    }
+                    out = Some((file, made));
                 }
                 Piece::Bytes(bytes) => {
                     let (file, out) = out.as_mut().expect("the name comes first");
