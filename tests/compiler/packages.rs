@@ -201,7 +201,8 @@ fn a_package_that_changed_is_never_compiled() {
             let said = format!("{}{}", stdout(&o), stderr(&o));
             assert_ne!(code(&o), 0, "{what}, {args:?}: {said}");
             assert!(said.contains(message) && said.contains("run 'fogu install'"), "{what}, {args:?}: {said}");
-            assert!(!stdout(&o).contains("original") && !stdout(&o).contains("changed"), "{what}, {args:?}: it ran: {}", stdout(&o));
+            let ran = stdout(&o).lines().any(|line| line == "original" || line == "changed!" || line.contains("1 passed"));
+            assert!(!ran, "{what}, {args:?}: it ran: {}", stdout(&o));
             for folder in ["app/built", "app/built.exe", "app/dist", "app/build"] {
                 assert!(!w.dir.path(folder).exists(), "{what}, {args:?}: left {folder}");
             }
