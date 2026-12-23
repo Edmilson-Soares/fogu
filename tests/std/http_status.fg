@@ -1,0 +1,21 @@
+import * as http from "fogu:http"
+
+// `http.problem` only for a status of an error, 400..599: any other is not sealed, and the client receives a
+// 500. A status that would read as one with other digits ("5: : x" as 489) does not pass either.
+fn main() {
+    let app = http.server()
+    app.get("/s/:n", fn(req) {
+        const n = parseInt(req.params["n"])?
+        return nil, http.problem(n, ": x")
+    })
+    app.listen("127.0.0.1:0")?
+    let api = http.client("http://" + app.addr())
+    for n in ["5", "6", "40", "-404", "99999", "399", "600", "400", "599", "404"] {
+        const r = api.get("/s/" + n)?
+        print(n, r.status, r.body)
+    }
+    // not sealed, so its text is only the status and the message
+    print(http.problem(5, "x").message, http.problem(600, "x").message)
+    api.close()
+    app.close()
+}
