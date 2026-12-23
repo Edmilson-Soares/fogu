@@ -114,6 +114,10 @@ fn read(p: &[u8], out: &mut Vec<u8>, binary: bool) -> Done {
     if !binary && out.contains(&0) {
         return Err(problem(p, "is not text: it has a zero byte (readBytes takes any file)"));
     }
+    // replacing what is not UTF-8 would change the file when it is written back
+    if !binary && std::str::from_utf8(out).is_err() {
+        return Err(problem(p, "is not UTF-8 text (readBytes takes any file)"));
+    }
     Ok(())
 }
 #[no_mangle]
@@ -515,6 +519,36 @@ pub unsafe extern "C" fn fogu_io_is_inside(base: Str, p: Str) -> i64 {
     }
 }
 
+/// Would Windows open a device, or another file, for this name? A part that is a device (`CON`, `NUL`,
+/// `COM1`, also with an extension or in any case), that has a ':' (a drive or a stream of a file), or that
+/// ends in a dot or a space, which Windows drops.
+fn unsafe_on_windows(name: &[u8]) -> bool {
+    name.split(|c| *c == b'/' || *c == b'\\').any(|part| {
+        if matches!(part, b"" | b"." | b"..") {
+            return false;
+        }
+        if part.contains(&b':') || part.ends_with(b".") || part.ends_with(b" ") {
+            return true;
+        }
+        let stem = part.split(|c| *c == b'.').next().unwrap_or_default();
+        let stem = &stem[..stem.iter().rposition(|c| *c != b' ').map_or(0, |n| n + 1)];
+        let stem = stem.to_ascii_uppercase();
+        match &stem[..] {
+            b"CON" | b"PRN" | b"AUX" | b"NUL" | b"CONIN$" | b"CONOUT$" => true,
+            // COM0 to COM9 and LPT0 to LPT9, also with ¹, ² or ³
+            [b'C', b'O', b'M', rest @ ..] | [b'L', b'P', b'T', rest @ ..] => {
+                matches!(rest, [b'0'..=b'9'] | [0xC2, 0xB9 | 0xB2 | 0xB3])
+            }
+            _ => false,
+        }
+    })
+}
+/// 1 if `safeJoin` must refuse the name on this system: only Windows has such names.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_windows_name(name: Str) -> i64 {
+    (cfg!(windows) && unsafe_on_windows(bytes(name))).into()
+}
+
 // ---- the program and the environment ----
 
 /// 1 if it exists, and its value is the text.
@@ -694,4 +728,18 @@ pub unsafe extern "C" fn fogu_io_unset_env(key: Str) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_exec_path() {
     set_text(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default().as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_names() {
+        for name in ["con", "CON", "con.txt", "Aux.tar.gz", "nul", "prn", "com1", "COM9.log", "lpt0", "Lpt9", "com\u{b9}", "lpt\u{b3}.x",
+            "conin$", "CONOUT$", "con .txt", "x/prn/y", "x\\nul", "a.", "a ", "a. ", "x/y.", "b./c", "a:b", "C:x", "C:/x"] {
+            assert!(super::unsafe_on_windows(name.as_bytes()), "{name}");
+        }
+        for name in ["console.txt", "com10", "comx", "lpt", "a.b", ".profile", "x/./y", "../x", "nul-x", "x.con", "con_x", "\u{e9}", ""] {
+            assert!(!super::unsafe_on_windows(name.as_bytes()), "{name}");
+        }
+    }
 }

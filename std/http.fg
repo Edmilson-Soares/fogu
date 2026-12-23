@@ -27,6 +27,9 @@ extern fn fogu_http_server(): int
 extern fn fogu_http_close(server: int, closed: int)
 extern fn fogu_http_is_closed(server: int): int
 extern fn fogu_http_busy(server: int, by: int): int
+extern fn fogu_http_seal(text: str): *u8
+extern fn fogu_http_verifies(message: str): int
+extern fn fogu_http_logged(message: str): *u8
 extern fn fogu_tls_warm()
 
 // For `fogu_http_read`.
@@ -173,8 +176,14 @@ export fn redirect(to: str): Response {
     return r
 }
 
-// An error for a handler to return: the client receives that status, and `{"error": message}`.
-export fn problem(status: int, message: str): error { return error(`${status}: ${message}`) }
+// An error for a handler to return: the client receives that status, and `{"error": message}`. Only these
+// errors are for the client: their text starts with a seal, an HMAC of "<status>: <message>" with a key that
+// the runtime made at random when the program started. A text from outside cannot make one, and one that
+// leaks only fits that same text: changing it makes a 500. If the system has no random source nothing is
+// public. Until an error has a code of its own.
+export fn problem(status: int, message: str): error {
+    unsafe { return error(String(fogu_http_seal(`${status}: ${message}`))) }
+}
 
 fn explained(status: int, message: str): Response {
     let body = data.object()
@@ -182,14 +191,21 @@ fn explained(status: int, message: str): Response {
     return reply(status, "application/json", body.stringify())
 }
 
-// The answer to an error. One that does not come from `problem` is for who runs the server, not for the client.
+// The answer to an error. One whose seal does not verify is for who runs the server, not for the client:
+// whatever its text says, the client sees a 500 "internal error". The log has it on one line.
 fn failure(message: str): Response {
-    if message.slice(3, 5) == ": " {
-        let status = 0
-        for digit in message.slice(0, 3).chars() { status = status * 10 + "0123456789".index_of(digit) }
-        if status >= 400 && status < 600 { return explained(status, message.slice(5)) }
+    let sealed = false
+    unsafe { sealed = fogu_http_verifies(message) != 0 }
+    if sealed {
+        // after the seal: "\x01http:", 64 hex digits and "\x01"
+        const given = message.slice(71)
+        if given.slice(3, 5) == ": " {
+            let status = 0
+            for digit in given.slice(0, 3).chars() { status = status * 10 + "0123456789".index_of(digit) }
+            if status >= 400 && status < 600 { return explained(status, given.slice(5)) }
+        }
     }
-    stderr.writeLine("http: " + message)
+    unsafe { stderr.writeLine("http: " + String(fogu_http_logged(message))) }
     return explained(500, "internal error")
 }
 

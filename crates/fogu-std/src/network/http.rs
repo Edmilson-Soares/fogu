@@ -508,7 +508,8 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     // before anything that gives the turn to another task, which would start its own here
     let mut out = std::mem::take(OUT.get());
     net::count_operation();
-    let body = if view(data).is_empty() { bytes(body) } else { view(data) };
+    let text = without_seal(bytes(body));
+    let body = if view(data).is_empty() { &text[..] } else { view(data) };
     if what > 0 {
         out.extend_from_slice(format!("content-length: {}\r\n", body.len()).as_bytes());
     }
@@ -523,6 +524,155 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     }
     net::write(id, &out).unwrap_or_else(|why| problem(Fail { status: 0, why }))
 }
+
+// ---- the seal of the errors of `http.problem` ----
+
+// The text of an error that `http.problem` made starts with a seal: "\x01http:", the HMAC-SHA256 of the rest
+// in hex, and "\x01". Only an error whose seal verifies is public: the client sees its status and message,
+// and a 500 for any other. The key is made once in each process from the random source of the system;
+// without it nothing is public. A seal that leaks, in a body or a log, is harmless: it only fits that same
+// text, which the client already saw, and any change to the text, the status or the seal is a 500.
+
+/// Before the MAC, and after it.
+const SEAL_START: &[u8] = b"\x01http:";
+const SEAL_END: u8 = 1;
+/// "\x01http:", 64 hex digits and "\x01".
+const SEAL: usize = SEAL_START.len() + 64 + 1;
+
+fn key() -> Option<&'static [u8; 32]> {
+    static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| made_key(getrandom::fill)).as_ref()
+}
+fn made_key(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 32]> {
+    let mut key = [0u8; 32];
+    fill(&mut key).ok()?;
+    Some(key)
+}
+
+/// HMAC-SHA256 (RFC 2104), with the `sha2` that the crate already has: `ring` is only reached through rustls.
+fn mac(key: &[u8; 32], text: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let pad = |with: u8| {
+        let mut block = [with; 64];
+        for (b, k) in block.iter_mut().zip(key) {
+            *b ^= k;
+        }
+        block
+    };
+    let inner = Sha256::new().chain_update(pad(0x36)).chain_update(text).finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&Sha256::new().chain_update(pad(0x5c)).chain_update(&inner[..]).finalize());
+    out
+}
+
+fn sealed(key: Option<&[u8; 32]>, text: &[u8]) -> Vec<u8> {
+    let Some(key) = key else { return text.to_vec() }; // nothing is public
+    let mut out = SEAL_START.to_vec();
+    for b in mac(key, text) {
+        out.extend_from_slice(format!("{b:02x}").as_bytes());
+    }
+    out.push(SEAL_END);
+    out.extend_from_slice(text);
+    out
+}
+
+/// Does the seal at the start verify over the rest? The comparison takes the same time for any MAC.
+fn verifies(key: Option<&[u8; 32]>, message: &[u8]) -> bool {
+    let Some(key) = key else { return false };
+    if message.len() < SEAL || !message.starts_with(SEAL_START) || message[SEAL - 1] != SEAL_END {
+        return false;
+    }
+    let hex = &message[SEAL_START.len()..SEAL - 1];
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let mut given = [0u8; 32];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        let (Some(high), Some(low)) = (digit(pair[0]), digit(pair[1])) else { return false };
+        given[i] = high << 4 | low;
+    }
+    let expected = mac(key, &message[SEAL..]);
+    given.iter().zip(expected).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+}
+
+per_thread! { static SEALED: Buffer = Buffer::new(); }
+/// The text of an error of `http.problem(status, message)`: `text` is "<status>: <message>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_seal(text: Str) -> Str {
+    SEALED.get().set(sealed(key(), bytes(text)));
+    SEALED.get().pointer()
+}
+/// 1 if the error is public: its text after the first `SEAL` characters is "<status>: <message>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_verifies(message: Str) -> i64 {
+    verifies(key(), bytes(message)).into()
+}
+
+/// Without what looks like a seal: a courtesy, so that a body made from `err.message` is not cluttered with it.
+/// It is not what keeps errors private, which the MAC does.
+fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let looks = |at: &[u8]| {
+        at.len() >= SEAL && at.starts_with(SEAL_START) && at[SEAL - 1] == SEAL_END
+            && at[SEAL_START.len()..SEAL - 1].iter().all(|c| c.is_ascii_hexdigit())
+    };
+    if !text.windows(SEAL_START.len()).any(|w| w == SEAL_START) {
+        return text.into();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if looks(&text[i..]) {
+            i += SEAL;
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out.into()
+}
+
+/// Of a message in the log, at most this; then how much was left out.
+const LOGGED: usize = 4096;
+
+/// An error for the log of the server, on one line: a problem whose seal verifies is shown as "problem: " and
+/// its text; anything else as it is, with the control characters escaped (also those of Unicode: C1, U+2028,
+/// U+2029), so that a request can neither write lines of its own there nor pass for a verified problem.
+fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    let mut text = message;
+    if verifies(key, message) {
+        out.extend_from_slice(b"problem: ");
+        text = &message[SEAL..];
+    }
+    let mut end = text.len().min(LOGGED);
+    while end < text.len() && end > 0 && text[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    let shown = String::from_utf8_lossy(&text[..end]);
+    for c in shown.chars() {
+        match c {
+            '\n' => out.extend_from_slice(b"\\n"),
+            '\r' => out.extend_from_slice(b"\\r"),
+            '\t' => out.extend_from_slice(b"\\t"),
+            '\\' => out.extend_from_slice(b"\\\\"),
+            '\0'..='\x1f' | '\x7f'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+                out.extend_from_slice(format!("\\u{{{:x}}}", c as u32).as_bytes())
+            }
+            c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    if end < text.len() {
+        out.extend_from_slice(format!("…({} bytes more)", text.len() - end).as_bytes());
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_logged(message: Str) -> Str {
+    logged(key(), bytes(message), &mut OUT_LOG.get().0);
+    OUT_LOG.get().pointer()
+}
+per_thread! { static OUT_LOG: Buffer = Buffer::new(); }
 
 // ---- the servers of the program: what their connections, on any core, have in common ----
 
@@ -767,6 +917,58 @@ pub unsafe extern "C" fn fogu_http_encode(text: Str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn seal() {
+        // RFC 4231, test case 2, with the key padded with zeros as HMAC does
+        let mut jefe = [0u8; 32];
+        jefe[..4].copy_from_slice(b"Jefe");
+        let hex: String = super::mac(&jefe, b"what do ya want for nothing?").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+
+        let key = super::made_key(getrandom::fill).unwrap();
+        let other = super::made_key(getrandom::fill).unwrap();
+        assert_ne!(key, other);
+        let message = super::sealed(Some(&key), b"404: no such user");
+        assert_eq!(message.len(), super::SEAL + 17);
+        assert!(super::verifies(Some(&key), &message));
+        // any single bit changed, in the seal, the status or the text, does not verify
+        for i in 0..message.len() {
+            for bit in 0..8 {
+                let mut changed = message.clone();
+                changed[i] ^= 1 << bit;
+                assert!(!super::verifies(Some(&key), &changed), "byte {i}, bit {bit}");
+            }
+        }
+        assert!(!super::verifies(Some(&other), &message));
+        let mut longer = message.clone();
+        longer.push(b'!');
+        assert!(!super::verifies(Some(&key), &longer));
+        assert!(!super::verifies(Some(&key), &message[..message.len() - 1]));
+        assert!(!super::verifies(Some(&key), b"\x01http\x01404: x"));
+        assert!(!super::verifies(Some(&key), b"404: x"));
+        // without a key nothing is sealed, and nothing verifies
+        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
+        assert_eq!(super::sealed(None, b"404: x"), b"404: x");
+        assert!(!super::verifies(None, &message));
+
+        // the courtesy in bodies
+        let body = [&b"a"[..], &message, b"b"].concat();
+        assert_eq!(&super::without_seal(&body)[..], b"a404: no such userb");
+        assert_eq!(&super::without_seal(b"\x01http\x01404: x")[..], b"\x01http\x01404: x");
+
+        // the log
+        let mut out = Vec::new();
+        super::logged(Some(&key), &message, &mut out);
+        assert_eq!(out, b"problem: 404: no such user");
+        let lookalike = [&b"\x01http:"[..], &[b'0'; 64], b"\x01404: x"].concat();
+        super::logged(Some(&key), &lookalike, &mut out);
+        assert_eq!(out, [&b"\\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        super::logged(Some(&key), "a\nb\\c\x7f\u{85}\u{9b}\u{2028}\u{2029}é".as_bytes(), &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        super::logged(Some(&key), "é".repeat(3000).as_bytes(), &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "é".repeat(2048) + "…(1904 bytes more)");
+    }
+
     use super::*;
 
     /// It gives `step` bytes each time.

@@ -609,12 +609,12 @@ struct StructInfo {
     methods: HashMap<String, (usize, bool)>,
 }
 
-const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
+const BUILTINS: [&str; 6] = ["print", "len", "typeof", "error", "parseInt", "parseFloat"];
 
 /// Bytes for a native function, which takes an `i64` on every system; only the standard modules have them.
 const HANDLE: Type = Type::Sized(IntKind::U64);
 
-/// Builtin functions: `print`, `len`, `typeof` and one conversion per type name.
+/// Builtin functions: `print`, `len`, `typeof`, `error`, `parseInt`, `parseFloat` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name) || (!matches!(name, "bool" | "buffer") && type_from_name(name).is_some())
 }
@@ -3919,6 +3919,13 @@ impl<'a> Checker<'a> {
             }
             if args.len() != 1 {
                 return fail(format!("'{name}' takes exactly one argument"), span);
+            }
+            if name == "parseInt" || name == "parseFloat" {
+                // a function of the prelude, which gives the number or an error
+                let text = self.value(fr, &args[0])?;
+                let text = coerce(self.follow(text), Type::Str, args[0].span)?;
+                let to = if name == "parseInt" { "int" } else { "float" };
+                return self.prelude(fr, "parse", text, to, &[], span).expect("loaded: the program has 'parseInt('");
             }
             let arg = &args[0];
             if name == "error" {

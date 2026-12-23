@@ -34,6 +34,8 @@ symbols!(
     fogu_bytes_read, fogu_bytes_write, fogu_bytes_read_float, fogu_bytes_write_float,
     // fogu:test
     fogu_test_fail,
+    // fogu:crypto
+    fogu_crypto_random, fogu_crypto_problem,
     // fogu:math
     fogu_math_acos, fogu_math_acosh, fogu_math_asin, fogu_math_asinh, fogu_math_atan, fogu_math_atan2,
     fogu_math_atanh, fogu_math_band, fogu_math_bor, fogu_math_bxor, fogu_math_cbrt, fogu_math_ceil,
@@ -47,7 +49,7 @@ symbols!(
     fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
-    fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
+    fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_windows_name, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
     fogu_io_move, fogu_io_normalize, fogu_io_os, fogu_io_pid, fogu_io_print, fogu_io_problem, fogu_io_read, fogu_io_stdin_take, fogu_io_is_terminal,
     fogu_io_real, fogu_io_remove, fogu_io_remove_all, fogu_io_set_env, fogu_io_size, fogu_io_split_lines, fogu_io_stem,
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,
@@ -61,7 +63,7 @@ symbols!(
     fogu_net_read_line, fogu_net_receive, fogu_net_resolve, fogu_net_send, fogu_net_sender, fogu_net_set_timeout,
     fogu_net_read_some, fogu_net_data, fogu_net_text, fogu_net_udp_connect, fogu_net_write,
     // fogu:http
-    fogu_http_busy, fogu_http_close, fogu_http_is_closed, fogu_http_server, fogu_http_encode, fogu_http_form, fogu_http_header, fogu_http_is_quiet, fogu_http_item, fogu_http_item_count, fogu_http_join, fogu_http_persistent,
+    fogu_http_busy, fogu_http_seal, fogu_http_verifies, fogu_http_logged, fogu_http_close, fogu_http_is_closed, fogu_http_server, fogu_http_encode, fogu_http_form, fogu_http_header, fogu_http_is_quiet, fogu_http_item, fogu_http_item_count, fogu_http_join, fogu_http_persistent,
     fogu_http_problem, fogu_http_read, fogu_http_body, fogu_http_send, fogu_http_start, fogu_http_status, fogu_http_target, fogu_http_url,
     // fogu:tls
     fogu_tls_accept, fogu_tls_close, fogu_tls_connect, fogu_tls_describe, fogu_tls_failed, fogu_tls_item, fogu_tls_item_count, fogu_tls_number,
@@ -72,6 +74,7 @@ symbols!(
     fogu_text_out, fogu_text_item, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_lines,
     fogu_text_chars, fogu_text_find, fogu_text_find_last, fogu_text_starts, fogu_text_ends, fogu_text_replace,
     fogu_text_repeat, fogu_text_slice, fogu_text_pad, fogu_text_begin, fogu_text_add,
+    fogu_text_parse_int, fogu_text_parse_float, fogu_text_failed,
     // fogu:time
     fogu_time_days, fogu_time_format, fogu_time_local_offset, fogu_time_monotonic, fogu_time_now, fogu_time_parse, fogu_time_parse_format, fogu_time_parsed_ms, fogu_time_parsed_offset, fogu_time_part, fogu_time_week,
 );

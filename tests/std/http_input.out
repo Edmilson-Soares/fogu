@@ -1,0 +1,12 @@
+/n?id=21 200 42
+/n?id=abc 400 {"error":"cannot convert 'abc' to int"}
+/n?id= 400 {"error":"cannot convert '' to int"}
+/n?id=99999999999999999999 400 {"error":"cannot convert '99999999999999999999' to int: out of range"}
+/n?id=%207 400 {"error":"cannot convert ' 7' to int"}
+/n 400 {"error":"cannot convert '' to int"}
+/f?x=3 200 1.5
+/f?x=nan 400 {"error":"cannot convert 'nan' to float"}
+/f?x=1e999 400 {"error":"cannot convert '1e999' to float: out of range"}
+/q?id=1 200 2
+/q?id=x 500 {"error":"internal error"}
+/n?id=4 200 8

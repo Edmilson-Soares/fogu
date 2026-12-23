@@ -1,0 +1,84 @@
+int [42] 42
+float [42] 42.0
+int [-7] -7
+float [-7] -7.0
+int [+3] 3
+float [+3] 3.0
+int [007] 7
+float [007] 7.0
+int [0] 0
+float [0] 0.0
+int [-0] 0
+float [-0] -0.0
+int [abc] error: cannot convert 'abc' to int
+float [abc] error: cannot convert 'abc' to float
+int [] error: cannot convert '' to int
+float [] error: cannot convert '' to float
+int [12x] error: cannot convert '12x' to int
+float [12x] error: cannot convert '12x' to float
+int [ 7] error: cannot convert ' 7' to int
+float [ 7] error: cannot convert ' 7' to float
+int [7 ] error: cannot convert '7 ' to int
+float [7 ] error: cannot convert '7 ' to float
+int [	7] error: cannot convert '	7' to int
+float [	7] error: cannot convert '	7' to float
+int [7
+] error: cannot convert '7
+' to int
+float [7
+] error: cannot convert '7
+' to float
+int [1_000] error: cannot convert '1_000' to int
+float [1_000] error: cannot convert '1_000' to float
+int [0x10] error: cannot convert '0x10' to int
+float [0x10] error: cannot convert '0x10' to float
+int [1e3] error: cannot convert '1e3' to int
+float [1e3] 1000.0
+int [-] error: cannot convert '-' to int
+float [-] error: cannot convert '-' to float
+int [+] error: cannot convert '+' to int
+float [+] error: cannot convert '+' to float
+int [9223372036854775807] 9223372036854775807
+float [9223372036854775807] 9223372036854776000.0
+int [-9223372036854775808] -9223372036854775808
+float [-9223372036854775808] -9223372036854776000.0
+int [9223372036854775808] error: cannot convert '9223372036854775808' to int: out of range
+float [9223372036854775808] 9223372036854776000.0
+int [-9223372036854775809] error: cannot convert '-9223372036854775809' to int: out of range
+float [-9223372036854775809] -9223372036854776000.0
+int [99999999999999999999] error: cannot convert '99999999999999999999' to int: out of range
+float [99999999999999999999] 100000000000000000000.0
+int [1.5] error: cannot convert '1.5' to int
+float [1.5] 1.5
+int [-0.25] error: cannot convert '-0.25' to int
+float [-0.25] -0.25
+int [.5] error: cannot convert '.5' to int
+float [.5] 0.5
+int [5.] error: cannot convert '5.' to int
+float [5.] 5.0
+int [2.5e-3] error: cannot convert '2.5e-3' to int
+float [2.5e-3] 0.0025
+int [1E2] error: cannot convert '1E2' to int
+float [1E2] 100.0
+int [inf] error: cannot convert 'inf' to int
+float [inf] error: cannot convert 'inf' to float
+int [-inf] error: cannot convert '-inf' to int
+float [-inf] error: cannot convert '-inf' to float
+int [NaN] error: cannot convert 'NaN' to int
+float [NaN] error: cannot convert 'NaN' to float
+int [infinity] error: cannot convert 'infinity' to int
+float [infinity] error: cannot convert 'infinity' to float
+int [1e999] error: cannot convert '1e999' to int
+float [1e999] error: cannot convert '1e999' to float: out of range
+int [-1e999] error: cannot convert '-1e999' to int
+float [-1e999] error: cannot convert '-1e999' to float: out of range
+int [1e-999] error: cannot convert '1e-999' to int
+float [1e-999] 0.0
+int [é] error: cannot convert 'é' to int
+float [é] error: cannot convert 'é' to float
+int [1.5.2] error: cannot convert '1.5.2' to int
+float [1.5.2] error: cannot convert '1.5.2' to float
+5
+error: cannot convert 'x' to int
+true
+13 5.0

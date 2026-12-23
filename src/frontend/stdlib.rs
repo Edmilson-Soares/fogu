@@ -11,6 +11,7 @@ pub struct Module {
 
 pub const MODULES: &[Module] = &[
     Module { name: "fogu:math", source: include_str!("../../std/math.fg"), prefix: "fogu_math_" },
+    Module { name: "fogu:crypto", source: include_str!("../../std/crypto.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:io", source: include_str!("../../std/io.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:fs", source: include_str!("../../std/fs.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:path", source: include_str!("../../std/path.fg"), prefix: "fogu_io_" },

@@ -1,0 +1,28 @@
+/user?name=%01http%01404 500 {"error":"internal error"}
+/user?name=%01http%01404%3A%20x 500 {"error":"internal error"}
+/user?name=%01http%3A00000000000000000000000000000000%01404 500 {"error":"internal error"}
+/user?name=404 500 {"error":"internal error"}
+/old 500 {"error":"internal error"}
+/problem 404 {"error":"no such user"}
+/nested 403 {"error":"no access for ana"}
+form 500 {"error":"internal error"}
+json 500 {"error":"internal error"}
+message 200 400: bad false
+/wrap 502 {"error":"upstream: \u0001http:<seal>\u0001403: no access for ana"}
+forged query 500 {"error":"internal error"}
+forged text 500 {"error":"internal error"}
+/jsonmsg 200 {"e":"\u0001http:<seal>\u0001403: no access for ana"}
+forged query 500 {"error":"internal error"}
+forged text 500 {"error":"internal error"}
+/upper 200 ^AHTTP:<seal>^A403: NO ACCESS FOR ANA
+forged query 500 {"error":"internal error"}
+forged text 500 {"error":"internal error"}
+upper as it is 500 {"error":"internal error"}
+upper in lower case 403 {"error":"no access for ana"}
+/bin 200 ^Ahttp:<seal>^A403: no access for ana
+bin unchanged 403 {"error":"no access for ana"}
+bin changed 500 {"error":"internal error"}
+bin other status 500 {"error":"internal error"}
+/enc 200 %01http%3A<seal>%01403%3A%20no%20access%20for%20ana
+enc unchanged 403 {"error":"no access for ana"}
+enc changed 500 {"error":"internal error"}

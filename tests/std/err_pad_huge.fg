@@ -1,0 +1,6 @@
+fn main() {
+    print("before")
+    // two bytes for each character: more than any memory
+    const s = "a".pad_start(9223372036854775807, "é")
+    print("never", len(s))
+}

@@ -1,0 +1,15 @@
+// fogu:crypto - bytes from the random source of the system (getrandom), for keys, tokens and salts.
+// `math.random` is not for them: who sees some of its numbers can tell the next ones.
+
+extern fn fogu_crypto_random(n: int): u64
+extern fn fogu_crypto_problem(): *u8
+
+// `n` new random bytes, from 0 to 1 MiB in one call. An error if `n` is outside that, or if the system has no
+// random source: there is no other one to fall back on.
+export fn randomBytes(n: int): (bytes, error) {
+    unsafe {
+        const made = fogu_crypto_random(n)
+        if made == 0 { return nil, error(String(fogu_crypto_problem())) }
+        return fogu_own(made), nil
+    }
+}

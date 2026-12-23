@@ -1,0 +1,23 @@
+// `parseInt` and `parseFloat`: text from outside is a value and an error, never the end of the program.
+
+fn show(s: str) {
+    const n, err = parseInt(s)
+    if err { print("int", `[${s}]`, err) } else { print("int", `[${s}]`, n) }
+    const f, ferr = parseFloat(s)
+    if ferr { print("float", `[${s}]`, ferr) } else { print("float", `[${s}]`, f) }
+}
+
+fn sum(a: str, b: str): (int, error) { return parseInt(a)? + parseInt(b)?, nil }
+
+fn main() {
+    for s in ["42", "-7", "+3", "007", "0", "-0", "abc", "", "12x", " 7", "7 ", "\t7", "7\n", "1_000", "0x10", "1e3", "-", "+"] { show(s) }
+    for s in ["9223372036854775807", "-9223372036854775808", "9223372036854775808", "-9223372036854775809", "99999999999999999999"] { show(s) }
+    for s in ["1.5", "-0.25", ".5", "5.", "2.5e-3", "1E2", "inf", "-inf", "NaN", "infinity", "1e999", "-1e999", "1e-999", "é", "1.5.2"] { show(s) }
+    print(sum("2", "3")?)
+    const _, bad = sum("2", "x")
+    print(bad)
+    // a long text is cut in the message
+    const _, long = parseInt("9".repeat(300))
+    if long { print(len(long.message) < 250) }
+    print(int("12") + 1, float("2.5") * 2.0)
+}

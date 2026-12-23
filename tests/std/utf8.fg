@@ -1,0 +1,28 @@
+import * as io from "fogu:io"
+
+// What is not UTF-8 is not text: `readText` gives an error instead of changing the bytes, and so a file
+// read and written back is never damaged. `readBytes` and `text()` replace them on purpose.
+fn main() {
+    const dir = io.path.join(io.fs.tempDir(), "fogu-utf8-" + str(io.process.pid))
+    io.fs.mkdir(dir)?
+    const bad = io.path.join(dir, "bad.txt")
+    io.fs.writeBytes(bad, [104, 255, 105])?
+    const _, err = io.fs.readText(bad)
+    if err { print(err.message.ends_with("bad.txt: is not UTF-8 text (readBytes takes any file)")) } else { print("read") }
+    const _, lines = io.fs.readLines(bad)
+    print(lines != nil)
+    const data = io.fs.readBytes(bad)?
+    print(data, data.text() == "h\u{FFFD}i")
+
+    // cut in the middle of a character, or a code that UTF-8 does not allow
+    for b in [[0xC3], [0xED, 0xA0, 0x80], [0xC0, 0xAF], [0xF4, 0x90, 0x80, 0x80]] {
+        io.fs.writeBytes(bad, b)?
+        const _, e = io.fs.readText(bad)
+        print(e != nil)
+    }
+
+    const good = io.path.join(dir, "good.txt")
+    io.fs.writeText(good, "olá ✓ 🔥\n")?
+    print(io.fs.readText(good)?, io.fs.readLines(good)?)
+    io.fs.removeAll(dir)?
+}
