@@ -1,0 +1,15 @@
+// Known limitation, see docs/M3.md (the unchecked error rule): the compiler accepts this program
+// although an error is lost. It flips to a refusal when the flow analysis lands; then this test becomes
+// a cerr_ test.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// a closure that captures a local 'e' makes every 'e' of the file a name that functions use,
+// so the top-level 'e' is not checked
+const e = check(1)
+fn main() {
+    const e = 3
+    const h = fn() { print(e) }
+    h()
+}
