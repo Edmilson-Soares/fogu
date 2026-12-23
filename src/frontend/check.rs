@@ -1571,7 +1571,10 @@ impl<'a> Checker<'a> {
         }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ret != Type::Unit && !always_returns(&f.body) {
-            return fail(format!("'{}' does not return a value on every path", f.name), f.span);
+            let who = if f.name == "fn" { "this function".to_string() } else { format!("'{}'", f.name) };
+            // `fn f() { check()? }`: passing an error up with `?` makes it a function that returns `error`
+            let hint = if ret == Type::Error { ": it returns error, so it must end with 'return nil'" } else { "" };
+            return fail(format!("{who} does not return a value on every path{hint}"), f.span);
         }
         convert_returns(&mut body, value, f.span)?;
         let t = &mut self.functions[id];
