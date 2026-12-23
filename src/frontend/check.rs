@@ -551,6 +551,8 @@ struct Frame {
     /// The first `?` on a pair in a function without an annotation that returns no pair: refused at the
     /// end, when the types of its returns say which hint fits.
     pair_try: Option<Span>,
+    /// A default value of a field is being checked, in the frame of the function that has the `new`.
+    in_default: bool,
     /// Compound results that are only valid after the error is checked.
     unchecked: Vec<(usize, usize)>,
     /// `T?` locals known not to be `nil` at this point.
@@ -3608,9 +3610,11 @@ impl<'a> Checker<'a> {
                     // it is of the place of the struct: the variables around `new` are not seen there
                     let scopes = std::mem::replace(&mut fr.scopes, vec![HashMap::new()]);
                     let in_function = std::mem::replace(&mut fr.in_function, true);
+                    let in_default = std::mem::replace(&mut fr.in_default, true);
                     let v = self.value_as(fr, d, *ty);
                     fr.scopes = scopes;
                     fr.in_function = in_function;
+                    fr.in_default = in_default;
                     self.depth -= 1;
                     v?
                 }
@@ -3943,6 +3947,13 @@ impl<'a> Checker<'a> {
                     match fr.declared_ret {
                         // a function without an annotation that passes an error up returns `error`
                         None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
+                        // in the default value of a field (also with `new` in `main`): refused there
+                        None if fr.in_default => {
+                            return fail(
+                                "'?' needs a function that returns (T, error) or error: this one is in the default value of a field, and the function that makes the struct does not return an error; give the field its value after 'new'",
+                                e.span,
+                            )
+                        }
                         // which hint fits depends on what it returns: see `try_hint`
                         None => {
                             fr.pair_try.get_or_insert(e.span);

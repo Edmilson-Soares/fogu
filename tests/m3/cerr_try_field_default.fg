@@ -1,0 +1,14 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// a '?' in a default value is checked where 'new' is: main does not return an error
+struct S { n: int = half(3)? }
+fn main() {
+    const s = new S()
+    print(s.n)
+}
