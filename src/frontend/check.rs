@@ -1598,6 +1598,10 @@ impl<'a> Checker<'a> {
         if let Type::Ref(..) = value {
             return fail("references cannot be returned", f.span);
         }
+        // as the annotation `(error, error)` is refused
+        if fallible && value == Type::Error {
+            return fail("a function cannot return (error, error)", f.span);
+        }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ret != Type::Unit && !always_returns(&f.body) {
             let who = if f.name == "fn" { "this function".to_string() } else { format!("'{}'", f.name) };
