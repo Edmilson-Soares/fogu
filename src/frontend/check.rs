@@ -1422,6 +1422,28 @@ fn carries_error(t: Type) -> bool {
     matches!(t, Type::Error | Type::Optional(Type::Error))
 }
 
+/// Why an error received in `name` is not checked by the statements after it, if it is not:
+/// it is never read, or it is replaced before it is read.
+fn unchecked_error(name: &str, rest: &[Stmt]) -> Option<String> {
+    let mentions = |s: &Stmt| {
+        let mut used = HashSet::new();
+        names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
+        used.contains(name)
+    };
+    match rest.iter().find(|s| mentions(s)) {
+        None => Some(format!("the error '{name}' is never used: check it, or write '_' to discard it")),
+        Some(Stmt { kind: StmtKind::Assign { name: n, op: None, value }, .. }) if n == name && {
+            let mut used = HashSet::new();
+            names_in_expr(value, &HashSet::new(), &mut used);
+            !used.contains(name)
+        } =>
+        {
+            Some(format!("the error '{name}' is replaced before it is checked: check it first, or write '_' to discard it"))
+        }
+        Some(_) => None,
+    }
+}
+
 /// An error is not ignored: the pair can only be received with `v, err` or `?`.
 fn not_fallible(t: &TExpr) -> R<()> {
     if matches!(t.ty, Type::Fallible(_)) {
@@ -1566,13 +1588,20 @@ impl<'a> Checker<'a> {
         for (i, s) in stmts.iter().enumerate() {
             self.stmt(fr, s, &mut out)?;
             // receiving an error and never looking at it is the same as ignoring it
-            if let StmtKind::LetPair { error, .. } = &s.kind {
-                if error != "_" && !self.shared.contains(error) {
-                    let mut used = HashSet::new();
-                    names_in(&stmts[i + 1..], HashSet::new(), &mut used);
-                    if !used.contains(error) {
-                        return fail(format!("the error '{error}' is never used: check it, or write '_' to discard it"), s.span);
-                    }
+            let received = match &s.kind {
+                StmtKind::LetPair { error, .. } => Some(error),
+                // `const e = check()`: a call that returns only an error
+                StmtKind::Let { name, init, .. }
+                    if matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..))
+                        && fr.scopes.last().and_then(|sc| sc.get(name)).is_some_and(|v| carries_error(v.ty)) =>
+                {
+                    Some(name)
+                }
+                _ => None,
+            };
+            if let Some(error) = received.filter(|e| *e != "_" && !self.shared.contains(*e)) {
+                if let Some(why) = unchecked_error(error, &stmts[i + 1..]) {
+                    return fail(why, s.span);
                 }
             }
         }

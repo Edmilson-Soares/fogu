@@ -1,0 +1,9 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn main() {
+    let e = check(1)
+    e = check(2)
+    print(e)
+}

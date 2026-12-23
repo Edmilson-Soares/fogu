@@ -1,0 +1,8 @@
+struct C { n = 0
+ fn check(): error { return nil } }
+fn main() {
+    const c = new C()
+    if c.n == 0 {
+        const e = c.check()
+    }
+}
