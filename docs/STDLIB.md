@@ -148,7 +148,7 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 
 ## `fogu:crypto`
 
-The random bytes of the system (through the `getrandom` crate: `getrandom(2)` on Linux, `CCRandomGenerateBytes` on macOS, `ProcessPrng` on Windows). They are the source for keys, tokens, session ids, salts and nonces.
+The random bytes of the system (through the `getrandom` crate: `getrandom(2)` on Linux, or `/dev/urandom` on kernels older than 3.17, which have no `getrandom(2)`; `CCRandomGenerateBytes` on macOS; `ProcessPrng` on Windows). Each is the generator of the system. They are the source for keys, tokens, session ids, salts and nonces.
 
 ```
 import * as crypto from "fogu:crypto"
