@@ -51,7 +51,7 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
 
-A text that `repeat`, `pad_start`, `pad_end` or `replace` would make larger than the memory ends the program with `out of memory`, as `bytes(n)` does; the size is counted before anything is made.
+For `repeat`, `pad_start`, `pad_end` and `replace`, as for `bytes(n)`, the runtime counts the size before anything is made: a size that is invalid or that cannot be reserved ends the program with `out of memory`. That does not promise that every exhaustion of the memory is caught: on systems that give memory before it is used (Linux, macOS), a size that can be reserved but not filled may still slow the system down or be ended by it.
 
 ```fg
 const adults = people.filter((p) => p.age >= limit).sort((a, b) => a.age - b.age)
