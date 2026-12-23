@@ -1,8 +1,9 @@
 import * as http from "fogu:http"
 import * as json from "fogu:json"
 
-// The mark of `http.problem` is made at random when the program starts: a client cannot put it at the start of
-// an error, by any input. Each forged error is a 500 "internal error", and a real problem keeps its status.
+// The seal of `http.problem` is an HMAC with a key made at random when the program starts: a client cannot
+// make one, by any input, and one that leaks only fits its own text. Each forged error is a 500 "internal
+// error", also one made with a seal that leaked, and a real problem keeps its status.
 fn find(name: str): (int, error) {
     return nil, error(name + ": not found in table users_secret")
 }
@@ -27,8 +28,64 @@ fn routes(app: &http.Server) {
         const id = lookup("ana")?
         return http.text(str(id)), nil
     })
-    // a body made from the message of a problem does not carry the mark to the client
+    // a body made from the message of a problem does not carry the seal to the client
     app.get("/message", fn(req) { return http.text(http.problem(400, "bad").message), nil })
+    // what a handler does with the message of a problem, which gives the client its seal in some form
+    app.get("/echo", fn(req) { return nil, error(req.query.get("m", "")) })
+    app.get("/wrap", fn(req) {
+        const _, err = lookup("ana")
+        return nil, http.problem(502, "upstream: " + err.message)
+    })
+    app.get("/jsonmsg", fn(req) {
+        const _, err = lookup("ana")
+        let o = json.object()
+        o.setText("e", err.message)
+        return http.json(&o), nil
+    })
+    app.get("/bin", fn(req) {
+        const _, err = lookup("ana")
+        return http.binary("application/octet-stream", bytes(err.message)), nil
+    })
+    app.get("/enc", fn(req) {
+        const _, err = lookup("ana")
+        return http.text(http.encode(err.message)), nil
+    })
+    app.get("/upper", fn(req) {
+        const _, err = lookup("ana")
+        return http.text(err.message.upper()), nil
+    })
+}
+
+// The hex digits of a seal in a text, as it leaked: plain, encoded or in capitals.
+fn sealOf(text: str): String {
+    let at = -1
+    let size = 0
+    for start in ["http:", "http%3A", "HTTP:"] {
+        if at < 0 {
+            at = text.index_of(start)
+            size = len(start)
+        }
+    }
+    let hex = String("")
+    if at < 0 { return hex }
+    for c in text.slice(at + size).chars() {
+        if !"0123456789abcdefABCDEF".contains(c) { break }
+        hex += c
+    }
+    return hex
+}
+
+// What the program prints: the same in each run.
+fn hide(text: str): String {
+    const hex = sealOf(text)
+    let shown = String(text)
+    if hex != "" { shown = shown.replace(hex, "<seal>") }
+    return shown.replace("\u{1}", "^A")
+}
+
+fn show(api: &mut http.Client, label: str, path: str) {
+    const r, err = api.get(path)
+    if err { print(label, err) } else { print(label, r.status, hide(r.body)) }
 }
 
 fn lookup(name: str): (int, error) { return nil, http.problem(403, "no access for " + name) }
@@ -52,6 +109,28 @@ fn main() {
     print("json", j.status, j.body)
     const m = api.get("/message")?
     print("message", m.status, m.body, m.body.contains("\u{1}"))
+
+    // a seal that leaked, used to make an error with other text: always a 500
+    for path in ["/wrap", "/jsonmsg", "/upper"] {
+        const r = api.get(path)?
+        print(path, r.status, hide(r.body))
+        const hex = sealOf(r.body).lower()
+        show(&mut api, "forged query", "/user?name=%01http:" + hex + "%01404")
+        show(&mut api, "forged text", "/echo?m=" + http.encode("\u{1}http:" + hex + "\u{1}404: SECRET-forged"))
+    }
+    const upper = api.get("/upper")?
+    show(&mut api, "upper as it is", "/echo?m=" + http.encode(upper.body))
+    show(&mut api, "upper in lower case", "/echo?m=" + http.encode(upper.body.lower()))
+    // the whole message that leaked: sent back unchanged it is only what the client already saw; changed, a 500
+    const whole = api.get("/bin")?
+    print("/bin", whole.status, hide(whole.body))
+    show(&mut api, "bin unchanged", "/echo?m=" + http.encode(whole.body))
+    show(&mut api, "bin changed", "/echo?m=" + http.encode(whole.body.replace("no access for ana", "SECRET-forged")))
+    show(&mut api, "bin other status", "/echo?m=" + http.encode(whole.body.replace("403: ", "404: ")))
+    const encoded = api.get("/enc")?
+    print("/enc", encoded.status, hide(encoded.body))
+    show(&mut api, "enc unchanged", "/echo?m=" + encoded.body)
+    show(&mut api, "enc changed", "/echo?m=" + encoded.body.replace("ana", "SECRET-forged"))
     api.close()
     app.close()
 }
