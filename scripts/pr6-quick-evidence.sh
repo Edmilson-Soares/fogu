@@ -5,8 +5,8 @@
 #   1. tests/regress6 with REGRESS_QUICK=1, but for depth_* (the long tier runs those): each program checked;
 #      refused ones must be refused with their text; the others run with `fogu run` and FOGU_MEMCHECK=1
 #      (4 groups at once)
-#   2. tests/m1-m5 and std in two modes (jit -O2, build run -O2), m1, m3, m5 and std at FOGU_CORES=1, m2 and
-#      m4 at 4; tests/any in one mode (jit -O2) at FOGU_CORES=4
+#   2. tests/m1-m5 and std in two modes (jit -O2, build run -O2), m1, m4, m5 and std at FOGU_CORES=1 (what m4's
+#      tasks print is in the order of one core), m2 and m3 at 4; tests/any in one mode (jit -O2) at FOGU_CORES=4
 #   3. scripts/diff089.sh over rev6c, rev6e, rev6f and rev6g (0 DIFF, 0 FAIL)
 #   4. the tests of the classes of round 6: each passes with FOGU, and fails with OLD (51b1cee)
 #   5. one check of the collector for each of M1-M4: gc_big_text (rss at 4 cores), gc_after_peak (rsscmp
@@ -74,8 +74,8 @@ suites() {
   for s in m1 m2 m3 m4 m5 std; do prep_suite $s both; done
   prep_suite any jit
   {
-    for s in m1 m3 m5 std; do run_suite $s 1 & done
-    for s in m2 m4 any; do run_suite $s 4 & done
+    for s in m1 m4 m5 std; do run_suite $s 1 & done
+    for s in m2 m3 any; do run_suite $s 4 & done
     wait
   } >"$out/suites.detail"
   cat "$out/suites.detail"
@@ -153,8 +153,8 @@ if [ -n "$only" ]; then $only; exit $?; fi
 echo "pr6-quick: $(cd "$here" && git rev-parse --short HEAD), fogu $(shasum "$fogu" | cut -c1-12), $(date '+%F %T')" | tee -a "$log"
 start=$(now)
 # the budgets add up to 300 s: the quick tier never takes more than 5 minutes
-part regress6 110
-part suites 110
+part regress6 45
+part suites 170
 part diff089 45
 part classes 15
 part collector 20
