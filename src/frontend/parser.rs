@@ -28,7 +28,7 @@ const MAX_DEPTH: usize = 200;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {

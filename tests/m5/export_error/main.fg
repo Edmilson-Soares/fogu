@@ -1,0 +1,8 @@
+import * as m from "./lib"
+import { NotFound } from "./lib"
+fn main() {
+    print(m.NotFound)
+    const e = m.find(5)
+    if e != nil { print("missing:", e) }
+    print(NotFound.message)
+}
