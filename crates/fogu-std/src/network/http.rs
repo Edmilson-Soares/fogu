@@ -539,13 +539,24 @@ const SEAL_END: u8 = 1;
 /// "\x01http:", 64 hex digits and "\x01".
 const SEAL: usize = SEAL_START.len() + 64 + 1;
 
+type Fill = fn(&mut [u8]) -> Result<(), getrandom::Error>;
+
 fn key() -> Option<&'static [u8; 32]> {
     static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| made_key(getrandom::fill)).as_ref()
+    key_in(&KEY, getrandom::fill, |line| crate::runtime::output::Stream::Error.write(line))
 }
-fn made_key(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 32]> {
+/// The key in `lock`, made the first time: so `say` is told at most once that there is none.
+fn key_in<'a>(lock: &'a std::sync::OnceLock<Option<[u8; 32]>>, fill: Fill, say: impl FnOnce(&str)) -> Option<&'a [u8; 32]> {
+    lock.get_or_init(|| made_key(fill, say)).as_ref()
+}
+/// What the log of the server says, once, when the system gives no random bytes.
+const NO_KEY: &str = "http: no random source is available, so every http.problem answers 500\n";
+fn made_key(fill: Fill, say: impl FnOnce(&str)) -> Option<[u8; 32]> {
     let mut key = [0u8; 32];
-    fill(&mut key).ok()?;
+    if fill(&mut key).is_err() {
+        say(NO_KEY);
+        return None;
+    }
     Some(key)
 }
 
@@ -934,8 +945,9 @@ mod tests {
         let hex: String = super::mac(&jefe, b"what do ya want for nothing?").iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 
-        let key = super::made_key(getrandom::fill).unwrap();
-        let other = super::made_key(getrandom::fill).unwrap();
+        let quiet = |line: &str| panic!("{line}");
+        let key = super::made_key(getrandom::fill, quiet).unwrap();
+        let other = super::made_key(getrandom::fill, quiet).unwrap();
         assert_ne!(key, other);
         let message = super::sealed(Some(&key), b"404: no such user");
         assert_eq!(message.len(), super::SEAL + 17);
@@ -956,7 +968,16 @@ mod tests {
         assert!(!super::verifies(Some(&key), b"\x01http\x01404: x"));
         assert!(!super::verifies(Some(&key), b"404: x"));
         // without a key nothing is sealed, and nothing verifies
-        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
+        let mut said = String::new();
+        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED), |line| said.push_str(line)).is_none());
+        assert_eq!(said, super::NO_KEY);
+        // and the log is told once in a process, not at each problem
+        let lock = std::sync::OnceLock::new();
+        let mut said = 0;
+        for _ in 0..3 {
+            assert!(super::key_in(&lock, |_| Err(getrandom::Error::UNSUPPORTED), |_| said += 1).is_none());
+        }
+        assert_eq!(said, 1);
         assert_eq!(super::sealed(None, b"404: x"), b"404: x");
         assert!(!super::verifies(None, &message));
 
