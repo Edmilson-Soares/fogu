@@ -548,8 +548,9 @@ struct Frame {
     returns: Vec<(Type, Span)>,
     /// The function returns `(T, error)`.
     fallible: bool,
-    /// The function has a `return value` that is not `nil` (for the hints of `?`).
-    returns_value: bool,
+    /// The first `?` on a pair in a function without an annotation that returns no pair: refused at the
+    /// end, when the types of its returns say which hint fits.
+    pair_try: Option<Span>,
     /// Compound results that are only valid after the error is checked.
     unchecked: Vec<(usize, usize)>,
     /// `T?` locals known not to be `nil` at this point.
@@ -1090,11 +1091,6 @@ fn has_return_pair(stmts: &[Stmt]) -> bool {
     any_stmt(stmts, &|k| matches!(k, StmtKind::ReturnPair(..)))
 }
 
-/// `return value` with a value that is not `nil`, anywhere in the body.
-fn returns_value(stmts: &[Stmt]) -> bool {
-    any_stmt(stmts, &|k| matches!(k, StmtKind::Return(Some(e)) if !matches!(e.kind, ExprKind::Nil)))
-}
-
 /// A statement of the body, also inside blocks, that satisfies `f` (not inside functions that are values).
 fn any_stmt(stmts: &[Stmt], f: &dyn Fn(&StmtKind) -> bool) -> bool {
     stmts.iter().any(|s| {
@@ -1438,6 +1434,20 @@ fn carries_error(t: Type) -> bool {
     matches!(t, Type::Error | Type::Optional(Type::Error))
 }
 
+/// The refusal of `?` on a pair in a function without an annotation that returns no pair, by what its
+/// returns give: a value (so a pair is meant), only errors and `nil` (so `: error` is), or nothing known.
+fn try_hint(returns: &[(Type, Span)], short: bool) -> String {
+    let start = "'?' needs a function that returns (T, error) or error";
+    let value = returns.iter().map(|r| r.0).find(|t| !matches!(t, Type::Error | Type::Optional(Type::Unknown) | Type::Unknown));
+    let unknown = returns.iter().any(|r| r.0 == Type::Unknown);
+    match value {
+        Some(v) if short => format!("{start}: this one returns {}; write it as 'fn(...) {{ return value, nil }}'", v.name()),
+        Some(v) => format!("{start}: this one returns {}, so return it with the error, 'return value, nil'", v.name()),
+        None if !unknown && !returns.is_empty() => format!("{start}: this one returns only error or nil, so annotate it ': error'"),
+        None => format!("{start}: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'"),
+    }
+}
+
 /// Why an error received in `name` is not checked by the statements after it, if it is not:
 /// it is never read, or it is replaced before it is read.
 fn unchecked_error(name: &str, rest: &[Stmt]) -> Option<String> {
@@ -1538,7 +1548,6 @@ impl<'a> Checker<'a> {
                 t => t,
             },
             fallible,
-            returns_value: returns_value(&f.body),
             ..Frame::default()
         };
         for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate() {
@@ -1550,6 +1559,9 @@ impl<'a> Checker<'a> {
         }
         let mut body = self.stmts(&mut fr, &f.body)?;
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
+        if let Some(at) = fr.pair_try {
+            return fail(try_hint(&fr.returns, f.short), at);
+        }
 
         let mut ret = fr.declared_ret;
         if ret.is_none() {
@@ -3895,18 +3907,9 @@ impl<'a> Checker<'a> {
                     match fr.declared_ret {
                         // a function without an annotation that passes an error up returns `error`
                         None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
-                        // it returns a value: it can only return it with the error, as a pair
-                        None if fr.returns_value => {
-                            return fail(
-                                "'?' needs a function that returns (T, error) or error: this one returns a value, so return it with the error, 'return value, nil'",
-                                e.span,
-                            )
-                        }
+                        // which hint fits depends on what it returns: see `try_hint`
                         None => {
-                            return fail(
-                                "'?' needs a function that returns (T, error) or error: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'",
-                                e.span,
-                            )
+                            fr.pair_try.get_or_insert(e.span);
                         }
                         Some(_) => return fail("'?' needs a function that returns (T, error) or error", e.span),
                     }
