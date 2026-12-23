@@ -609,11 +609,18 @@ fn verifies(key: Option<&[u8; 32]>, message: &[u8]) -> bool {
 }
 
 per_thread! { static SEALED: Buffer = Buffer::new(); }
+/// Of the room of `SEALED`, what is kept from one problem to the next.
+const KEPT: usize = 64 << 10;
 /// The text of an error of `http.problem(status, message)`: `text` is "<status>: <message>".
 #[no_mangle]
 pub unsafe extern "C" fn fogu_http_seal(text: Str) -> Str {
-    SEALED.get().set(sealed(key(), bytes(text)));
-    SEALED.get().pointer()
+    let buffer = SEALED.get();
+    // The program copies the text after the call, so a huge one is let go at the next problem of the thread.
+    if buffer.0.capacity() > KEPT {
+        buffer.0 = Vec::new();
+    }
+    buffer.set(sealed(key(), bytes(text)));
+    buffer.pointer()
 }
 /// 1 if the error is public: its text after the first `SEAL` characters is "<status>: <message>".
 #[no_mangle]
@@ -1012,6 +1019,20 @@ mod tests {
         assert_eq!(std::str::from_utf8(&out).unwrap(), "problem: 404: a\\u{202e}b");
         super::logged(Some(&key), "é".repeat(3000).as_bytes(), &mut out);
         assert_eq!(std::str::from_utf8(&out).unwrap(), "error: ".to_string() + &"é".repeat(2048) + "…(1904 bytes more)");
+    }
+
+    /// A thread does not keep the room of one huge problem for all the others.
+    #[test]
+    fn seal_room() {
+        let huge = std::ffi::CString::new(format!("404: {}", "x".repeat(1 << 20))).unwrap();
+        let small = std::ffi::CString::new("404: x").unwrap();
+        unsafe {
+            super::fogu_http_seal(huge.as_ptr());
+            assert!(super::SEALED.get().0.capacity() > 1 << 20);
+            let text = super::fogu_http_seal(small.as_ptr());
+            assert!(std::ffi::CStr::from_ptr(text).to_bytes().ends_with(b"404: x"));
+            assert!(super::SEALED.get().0.capacity() <= super::KEPT);
+        }
     }
 
     use super::*;
