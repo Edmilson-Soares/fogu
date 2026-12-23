@@ -11,6 +11,7 @@ use crate::driver::canonicalize;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 type R<T> = Result<T, Diagnostic>;
 
@@ -181,9 +182,47 @@ struct Module {
 /// An installed package: `import` finds it by name.
 #[derive(Clone)]
 pub struct Package {
+    /// Its folder; with `files`, a path without links.
     pub root: PathBuf,
     /// The file that `import ... from "name"` reads.
     pub entry: PathBuf,
+    /// The files of a package that was verified against `fogu.lock`: its code is read from here and never from
+    /// the folder, so that what is compiled is what was verified. `None`: a folder of the user, read as it is.
+    pub files: Option<Arc<dyn Files>>,
+}
+
+/// The files of a package in memory, by their names from its folder, with `/`.
+pub trait Files: Send + Sync {
+    fn has(&self, name: &str) -> bool;
+    fn read(&self, name: &str) -> Result<String, String>;
+}
+
+/// The folder of a package in use.
+struct Root {
+    path: PathBuf,
+    files: Option<Arc<dyn Files>>,
+}
+
+/// `file` without `.` and `..`, which the names of the files of a package never are. No link is followed: a
+/// verified package has none.
+fn plain(file: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in file.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            // above the root there is nothing: it stays outside of every folder
+            std::path::Component::ParentDir if !out.pop() => out.push(".."),
+            std::path::Component::ParentDir => {}
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// The name of `file` in the package of `root`.
+fn name_in(root: &Path, file: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = file.strip_prefix(root).ok()?.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(parts?.join("/"))
 }
 
 /// Where a file starts.
@@ -211,7 +250,7 @@ struct Loader<'a> {
     /// What `locate` answered: a package is looked for, and its files verified, once in a compilation.
     located: HashMap<String, Package>,
     /// The folders of the packages in use: the files of a package do not import anything outside it by path.
-    roots: Vec<PathBuf>,
+    roots: Vec<Root>,
     sources: &'a mut Sources,
     modules: Vec<Module>,
     /// Canonical path -> module; `None` while it is being loaded (cycle).
@@ -224,6 +263,17 @@ struct Loader<'a> {
 
 /// Reads the entry and everything it imports.
 pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut Sources) -> R<Program> {
+    let canonical = canonicalize(Path::new(file)).unwrap_or_else(|_| PathBuf::from(file));
+    // `fogu <package>/<file.fg>`: the program is a file of a package that was verified, and so is its text
+    let stored = crate::driver::packages::snapshot_of(&canonical);
+    let verified = match &stored {
+        Some((root, files)) => {
+            let text = name_in(root, &canonical).ok_or("its name is not text".to_string()).and_then(|name| files.read(&name));
+            Some(text.map_err(|e| Diagnostic::new(format!("cannot read '{file}': {e}"), Span { start: 0, end: 0 }))?)
+        }
+        None => None,
+    };
+    let src = verified.as_deref().unwrap_or(src);
     let entry = sources.add(file.to_string(), src.to_string());
     let mut program = parse(sources, entry)?;
     if start != Start::Main {
@@ -255,8 +305,8 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
         return Ok(program);
     }
-    let mut loader = Loader { locate, located: HashMap::new(), roots: Vec::new(), sources, modules: Vec::new(), seen: HashMap::new(), targets: Vec::new(), methods };
-    let canonical = canonicalize(Path::new(file)).unwrap_or_else(|_| PathBuf::from(file));
+    let roots = stored.into_iter().map(|(path, files)| Root { path, files: Some(files) }).collect();
+    let mut loader = Loader { locate, located: HashMap::new(), roots, sources, modules: Vec::new(), seen: HashMap::new(), targets: Vec::new(), methods };
     loader.seen.insert(canonical.clone(), None);
     let main = loader.module(program, entry, &canonical)?;
     let mut prelude = None;
@@ -343,8 +393,7 @@ impl Loader<'_> {
                 None => {
                     let text = match stdlib::find(&spec) {
                         Some(module) => module.source.to_string(),
-                        None => std::fs::read_to_string(&file)
-                            .map_err(|e| Diagnostic::new(format!("cannot read '{spec}': {e}"), span))?,
+                        None => self.read(&file).map_err(|e| Diagnostic::new(format!("cannot read '{spec}': {e}"), span))?,
                     };
                     let shown = if is_path(&spec) { display_path(&self.sources.0[source].path, &spec) } else { file.display().to_string() };
                     let next = self.sources.add(shown, text);
@@ -377,8 +426,8 @@ impl Loader<'_> {
         if spec.starts_with("fogu:") {
             return fail(format!("the standard module '{spec}' is not available yet"), span);
         }
-        let file = if is_path(spec) {
-            from.parent().unwrap_or(Path::new(".")).join(spec)
+        let (file, package) = if is_path(spec) {
+            (from.parent().unwrap_or(Path::new(".")).join(spec), None)
         } else {
             let (name, inner) = crate::driver::project::split_package(spec);
             if !crate::driver::project::is_package_name(name) {
@@ -393,21 +442,49 @@ impl Loader<'_> {
                     package
                 }
             };
-            if let Ok(root) = canonicalize(&package.root) {
-                if !self.roots.contains(&root) {
-                    self.roots.push(root);
+            // the folder of verified files is already a path without links
+            let root = if package.files.is_some() { Some(package.root.clone()) } else { canonicalize(&package.root).ok() };
+            if let Some(root) = &root {
+                if !self.roots.iter().any(|r| r.path == *root) {
+                    self.roots.push(Root { path: root.clone(), files: package.files.clone() });
                 }
             }
-            inner.map_or(package.entry, |inner| package.root.join(inner))
+            (inner.map_or(package.entry, |inner| package.root.join(inner)), root.filter(|_| package.files.is_some()))
         };
+        let outside = || fail(format!("'{spec}' is outside the package"), span);
+        let missing = || Diagnostic::new(format!("module '{spec}' not found"), span);
+        // a file of a verified package asks for another one of the same package, or a name asks for the package
+        let verified = match package {
+            Some(root) => self.roots.iter().find(|r| r.path == root),
+            None => self.root_of(from).filter(|r| r.files.is_some()),
+        };
+        if let Some(Root { path: root, files: Some(files) }) = verified {
+            // nothing is asked to the disk: the names and the texts are those that were verified
+            let file = plain(&file);
+            let Some(name) = name_in(root, &file) else { return outside() };
+            let name = if files.has(&name) || file.extension().is_some() { name } else { format!("{name}.fg") };
+            return if files.has(&name) { Ok(root.join(name)) } else { Err(missing()) };
+        }
         let found = if file.is_file() || file.extension().is_some() { file } else { file.with_extension("fg") };
-        let found = canonicalize(&found).map_err(|_| Diagnostic::new(format!("module '{spec}' not found"), span))?;
-        let root_of = |path: &Path| self.roots.iter().filter(|r| path.starts_with(r)).max_by_key(|r| r.as_os_str().len());
-        let root = if is_path(spec) { root_of(from) } else { root_of(&found) };
-        if root.is_some_and(|r| !found.starts_with(r)) || (root.is_none() && !is_path(spec)) {
-            return fail(format!("'{spec}' is outside the package"), span);
+        let found = canonicalize(&found).map_err(|_| missing())?;
+        let root = if is_path(spec) { self.root_of(from) } else { self.root_of(&found) };
+        if root.is_some_and(|r| !found.starts_with(&r.path)) || (root.is_none() && !is_path(spec)) {
+            return outside();
         }
         Ok(found)
+    }
+
+    /// The folder of the package that has `path`.
+    fn root_of(&self, path: &Path) -> Option<&Root> {
+        self.roots.iter().filter(|r| path.starts_with(&r.path)).max_by_key(|r| r.path.as_os_str().len())
+    }
+
+    /// The text of a module: of a verified package, what was verified.
+    fn read(&self, file: &Path) -> Result<String, String> {
+        match self.root_of(file) {
+            Some(Root { path, files: Some(files) }) => files.read(&name_in(path, file).ok_or("its name is not text")?),
+            _ => std::fs::read_to_string(file).map_err(|e| e.to_string()),
+        }
     }
 }
 

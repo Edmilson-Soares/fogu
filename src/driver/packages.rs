@@ -10,8 +10,9 @@ use super::project::{self, Project, MANIFEST};
 use super::semver::{Range, Version};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 pub const LOCK: &str = "fogu.lock";
 /// The store, and the folder of a project with its own copies of the packages.
@@ -405,6 +406,7 @@ fn download(url: &str, file: &Path) -> Result<(), String> {
 }
 
 /// The files of an archive, in a new folder inside `dir`. A single folder at its top, as GitHub's archives have, does not count.
+/// What the files may be is seen by who installs them (`checksum`).
 fn unpack(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
     let files = dir.join("files");
     std::fs::create_dir(&files).map_err(|e| e.to_string())?;
@@ -418,49 +420,15 @@ fn unpack(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
         // the `._` files stay as files, as on the other systems: the checksum is the same
         tar.args(["--options", "!mac-ext"]);
     }
+    // the files are of who installs them, also for an administrator, and nothing of the archive decides what they may do
+    tar.args(["--no-same-owner", "--no-same-permissions"]);
     run(tar.args(["-xzf", "package.tar.gz", "-C", "files"]).current_dir(dir))?;
-    check_links(&files).map_err(|e| format!("invalid archive: {e}"))?;
     let top = std::fs::read_dir(&files).map_err(|e| e.to_string())?.flatten();
     let top: Vec<_> = top.filter(|e| !e.file_name().to_string_lossy().starts_with("._")).collect();
     match &top[..] {
         [one] if one.file_type().is_ok_and(|t| t.is_dir()) => Ok(one.path()),
         _ => Ok(files),
     }
-}
-
-/// A link to something outside the package would give that file to the program. Each link is read both as
-/// text and as the system follows it: `a/b -> ../..` and `a/c -> b/..` are both inside as text, and `a/c` is not.
-fn check_links(root: &Path) -> Result<(), String> {
-    fn visit(root: &Path, real: &Path, dir: &Path) -> Result<(), String> {
-        let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
-        for e in std::fs::read_dir(dir).map_err(fail)? {
-            let e = e.map_err(fail)?;
-            let kind = e.file_type().map_err(fail)?;
-            if kind.is_dir() {
-                visit(root, real, &e.path())?;
-            } else if kind.is_symlink() {
-                let target = std::fs::read_link(e.path()).map_err(fail)?;
-                let mut depth = dir.strip_prefix(root).map_or(0, |d| d.components().count()) as i64;
-                let written = target.components().all(|c| {
-                    depth += match c {
-                        Component::Normal(_) => 1,
-                        Component::CurDir => 0,
-                        Component::ParentDir => -1,
-                        Component::RootDir | Component::Prefix(_) => return false,
-                    };
-                    depth >= 0
-                });
-                // a link to nothing gives nothing
-                let followed = super::canonicalize(&e.path()).map_or(true, |to| to.starts_with(real));
-                if !written || !followed {
-                    return Err(format!("the link {} goes out of the package", e.file_name().to_string_lossy()));
-                }
-            }
-        }
-        Ok(())
-    }
-    let real = super::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    visit(root, &real, root)
 }
 
 /// What is installed of a folder, without links nor what is generated.
@@ -482,72 +450,294 @@ fn hex(hash: Sha256) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The checksum of the names and contents of the files in a folder, as Fogu 0.8 writes it.
-fn integrity(dir: &Path) -> Result<String, String> {
-    fn visit(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        for e in std::fs::read_dir(dir)? {
-            let e = e?;
-            let kind = e.file_type()?;
-            if kind.is_dir() {
-                visit(&e.path(), out)?;
-            } else if kind.is_file() {
-                out.push(e.path());
+/// A piece of a folder as `checksum` reads it. Each file is read once, and these are the bytes that are summed.
+enum Piece<'a> {
+    /// A file begins: its name from the folder, with `/`.
+    File(&'a str),
+    Bytes(&'a [u8]),
+}
+
+/// The checksum of a package, and the rules of what a package is. `fogu install`, `fogu audit` and every
+/// compilation read a package through here, so that they agree on what is one.
+///
+/// A package has folders and regular files, whose names are text (UTF-8) without `\`. Nothing else has a place
+/// in the checksum, so nothing else is accepted: a symbolic link would choose, outside the checksum, which of
+/// the files is compiled.
+///
+/// The checksum is that of Fogu 0.8, so that a lock that exists stays valid: for each file, in the order of the
+/// paths compared part by part, its name from the folder with `/`, a zero byte, the length of its content in
+/// 8 bytes (the lowest first) and the content. The folders without files, the dates and the permissions are not
+/// in it. Two different packages have different checksums: a name has no zero byte, and the length says where
+/// the content ends.
+fn checksum(dir: &Path, each: &mut dyn FnMut(Piece) -> Result<(), String>) -> Result<String, String> {
+    use std::io::Read;
+    fn list(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let mut entries = std::fs::read_dir(dir).map_err(fail)?.collect::<Result<Vec<_>, _>>().map_err(fail)?;
+        // the first problem is always the same one
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let (path, kind) = (e.path(), e.file_type().map_err(fail)?);
+            let shown = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+            const ONLY: &str = "a package has only folders and regular files";
+            match e.file_name().to_str() {
+                None => return Err(format!("the name of {shown} is not text (UTF-8)")),
+                Some(name) if name.contains('\\') => return Err(format!("the name of {shown} has a `\\`")),
+                Some(_) if kind.is_dir() => list(root, &path, out)?,
+                Some(_) if kind.is_file() => out.push(path),
+                Some(_) if kind.is_symlink() => return Err(format!("{shown} is a symbolic link, and {ONLY}")),
+                Some(_) => return Err(format!("{shown} is not a regular file, and {ONLY}")),
             }
         }
         Ok(())
     }
     let mut files = Vec::new();
-    visit(dir, &mut files).map_err(|e| format!("{}: {e}", dir.display()))?;
+    list(dir, dir, &mut files)?;
     // folder by folder, which is not the order of the texts
     files.sort();
     let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 16];
     for file in files {
+        let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+        // only on Windows is there something to replace: no name has a `\`
         let name = file.strip_prefix(dir).expect("a file of the folder").to_string_lossy().replace('\\', "/");
-        let content = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut content = std::fs::File::open(&file).map_err(fail)?;
+        let mut left = content.metadata().map_err(fail)?.len();
         hash.update(name.as_bytes());
         hash.update([0]);
-        hash.update((content.len() as u64).to_le_bytes());
-        hash.update(&content);
+        hash.update(left.to_le_bytes());
+        each(Piece::File(&name))?;
+        loop {
+            let read = match content.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(fail(e)),
+            };
+            // the length was summed before the content
+            left = left.checked_sub(read as u64).ok_or_else(|| format!("{} changed while it was being read", file.display()))?;
+            hash.update(&buffer[..read]);
+            each(Piece::Bytes(&buffer[..read]))?;
+        }
+        if left != 0 {
+            return Err(format!("{} changed while it was being read", file.display()));
+        }
     }
     Ok(format!("sha256-{}", hex(hash)))
 }
 
-/// Refuses a package whose files are not what `fogu.lock` says: `expected` is the checksum of the lock, the one
-/// that `fogu audit` compares. Every command that compiles the code of a package comes here first.
-///
-/// The files are read and summed each time. Their dates and sizes prove nothing, because who changes a file
-/// can keep both; and a note that a folder was already verified would be one more file that who writes in the
-/// store can write.
-fn verify(name: &str, folder: &Path, expected: &str) -> Result<(), String> {
-    let repair = format!("to repair: delete {} and run 'fogu install'", folder.display());
+/// The checksum of a folder that is a package.
+fn integrity(dir: &Path) -> Result<String, String> {
+    checksum(dir, &mut |_| Ok(()))
+}
+
+/// Why a package of the lock cannot be used. `fogu audit` and every compilation ask `inspect`, and say the same.
+enum Problem {
+    /// Its folder has what a package cannot have, or cannot be read.
+    Unusable(String),
+    /// The lock has no checksum for it.
+    Unlocked,
+    /// Its files are not those of the lock: this is their checksum.
+    Changed(String),
+}
+
+/// How much of the code of one package is kept in memory when it is verified. A file beyond this is read again
+/// when the compiler asks for it, with the whole package, so that it is still a file of the lock.
+const KEPT: u64 = 64 << 20;
+
+/// The files of a package as they were when their checksum was that of the lock. The compiler reads the code
+/// from here and not from the folder: what is compiled is what was summed, also if somebody writes in the store
+/// between the two.
+pub struct Snapshot {
+    /// The folder, without links in its path.
+    root: PathBuf,
+    expected: String,
+    /// Every file by its name with `/`; the content of the code (`.fg`) and of `fogu.json`, up to `KEPT`.
+    files: BTreeMap<String, Option<Arc<Vec<u8>>>>,
+    /// The other files that the compiler asked for.
+    late: Mutex<BTreeMap<String, Arc<Vec<u8>>>>,
+}
+
+impl Snapshot {
+    fn name(&self, file: &Path) -> Option<String> {
+        let inside = file.strip_prefix(&self.root).ok()?;
+        let parts: Option<Vec<&str>> = inside.components().map(|c| c.as_os_str().to_str()).collect();
+        Some(parts?.join("/"))
+    }
+
+    fn bytes(&self, name: &str) -> Result<Arc<Vec<u8>>, String> {
+        match self.files.get(name) {
+            None => Err("there is no such file in the package".into()),
+            Some(Some(content)) => Ok(content.clone()),
+            Some(None) => {
+                let mut late = self.late.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(content) = late.get(name) {
+                    return Ok(content.clone());
+                }
+                // the whole package again, with this file kept: it is of the lock if the checksum still is
+                let (mut content, mut wanted) = (Vec::new(), false);
+                let now = checksum(&self.root, &mut |piece| {
+                    match piece {
+                        Piece::File(file) => wanted = file == name,
+                        Piece::Bytes(bytes) if wanted => content.extend_from_slice(bytes),
+                        Piece::Bytes(_) => {}
+                    }
+                    Ok(())
+                })?;
+                if now != self.expected {
+                    return Err(format!("the package changed while it was being compiled: its checksum was {} and is now {now}", self.expected));
+                }
+                let content = Arc::new(content);
+                late.insert(name.to_string(), content.clone());
+                Ok(content)
+            }
+        }
+    }
+}
+
+impl crate::frontend::modules::Files for Snapshot {
+    fn has(&self, name: &str) -> bool {
+        self.files.contains_key(name)
+    }
+
+    fn read(&self, name: &str) -> Result<String, String> {
+        String::from_utf8(self.bytes(name)?.to_vec()).map_err(|_| "it is not text (UTF-8)".to_string())
+    }
+}
+
+impl project::Files for Snapshot {
+    fn is_file(&self, file: &Path) -> bool {
+        self.name(file).is_some_and(|name| self.files.contains_key(&name))
+    }
+
+    fn text(&self, file: &Path) -> Result<String, String> {
+        let name = self.name(file).ok_or("it is not a file of the package")?;
+        crate::frontend::modules::Files::read(self, &name)
+    }
+}
+
+/// Reads a package of the lock once, and says whether it is the one of the lock (`expected`).
+fn inspect(folder: &Path, expected: &str) -> Result<Snapshot, Problem> {
+    inspect_keeping(folder, expected, KEPT)
+}
+
+fn inspect_keeping(folder: &Path, expected: &str, limit: u64) -> Result<Snapshot, Problem> {
     if !expected.starts_with("sha256-") {
-        return Err(format!("package '{name}': {LOCK} has no checksum for it, so its files cannot be verified\n  run 'fogu install', which writes it"));
+        return Err(Problem::Unlocked);
     }
-    // the checksum does not see links, and what is inside the package is in it
-    check_links(folder).map_err(|e| format!("package '{name}' is not what {LOCK} says: {e}\n  {repair}"))?;
-    let now = integrity(folder).map_err(|e| format!("package '{name}': {e}"))?;
+    let root = super::canonicalize(folder).map_err(|e| Problem::Unusable(format!("{}: {e}", folder.display())))?;
+    let mut files: BTreeMap<String, Option<Arc<Vec<u8>>>> = BTreeMap::new();
+    let mut current: Option<(String, Vec<u8>)> = None;
+    let mut kept = 0u64;
+    let now = checksum(&root, &mut |piece| {
+        match piece {
+            Piece::File(name) => {
+                if let Some((name, content)) = current.take() {
+                    files.insert(name, Some(Arc::new(content)));
+                }
+                let last = name.rsplit('/').next().unwrap_or(name);
+                if name.ends_with(".fg") || last == MANIFEST {
+                    current = Some((name.to_string(), Vec::new()));
+                } else {
+                    files.insert(name.to_string(), None);
+                }
+            }
+            Piece::Bytes(bytes) => {
+                let fits = kept + bytes.len() as u64 <= limit;
+                match current.take() {
+                    Some((name, mut content)) if fits => {
+                        kept += bytes.len() as u64;
+                        content.extend_from_slice(bytes);
+                        current = Some((name, content));
+                    }
+                    // too much to keep: it is read again if the compiler asks for it
+                    Some((name, content)) => {
+                        kept -= content.len() as u64;
+                        files.insert(name, None);
+                    }
+                    None => {}
+                }
+            }
+        }
+        Ok(())
+    })
+    .map_err(Problem::Unusable)?;
+    if let Some((name, content)) = current.take() {
+        files.insert(name, Some(Arc::new(content)));
+    }
     if now != expected {
-        return Err(format!(
-            "package '{name}' is not what {LOCK} says: its files changed after it was installed\n  {LOCK}: {expected}\n  {}: {now}\n  {repair}\n  (if it is {LOCK} that changed, restore it)",
-            folder.display()
-        ));
+        return Err(Problem::Changed(now));
     }
-    Ok(())
+    Ok(Snapshot { root, expected: expected.to_string(), files, late: Mutex::new(BTreeMap::new()) })
+}
+
+/// What a compilation says of a package that it refuses, and how to repair it without believing the store.
+fn refusal(name: &str, folder: &Path, expected: &str, problem: &Problem) -> String {
+    let place = folder.display();
+    match problem {
+        Problem::Unlocked => format!(
+            "package '{name}' cannot be verified: {LOCK} has no checksum for it\n  run 'fogu install': it gets the package again from its source, and writes the checksum of what the source gives"
+        ),
+        Problem::Unusable(what) => format!(
+            "package '{name}' cannot be used: {what}\n  in {place}\n  if that was put there after the package was installed: delete this folder and run 'fogu install'\n  if the package itself has it, 'fogu install' refuses it too: it has to change at its source"
+        ),
+        Problem::Changed(now) => format!(
+            "package '{name}' is not what {LOCK} says: its files changed after it was installed\n  {LOCK}: {expected}\n  {place}: {now}\n  to repair: delete {place} and run 'fogu install', which gets the package again and compares it with {LOCK}\n  (if it is {LOCK} that changed, restore it)"
+        ),
+    }
+}
+
+/// The packages that this process has verified. It is the memory of one process and no file: `fogu test`, which
+/// compiles many files, reads each package once, and nobody else can write here.
+static VERIFIED: Mutex<Vec<Arc<Snapshot>>> = Mutex::new(Vec::new());
+
+/// The files of a package of the lock, or why it is refused. Every command that compiles the code of a package
+/// comes here first, and compiles what comes from here.
+///
+/// The files are read and summed in every process that uses them. Their dates and sizes prove nothing, because
+/// who changes a file can keep both; and a note in the disk that a folder was already verified would be one
+/// more file that who writes in the store can write.
+fn verified(name: &str, folder: &Path, expected: &str) -> Result<Arc<Snapshot>, String> {
+    let all = || VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(root) = super::canonicalize(folder) {
+        if let Some(known) = all().iter().find(|s| s.root == root && s.expected == expected) {
+            return Ok(known.clone());
+        }
+    }
+    let snapshot = Arc::new(inspect(folder, expected).map_err(|problem| refusal(name, folder, expected, &problem))?);
+    all().push(snapshot.clone());
+    Ok(snapshot)
+}
+
+/// For the compiler: the verified files of the package that has `file`, when this process has verified it.
+/// `fogu <package>/<file.fg>` starts in a file of the store.
+pub fn snapshot_of(file: &Path) -> Option<(PathBuf, Arc<dyn crate::frontend::modules::Files>)> {
+    let all = VERIFIED.lock().unwrap_or_else(|e| e.into_inner());
+    let found = all.iter().find(|s| file.starts_with(&s.root))?;
+    Some((found.root.clone(), found.clone() as Arc<dyn crate::frontend::modules::Files>))
+}
+
+/// The copy of a package that a project has in its `fogu_modules/`.
+fn own_copy(root: &Path, name: &str) -> Option<PathBuf> {
+    Some(root.join(MODULES).join(name)).filter(|f| f.is_dir())
 }
 
 impl Locked {
-    /// The folder to compile from, after `verify`: the copy that the project has in `fogu_modules/`, or the
-    /// store. A `link:` is a folder of the user, with no checksum.
-    fn verified(&self, root: &Path, name: &str) -> Result<PathBuf, String> {
-        let own = root.join(MODULES).join(name);
-        let folder = if own.is_dir() { own } else { self.folder(name)? };
+    /// The folder to compile from, and its verified files: the copy that the project has in `fogu_modules/`, or
+    /// the store. A `link:` is a folder of the user, with no checksum, and is read from the disk.
+    fn usable(&self, root: &Path, name: &str) -> Result<(PathBuf, Option<Arc<Snapshot>>), String> {
+        let folder = match own_copy(root, name) {
+            Some(own) => own,
+            None => self.folder(name)?,
+        };
         if !folder.is_dir() {
             return Err(format!("package '{name}' is not installed: run 'fogu install'"));
         }
-        if self.commit != LINKED {
-            verify(name, &folder, &self.integrity)?;
+        if self.commit == LINKED {
+            return Ok((folder, None));
         }
-        Ok(folder)
+        let files = verified(name, &folder, &self.integrity)?;
+        Ok((files.root.clone(), Some(files)))
     }
 }
 
@@ -580,7 +770,7 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
             } else {
                 return Err(format!("'{name}': {} is neither a folder nor a .tar.gz file", from.display()));
             };
-            let sum = integrity(&files)?;
+            let sum = integrity(&files).map_err(|e| format!("'{name}' cannot be installed: {e}"))?;
             if pinned.is_some_and(|l| l.integrity != sum) {
                 return Err(format!("the local package '{name}' changed since it was installed: run 'fogu update {name}' to use what it has now ({})", from.display()));
             }
@@ -629,6 +819,8 @@ fn fetch(name: &str, spec: &str, base: &Path, pinned: Option<&Locked>) -> Result
     };
     let folder = new.folder(name)?;
     if let Some(files) = files.filter(|_| !folder.is_dir()) {
+        // only what is a package enters the store
+        integrity(&files).map_err(|e| format!("'{name}' cannot be installed: {e}"))?;
         std::fs::create_dir_all(folder.parent().expect("the store")).map_err(|e| format!("{}: {e}", folder.display()))?;
         // another `fogu` may have put it there meanwhile: the files are the same
         std::fs::rename(&files, &folder).or_else(|e| if folder.is_dir() { Ok(()) } else { Err(format!("{}: {e}", folder.display())) })?;
@@ -771,7 +963,10 @@ pub(super) struct Installed {
 impl Installed {
     /// Before its native code is built: `locate` only sees the packages that the code imports.
     pub fn verify(&self) -> Result<(), String> {
-        if self.stored { verify(&self.name, &self.folder, &self.integrity) } else { Ok(()) }
+        if self.stored {
+            verified(&self.name, &self.folder, &self.integrity)?;
+        }
+        Ok(())
     }
 }
 
@@ -779,8 +974,10 @@ impl Installed {
 pub(super) fn installed(p: &Project) -> Result<Vec<Installed>, String> {
     let package = |(name, l): (String, Locked)| {
         let downloaded = !Source::parse(&l.spec)?.is_local();
-        let own = p.root.join(MODULES).join(&name);
-        let folder = if own.is_dir() { own } else { l.folder(&name)? };
+        let folder = match own_copy(&p.root, &name) {
+            Some(own) => own,
+            None => l.folder(&name)?,
+        };
         Ok(Installed { name, folder, downloaded, stored: l.commit != LINKED, integrity: l.integrity })
     };
     read_lock(&p.root)?.into_iter().map(package).collect()
@@ -938,16 +1135,23 @@ pub fn audit(args: &[String]) -> Result<bool, String> {
         rows.push((name.clone(), String::new(), None, Some(format!("not in {LOCK}: run 'fogu install'")), object([])));
     }
     for (name, l) in &lock {
-        let own = p.root.join(MODULES).join(name);
-        let folder = if own.is_dir() { own } else { l.folder(name)? };
+        let folder = match own_copy(&p.root, name) {
+            Some(own) => own,
+            None => l.folder(name)?,
+        };
         let linked = l.commit == LINKED;
+        // what every compilation would say
         let problem = if !folder.is_dir() {
             Some("not installed: run 'fogu install'".to_string())
-        } else if linked || l.integrity.is_empty() {
+        } else if linked {
             None
         } else {
-            let now = integrity(&folder)?;
-            (now != l.integrity).then(|| format!("its files changed: {} in {LOCK}, {now} in {}", l.integrity, folder.display()))
+            match inspect(&folder, &l.integrity) {
+                Ok(_) => None,
+                Err(Problem::Unlocked) => Some(format!("{LOCK} has no checksum for it: 'fogu install' writes that of what the source gives")),
+                Err(Problem::Unusable(what)) => Some(format!("{what} (in {})", folder.display())),
+                Err(Problem::Changed(now)) => Some(format!("its files changed: {} in {LOCK}, {now} in {}", l.integrity, folder.display())),
+            }
         };
         let license = project::read(&folder).ok().flatten().and_then(|p| p.license);
         let more = object([("commit", text(&l.commit)), ("source", text(&l.spec)), ("linked", Json::Bool(linked))]);
@@ -986,41 +1190,49 @@ pub fn audit(args: &[String]) -> Result<bool, String> {
 
 /// For the compiler: the package that a file in `dir` imports by name. The first one of: `fogu.lock`, a copy in
 /// `fogu_modules/` of the project, a folder `libs/`, the global packages (`-g`). What comes from a lock is
-/// verified against it (`Locked::verified`), and a dependency of `fogu.json` comes from nowhere else.
+/// verified against it, and is compiled from what was verified (`Locked::usable`); a dependency of `fogu.json`
+/// comes from nowhere else.
 pub fn locate(dir: &Path, name: &str) -> Result<crate::frontend::modules::Package, String> {
     find(dir, name)?.ok_or_else(|| format!("package '{name}' not found: add it with 'fogu add <source>', or write './{name}' for a file"))
 }
 
 /// `None`: nothing has a package with this name.
 fn find(dir: &Path, name: &str) -> Result<Option<crate::frontend::modules::Package>, String> {
+    use crate::frontend::modules::{Files, Package};
     let dir = std::path::absolute(dir).map_err(|e| e.to_string())?;
-    let found = |folder: PathBuf| {
-        let entry = project::read_package(&folder, name).map_err(|e| format!("package '{name}': {e}"))?.entry;
-        Ok(Some(crate::frontend::modules::Package { root: folder, entry }))
+    let found = |(folder, files): (PathBuf, Option<Arc<Snapshot>>)| {
+        // also `fogu.json` is the one that was verified
+        let read = match &files {
+            Some(files) => project::read_package_from(&folder, name, &**files),
+            None => project::read_package(&folder, name),
+        };
+        let entry = read.map_err(|e| format!("package '{name}': {e}"))?.entry;
+        Ok(Some(Package { root: folder, entry, files: files.map(|f| f as Arc<dyn Files>) }))
     };
-    let in_lock = |root: &Path, declared: Option<&String>| -> Result<Option<PathBuf>, String> {
+    let in_lock = |root: &Path, declared: Option<&String>| {
         let lock = read_lock(root)?;
         let locked = lock.get(name).filter(|l| declared.is_none_or(|spec| l.spec == *spec));
-        locked.map(|l| l.verified(root, name)).transpose()
+        locked.map(|l| l.usable(root, name)).transpose()
     };
     let project = project::find(&dir)?;
     let declared = project.as_ref().and_then(|p| p.dependencies.get(name));
     if let Some(p) = &project {
-        if let Some(folder) = in_lock(&p.root, declared)? {
-            return found(folder);
+        if let Some(package) = in_lock(&p.root, declared)? {
+            return found(package);
         }
         if declared.is_some() {
-            return Err(format!("package '{name}' is not installed: run 'fogu install'\n  ({LOCK} does not have it as {MANIFEST} asks for it)"));
+            let lock = p.root.join(LOCK);
+            let why = if lock.is_file() { format!("{LOCK} does not have it as {MANIFEST} asks for it") } else { format!("there is no {LOCK}") };
+            return Err(format!("package '{name}' is not installed: run 'fogu install'\n  ({why})"));
         }
-        // not a dependency: files of the project, as the rest of its code
-        let own = p.root.join(MODULES).join(name);
-        if own.is_dir() {
-            return found(own);
+        // not a dependency, and not in the lock: files of the project, as the rest of its code
+        if let Some(own) = own_copy(&p.root, name) {
+            return found((own, None));
         }
     }
     let home = home()?;
     if let Some(folder) = library(&dir, &home, name) {
-        return found(folder);
+        return found((folder, None));
     }
     in_lock(&home, None)?.map_or(Ok(None), found)
 }
@@ -1135,5 +1347,134 @@ mod tests {
         let sum = integrity(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(sum.unwrap(), "sha256-2242bd6fb8b569e7ce8e2b4f474ea638e3dd2bf5e2a7e3dd32ba6af7f81e50b7");
+    }
+
+    /// A folder with a package, which disappears with the test.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(tag: &str, files: &[(&str, &str)]) -> Folder {
+            let dir = std::env::temp_dir().join(format!("fogu-package-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let folder = Folder(dir);
+            files.iter().for_each(|(file, text)| folder.write(file, text));
+            folder
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let path = self.0.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const FILES: [(&str, &str); 4] = [("fogu.json", "{}"), ("src/lib.fg", "export const a = 1\n"), ("src/more.fg", "export const b = 2\n"), ("data/table.txt", "1 2 3\n")];
+
+    /// What is summed is what the compiler gets, also after the folder changes.
+    #[test]
+    fn the_files_are_read_once() {
+        use crate::frontend::modules::Files;
+        let folder = Folder::new("once", &FILES);
+        let sum = integrity(&folder.0).unwrap();
+        let Ok(files) = inspect(&folder.0, &sum) else { panic!("it is the package of its checksum") };
+        assert!(files.has("src/lib.fg") && files.has("data/table.txt") && !files.has("src") && !files.has("lib.fg"));
+        // the code is in memory: the folder is not asked again
+        folder.write("src/lib.fg", "export const a = 666\n");
+        assert_eq!(files.read("src/lib.fg").unwrap(), "export const a = 1\n");
+        assert!(project::Files::is_file(&files, &files.root.join("src/more.fg")) && !project::Files::is_file(&files, &folder.0.join("../x.fg")));
+        // another file is read when it is asked for, with the whole package: it is refused, because the package is another one now
+        let e = files.read("data/table.txt").unwrap_err();
+        assert!(e.contains("the package changed while it was being compiled"), "{e}");
+        folder.write("src/lib.fg", FILES[1].1);
+        assert_eq!(files.read("data/table.txt").unwrap(), "1 2 3\n");
+        // and stays: it was a file of the lock when it was read
+        folder.write("data/table.txt", "other\n");
+        assert_eq!(files.read("data/table.txt").unwrap(), "1 2 3\n");
+        assert!(files.read("data/none.txt").is_err());
+    }
+
+    /// Beyond what is kept, the code is read as the other files are: never without its checksum.
+    #[test]
+    fn the_code_that_is_not_kept() {
+        use crate::frontend::modules::Files;
+        let folder = Folder::new("kept", &FILES);
+        let sum = integrity(&folder.0).unwrap();
+        // room for `fogu.json` and for the first file of code
+        let Ok(files) = inspect_keeping(&folder.0, &sum, 22) else { panic!("it is the package of its checksum") };
+        let kept = |name: &str| files.files[name].is_some();
+        assert!(kept("fogu.json") && kept("src/lib.fg") && !kept("src/more.fg") && !kept("data/table.txt"));
+        assert_eq!(files.read("src/more.fg").unwrap(), "export const b = 2\n");
+        let Ok(files) = inspect_keeping(&folder.0, &sum, 22) else { panic!("it is the package of its checksum") };
+        folder.write("src/more.fg", "export const b = 666\n");
+        assert!(files.read("src/more.fg").unwrap_err().contains("the package changed while it was being compiled"));
+        assert_eq!(files.read("src/lib.fg").unwrap(), "export const a = 1\n");
+    }
+
+    /// `fogu audit` and the compilation have one answer for a folder.
+    #[test]
+    fn what_is_wrong_with_a_package() {
+        let folder = Folder::new("wrong", &FILES);
+        let sum = integrity(&folder.0).unwrap();
+        assert!(matches!(inspect(&folder.0, ""), Err(Problem::Unlocked)));
+        folder.write("src/new.fg", "");
+        let Err(Problem::Changed(now)) = inspect(&folder.0, &sum) else { panic!("one file more") };
+        assert_eq!(now, integrity(&folder.0).unwrap());
+        let e = verified("p", &folder.0, &sum).err().unwrap();
+        assert!(e.starts_with("package 'p' is not what fogu.lock says: its files changed after it was installed") && e.contains(&sum) && e.contains(&now), "{e}");
+        std::fs::remove_file(folder.0.join("src/new.fg")).unwrap();
+        // one process reads a package once
+        let (first, again) = (verified("p", &folder.0, &sum).unwrap(), verified("p", &folder.0, &sum).unwrap());
+        assert!(Arc::ptr_eq(&first, &again));
+        folder.write("src/lib.fg", "changed after it was verified");
+        assert!(Arc::ptr_eq(&first, &verified("p", &folder.0, &sum).unwrap()));
+        assert!(verified("p", &folder.0, &now).is_err(), "another checksum is another question");
+    }
+
+    /// A package has folders and regular files, with names that are text without `\`.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_package_cannot_have() {
+        use std::os::unix::ffi::OsStrExt;
+        let refused = |change: &dyn Fn(&Path), message: &str| {
+            let folder = Folder::new("rules", &FILES);
+            let sum = integrity(&folder.0).unwrap();
+            change(&folder.0);
+            let e = integrity(&folder.0).unwrap_err();
+            assert!(e.contains(message), "{e}");
+            let Err(Problem::Unusable(same)) = inspect(&folder.0, &sum) else { panic!("{message}") };
+            assert_eq!(same, e);
+            let said = refusal("p", &folder.0, &sum, &Problem::Unusable(same));
+            assert!(said.starts_with("package 'p' cannot be used: ") && !said.contains("changed"), "{said}");
+        };
+        refused(&|dir| std::os::unix::fs::symlink("lib.fg", dir.join("src/alias.fg")).unwrap(), "src/alias.fg is a symbolic link, and a package has only folders and regular files");
+        refused(&|dir| std::os::unix::fs::symlink("/nonexistent", dir.join("nothing")).unwrap(), "nothing is a symbolic link");
+        refused(&|dir| std::os::unix::fs::symlink("..", dir.join("src/up")).unwrap(), "src/up is a symbolic link");
+        // with a `\` a file had the name, in the checksum, of a file in a folder
+        refused(&|dir| std::fs::rename(dir.join("src/more.fg"), dir.join("src\\more.fg")).unwrap(), "has a `\\`");
+        if cfg!(target_os = "linux") {
+            // the names of files are any bytes there
+            refused(&|dir| std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.fg")), "").unwrap(), "is not text (UTF-8)");
+        }
+    }
+
+    /// The checksum is the one that the locks already have, whatever the size of the files.
+    #[test]
+    fn the_checksum_of_a_long_file() {
+        let long: String = "0123456789abcdef".repeat(20_000);
+        let folder = Folder::new("long", &[("a.fg", &long), ("b/empty", "")]);
+        let mut hash = Sha256::new();
+        for (name, content) in [("a.fg", long.as_str()), ("b/empty", "")] {
+            hash.update(name.as_bytes());
+            hash.update([0]);
+            hash.update((content.len() as u64).to_le_bytes());
+            hash.update(content.as_bytes());
+        }
+        assert_eq!(integrity(&folder.0).unwrap(), format!("sha256-{}", hex(hash)));
     }
 }

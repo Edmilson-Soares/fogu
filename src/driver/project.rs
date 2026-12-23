@@ -78,7 +78,7 @@ pub fn init(args: &[String]) -> Result<(), String> {
     }
     let mut name = file_name(&root.file_name().unwrap_or_default().to_string_lossy());
     // a program that is already there
-    let found = entry_in(&root, &name).and_then(|e| Some(e.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/")));
+    let found = entry_in(&root, &name, &Disk).and_then(|e| Some(e.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/")));
     let mut entry = if library { LIBRARY.to_string() } else { found.unwrap_or(ENTRY.to_string()) };
     if asks {
         name = ask("package name", &name)?;
@@ -202,25 +202,56 @@ pub fn root_of(dir: &Path) -> Result<PathBuf, String> {
 
 /// The project in `root` itself, if it is one.
 pub fn read(root: &Path) -> Result<Option<Project>, String> {
-    match read_manifest(root)? {
-        Some(json) => parse(&json, root).map(Some).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
-        None => Ok(None),
-    }
+    read_from(root, &Disk)
 }
 
 /// A folder that may have no `fogu.json`, as some packages do: `name` is that of the import.
 pub fn read_package(root: &Path, name: &str) -> Result<Project, String> {
-    if let Some(project) = read(root)? {
+    read_package_from(root, name, &Disk)
+}
+
+/// The same for the files of a package that were read to memory, which are the ones that were verified.
+pub fn read_package_from(root: &Path, name: &str, files: &dyn Files) -> Result<Project, String> {
+    if let Some(project) = read_from(root, files)? {
         return Ok(project);
     }
-    let entry = entry_in(root, name).ok_or_else(|| format!("'{name}' is not a Fogu package: it has neither {MANIFEST} nor {ENTRY}"))?;
+    let entry = entry_in(root, name, files).ok_or_else(|| format!("'{name}' is not a Fogu package: it has neither {MANIFEST} nor {ENTRY}"))?;
     Ok(Project { root: root.to_path_buf(), name: file_name(name), entry, ..Project::default() })
 }
 
+/// Where the files of a project are read: the disk, or the memory for a package that was verified.
+pub trait Files {
+    fn is_file(&self, file: &Path) -> bool;
+    fn text(&self, file: &Path) -> Result<String, String>;
+}
+
+struct Disk;
+
+impl Files for Disk {
+    fn is_file(&self, file: &Path) -> bool {
+        file.is_file()
+    }
+
+    fn text(&self, file: &Path) -> Result<String, String> {
+        std::fs::read_to_string(file).map_err(|e| e.to_string())
+    }
+}
+
+fn read_from(root: &Path, files: &dyn Files) -> Result<Option<Project>, String> {
+    match manifest_from(root, files)? {
+        Some(json) => parse(&json, root, files).map(Some).map_err(|e| format!("{}: {e}", root.join(MANIFEST).display())),
+        None => Ok(None),
+    }
+}
+
 pub fn read_manifest(root: &Path) -> Result<Option<Json>, String> {
+    manifest_from(root, &Disk)
+}
+
+fn manifest_from(root: &Path, files: &dyn Files) -> Result<Option<Json>, String> {
     let file = root.join(MANIFEST);
-    if !file.is_file() {
-        return match OLD.iter().find(|old| root.join(old).is_file()) {
+    if !files.is_file(&file) {
+        return match OLD.iter().find(|old| files.is_file(&root.join(old))) {
             Some(old) => Err(format!(
                 "{}: the project file is now {MANIFEST}, in JSON\n  'fogu init' in that folder makes one: copy to it the entry, the dependencies, the scripts and the link of {old}, and delete {old}",
                 root.join(old).display()
@@ -228,7 +259,7 @@ pub fn read_manifest(root: &Path) -> Result<Option<Json>, String> {
             None => Ok(None),
         };
     }
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = files.text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let json = Json::parse(&text).map_err(|e| format!("{}:{e}", file.display()))?;
     if !matches!(json, Json::Object(_)) {
         return Err(format!("{}: expected an object: {{ \"name\": \"...\" }}", file.display()));
@@ -255,12 +286,12 @@ pub fn set_dependency(manifest: &mut Json, name: &str, source: Option<&str>) {
 }
 
 /// Where a project starts if `fogu.json` does not say it.
-fn entry_in(root: &Path, name: &str) -> Option<PathBuf> {
+fn entry_in(root: &Path, name: &str, files: &dyn Files) -> Option<PathBuf> {
     let own = format!("{}.fg", name.rsplit('/').next().unwrap_or(name));
-    [ENTRY, "index.fg", "src/main.fg", &own].iter().map(|file| root.join(file)).find(|file| file.is_file())
+    [ENTRY, "index.fg", "src/main.fg", &own].iter().map(|file| root.join(file)).find(|file| files.is_file(file))
 }
 
-fn parse(json: &Json, root: &Path) -> Result<Project, String> {
+fn parse(json: &Json, root: &Path, files: &dyn Files) -> Result<Project, String> {
     let text = |key: &str| match json.get(key) {
         None | Some(Json::Null) => Ok(None),
         Some(Json::Text(text)) => Ok(Some(text.clone())),
@@ -282,7 +313,7 @@ fn parse(json: &Json, root: &Path) -> Result<Project, String> {
     // 0.8 also accepts the key of package.json
     let entry = match text("entry")?.or(text("main")?) {
         Some(entry) => root.join(entry),
-        None => entry_in(root, &name).unwrap_or(root.join(ENTRY)),
+        None => entry_in(root, &name, files).unwrap_or(root.join(ENTRY)),
     };
     let dependencies = texts("dependencies")?;
     if let Some(name) = dependencies.keys().find(|name| !is_package_name(name)) {
@@ -314,7 +345,7 @@ mod tests {
     use super::*;
 
     fn project(text: &str) -> Result<Project, String> {
-        parse(&Json::parse(text).unwrap(), Path::new("/p"))
+        parse(&Json::parse(text).unwrap(), Path::new("/p"), &Disk)
     }
 
     #[test]
