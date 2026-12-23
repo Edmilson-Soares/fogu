@@ -643,6 +643,24 @@ impl crate::frontend::modules::Files for Snapshot {
     fn read(&self, name: &str) -> Result<String, String> {
         String::from_utf8(self.bytes(name)?.to_vec()).map_err(|_| "it is not text (UTF-8)".to_string())
     }
+
+    fn like(&self, name: &str) -> Option<String> {
+        // without capitals and without accents: a letter with its accent is one character, or the letter and
+        // then the accent (U+0300 to U+036F), and both are taken out
+        let plain = |text: &str| {
+            let mut out = String::new();
+            for c in text.chars() {
+                match c {
+                    '\u{300}'..='\u{36f}' => _ = out.pop(),
+                    c if c.is_ascii() => out.push(c.to_ascii_lowercase()),
+                    _ => {}
+                }
+            }
+            out
+        };
+        let wanted = plain(name);
+        self.files.keys().find(|other| other.as_str() != name && plain(other) == wanted).cloned()
+    }
 }
 
 impl project::Files for Snapshot {

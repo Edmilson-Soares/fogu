@@ -195,6 +195,9 @@ pub struct Package {
 pub trait Files: Send + Sync {
     fn has(&self, name: &str) -> bool;
     fn read(&self, name: &str) -> Result<String, String>;
+    /// A file that is not `name` and looks like it: the same letters with other capitals, or with the accents
+    /// written in the other way. Only for the message of a file that was not found.
+    fn like(&self, name: &str) -> Option<String>;
 }
 
 /// The folder of a package in use.
@@ -426,8 +429,8 @@ impl Loader<'_> {
         if spec.starts_with("fogu:") {
             return fail(format!("the standard module '{spec}' is not available yet"), span);
         }
-        let (file, package) = if is_path(spec) {
-            (from.parent().unwrap_or(Path::new(".")).join(spec), None)
+        let (file, package, entry_of) = if is_path(spec) {
+            (from.parent().unwrap_or(Path::new(".")).join(spec), None, None)
         } else {
             let (name, inner) = crate::driver::project::split_package(spec);
             if !crate::driver::project::is_package_name(name) {
@@ -449,7 +452,9 @@ impl Loader<'_> {
                     self.roots.push(Root { path: root.clone(), files: package.files.clone() });
                 }
             }
-            (inner.map_or(package.entry, |inner| package.root.join(inner)), root.filter(|_| package.files.is_some()))
+            // without a file after the name, it is the entry that `fogu.json` of the package says
+            let entry_of = inner.is_none().then_some(name);
+            (inner.map_or(package.entry, |inner| package.root.join(inner)), root.filter(|_| package.files.is_some()), entry_of)
         };
         let outside = || fail(format!("'{spec}' is outside the package"), span);
         let missing = || Diagnostic::new(format!("module '{spec}' not found"), span);
@@ -463,7 +468,19 @@ impl Loader<'_> {
             let file = plain(&file);
             let Some(name) = name_in(root, &file) else { return outside() };
             let name = if files.has(&name) || file.extension().is_some() { name } else { format!("{name}.fg") };
-            return if files.has(&name) { Ok(root.join(name)) } else { Err(missing()) };
+            if files.has(&name) {
+                return Ok(root.join(name));
+            }
+            // the names of the files of a package are those of its checksum, in every system: one that only this
+            // system would take for the same is not the file, and the message says which one there is
+            let error = match entry_of {
+                Some(package) => Diagnostic::new(format!("package '{package}': its fogu.json says that its entry is '{name}', and the package has no file with this name"), span),
+                None => missing(),
+            };
+            return Err(match files.like(&name) {
+                Some(other) => error.with_note(format!("the package has '{other}': the names of its files are compared exactly, with their capitals and accents")),
+                None => error,
+            });
         }
         let found = if file.is_file() || file.extension().is_some() { file } else { file.with_extension("fg") };
         let found = canonicalize(&found).map_err(|_| missing())?;
