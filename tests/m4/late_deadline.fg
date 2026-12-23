@@ -1,0 +1,41 @@
+// Expired timers go on in the order of their deadlines, not of their times: a 10 ms timer, and 5 ms later
+// one of 7 ms, whose deadline is 2 ms after the other's. late.fg cannot tell the two orders apart.
+//
+// The 5 ms are measured, so a pause of the machine only makes the gap longer. An attempt counts if the second
+// timer started more than 3 ms after the first (so its deadline is later) and before the first one ended (the
+// 9 ms between the start of the first `fg` and the end of the second leave a margin): otherwise both
+// orders would give 10 and then 7, and the program tries again.
+import * as time from "fogu:time"
+
+fn sleeper(ms: int, out: chan<int>) { select { case <-timeout(ms): out <- ms } }
+fn busy(s: float) {
+    const start = time.monotonic()
+    while time.monotonic() - start < s { }
+}
+
+/// true if the attempt tells the two orders apart.
+fn attempt(order: &mut list<int>): bool {
+    const out = chan<int>(0)
+    const t0 = time.monotonic()
+    fg sleeper(10, out)
+    const t1 = time.monotonic()
+    busy(0.005)
+    const t2 = time.monotonic()
+    fg sleeper(7, out)
+    const t3 = time.monotonic()
+    busy(0.05)
+    order.push(<-out ?? 0)
+    order.push(<-out ?? 0)
+    return t2 - t1 > 0.003 && t3 - t0 < 0.009
+}
+
+fn main() {
+    for tries in 0..50 {
+        let order: list<int> = []
+        if attempt(&mut order) {
+            for ms in order { print(ms) }
+            return
+        }
+    }
+    print("in 50 attempts, the second timer never started 3 to 9 ms after the first")
+}

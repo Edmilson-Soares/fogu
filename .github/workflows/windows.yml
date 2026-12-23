@@ -57,8 +57,22 @@ jobs:
           FOGU_CC=clang scripts/smoke.sh target/x86_64-pc-windows-msvc/release/fogu.exe || status=1
           exit $status
 
+      # `link` with every language: the test of Zig and Go fails without them (FOGU_REQUIRE_NATIVE); Go uses MinGW
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Zig
+        run: |
+          python -m pip install --target "$RUNNER_TEMP/ziglang" ziglang==0.17.1
+          echo "$RUNNER_TEMP/ziglang/ziglang" >> "$GITHUB_PATH"
+
       - name: Test
-        run: cargo test --release --locked --no-fail-fast
+        run: |
+          zig version && go version
+          cargo test --release --locked --no-fail-fast
+        env:
+          FOGU_REQUIRE_NATIVE: zig,go
 
       - name: Test the standard modules
         if: success() || failure()
