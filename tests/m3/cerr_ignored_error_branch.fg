@@ -1,0 +1,9 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn main() {
+    for i in 0..2 {
+        if i == 1 { check(i) }
+    }
+}

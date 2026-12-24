@@ -141,6 +141,8 @@ fn check_as_json() {
     assert!(text.starts_with("{\"file\":\"new.fg\",\"line\":2,\"column\":18,\"endLine\":2,"), "{text}");
     // a module has no `main`
     assert_eq!(check(&["--lib", "m.fg"], "export fn f(): int { return 1 }\n"), (0, String::new()));
+    // an exported error is for the importers to check
+    assert_eq!(check(&["--lib", "m.fg"], "export const NotFound = error(\"not found\")\n"), (0, String::new()));
     let (_, text) = check(&["--lib", "m.fg"], "export fn f(): int { return \"a\\\\b\" }\n");
     assert!(text.contains("\"line\":1"), "{text}");
     // an error in an imported file says which one

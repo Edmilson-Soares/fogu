@@ -1,0 +1,22 @@
+// `const _ = <call>` discards on purpose, as often as needed, with or without a type, and also with `let`.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+struct C { n = 0
+ fn check(): error { return error("from a method") } }
+fn main() {
+    const _ = check(1)
+    const _ = check(2)
+    const _: error = check(3)
+    const _: error = check(4)
+    let _ = check(5)
+    const c = new C()
+    const _ = c.check()
+    const f = check
+    const _ = f(6)
+    {
+        const _ = check(7)
+    }
+    print("end")
+}

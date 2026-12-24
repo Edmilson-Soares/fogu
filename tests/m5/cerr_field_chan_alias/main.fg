@@ -1,0 +1,7 @@
+// the element type is imported under another name: the hint gives no example
+import { P as Q } from "./lib"
+struct B { c: chan<Q> }
+fn main() {
+    const b = new B()
+    print("ok")
+}

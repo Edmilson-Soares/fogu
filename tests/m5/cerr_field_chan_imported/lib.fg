@@ -1,0 +1,1 @@
+export struct P { x = 0 }

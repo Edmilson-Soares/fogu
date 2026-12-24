@@ -1,0 +1,5 @@
+struct A { c: chan<int> }
+fn main() {
+    let a = new A()
+    a.c <- 1
+}

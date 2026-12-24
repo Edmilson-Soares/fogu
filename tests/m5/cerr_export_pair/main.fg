@@ -1,0 +1,3 @@
+// the importer reads only the value: the exported error is lost
+import * as m from "./lib"
+fn main() { print(m.v) }

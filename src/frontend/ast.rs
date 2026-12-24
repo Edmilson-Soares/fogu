@@ -214,6 +214,9 @@ pub struct Program {
     pub inner_names: std::collections::HashSet<String>,
     /// The `const` of the imported modules: text in them is copied by who reads it, and never moved.
     pub constants: std::collections::HashSet<String>,
+    /// The exported top-level variables of every module (by their names in the linked program): who
+    /// reads them is outside the module.
+    pub exported_vars: std::collections::HashSet<String>,
 }
 
 /// `import d from "p"`, `import * as n from "p"`, `import { a, b as c } from "p"`.

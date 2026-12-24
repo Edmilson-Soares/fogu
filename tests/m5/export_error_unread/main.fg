@@ -1,0 +1,6 @@
+// the importer does not read the exported error
+import * as m from "./lib"
+fn main() {
+    const e = m.find(1)
+    if e == nil { print("found") }
+}

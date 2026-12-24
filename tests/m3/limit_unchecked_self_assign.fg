@@ -1,0 +1,13 @@
+// Known limitation, see docs/M3.md (the unchecked error rule): the compiler accepts this program
+// although an error is lost. It flips to a refusal when the flow analysis lands; then this test becomes
+// a cerr_ test.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// any mention counts as a check: assigning the error to itself
+fn main() {
+    let e = check(1)
+    e = e
+    print("end")
+}

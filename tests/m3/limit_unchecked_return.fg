@@ -1,0 +1,17 @@
+// Known limitation, see docs/M3.md (the unchecked error rule): the compiler accepts this program
+// although an error is lost. It flips to a refusal when the flow analysis lands; then this test becomes
+// a cerr_ test.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// an early `return` before the check is not seen: on that path the error is never read
+fn run(n: int): int {
+    const e = check(n)
+    if n > 0 { return 0 }
+    if e != nil { print(e) }
+    return 1
+}
+fn main() {
+    print(run(1))
+}

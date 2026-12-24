@@ -1,0 +1,10 @@
+// only the exported top-level variable is left to the importers: a local of the same name is checked
+export const NotFound = error("not found")
+fn check(n: int): error {
+    if n > 0 { return error("bad") }
+    return nil
+}
+export fn f(): int {
+    const NotFound = check(1)
+    return 1
+}

@@ -548,6 +548,11 @@ struct Frame {
     returns: Vec<(Type, Span)>,
     /// The function returns `(T, error)`.
     fallible: bool,
+    /// The first `?` on a pair in a function without an annotation that returns no pair: refused at the
+    /// end, when the types of its returns say which hint fits.
+    pair_try: Option<Span>,
+    /// A default value of a field is being checked, in the frame of the function that has the `new`.
+    in_default: bool,
     /// Compound results that are only valid after the error is checked.
     unchecked: Vec<(usize, usize)>,
     /// `T?` locals known not to be `nil` at this point.
@@ -782,6 +787,19 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 }
                 Type::Array(..) if f.default.is_none() => {
                     return fail(format!("the array field '{}' needs a default value", f.name), f.span)
+                }
+                // no zero value: an empty channel would be shared by nothing, and U+0000 is not a valid char
+                Type::Chan(t) if f.default.is_none() => {
+                    // the type as it is written (`String`, not the `str` of a key); a struct may be imported
+                    // under another name, which is not known here, so then there is no example
+                    if has_struct(*t) {
+                        return fail(format!("field '{}' needs a default value: a new channel of its type, '= chan<...>()'", f.name), f.span);
+                    }
+                    let written = f.ty.as_ref().map_or_else(|| format!("chan<{}>", t.name()), |w| w.0.clone());
+                    return fail(format!("field '{}' needs a default value, e.g. = {written}()", f.name), f.span)
+                }
+                Type::Char if f.default.is_none() => {
+                    return fail(format!("field '{}' needs a default value, e.g. = 'a'", f.name), f.span)
                 }
                 _ => {}
             }
@@ -1076,19 +1094,26 @@ fn always_exits(stmts: &[Stmt]) -> bool {
 }
 
 fn has_return_pair(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::ReturnPair(..) => true,
-        StmtKind::Select { cases, default } => {
-            cases.iter().any(|c| has_return_pair(&c.body)) || default.as_ref().is_some_and(|b| has_return_pair(b))
-        }
-        StmtKind::If { then, els, .. } => has_return_pair(then) || has_return_pair(els),
-        StmtKind::While { body, .. }
-        | StmtKind::Loop { body }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForIn { body, .. }
-        | StmtKind::Block(body)
-        | StmtKind::Unsafe(body) => has_return_pair(body),
-        _ => false,
+    any_stmt(stmts, &|k| matches!(k, StmtKind::ReturnPair(..)))
+}
+
+/// A statement of the body, also inside blocks, that satisfies `f` (not inside functions that are values).
+fn any_stmt(stmts: &[Stmt], f: &dyn Fn(&StmtKind) -> bool) -> bool {
+    stmts.iter().any(|s| {
+        f(&s.kind)
+            || match &s.kind {
+                StmtKind::Select { cases, default } => {
+                    cases.iter().any(|c| any_stmt(&c.body, f)) || default.as_ref().is_some_and(|b| any_stmt(b, f))
+                }
+                StmtKind::If { then, els, .. } => any_stmt(then, f) || any_stmt(els, f),
+                StmtKind::While { body, .. }
+                | StmtKind::Loop { body }
+                | StmtKind::For { body, .. }
+                | StmtKind::ForIn { body, .. }
+                | StmtKind::Block(body)
+                | StmtKind::Unsafe(body) => any_stmt(body, f),
+                _ => false,
+            }
     })
 }
 
@@ -1410,6 +1435,65 @@ pub fn global_root(e: &TExpr) -> bool {
     }
 }
 
+/// A struct anywhere in the type.
+fn has_struct(t: Type) -> bool {
+    match t {
+        Type::Struct(..) => true,
+        Type::List(t) | Type::Array(t, _) | Type::Optional(t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => has_struct(*t),
+        Type::Map(k, v) => has_struct(*k) || has_struct(*v),
+        Type::Fn(f) => f.params.iter().any(|p| has_struct(*p)) || has_struct(f.ret),
+        _ => false,
+    }
+}
+
+/// A value that is an error, or may be one: it is not ignored.
+fn carries_error(t: Type) -> bool {
+    matches!(t, Type::Error | Type::Optional(Type::Error))
+}
+
+/// The refusal of `?` on a pair in a function without an annotation that returns no pair, by what its
+/// returns give: a value (so a pair is meant), only errors and `nil` (so `: error` is), or nothing known.
+fn try_hint(returns: &[(Type, Span)], short: bool) -> String {
+    let start = "'?' needs a function that returns (T, error) or error";
+    // `return` alone gives `Unit`, and `return nil` an unknown `T?`: neither is a value
+    let value = returns.iter().map(|r| r.0).find(|t| !matches!(t, Type::Error | Type::Optional(Type::Unknown) | Type::Unknown | Type::Unit));
+    let unknown = returns.iter().any(|r| r.0 == Type::Unknown);
+    let bare = returns.iter().any(|r| r.0 == Type::Unit);
+    match value {
+        Some(v) if short => format!("{start}: this one returns {}; write it as 'fn(...) {{ return value, nil }}'", v.name()),
+        Some(v) => format!("{start}: this one returns {}, so return it with the error, 'return value, nil'", v.name()),
+        // a `=>` function has no annotation
+        None if short => format!("{start}: write it as 'fn(...): error {{ return ... }}'"),
+        None if !unknown && bare => {
+            format!("{start}: this one returns nothing, so annotate it ': error', and write 'return nil' for each 'return' and at its end")
+        }
+        None if !unknown && !returns.is_empty() => format!("{start}: this one returns only error or nil, so annotate it ': error'"),
+        None => format!("{start}: annotate it ': error' to pass the error up, or make it return a pair with 'return value, nil'"),
+    }
+}
+
+/// Why an error received in `name` is not checked by the statements after it, if it is not:
+/// it is never read, or it is replaced before it is read.
+fn unchecked_error(name: &str, rest: &[Stmt]) -> Option<String> {
+    let mentions = |s: &Stmt| {
+        let mut used = HashSet::new();
+        names_in(std::slice::from_ref(s), HashSet::new(), &mut used);
+        used.contains(name)
+    };
+    match rest.iter().find(|s| mentions(s)) {
+        None => Some(format!("the error '{name}' is never used: check it, or write '_' to discard it")),
+        Some(Stmt { kind: StmtKind::Assign { name: n, op: None, value }, .. }) if n == name && {
+            let mut used = HashSet::new();
+            names_in_expr(value, &HashSet::new(), &mut used);
+            !used.contains(name)
+        } =>
+        {
+            Some(format!("the error '{name}' is replaced before it is checked: check it first, or write '_' to discard it"))
+        }
+        Some(_) => None,
+    }
+}
+
 /// An error is not ignored: the pair can only be received with `v, err` or `?`.
 fn not_fallible(t: &TExpr) -> R<()> {
     if matches!(t.ty, Type::Fallible(_)) {
@@ -1499,6 +1583,9 @@ impl<'a> Checker<'a> {
         }
         let mut body = self.stmts(&mut fr, &f.body)?;
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
+        if let Some(at) = fr.pair_try {
+            return fail(try_hint(&fr.returns, f.short), at);
+        }
 
         let mut ret = fr.declared_ret;
         if ret.is_none() {
@@ -1509,6 +1596,8 @@ impl<'a> Checker<'a> {
                     (Some(a), b) if a.is_text() && b.is_text() => Type::String,
                     (Some(a), Type::Unknown) => a,
                     (Some(Type::Unknown), b) => b,
+                    // an error already can be nil: `return error(...)` and `return nil` give `error`
+                    (Some(Type::Error), Type::Optional(Type::Unknown)) | (Some(Type::Optional(Type::Unknown)), Type::Error) => Type::Error,
                     (Some(Type::Optional(Type::Unknown)), b @ Type::Optional(_)) => b,
                     (Some(a @ Type::Optional(_)), Type::Optional(Type::Unknown)) => a,
                     (Some(Type::Optional(Type::Unknown)), b) => Type::Optional(intern(b)),
@@ -1516,7 +1605,13 @@ impl<'a> Checker<'a> {
                     (Some(a @ Type::Optional(t)), b) if *t == b || (*t == Type::String && b == Type::Str) => a,
                     (Some(a), b @ Type::Optional(t)) if *t == a || (*t == Type::String && a == Type::Str) => b,
                     (Some(a), b) => {
-                        return fail(format!("'{}' returns both {} and {}", f.name, a.name(), b.name()), at)
+                        // `check()?` (or `return error(...)`) and `return 5`: a value with its error is a pair
+                        let hint = if a == Type::Error || b == Type::Error {
+                            ": to return a value and an error, return pairs, 'return value, nil' and 'return nil, err'"
+                        } else {
+                            ""
+                        };
+                        return fail(format!("'{}' returns both {} and {}{hint}", f.name, a.name(), b.name()), at);
                     }
                 });
             }
@@ -1533,9 +1628,21 @@ impl<'a> Checker<'a> {
         if let Type::Ref(..) = value {
             return fail("references cannot be returned", f.span);
         }
+        // as the annotation `(error, error)` is refused
+        if fallible && value == Type::Error {
+            let fix = "return the error alone (': error', with 'return error(...)' and 'return nil'), or, for two errors, a struct with two error fields";
+            // a parameter without a type: it is these arguments that make the value an error
+            if f.params.iter().any(|p| p.ty.is_none()) && span != f.span {
+                return fail(format!("with these arguments, '{}' would return (error, error): {fix}", f.name), span);
+            }
+            return fail(format!("a function cannot return (error, error): {fix}"), f.span);
+        }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ret != Type::Unit && !always_returns(&f.body) {
-            return fail(format!("'{}' does not return a value on every path", f.name), f.span);
+            let who = if f.name == "fn" { "this function".to_string() } else { format!("'{}'", f.name) };
+            // `fn f() { check()? }`: passing an error up with `?` makes it a function that returns `error`
+            let hint = if ret == Type::Error { ": it returns error, so it must end with 'return nil'" } else { "" };
+            return fail(format!("{who} does not return a value on every path{hint}"), f.span);
         }
         convert_returns(&mut body, value, f.span)?;
         let t = &mut self.functions[id];
@@ -1552,13 +1659,27 @@ impl<'a> Checker<'a> {
         for (i, s) in stmts.iter().enumerate() {
             self.stmt(fr, s, &mut out)?;
             // receiving an error and never looking at it is the same as ignoring it
-            if let StmtKind::LetPair { error, .. } = &s.kind {
-                if error != "_" && !self.shared.contains(error) {
-                    let mut used = HashSet::new();
-                    names_in(&stmts[i + 1..], HashSet::new(), &mut used);
-                    if !used.contains(error) {
-                        return fail(format!("the error '{error}' is never used: check it, or write '_' to discard it"), s.span);
-                    }
+            let received = match &s.kind {
+                StmtKind::LetPair { error, .. } => Some(error),
+                // `const e = check()`: a call that returns only an error
+                StmtKind::Let { name, init, .. }
+                    if matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..))
+                        && fr.scopes.last().and_then(|sc| sc.get(name)).is_some_and(|v| carries_error(v.ty)) =>
+                {
+                    Some(name)
+                }
+                _ => None,
+            };
+            // a global that functions use may be read there; a local with the same name is checked
+            let global = |e: &str| fr.scopes.last().and_then(|sc| sc.get(e)).is_some_and(|v| matches!(v.place, Place::Global(_)));
+            // an error made here and exported, `export const NotFound = error("not found")`, is for the
+            // importers to check; an exported pair, or an exported result of a call that may fail, is
+            // checked like a local
+            let made = matches!(&s.kind, StmtKind::Let { init, .. } if matches!(&init.kind, ExprKind::Call(n, _) if n == "error"));
+            let exported = |e: &str| made && self.prog.exported_vars.contains(e);
+            if let Some(error) = received.filter(|e| *e != "_" && !global(e) && !exported(e)) {
+                if let Some(why) = unchecked_error(error, &stmts[i + 1..]) {
+                    return fail(why, s.span);
                 }
             }
         }
@@ -1801,7 +1922,7 @@ impl<'a> Checker<'a> {
     ) -> R<()> {
         let (value, error) = names;
         if matches!(init.kind, ExprKind::Try(_)) {
-            return fail("'?' already takes the error: write 'const v = f()?'", init.span);
+            return fail("'?' already takes the error: write 'const v = f()?', or 'f()?' alone when f returns only error", init.span);
         }
         let call = self.expr(fr, init)?;
         let Type::Fallible(ty) = call.ty else {
@@ -1850,6 +1971,20 @@ impl<'a> Checker<'a> {
 
     fn stmt(&mut self, fr: &mut Frame, s: &Stmt, out: &mut Vec<TStmt>) -> R<()> {
         match &s.kind {
+            // `const _ = f()`: the result is discarded on purpose, as many times as needed
+            // (with or without a type; `_` is not a variable after it)
+            StmtKind::Let { name, ty, init, .. }
+                if name == "_" && matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) =>
+            {
+                let v = match ty {
+                    Some(t) => {
+                        let want = annotation(t, &self.names)?;
+                        self.value_as(fr, init, want)?
+                    }
+                    None => self.value(fr, init)?,
+                };
+                out.push(TStmt::Expr(v));
+            }
             StmtKind::Let { name, mutable, ty, init } => {
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = want.is_none() && self.promoted.contains(&s.span);
@@ -2066,6 +2201,24 @@ impl<'a> Checker<'a> {
                 _ => {
                     let t = self.expr(fr, e)?;
                     not_fallible(&t)?;
+                    if carries_error(t.ty) {
+                        let is_call = |e: &Expr| matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..));
+                        let calls = match &e.kind {
+                            ExprKind::Ternary(_, a, b) => is_call(a) || is_call(b),
+                            _ => false,
+                        };
+                        return fail(
+                            if is_call(e) {
+                                "this error is ignored: check it with 'const e = ...' and 'if e != nil', propagate it with '?', or discard it on purpose with 'const _ = ...'"
+                            } else if calls {
+                                // `const _ = c ? f() : g()` is a variable `_`, once per block; a call is discarded as often as needed
+                                "this error is ignored: check it with 'const e = ...' and 'if e != nil', or discard each call on purpose with 'const _ = f()'"
+                            } else {
+                                "this error is ignored: the statement does nothing with it; check it with 'if e != nil', or remove the statement"
+                            },
+                            t.span,
+                        );
+                    }
                     out.push(TStmt::Expr(t));
                 }
             },
@@ -2453,7 +2606,7 @@ impl<'a> Checker<'a> {
             if let Some(t) = f.params.iter().find(|t| matches!(t, Type::Ref(..) | Type::Str | Type::Ptr(..))) {
                 return fail(format!("a task cannot take {}: it would borrow from its creator", t.name()), e.span);
             }
-            if matches!(f.ret, Type::Fallible(_)) {
+            if matches!(f.ret, Type::Fallible(_)) || carries_error(f.ret) {
                 return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
             }
             return Ok(call);
@@ -2489,7 +2642,7 @@ impl<'a> Checker<'a> {
             values.push(v);
         }
         let (id, ret) = self.instantiate(idx, types, e.span)?;
-        if matches!(ret, Type::Fallible(_)) {
+        if matches!(ret, Type::Fallible(_)) || carries_error(ret) {
             return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
         }
         Ok(TExpr { kind: TKind::Call(id, values), ty: ret, span: e.span })
@@ -3469,9 +3622,11 @@ impl<'a> Checker<'a> {
                     // it is of the place of the struct: the variables around `new` are not seen there
                     let scopes = std::mem::replace(&mut fr.scopes, vec![HashMap::new()]);
                     let in_function = std::mem::replace(&mut fr.in_function, true);
+                    let in_default = std::mem::replace(&mut fr.in_default, true);
                     let v = self.value_as(fr, d, *ty);
                     fr.scopes = scopes;
                     fr.in_function = in_function;
+                    fr.in_default = in_default;
                     self.depth -= 1;
                     v?
                 }
@@ -3481,7 +3636,24 @@ impl<'a> Checker<'a> {
                     Type::Float | Type::F32 => zero(TKind::Float(0.0)),
                     Type::Optional(_) | Type::Error => zero(TKind::Nil),
                     Type::Bytes => no_bytes(span),
-                    _ => zero(TKind::Int(0)),
+                    // like `= []` and `= {}`: the field owns an empty container
+                    Type::List(_) => zero(TKind::ListNew(Vec::new())),
+                    Type::Map(..) => zero(TKind::MapNew(Vec::new())),
+                    Type::Int | Type::Sized(_) | Type::Ptr(..) => zero(TKind::Int(0)),
+                    // a function field without a value stops cleanly when it is called
+                    Type::Fn(_) => zero(TKind::Int(0)),
+                    // refused by the field rules (no default) or never a field
+                    Type::Struct(..)
+                    | Type::Array(..)
+                    | Type::Chan(_)
+                    | Type::Char
+                    | Type::Str
+                    | Type::Ref(..)
+                    | Type::Fallible(_)
+                    | Type::Unit
+                    | Type::Unknown => {
+                        return fail(format!("internal compiler error: field of type {} has no zero value", ty.name()), span)
+                    }
                 },
             });
         }
@@ -3772,14 +3944,35 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Duration(_) => fail("a duration is only used in 'timeout(...)' for now", e.span),
             ExprKind::Try(inner) => {
-                if fr.in_function && !fr.fallible {
-                    return fail("'?' needs a function that returns (T, error)", e.span);
-                }
                 let call = self.expr(fr, inner)?;
-                let Type::Fallible(ty) = call.ty else {
-                    return fail("'?' needs a call that returns (T, error)", e.span);
+                // `f()?` with `f(): error` stops on the error and gives nothing
+                let ty = match call.ty {
+                    Type::Fallible(ty) => *ty,
+                    Type::Error if matches!(inner.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) => Type::Unit,
+                    // a recursive call of a function without an annotation: its type is not known yet
+                    Type::Unknown => {
+                        return fail("'?' on a call whose type is not known yet (a recursive call): annotate the function, e.g. ': error' or ': (int, error)'", e.span)
+                    }
+                    _ => return fail("'?' needs a call that returns (T, error) or error", e.span),
                 };
-                let ty = *ty;
+                if fr.in_function && !fr.fallible && fr.declared_ret != Some(Type::Error) {
+                    match fr.declared_ret {
+                        // a function without an annotation that passes an error up returns `error`
+                        None if call.ty == Type::Error => fr.returns.push((Type::Error, e.span)),
+                        // in the default value of a field (also with `new` in `main`): refused there
+                        None if fr.in_default => {
+                            return fail(
+                                "'?' needs a function that returns (T, error) or error: this one is in the default value of a field, and the function that makes the struct does not return an error; give the field its value after 'new'",
+                                e.span,
+                            )
+                        }
+                        // which hint fits depends on what it returns: see `try_hint`
+                        None => {
+                            fr.pair_try.get_or_insert(e.span);
+                        }
+                        Some(_) => return fail("'?' needs a function that returns (T, error) or error", e.span),
+                    }
+                }
                 t(TKind::Try(Box::new(call), scoped(fr, 0)), ty)
             }
             ExprKind::Template(parts) => {
@@ -4047,7 +4240,7 @@ fn convert_returns(stmts: &mut [TStmt], ret: Type, span: Span) -> R<()> {
     for s in stmts {
         match s {
             // the `nil` of an inferred `return` adopts the final type
-            TStmt::Return(Some(v), _) if matches!(v.kind, TKind::Nil) && matches!(ret, Type::Optional(_)) => v.ty = ret,
+            TStmt::Return(Some(v), _) if matches!(v.kind, TKind::Nil) && matches!(ret, Type::Optional(_) | Type::Error) => v.ty = ret,
             TStmt::Return(Some(v), _) => {
                 let dummy = TExpr { kind: TKind::Bool(false), ty: Type::Bool, span };
                 let taken = std::mem::replace(v, dummy);

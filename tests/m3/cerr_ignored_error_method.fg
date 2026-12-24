@@ -1,0 +1,9 @@
+struct C { n = 0
+ fn check(): error {
+     if self.n == 0 { return error("empty") }
+     return nil
+ } }
+fn main() {
+    const c = new C()
+    c.check()
+}

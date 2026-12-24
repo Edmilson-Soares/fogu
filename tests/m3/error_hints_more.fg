@@ -1,0 +1,35 @@
+// Each hint of the compiler for these cases compiles and runs.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// "this one returns a value, so return it with the error, 'return value, nil'"
+fn next(n: int) {
+    const h = half(n)?
+    return h + 1, nil
+}
+// "'?' on a call whose type is not known yet (a recursive call): annotate the function, e.g. ': error'"
+fn down(n: int): error {
+    if n == 0 { return check(1) }
+    down(n - 1)?
+    return nil
+}
+fn main() {
+    const v, err = next(4)
+    print(v, err)
+    const w, err2 = next(3)
+    print(w, err2)
+    print(down(3))
+    // "discard each call on purpose with 'const _ = f()'": a ternary of two calls becomes an if
+    const n = 1
+    if n > 0 {
+        const _ = check(1)
+    } else {
+        const _ = check(0)
+    }
+    print("end")
+}

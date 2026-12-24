@@ -1,0 +1,9 @@
+half 0
+nil
+error: bad 3
+error: odd -3
+-2 nil
+0 error: bad 2
+nil error: bad 5
+nil error: bad 6
+end

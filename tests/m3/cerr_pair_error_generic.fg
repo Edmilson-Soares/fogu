@@ -1,0 +1,21 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// 'g' returns an error here, so 'apply' would return (error, error): the call is pointed at
+fn apply(g, n: int) {
+    const v = g(n)
+    return v, nil
+}
+fn main() {
+    const a, b = apply(fn(k: int): int { return k + 1 }, 2)
+    if b != nil { print("b") }
+    print(a)
+    const c, d = apply(fn(k: int): error { return check(k) }, 2)
+    if d != nil { print("d") }
+    print(c)
+}

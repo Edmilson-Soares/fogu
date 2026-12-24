@@ -1,0 +1,15 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// the branches are variables, not calls: there is no call to discard
+fn main() {
+    const n = 1
+    const a = check(1)
+    const b = check(0)
+    n > 0 ? a : b
+}

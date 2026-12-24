@@ -1,0 +1,8 @@
+// no annotation: it returns `error(...)` and `nil`, so its type is `error`
+fn inferred(n: int) {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn main() {
+    fg inferred(1)
+}

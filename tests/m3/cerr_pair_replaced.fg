@@ -1,0 +1,9 @@
+fn half(n: int): (int, error) {
+    if n % 2 == 1 { return nil, error("odd") }
+    return n / 2, nil
+}
+fn main() {
+    let v, err = half(3)
+    err = nil
+    print(v, err)
+}

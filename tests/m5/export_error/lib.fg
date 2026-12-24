@@ -1,0 +1,6 @@
+// an exported error is read by the modules that import it: it is not checked here
+export const NotFound = error("not found")
+export fn find(n: int): error {
+    if n > 3 { return error("no such item") }
+    return nil
+}
