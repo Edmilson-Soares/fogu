@@ -180,8 +180,10 @@ export fn redirect(to: str): Response {
 // errors are for the client: their text starts with a seal, an HMAC of "<status>: <message>" with a key that
 // the runtime made at random when the program started. A text from outside cannot make one, and one that
 // leaks only fits that same text: changing it makes a 500. If the system has no random source nothing is
-// public. Until an error has a code of its own.
+// public. Until an error has a code of its own. A status outside 400..599 is not one for an error: such an
+// error is not sealed, and the client receives a 500.
 export fn problem(status: int, message: str): error {
+    if status < 400 || status > 599 { return error(`${status}: ${message}`) }
     unsafe { return error(String(fogu_http_seal(`${status}: ${message}`))) }
 }
 
@@ -198,11 +200,19 @@ fn failure(message: str): Response {
     unsafe { sealed = fogu_http_verifies(message) != 0 }
     if sealed {
         // after the seal: "\x01http:", 64 hex digits and "\x01"
+        // then exactly three ASCII digits and ": "
         const given = message.slice(71)
         if given.slice(3, 5) == ": " {
             let status = 0
-            for digit in given.slice(0, 3).chars() { status = status * 10 + "0123456789".index_of(digit) }
-            if status >= 400 && status < 600 { return explained(status, given.slice(5)) }
+            let digits = 0
+            for c in given.slice(0, 3).chars() {
+                const digit = "0123456789".index_of(c)
+                if digit >= 0 {
+                    status = status * 10 + digit
+                    digits = digits + 1
+                }
+            }
+            if digits == 3 && status >= 400 && status < 600 { return explained(status, given.slice(5)) }
         }
     }
     unsafe { stderr.writeLine("http: " + String(fogu_http_logged(message))) }

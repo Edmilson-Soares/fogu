@@ -539,13 +539,24 @@ const SEAL_END: u8 = 1;
 /// "\x01http:", 64 hex digits and "\x01".
 const SEAL: usize = SEAL_START.len() + 64 + 1;
 
+type Fill = fn(&mut [u8]) -> Result<(), getrandom::Error>;
+
 fn key() -> Option<&'static [u8; 32]> {
     static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| made_key(getrandom::fill)).as_ref()
+    key_in(&KEY, getrandom::fill, |line| crate::runtime::output::Stream::Error.write(line))
 }
-fn made_key(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 32]> {
+/// The key in `lock`, made the first time: so `say` is told at most once that there is none.
+fn key_in<'a>(lock: &'a std::sync::OnceLock<Option<[u8; 32]>>, fill: Fill, say: impl FnOnce(&str)) -> Option<&'a [u8; 32]> {
+    lock.get_or_init(|| made_key(fill, say)).as_ref()
+}
+/// What the log of the server says, once, when the system gives no random bytes.
+const NO_KEY: &str = "http: no random source is available, so every http.problem answers 500\n";
+fn made_key(fill: Fill, say: impl FnOnce(&str)) -> Option<[u8; 32]> {
     let mut key = [0u8; 32];
-    fill(&mut key).ok()?;
+    if fill(&mut key).is_err() {
+        say(NO_KEY);
+        return None;
+    }
     Some(key)
 }
 
@@ -598,11 +609,18 @@ fn verifies(key: Option<&[u8; 32]>, message: &[u8]) -> bool {
 }
 
 per_thread! { static SEALED: Buffer = Buffer::new(); }
+/// Of the room of `SEALED`, what is kept from one problem to the next.
+const KEPT: usize = 64 << 10;
 /// The text of an error of `http.problem(status, message)`: `text` is "<status>: <message>".
 #[no_mangle]
 pub unsafe extern "C" fn fogu_http_seal(text: Str) -> Str {
-    SEALED.get().set(sealed(key(), bytes(text)));
-    SEALED.get().pointer()
+    let buffer = SEALED.get();
+    // The program copies the text after the call, so a huge one is let go at the next problem of the thread.
+    if buffer.0.capacity() > KEPT {
+        buffer.0 = Vec::new();
+    }
+    buffer.set(sealed(key(), bytes(text)));
+    buffer.pointer()
 }
 /// 1 if the error is public: its text after the first `SEAL` characters is "<status>: <message>".
 #[no_mangle]
@@ -637,14 +655,18 @@ fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 const LOGGED: usize = 4096;
 
 /// An error for the log of the server, on one line: a problem whose seal verifies is shown as "problem: " and
-/// its text; anything else as it is, with the control characters escaped (also those of Unicode: C1, U+2028,
-/// U+2029), so that a request can neither write lines of its own there nor pass for a verified problem.
+/// its text, and any other error as "error: " and its text, which may say anything, also "problem: ". Both
+/// with the control characters escaped (also those of Unicode: C1, U+2028, U+2029, and the format characters
+/// that reorder or hide text: U+200B..U+200F, U+202A..U+202E, U+2060..U+2069, U+FEFF), so that a request can
+/// neither write lines of its own there, nor hide or move what is around it, nor pass for a verified problem.
 fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
     out.clear();
     let mut text = message;
     if verifies(key, message) {
         out.extend_from_slice(b"problem: ");
         text = &message[SEAL..];
+    } else {
+        out.extend_from_slice(b"error: ");
     }
     let mut end = text.len().min(LOGGED);
     while end < text.len() && end > 0 && text[end] & 0xC0 == 0x80 {
@@ -657,7 +679,12 @@ fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
             '\r' => out.extend_from_slice(b"\\r"),
             '\t' => out.extend_from_slice(b"\\t"),
             '\\' => out.extend_from_slice(b"\\\\"),
-            '\0'..='\x1f' | '\x7f'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+            '\0'..='\x1f'
+            | '\x7f'..='\u{9f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => {
                 out.extend_from_slice(format!("\\u{{{:x}}}", c as u32).as_bytes())
             }
             c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
@@ -925,8 +952,9 @@ mod tests {
         let hex: String = super::mac(&jefe, b"what do ya want for nothing?").iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 
-        let key = super::made_key(getrandom::fill).unwrap();
-        let other = super::made_key(getrandom::fill).unwrap();
+        let quiet = |line: &str| panic!("{line}");
+        let key = super::made_key(getrandom::fill, quiet).unwrap();
+        let other = super::made_key(getrandom::fill, quiet).unwrap();
         assert_ne!(key, other);
         let message = super::sealed(Some(&key), b"404: no such user");
         assert_eq!(message.len(), super::SEAL + 17);
@@ -947,7 +975,16 @@ mod tests {
         assert!(!super::verifies(Some(&key), b"\x01http\x01404: x"));
         assert!(!super::verifies(Some(&key), b"404: x"));
         // without a key nothing is sealed, and nothing verifies
-        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
+        let mut said = String::new();
+        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED), |line| said.push_str(line)).is_none());
+        assert_eq!(said, super::NO_KEY);
+        // and the log is told once in a process, not at each problem
+        let lock = std::sync::OnceLock::new();
+        let mut said = 0;
+        for _ in 0..3 {
+            assert!(super::key_in(&lock, |_| Err(getrandom::Error::UNSUPPORTED), |_| said += 1).is_none());
+        }
+        assert_eq!(said, 1);
         assert_eq!(super::sealed(None, b"404: x"), b"404: x");
         assert!(!super::verifies(None, &message));
 
@@ -962,11 +999,40 @@ mod tests {
         assert_eq!(out, b"problem: 404: no such user");
         let lookalike = [&b"\x01http:"[..], &[b'0'; 64], b"\x01404: x"].concat();
         super::logged(Some(&key), &lookalike, &mut out);
-        assert_eq!(out, [&b"\\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        assert_eq!(out, [&b"error: \\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        // a text that says it is a problem is not shown as one
+        super::logged(Some(&key), b"problem: 404: x", &mut out);
+        assert_eq!(out, b"error: problem: 404: x");
+        super::logged(None, &message, &mut out);
+        assert!(out.starts_with(b"error: \\u{1}http:"));
         super::logged(Some(&key), "a\nb\\c\x7f\u{85}\u{9b}\u{2028}\u{2029}é".as_bytes(), &mut out);
-        assert_eq!(std::str::from_utf8(&out).unwrap(), "a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        // the format characters, at both ends of each range, and those next to them that are kept
+        let format = "\u{200a}\u{200b}\u{200f}\u{2010}\u{202a}\u{202e}\u{202f}\u{205f}\u{2060}\u{2069}\u{206a}\u{feff}";
+        super::logged(Some(&key), format.as_bytes(), &mut out);
+        assert_eq!(
+            std::str::from_utf8(&out).unwrap(),
+            "error: \u{200a}\\u{200b}\\u{200f}\u{2010}\\u{202a}\\u{202e}\u{202f}\u{205f}\\u{2060}\\u{2069}\u{206a}\\u{feff}"
+        );
+        let sealed_format = super::sealed(Some(&key), "404: a\u{202e}b".as_bytes());
+        super::logged(Some(&key), &sealed_format, &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "problem: 404: a\\u{202e}b");
         super::logged(Some(&key), "é".repeat(3000).as_bytes(), &mut out);
-        assert_eq!(std::str::from_utf8(&out).unwrap(), "é".repeat(2048) + "…(1904 bytes more)");
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: ".to_string() + &"é".repeat(2048) + "…(1904 bytes more)");
+    }
+
+    /// A thread does not keep the room of one huge problem for all the others.
+    #[test]
+    fn seal_room() {
+        let huge = std::ffi::CString::new(format!("404: {}", "x".repeat(1 << 20))).unwrap();
+        let small = std::ffi::CString::new("404: x").unwrap();
+        unsafe {
+            super::fogu_http_seal(huge.as_ptr());
+            assert!(super::SEALED.get().0.capacity() > 1 << 20);
+            let text = super::fogu_http_seal(small.as_ptr());
+            assert!(std::ffi::CStr::from_ptr(text).to_bytes().ends_with(b"404: x"));
+            assert!(super::SEALED.get().0.capacity() <= super::KEPT);
+        }
     }
 
     use super::*;
