@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` `toml` |
+| `fogu:std` | `cli` `crypto` `http` `io` `json` `math` `net` `regex` `signal` `time` `tls` `toml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -542,6 +542,80 @@ It reads TOML 1.0. The value is the `Json` of `fogu:json`, with its paths and it
 ### Differences from Fôgu 0.8
 
 Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `toml.read(path)` and `toml.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`. `stringify` gives an error instead of stopping the program when the value is not a table. A date keeps the text as it is written: Fôgu 0.8 writes it again in one form.
+
+## `fogu:regex`
+
+```
+import * as regex from "fogu:regex"
+
+fn main() {
+    const email = regex.compile("(?P<user>[\\w.]+)@(?P<host>[\\w.]+)")?
+    print(email.test("write to ana@fogu.dev"))                       // true
+    const m = email.find("contact: ana@fogu.dev")
+    if m != nil { print(m.text, m.start, m.named["host"], m.groups.join(" ")) }   // ana@fogu.dev 9 fogu.dev ana fogu.dev
+    print(email.replaceAll("a@x.io, b@y.io", "${user} (at ${host})"))    // a (at x.io), b (at y.io)
+    print(regex.split("one, two;three", "\\s*[,;]\\s*")?.join("|"))       // one|two|three
+}
+```
+
+A search takes time in proportion to the size of the text, whatever the pattern is: `(a+)+$` is as quick as `a+$`. So a pattern that comes from outside the program cannot stop it. The price is that there are no backreferences (`\1`) and no lookaround (`(?=...)`): a pattern with them is an error. In a Fôgu text a `\` is written twice: `"\\d"`.
+
+| | |
+|---|---|
+| `regex.compile(pattern)` | `(Regex, error)`; the error says the position in the pattern and what is wrong |
+| `regex.compileWith(pattern, flags)` | with flags for all the pattern, as `"i"` or `"ms"`: the same as `(?flags)` before it |
+| `re.test(text)` `re.matches(text)` | `bool`: a match somewhere; the whole text matches |
+| `re.find(text)` | `Match?`: the first match, or `nil` |
+| `re.findAll(text)` | `list<Match>`: every match, one after the other |
+| `re.replace(text, by)` `re.replaceAll(text, by)` | `String`, with the first match or every match replaced |
+| `re.split(text)` `re.splitN(text, limit)` | `list<String>`: the parts between the matches; at most `limit` parts, the last one with the rest |
+| `re.source` `re.groups` `re.names` | the pattern, the number of groups, and the names of those that have one |
+| `m.text` `m.start` `m.end` | of a `Match`: the text and its positions in characters, `end` after the last one, as in `s.slice(m.start, m.end)` |
+| `m.groups` `m.named` | `list<String>` with the text of each group, `groups[0]` for the first; `map<String, String>` for the groups with a name |
+| `regex.test(text, pattern)` `matches` `find` `findAll` `split` `regex.replace(text, pattern, by)` `replaceAll` | for a pattern used once: `(value, error)` |
+| `regex.escape(text)` | a pattern that matches exactly that text |
+
+- In `by`, `$1` or `${1}` is a group, `${name}` a group with a name, `$0` the whole match and `$$` a `$`. After `$` come all the digits: for group 1 before a digit, `${1}0`. A reference to a group that the pattern does not have stays as it was written.
+- A group that took no part in the match, as `(b)` of `(a)|(b)` in "a", is `""`.
+- The match is the first one in the text, and at that place the one that the pattern prefers: the first alternative of `a|ab`, the longest for `*`, `+`, `?` and `{n,m}`, the shortest for `*?`, `+?`, `??` and `{n,m}?`. It is not the longest of all, as in POSIX.
+- An empty match right after another match is not counted: `a*` has two matches in "baaa", `""` at 0 and `"aaa"`.
+- A pattern does not have to be compiled only once to be fast: each core keeps the last 32 compiled, and `regex.test(text, pattern)` in a loop finds its pattern there. Nothing has to be closed.
+
+### The patterns
+
+| | |
+|---|---|
+| `a` `é` `.` | a character; any character except a line end (`\n`), and with `s` any |
+| `[abc]` `[a-z0-9_]` `[^a-z]` | one of them; none of them. A `]` first and a `-` last are those characters |
+| `\d` `\w` `\s` | a digit `0` to `9`; a letter or digit of any alphabet, or `_`; a space of Unicode. `\D` `\W` `\S` are the others. Also inside `[...]` |
+| `[[:alpha:]]` | inside `[...]`, of ASCII: `alpha` `digit` `alnum` `upper` `lower` `space` `punct` `xdigit` `word` |
+| `\n` `\r` `\t` `\f` `\v` `\x41` `\u00e9` `\x{1F600}` `\u{1F600}` | a character by its name or code |
+| `\.` `\\` `\(` | the character itself: `\` before any that is not a letter or a digit |
+| `x*` `x+` `x?` `x{3}` `x{2,}` `x{2,5}` | repetitions, the longest first; up to 1000 |
+| `x*?` `x+?` `x??` `x{2,5}?` | the shortest first |
+| `a\|b` | one or the other, the first one first |
+| `(x)` `(?:x)` `(?P<name>x)` `(?<name>x)` | a group; one that is not kept; one with a name |
+| `^` `$` `\A` `\z` | the start and the end of the text; with `m`, `^` and `$` are those of each line |
+| `\b` `\B` | between a character of `\w` and one that is not; where that is not so |
+| `(?i)` `(?i:x)` `(?-i)` `(?ims-x)` | flags from there to the end of the group; only for `x`; off; several |
+
+Flags: `i` ignores case, `m` makes `^` and `$` the start and end of each line, `s` lets `.` be a line end, `x` lets the pattern have spaces and comments from `#` to the end of the line (a space is then `\ ` or `[ ]`).
+
+- The characters are those of Unicode, not bytes: `.` and `[^a]` take `é` or `😀` whole, and positions count them as one. A byte of the text that is not UTF-8 counts as U+FFFD.
+- `i` compares each character with its lower and upper case when those are one character: `(?i)ÁGUA` matches "água"; `ß` does not match "SS".
+- `$` is only the end of the text: not before a last `\n`.
+- A `{` that does not start `{n}`, `{n,}` or `{n,m}` is that character.
+- Not supported, each one an error: backreferences (`\1`, `\k<name>`), lookahead and lookbehind, Unicode classes (`\p{L}`), a repetition of a repetition without a group (`a**`, `a++`), and the other escapes with a letter. There are no operations between classes (`[a-z&&[^aeiou]]`).
+
+### Limits
+
+- A pattern has at most 10 000 bytes, 100 groups, 100 groups inside each other and 10 000 instructions when compiled: a character is one, and `x{n,m}` is `m` times those of `x`. With many groups the limit is lower: instructions × (groups + 1) × 2 up to 500 000, which is about 8 MB while a search runs. A larger pattern is an error of `compile`.
+- One search reads each character of the text once, with at most one step for each instruction of the pattern. `findAll`, `replaceAll` and `split` are one search for each match: with a pattern whose matches are short but which has to read far ahead to know it, as `x(.*y)?` in a text of only `x`, the total grows with the square of the size of the text, as in RE2 and in Rust.
+- The memory of `findAll` is that of its result.
+
+### Differences from Fogu 0.8
+
+Fogu 0.8 uses the `regex` library of Rust; here it is a smaller engine inside the runtime, with the same order of matches and the same rules for empty ones. `\d` is only `0` to `9`, `\w` has no combining marks, there are no `\p{...}`, no class operations, no `\Z`, and `(?U)` and `(?u)` do not exist. A `Match` is a struct, and a group that took no part is `""` and not `nil`. `split(text, limit)` is `splitN`, and the options of `compile` are the flags of `compileWith`. The shortcuts return an error for an invalid pattern. In a replacement `$1x` is group 1 and an `x`, not the group named `1x`, `$name` without braces is not a group, and a group that does not exist stays as written instead of being empty.
 
 ## `fogu:net`
 

@@ -8,9 +8,10 @@ import * as io from "fogu:io"
 import * as json from "fogu:json"
 import * as math from "fogu:math"
 import * as net from "fogu:net"
+import * as regex from "fogu:regex"
 import * as signal from "fogu:signal"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 import * as toml from "fogu:toml"
 
-export { cli, crypto, http, io, json, math, net, signal, time, tls, toml }
+export { cli, crypto, http, io, json, math, net, regex, signal, time, tls, toml }

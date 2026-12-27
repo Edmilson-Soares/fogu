@@ -23,6 +23,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:system", source: include_str!("../../std/system.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:cli", source: include_str!("../../std/cli.fg"), prefix: "fogu_cli_" },
     Module { name: "fogu:json", source: include_str!("../../std/json.fg"), prefix: "fogu_json_" },
+    Module { name: "fogu:regex", source: include_str!("../../std/regex.fg"), prefix: "fogu_regex_" },
     Module { name: "fogu:http", source: include_str!("../../std/http.fg"), prefix: "fogu_http_" },
     Module { name: "fogu:net", source: include_str!("../../std/net.fg"), prefix: "fogu_net_" },
     Module { name: "fogu:net/tcp", source: include_str!("../../std/net/tcp.fg"), prefix: "fogu_net_" },

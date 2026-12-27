@@ -60,6 +60,9 @@ symbols!(
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
     fogu_json_step_index, fogu_json_step_is_index, fogu_json_step_name, fogu_json_stop, fogu_json_token,
+    // fogu:regex
+    fogu_regex_compile, fogu_regex_escape, fogu_regex_find, fogu_regex_item, fogu_regex_name, fogu_regex_named, fogu_regex_part,
+    fogu_regex_position, fogu_regex_problem, fogu_regex_replace, fogu_regex_split, fogu_regex_test,
     // fogu:net
     fogu_net_accept, fogu_net_address, fogu_net_bind, fogu_net_close, fogu_net_connect, fogu_net_finish, fogu_net_is_open,
     fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,
