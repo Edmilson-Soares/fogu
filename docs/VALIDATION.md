@@ -346,6 +346,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Minor | **B04.** `repeat` with a huge count ended inside the runtime, without the error `out of memory` | the size was not checked before the memory was asked for | 55a1236 (#26) | `tests/std/err_repeat_huge`, `err_pad_huge` |
 | Minor | **B08.** `path.safeJoin` accepted the names that Windows reserves (`con.txt`) | it looked only for ways out of the folder | f487b5e, 51f4ada (#26) | `tests/std/path_names`; unit test `windows_names` |
 | Minor | **B09.** `fs.readText` replaced bytes that are not UTF-8, without an error | the conversion that loses bytes was used | 91fb1bb (#26) | `tests/std/utf8` |
+| Minor | `x != nil && f(&mut x)` was refused: `cannot borrow as '&mut' 'x' while it is borrowed` | what one side of `&&` or `\|\|` borrowed counted until the end of the statement | 1e5ead5 | `tests/m3/opt_lend_after`; `cerr_and_borrow_outer`, `cerr_and_borrow_same` and `cerr_and_moved` are still refused |
+| Minor | After `if c != nil`, `c.name ?? "x"` was refused: `this value may be nil` | `??` forgot what was known of every variable on its left, not only of the one it is applied to | 1e5ead5 | `tests/m3/opt_lend_after`; `cerr_opt_field_coalesce` is still refused |
 
 ## 6. Open defects and known limits
 
@@ -358,8 +360,6 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
-| Minor | `x != nil && f(&mut x)` is refused: `cannot borrow as '&mut' 'x' while it is borrowed`. With two `if` it works | open |
-| Minor | After `if c != nil`, with `c` a `T?`, `c.name ?? "x"` is refused: `this value may be nil: check it with 'if x != nil' first`. It works inside a method of the struct, with `self.name ?? "x"`, or in a function that takes the `T` | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
