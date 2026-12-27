@@ -11,6 +11,14 @@ const here = import.meta.dirname
 const lang = join(here, '../../..')
 const fogu = process.env.FOGU || join(lang, 'bin/fogu')
 
+test('the extension has the version of the compiler', () => {
+  const version = readFileSync(join(lang, 'src/driver/cli.rs'), 'utf8').match(/const VERSION: &str = "([^"]+)"/)?.[1]
+  assert.ok(version)
+  for (const file of ['package.json', 'package-lock.json']) {
+    assert.equal(JSON.parse(readFileSync(join(here, '..', file), 'utf8')).version, version, file)
+  }
+})
+
 test('declarations: the top level and the members of structs', () => {
   const text = [
     '// fn comment()',
