@@ -1,0 +1,100 @@
+import { csv, io } from "fogu:std"
+
+fn show(text: str) {
+    const found, err = csv.parse(text)
+    if err { print(err) } else { print(found) }
+}
+
+fn several(out: chan<int>, n: int) {
+    let text = String("id,name\n")
+    for i in 0..200 { text += `${i},"n ${n}"\n` }
+    const found, err = csv.parse(text)
+    let right = 0
+    if err == nil {
+        for i in 0..len(found) { if found[i]["id"] == `${i}` && found[i]["name"] == `n ${n}` { right += 1 } }
+    }
+    out <- right
+}
+
+fn main() {
+    // the delimiter is the one of the first line
+    show("name;age;code;city\nAna;30;007;Lisboa\nBob;25.5;12;\n")
+    show("a\tb\n1,5\t2")
+    show("a|b\n1|2")
+    show("\"a;b;c\",d\n1,2\n")
+    show("one\nx\n")
+    // quotes, line ends, empty lines, missing cells, the mark that Excel writes at the start
+    show("a,b\r\n\"1\r\n2\",\"say \"\"hi\"\", ok\"\r\n\r\nx\"y\",\"z\"w\r\n")
+    show("\u{feff}a,b,c\n\n1\n2,3\n")
+    show("a\n\"\"\nx\n")
+    show("a,a,,a_2,\n1,2,3,4,5\n")
+    show("")
+    show("a,b")
+    show("a,b\n\n\"x\ny\",1\n1,2,3\n")
+    show("a,b\n1,2\n\"x\n\n")
+    show("ação,日本\né,\"語\"\n")
+    print(csv.rows("a,b\n1\n2,3,4\n")?)
+
+    // a small text does not become a table that fills the memory; names that repeat take no long time
+    const wide = ",".repeat(200000)
+    const thin = "\nx".repeat(100000)
+    const _, many = csv.parse(wide + thin)
+    print(many)
+    const _, long = csv.parse("n".repeat(200000) + ",b" + thin)
+    print(long)
+    // a survey with long questions passes, and the program decides what is too much
+    let survey = String("")
+    for i in 0..150 { survey += (i == 0 ? "" : ",") + `Q${i}. ` + "How much do you agree? ".repeat(6) }
+    survey += ("\n" + "5" + ",".repeat(149)).repeat(5000)
+    const answers = csv.parse(survey)?
+    print(len(answers))
+    let few = new csv.Format("")
+    few.maxCells = 4
+    const two = few.parse("a,b\n1\n2\n")?
+    print(len(two))
+    const _, more = few.parse("a,b\n1\n2\n3\n")
+    print(more)
+    const every = csv.rows(wide + thin)?
+    print(len(every))
+    const same = csv.parse("a" + ",a".repeat(50000) + "\n1")?
+    const names = same[0].keys()
+    print(len(same), len(names), names[50000])
+
+    let f = new csv.Format(";")
+    f.trim = true
+    print(f.parse(" a ; b,c \n 1 ; 2 ")?)
+
+    const people = csv.parse("name,note\nAna,\"says \"\"hi\"\", ok\"\nBob,\n")?
+    print(csv.stringify(&people))
+    print(csv.stringify(&people) == "name,note\nAna,\"says \"\"hi\"\", ok\"\nBob,\n")
+    let mixed: list<map<String, String>> = []
+    mixed.push({ "a": "1;2", "b": " x" })
+    mixed.push({ "c": "l\nm" })
+    print(csv.stringify(&mixed))
+    f.columns = [String("c"), String("a"), String("no")]
+    print(f.stringify(&mixed))
+    let none: list<map<String, String>> = []
+    print(csv.stringify(&none) == "")
+    let table: list<list<String>> = []
+    table.push([String("x"), String("")])
+    table.push([String("")])
+    table.push([])
+    table.push([String("\r")])
+    const written = csv.stringifyRows(&table)
+    print(written == "x,\n\"\"\n\"\"\n\"\r\"\n", csv.rows(written)? )
+
+    const path = io.fs.tempDir() + `/fogu-csv-${io.process.pid}.csv`
+    csv.write(path, &people)?
+    print(csv.read(path)?)
+    f.write(path, &mixed)?
+    print(io.fs.readText(path)?)
+    io.fs.remove(path)?
+    const no, missing = csv.read("no/such.csv")
+    print(missing != nil && missing.message.starts_with("no/such.csv: "))        // the rest is of the system
+
+    const out = chan<int>(20)
+    for n in 0..20 { fg several(out, n) }
+    let right = 0
+    for _ in 0..20 { right += <-out ?? 0 }
+    print(right)
+}

@@ -1,6 +1,7 @@
 //! What a program asks of the system: files, folders, the environment and other programs.
 
 pub mod io;
+pub mod log;
 pub mod process;
 pub mod signal;
 

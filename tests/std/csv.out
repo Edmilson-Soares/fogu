@@ -1,0 +1,49 @@
+[{name: Ana, age: 30, code: 007, city: Lisboa}, {name: Bob, age: 25.5, code: 12, city: }]
+[{a: 1,5, b: 2}]
+[{a: 1, b: 2}]
+[{a;b;c: 1, d: 2}]
+[{one: x}]
+[{a: 1
+2, b: say "hi", ok}, {a: x"y", b: zw}]
+[{a: 1, b: , c: }, {a: 2, b: 3, c: }]
+[{a: }, {a: x}]
+[{a: 1, a_2: 2, : 3, a_2_2: 4, _2: 5}]
+[]
+[]
+error: csv: line 5 has 3 cells, and the first one has 2
+error: csv: the quote opened in line 3 is not closed
+[{ação: é, 日本: 語}]
+[[a, b], [1], [2, 3, 4]]
+error: csv: 200001 names by 100000 rows are more than maxCells (3000000)
+error: csv: 2 names by 100000 rows are more than maxCells (3000000)
+5000
+2
+error: csv: 2 names by 3 rows are more than maxCells (4)
+100001
+1 50001 a_50001
+[{a: 1, b,c: 2}]
+name,note
+Ana,"says ""hi"", ok"
+Bob,
+
+true
+a,b,c
+1;2, x,
+,,"l
+m"
+
+c;a;no
+;"1;2";
+"l
+m";;
+
+true
+true [[x, ], [], [], []]
+[{name: Ana, note: says "hi", ok}, {name: Bob, note: }]
+c;a;no
+;"1;2";
+"l
+m";;
+
+true
+4000

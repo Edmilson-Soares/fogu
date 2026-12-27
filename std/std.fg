@@ -3,16 +3,20 @@
 
 import * as cli from "fogu:cli"
 import * as crypto from "fogu:crypto"
+import * as csv from "fogu:csv"
 import * as events from "fogu:events"
 import * as http from "fogu:http"
 import * as io from "fogu:io"
 import * as json from "fogu:json"
+import * as jwt from "fogu:jwt"
+import * as log from "fogu:log"
 import * as math from "fogu:math"
 import * as net from "fogu:net"
+import * as password from "fogu:password"
 import * as regex from "fogu:regex"
 import * as signal from "fogu:signal"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 import * as toml from "fogu:toml"
 
-export { cli, crypto, events, http, io, json, math, net, regex, signal, time, tls, toml }
+export { cli, crypto, csv, events, http, io, json, jwt, log, math, net, password, regex, signal, time, tls, toml }

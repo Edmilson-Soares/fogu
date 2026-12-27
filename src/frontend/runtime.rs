@@ -35,8 +35,6 @@ symbols!(
     fogu_bytes_read, fogu_bytes_write, fogu_bytes_read_float, fogu_bytes_write_float,
     // fogu:test
     fogu_test_fail,
-    // fogu:crypto
-    fogu_crypto_random, fogu_crypto_problem,
     // fogu:math
     fogu_math_acos, fogu_math_acosh, fogu_math_asin, fogu_math_asinh, fogu_math_atan, fogu_math_atan2,
     fogu_math_atanh, fogu_math_band, fogu_math_bor, fogu_math_bxor, fogu_math_cbrt, fogu_math_ceil,
@@ -56,6 +54,15 @@ symbols!(
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,
     // fogu:cli
     fogu_cli_float, fogu_cli_int, fogu_cli_integer, fogu_cli_number, fogu_cli_stop,
+    // fogu:crypto, fogu:password
+    fogu_crypto_decrypt, fogu_crypto_encrypt, fogu_crypto_equal, fogu_crypto_from_jwk, fogu_crypto_generate,
+    fogu_crypto_hash, fogu_crypto_hmac, fogu_crypto_is_public, fogu_crypto_job_done, fogu_crypto_job_take, fogu_crypto_jwk,
+    fogu_crypto_key_algorithm, fogu_crypto_open, fogu_crypto_password_generate, fogu_crypto_password_hash,
+    fogu_crypto_password_info, fogu_crypto_password_memory, fogu_crypto_password_number, fogu_crypto_password_old, fogu_crypto_password_phrase,
+    fogu_crypto_password_verify, fogu_crypto_password_version, fogu_crypto_problem, fogu_crypto_public,
+    fogu_crypto_random, fogu_crypto_random_int, fogu_crypto_seal, fogu_crypto_shown, fogu_crypto_sign, fogu_crypto_stop,
+    fogu_crypto_uuid_info, fogu_crypto_uuid_named, fogu_crypto_uuid_ordered, fogu_crypto_uuid_part,
+    fogu_crypto_uuid_random, fogu_crypto_verify,
     // fogu:json
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
@@ -63,6 +70,11 @@ symbols!(
     // fogu:regex
     fogu_regex_compile, fogu_regex_escape, fogu_regex_find, fogu_regex_item, fogu_regex_name, fogu_regex_named, fogu_regex_part,
     fogu_regex_position, fogu_regex_problem, fogu_regex_replace, fogu_regex_split, fogu_regex_test,
+    // fogu:csv
+    fogu_csv_add, fogu_csv_cell, fogu_csv_forget, fogu_csv_line, fogu_csv_out, fogu_csv_parse, fogu_csv_problem, fogu_csv_size, fogu_csv_start,
+    // fogu:log
+    fogu_log_field, fogu_log_format, fogu_log_level, fogu_log_output, fogu_log_problem, fogu_log_set_level, fogu_log_time,
+    fogu_log_write,
     // fogu:net
     fogu_net_accept, fogu_net_address, fogu_net_bind, fogu_net_close, fogu_net_connect, fogu_net_finish, fogu_net_is_open,
     fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,
