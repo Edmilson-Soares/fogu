@@ -383,6 +383,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Serious | With several cores, an error in a task that `main` does not wait for may never be seen: exit code 0 (section 3) | `docs/M4.md` |
 | Minor | An error at run time does not say the file or the line | seen in every message of section 3 |
 | Not investigated | `-O2` is not the same code in memory and in an executable: the same recursion reaches level 10910 with `fogu run -O2` and 16366 with `fogu build run -O2` before the 512 KB of a task's stack end (10909 with both at `-O0`). No different result is known to come from it | section 3 |
+| Limit | A server with TLS under load: the pages that the allocator of the system keeps grew by about 14 KB for each million answers, with no end seen after 14 million, while what the program holds stayed the same (section 12). Only measured on macOS | here |
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
@@ -644,6 +645,37 @@ In one more run of 50 s with `--tls`, `vmmap` was compared between the first cou
 | 5 | 1,301,680 | 1195 | 424 | 908, 908 | 1692, 1692 |
 
 No answer was wrong and no request failed. In a rest the allocator gives nothing back. Its pages rose by 20, 12, 4 and 12 KB from one count to the next: slower than at first, but they had not stopped after 1.3 million requests.
+
+### HTTPS for 40 minutes, with 16 counts
+
+`bench/live.py --tls --seconds 2400 --counts 16`, 4 cores, on 27 December 2026, the same machine and executable. The computer did not sleep; for the last 20 minutes it also built the compiler and ran its tests. The question was whether the pages of the allocator stop growing. **They do not, in this run.**
+
+| | Right answers | Blocks | Bytes, KB | Pages of the allocator, KB | Process, KB |
+|---|---|---|---|---|---|
+| 1 | 915,760 | 1195 | 424 | 832 | 1632 |
+| 2 | 1,839,460 | 1195 | 424 | 868 | 1684 |
+| 3 | 2,774,420 | 1195 | 424 | 876 | 1692 |
+| 4 | 3,705,220 | 1195 | 424 | 884 | 1700 |
+| 5 | 4,639,040 | 1195 | 424 | 888 | 1704 |
+| 6 | 5,571,260 | 1195 | 424 | 904 | 1736 |
+| 7 | 6,485,040 | 1195 | 424 | 904 | 1736 |
+| 8 | 7,429,940 | 1195 | 424 | 912 | 1744 |
+| 9 | 8,389,580 | 1195 | 424 | 920 | 1792 |
+| 10 | 9,265,560 | 1195 | 424 | 948 | 1820 |
+| 11 | 10,134,720 | 1195 | 424 | 964 | 1836 |
+| 12 | 10,932,540 | 1195 | 424 | 968 | 1840 |
+| 13 | 11,755,840 | 1194 | 424 | 988 | 1876 |
+| 14 | 12,647,220 | 1195 | 424 | 992 | 1880 |
+| 15 | 13,549,020 | 1195 | 424 | 1004 | 1892 |
+| 16 | 14,452,100 | 1195 | 424 | 1016 | 1904 |
+
+14,452,100 right answers, none wrong, no request failed, and 361,884 connections went away in the middle.
+
+- **What the program holds does not grow:** the same 1195 blocks (once 1194) and 424 KB at each count. No leak of what the program asks for was seen.
+- **The pages of the allocator do:** from 832 to 1016 KB, 184 KB in 13.5 million answers, about 14 KB for each million. They rose by 80 KB from the first count to the eighth and by 96 KB from the ninth to the last, so not even more slowly. They hold more and more room that is free, which is what fragmentation looks like; the cause was not looked for.
+- **The process** went from 1632 to 1904 KB.
+
+A limit was not shown, and none is claimed. How long it goes on, and whether another allocator or Linux and Windows do the same, was not measured.
 
 ### `select` with a time limit
 

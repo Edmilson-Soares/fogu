@@ -38,7 +38,7 @@ Windows:
 
     powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
 
-It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.0` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
+It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.1` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
 
 The rest of this page is for building the compiler from its source.
 
@@ -119,7 +119,7 @@ The programs in `examples/` declare what they print in comments (`// expect-out:
 
 Pushing a tag with the version that `fogu --version` prints builds, tests and publishes the compiler for Linux, macOS and Windows, with the VS Code extension (`.github/workflows/release.yml`). The version is `VERSION` in `src/driver/cli.rs`, and also in `Cargo.toml` and in `package.json` and `package-lock.json` of `editors/vscode`, which has the same version:
 
-    git tag v0.9.0 && git push origin v0.9.0
+    git tag v0.9.1 && git push origin v0.9.1
 
 `scripts/package.sh macos-x86_64` makes the same package locally, in `dist/`. A program compiled with `fogu` needs a C compiler (`cc`) on the machine that builds it.
 
