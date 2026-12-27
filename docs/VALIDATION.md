@@ -360,6 +360,8 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
+| Minor | After `if c != nil`, with `c` a `T?`, comparing a field of `c` with `nil` is refused: `c.name == nil` gives `this value may be nil: check it with 'if x != nil' first`. `c.name ?? "x"` works. Found while 0.9.1 was checked; 0.9.0 has it too | open, for 0.9.2 |
+| Minor | `cargo test --test compiler` without `--release` ends with a stack overflow on macOS x86_64, in `robust::long_expressions_inside_parentheses_fit_in_the_stack`: code without optimization uses more of the stack. The sources of 0.9.0 do the same. With `--release`, as the compiler is published, the 133 tests pass | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
@@ -383,6 +385,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Serious | With several cores, an error in a task that `main` does not wait for may never be seen: exit code 0 (section 3) | `docs/M4.md` |
 | Minor | An error at run time does not say the file or the line | seen in every message of section 3 |
 | Not investigated | `-O2` is not the same code in memory and in an executable: the same recursion reaches level 10910 with `fogu run -O2` and 16366 with `fogu build run -O2` before the 512 KB of a task's stack end (10909 with both at `-O0`). No different result is known to come from it | section 3 |
+| Limit | A server with TLS under load: the pages that the allocator of the system keeps grew by about 14 KB for each million answers, with no end seen after 14 million, while what the program holds stayed the same (section 12). Only measured on macOS | here |
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
@@ -645,6 +648,37 @@ In one more run of 50 s with `--tls`, `vmmap` was compared between the first cou
 
 No answer was wrong and no request failed. In a rest the allocator gives nothing back. Its pages rose by 20, 12, 4 and 12 KB from one count to the next: slower than at first, but they had not stopped after 1.3 million requests.
 
+### HTTPS for 40 minutes, with 16 counts
+
+`bench/live.py --tls --seconds 2400 --counts 16`, 4 cores, on 27 December 2026, the same machine and executable. The computer did not sleep; for the last 20 minutes it also built the compiler and ran its tests. The question was whether the pages of the allocator stop growing. **They do not, in this run.**
+
+| | Right answers | Blocks | Bytes, KB | Pages of the allocator, KB | Process, KB |
+|---|---|---|---|---|---|
+| 1 | 915,760 | 1195 | 424 | 832 | 1632 |
+| 2 | 1,839,460 | 1195 | 424 | 868 | 1684 |
+| 3 | 2,774,420 | 1195 | 424 | 876 | 1692 |
+| 4 | 3,705,220 | 1195 | 424 | 884 | 1700 |
+| 5 | 4,639,040 | 1195 | 424 | 888 | 1704 |
+| 6 | 5,571,260 | 1195 | 424 | 904 | 1736 |
+| 7 | 6,485,040 | 1195 | 424 | 904 | 1736 |
+| 8 | 7,429,940 | 1195 | 424 | 912 | 1744 |
+| 9 | 8,389,580 | 1195 | 424 | 920 | 1792 |
+| 10 | 9,265,560 | 1195 | 424 | 948 | 1820 |
+| 11 | 10,134,720 | 1195 | 424 | 964 | 1836 |
+| 12 | 10,932,540 | 1195 | 424 | 968 | 1840 |
+| 13 | 11,755,840 | 1194 | 424 | 988 | 1876 |
+| 14 | 12,647,220 | 1195 | 424 | 992 | 1880 |
+| 15 | 13,549,020 | 1195 | 424 | 1004 | 1892 |
+| 16 | 14,452,100 | 1195 | 424 | 1016 | 1904 |
+
+14,452,100 right answers, none wrong, no request failed, and 361,884 connections went away in the middle.
+
+- **What the program holds does not grow:** the same 1195 blocks (once 1194) and 424 KB at each count. No leak of what the program asks for was seen.
+- **The pages of the allocator do:** from 832 to 1016 KB, 184 KB in 13.5 million answers, about 14 KB for each million. They rose by 80 KB from the first count to the eighth and by 96 KB from the ninth to the last, so not even more slowly. They hold more and more room that is free, which is what fragmentation looks like; the cause was not looked for.
+- **The process** went from 1632 to 1904 KB.
+
+A limit was not shown, and none is claimed. How long it goes on, and whether another allocator or Linux and Windows do the same, was not measured.
+
 ### `select` with a time limit
 
 `fogu build -O2 bench/select.fg`, then `FOGU_CORES=N select TASKS`: each task waits in a `select` for a channel where nothing comes and for a limit of 1 to 500 ms. Seven runs of each, one after the other; milliseconds. Each run has to count as many answers as tasks.
@@ -707,6 +741,29 @@ A task that begins needs a stack. Each core keeps up to 64 (`SPARE`, in `runtime
 The probability of such a difference by chance is 0.5% (Fisher, one side). Before it there was a trial of 10 runs each, with 2 slow ones and none. A first series of 40 is not counted, since the computer went to sleep in the middle; it had 16 and 8. So the stacks are a cause, and not the only one: 3 runs were slow with 1024 too.
 
 **It was left as it is.** Four cores that keep 1024 stacks may hold some 64 MB after many tasks, where now they hold 4. That is a choice between time and memory for a version that changes the runtime, not for 0.9.1. Only seen on macOS; Linux and Windows were not measured.
+
+## 15. The candidate of 0.9.1
+
+**What was tested.** The compiler of commit `fff0a55`, sha256 of the executable `c75f0157abbd799d83953d7b622bff81d8a06463011cc3ab9e45b1c20585a3c9`, on the machine of section 12, on 27 December 2026. What came after it in the branch changes only this page. The whole CI passed on the same commit: run [52161660183](https://github.com/Edmilson-Soares/fogu/actions/runs/52161660183), every job the first time, among them the one that installs the extension in VS Code.
+
+| Check | Result |
+|---|---|
+| suites `m1` to `m5` and `tests/std` | 0 failures |
+| `scripts/guard.sh` | 133 programs with guarded memory, 0 failures, after one was repeated (below) |
+| `scripts/leaks.sh` | 117 programs, 0 failures |
+| `scripts/same.py` | 200 programs, 0 differences |
+| `scripts/err-modes.sh` | 51 programs, 408 runs: 49 OK, 2 KNOWN, 0 DIFF, 0 WRONG, 0 TIMEOUT |
+| `scripts/repeat.sh --times 5` | 5 programs with each of 1 to 16 cores: 400 of 400 |
+| `scripts/fuzz.py --seed 2 --count 100` | 62 ran, 38 refused, 0 failures |
+| `scripts/arith.py --seed 4 --count 200` | 200 operations, 0 bad |
+| `cargo test --release --test compiler`; `--lib`; `-p fogu-std` | 133 tests, and the other two without failures |
+
+**What did not pass at first.**
+
+- `tests/std/closing` with guarded memory: 186 requests had entered and not 200, when the program stopped waiting for them. Four of these checks ran at the same time and the computer went to sleep in the middle. Alone it passed 3 times of 3, and all of `tests/std` passed again on a free machine.
+- `cargo test --test compiler` without `--release`: the stack overflow in the list of section 6. It is not new: the sources of 0.9.0 do the same.
+
+The network for hours was not run again: the runtime differs from that of 0.9.0 only in what is compiled for the detector of races.
 
 ## Evidence
 
