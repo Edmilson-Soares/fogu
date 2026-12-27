@@ -25,7 +25,8 @@ fn main() {
     c <- nil
     close(c)
     print(<-c, <-c, <-c, <-c)
-    print(true ? 1 : "b", false ? 1 : "b")
+    const one: any = 1
+    print(true ? one : "b", false ? one : "b")
     let ints: any = []
     for i in 0..4 { ints.push(i * i) }
     let sum = 0

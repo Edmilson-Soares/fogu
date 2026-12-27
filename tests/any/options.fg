@@ -21,15 +21,15 @@ fn render(template: str, data: any): String {
 fn loose(x: any, options: any) { return x + (options?.by ?? 1) }
 
 fn main() {
-    print(fetch("a"))
+    print(fetch("a", {}))
     print(fetch("a", { timeout: 100 }))
     print(fetch("a", { method: "POST", tags: ["x", "y"], onRetry: fn(n) { print("retry", n) } }))
     const slow: any = { timeout: 9000, method: "PUT" }
     print(fetch("a", slow))
     const own: Options = { tags: ["own"] }
     print(fetch("a", &own))
-    print(render("t"), render("t", { title: "T", n: 1, l: [1, "a"] }), render("t", {}))
-    print(loose(1), loose(1, { by: 5 }), loose(1, {}))
+    print(render("t", nil), render("t", { title: "T", n: 1, l: [1, "a"] }), render("t", {}))
+    print(loose(1, nil), loose(1, { by: 5 }), loose(1, {}))
 
     // a copy of everything inside, also of what a const holds, and of cycles
     const fixed: any = { a: [1, { b: 2 }] }

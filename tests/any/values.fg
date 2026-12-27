@@ -14,7 +14,7 @@ fn main() {
     opt(1, nil)
     opt(1, { timeout: 5 })
     opt(1, { retries: 5 })
-    opt(1)
+    opt(1, nil)
     print(kind(nil), kind({ kind: "k" }), kind({}), kind(3), kind([1]), kind("t"), kind(1.0))
     let tree: any = { v: 1, left: { v: 2, left: nil, right: { v: 4 } }, right: { v: 3 } }
     print(walk(tree))

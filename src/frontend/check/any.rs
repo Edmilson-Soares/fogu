@@ -439,24 +439,6 @@ impl Checker<'_> {
         Ok(hold(local, v, TExpr { kind: chosen, ty: Type::Any, span: e.span }))
     }
 
-    /// The arguments, also those that are not in the call: `nil` where it can be, and the default values of a
-    /// struct: `fn get(url: str, options: Options)` takes `get(url)`.
-    pub(super) fn with_missing(&self, params: &[Param], args: &[Expr], span: Span) -> R<Vec<Expr>> {
-        let mut all = args.to_vec();
-        for p in params.iter().skip(args.len()) {
-            let want = match &p.ty {
-                Some(t) => annotation(t, &self.names)?,
-                None => Type::Any,
-            };
-            let kind = match want.inner_ref() {
-                Type::Any | Type::Optional(_) => ExprKind::Nil,
-                Type::Struct(id, _) if self.structs[id as usize].ctor.is_none() => ExprKind::Map(Vec::new()),
-                _ => break,
-            };
-            all.push(Expr { kind, span });
-        }
-        Ok(all)
-    }
 
     /// A map where a struct is expected: a literal is checked here, and an `any` when the program runs.
     pub(super) fn options(&mut self, fr: &mut Frame, e: &Expr, want: Type) -> Option<R<TExpr>> {
