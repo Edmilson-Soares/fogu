@@ -44,7 +44,7 @@ symbols!(
     fogu_math_sqrt, fogu_math_tan, fogu_math_tanh, fogu_math_trunc, fogu_math_ushr,
     // fogu:io
     fogu_io_arch, fogu_io_args, fogu_io_basename, fogu_io_chdir, fogu_io_command, fogu_io_command_argument, fogu_io_command_env, fogu_io_command_cwd, fogu_io_command_input,
-    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
+    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_wait, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
     fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
