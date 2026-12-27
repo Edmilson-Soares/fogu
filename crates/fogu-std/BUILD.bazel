@@ -28,6 +28,13 @@ rust_test(
 )
 
 rust_test(
+    name = "sync",
+    srcs = ["tests/sync.rs"],
+    edition = "2021",
+    deps = [":fogu_std"],
+)
+
+rust_test(
     name = "channels",
     srcs = ["tests/channels.rs"],
     edition = "2021",
