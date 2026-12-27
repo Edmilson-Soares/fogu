@@ -1912,7 +1912,7 @@ impl<'a> Checker<'a> {
         if let Some(p) = discard {
             out.push(TStmt::Drop { places: vec![p], end: false });
         }
-        if (ty.is_compound() && !matches!(ty, Type::Optional(_)) || matches!(ty, Type::Task(_))) && value != "_" {
+        if (ty.is_compound() && !matches!(ty, Type::Optional(_)) || matches!(ty, Type::Chan(_) | Type::Task(_) | Type::Fn(_))) && value != "_" {
             match (first, second) {
                 (Some(Place::Local(v)), Place::Local(e)) if error != "_" => fr.unchecked.push((v, e)),
                 (Some(Place::Local(_)), Place::Local(_)) => {
