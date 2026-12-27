@@ -253,6 +253,9 @@ impl Parser {
             name.push('?');
             span = span.to(self.prev_span());
         }
+        if self.is("[") && !self.nl() && matches!(self.peek_at(1), Tok::Punct("]")) {
+            return self.error(format!("the brackets go before the type: []{name}, the same as list<{name}>"));
+        }
         Ok((name, span))
     }
     fn base_type(&mut self) -> R<(String, Span)> {
@@ -270,11 +273,15 @@ impl Parser {
                 return Ok((text, start.to(self.prev_span())));
             }
         }
-        // `[T; N]`
+        // `[T; N]`, and `[]T`, which is `list<T>`
         if self.eat("[") {
+            let list = self.eat("]");
             self.enter()?;
             let (inner, _) = self.type_name()?;
             self.depth -= 1;
+            if list {
+                return Ok((format!("list<{inner}>"), start.to(self.prev_span())));
+            }
             self.expect(";")?;
             let Tok::Int(n) = self.peek().clone() else { return self.error("expected the array length") };
             self.bump();

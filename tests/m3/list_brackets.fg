@@ -1,0 +1,42 @@
+// `[]T` is `list<T>`: values of one go where the other is asked for
+struct Team {
+    names: []str = []
+    grid: [][]int = []
+}
+
+fn total(items: &[]int): int { let t = 0 for x in items { t += x } return t }
+fn twice(items: list<int>): []int {
+    let out: []int = []
+    for x in items { out.push(x * 2) }
+    return out
+}
+fn read(ok: bool): ([]int, error) {
+    if !ok { return nil, error("nothing") }
+    return [7], nil
+}
+
+fn main() {
+    let a: []int = [1, 2]
+    a.push(3)
+    print(typeof(a), a, total(&a))
+    const b: list<int> = twice(a)
+    print(b, typeof(b))
+    let t = new Team()
+    t.names.push("ana")
+    t.grid.push([1, 2])
+    print(t.names, t.grid)
+    let m: map<str, []int> = {}
+    m["x"] = [5]
+    print(m)
+    const v, err = read(true)
+    if err != nil { print(err) } else { print(v) }
+    let holes: []int? = [1, nil]
+    print(len(holes), typeof(holes))
+    const c = chan<[]int>(1)
+    c <- [8, 9]
+    print(<-c)
+    const f = fn(l: []int): int { return len(l) }
+    print(f([1, 2, 3]))
+    const fixed: [int; 2] = [4, 5]
+    print(typeof(fixed), fixed)
+}
