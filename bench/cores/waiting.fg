@@ -1,0 +1,24 @@
+// The same computing, but every task first waits for a turn: at most 8 compute at the same time.
+fn part(from: int, to: int, turns: chan<int>, out: chan<int>) {
+    const turn = <-turns
+    let found = 0
+    for n in from..to {
+        let d = 2
+        let prime = n > 1
+        while d * d <= n { if n % d == 0 { prime = false break } d += 1 }
+        if prime { found += 1 }
+    }
+    turns <- 1
+    out <- found
+}
+fn main() {
+    const out = chan<int>(64)
+    const turns = chan<int>(64)
+    const size = 50000
+    for i in 0..64 { fg part(i * size, (i + 1) * size, turns, out) }
+    select { case <-timeout(20ms): {} }     // every task waits now
+    for i in 0..8 { turns <- 1 }
+    let all = 0
+    for i in 0..64 { all += <-out ?? 0 }
+    print(all)
+}
