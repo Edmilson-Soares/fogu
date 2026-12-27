@@ -1,6 +1,6 @@
 # RFC: task results
 
-**Status: implemented after Fogu 0.9.0-beta.1, not released yet.** The guide is in `M4.md`; this document has the reasons.
+**Status: in Fogu since 0.9.0-beta.2.** The guide is in `M4.md`; this document has the reasons.
 
 `fg f()` gives back a handle, and `<-` on it waits for the result of `f`:
 

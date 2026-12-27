@@ -1,10 +1,15 @@
+// Many tasks that wait for one channel: the time grows with their number, not with its square.
+import * as time from "fogu:time"
+
 fn add(c: chan<int>, i: int) { c <- i }
 
 fn main() {
     const c: chan<int> = chan()
-    for i in 0..2000 { fg add(c, i) }
+    const start = time.now()
+    for i in 0..20000 { fg add(c, i) }
     let sum = 0
-    for i in 0..2000 { sum += (<-c) ?? 0 }
-    print(sum)
+    for i in 0..20000 { sum += (<-c) ?? 0 }
+    // about 0.2 s; in 0.9.0-beta.1 it was one minute
+    print(sum, time.now() - start < 15000)
     select { case <-timeout(5ms): }
 }

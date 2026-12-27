@@ -6,6 +6,7 @@ import * as time from "fogu:time"
 struct User { id: int = 0
     name: String = "" }
 let users: list<User> = []
+let entered = 0     // how many requests of /last a handler has
 
 fn userJson(i: int): json.Json {
     let v = json.object()
@@ -75,6 +76,11 @@ fn routes(app: &http.Server) {
         time.sleep(50)
         return http.text("slow"), nil
     })
+    app.get("/last", fn(req) {
+        entered += 1
+        time.sleep(50)
+        return http.text("slow"), nil
+    })
     app.get("/big", fn(req) { return http.text("0123456789".repeat(100000)), nil })
     app.get("/old", fn(req) { return http.redirect("users/me"), nil })
     app.post("/old", fn(req) { return http.redirect("/users/me"), nil })
@@ -114,8 +120,8 @@ fn many(base: String, n: int, bad: chan<int>) {
     bad <- failed
 }
 
-fn slow(base: String, done: chan<int>) {
-    const r, err = http.get(base + "/slow")
+fn slow(base: String, path: String, done: chan<int>) {
+    const r, err = http.get(base + path)
     if err { done <- 0 return }
     done <- r.body.len()
 }
@@ -184,7 +190,7 @@ fn main() {
     // at the same time
     const done = chan<int>()
     const start = time.now()
-    for i in 0..20 { fg slow(String(base), done) }
+    for i in 0..20 { fg slow(String(base), "/slow", done) }
     let sum = 0
     for i in 0..20 { sum += <-done ?? 0 }
     print(sum, time.now() - start < 900)
@@ -216,9 +222,9 @@ fn main() {
     print(late)
     api.close()
 
-    // `close` waits for who was already being answered
-    fg slow(String(base), done)
-    time.sleep(20)
+    // `close` waits for who was already being answered: a handler has to have the request, however slow the machine
+    fg slow(String(base), "/last", done)
+    for i in 0..3000 { if entered == 0 { time.sleep(1) } }
     app.close()
     print(<-done ?? 0)
     const _, gone = http.get(base + "/")
