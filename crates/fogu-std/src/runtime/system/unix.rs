@@ -13,10 +13,27 @@ pub struct Stack {
     /// While another task runs: what `switch_stack` keeps is there.
     pointer: *mut u64,
     base: *mut u8,
+    #[cfg(fogu_tsan)]
+    fiber: *mut c_void,
+}
+
+// The race detector follows each stack by itself, and has to be told of every switch (scripts/tsan.sh).
+#[cfg(fogu_tsan)]
+extern "C" {
+    fn __tsan_get_current_fiber() -> *mut c_void;
+    fn __tsan_create_fiber(flags: u32) -> *mut c_void;
+    fn __tsan_destroy_fiber(fiber: *mut c_void);
+    /// With 0, what the thread did before the switch is before what it does after: it is the same thread.
+    fn __tsan_switch_to_fiber(fiber: *mut c_void, flags: u32);
 }
 
 impl Stack {
-    pub const NONE: Stack = Stack { pointer: null_mut(), base: null_mut() };
+    pub const NONE: Stack = Stack {
+        pointer: null_mut(),
+        base: null_mut(),
+        #[cfg(fogu_tsan)]
+        fiber: null_mut(),
+    };
 
     pub unsafe fn new() -> Option<Stack> {
         let (access, kind) = (libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON);
@@ -26,22 +43,43 @@ impl Stack {
             return None;
         }
         let base: *mut u8 = base.cast();
-        Some(Stack { pointer: first(base.add(ALL_BYTES).cast()), base })
+        Some(Stack {
+            pointer: first(base.add(ALL_BYTES).cast()),
+            base,
+            #[cfg(fogu_tsan)]
+            fiber: __tsan_create_fiber(0),
+        })
     }
 
     /// For another task; `false` if it cannot be used again.
     pub unsafe fn reuse(&mut self) -> bool {
         self.pointer = first(self.base.add(ALL_BYTES).cast());
+        #[cfg(fogu_tsan)]
+        {
+            __tsan_destroy_fiber(self.fiber);
+            self.fiber = __tsan_create_fiber(0);
+        }
         true
     }
 
     pub unsafe fn free(&mut self) {
+        #[cfg(fogu_tsan)]
+        __tsan_destroy_fiber(self.fiber);
         libc::munmap(self.base.cast(), ALL_BYTES);
     }
 }
 
 pub unsafe fn switch(from: *mut Stack, to: *const Stack) {
-    switch_stack(&raw mut (*from).pointer, (*to).pointer);
+    let (kept, next) = (&raw mut (*from).pointer, (*to).pointer);
+    #[cfg(fogu_tsan)]
+    {
+        // the main task of a core has the stack of its thread
+        if (*from).fiber.is_null() {
+            (*from).fiber = __tsan_get_current_fiber();
+        }
+        __tsan_switch_to_fiber((*to).fiber, 0);
+    }
+    switch_stack(kept, next);
 }
 
 /// Keeps in the stack of this task the registers that a function cannot change, and takes those of the other.

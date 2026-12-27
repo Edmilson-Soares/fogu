@@ -1,0 +1,7 @@
+// Lent before the `&&`, in the same call: it still is.
+fn both(a: &list<int>, b: bool): int { return b ? len(a) : 0 }
+fn grow(x: &mut list<int>): bool { x.push(1) return true }
+fn main() {
+    let l = [1]
+    print(both(&l, len(l) == 1 && grow(&mut l)))
+}

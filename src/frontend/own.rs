@@ -12,6 +12,7 @@
 //!
 //! The pass also rewrites the tree: transfers become `Move`.
 
+use super::ast::BinOp;
 use super::check::*;
 use crate::diag::{Diagnostic, Span};
 use std::collections::{HashMap, HashSet};
@@ -897,6 +898,15 @@ impl Func<'_> {
                 let after = std::mem::replace(&mut self.state, before);
                 self.expr(b, mode)?;
                 self.state.join(&after);
+            }
+            // each side gives a `bool`, and is over before the next begins: what it borrowed ends with it,
+            // but not what the statement borrowed before
+            TKind::Binary(BinOp::And | BinOp::Or, a, b) => {
+                for side in [a, b] {
+                    let before = (self.borrowed.clone(), self.borrowed_mut.clone());
+                    self.expr(side, Mode::Borrow)?;
+                    (self.borrowed, self.borrowed_mut) = before;
+                }
             }
             TKind::Binary(_, a, b) => {
                 self.expr(a, Mode::Borrow)?;

@@ -7,7 +7,9 @@ use super::task::{add_timer, nothing_ready, remove_timer, schedule, several, wak
 use super::text::Str;
 use std::cell::Cell;
 use std::ptr::null_mut;
-use std::sync::atomic::{fence, AtomicBool, AtomicI64, Ordering::*};
+#[cfg(not(fogu_tsan))]
+use std::sync::atomic::fence;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::*};
 
 /// In the queue of a channel, from the stack of the task or the `select` that waits.
 pub struct Waiter {
@@ -167,7 +169,14 @@ fn count(references: &AtomicI64, by: i64) -> i64 {
     }
     let n = references.fetch_add(by, Release) + by;
     if n == 0 {
-        fence(Acquire); // what the other cores did with it is before its end
+        // what the other cores did with it is before its end
+        #[cfg(not(fogu_tsan))]
+        fence(Acquire);
+        // The race detector does not follow fences. This read is enough here: with several cores the counter only
+        // changes by `fetch_add(Release)`, so the zero that was just written belongs to the release sequence of each
+        // of them, and nobody changes it after. The read can only see that zero, and so it comes after them all.
+        #[cfg(fogu_tsan)]
+        references.load(Acquire);
     }
     n
 }

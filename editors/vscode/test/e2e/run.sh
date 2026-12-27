@@ -4,11 +4,12 @@
 #   CODE  a VS Code executable (default: the macOS app)
 #   FOGU  the fogu executable to use (default: `fogu` from the PATH); it is given to the
 #         extension through the setting fogu.path
+#   VSIX  for `installed`: the packaged extension to install and try
 #   AUDIT=1  the feature tests print what works and what does not, and do not fail
 #   FOGU_E2E_REPORT  a file where the feature tests write that table
 #   QUIT, LIMIT  seconds that VS Code has to quit after a test (20), and for a test (900), before it is stopped
 # `run.sh` runs all of them, each even if one before failed; `run.sh json`, `run.sh features`, `run.sh version`
-# or `run.sh warning` one.
+# or `run.sh warning` one. `run.sh installed` is apart: it needs VSIX, and no `npm run build`.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ext="$(cd "$here/../.." && pwd)"
@@ -30,9 +31,14 @@ vscode() { # name workspace [settings, without the braces]
   printf '{%s%s}' "$base" "${3:+, $3}" > "$tmp/$1/user/User/settings.json"
   cp -R "$2" "$tmp/$1/workspace"
   local log="$tmp/$1/log" result="$tmp/$1/result"
-  FOGU_E2E=1 FOGU_E2E_RESULT="$result" "$code" --disable-extensions --skip-welcome --skip-release-notes --disable-workspace-trust \
+  # the tests need the folder of an extension: for a packaged one it is an empty one, so that only what was
+  # installed is there
+  local from="$ext" only=(--disable-extensions)
+  [ -z "${installed:-}" ] || { from="$installed"; only=(); }
+  # shellcheck disable=SC2086
+  FOGU_E2E=1 FOGU_E2E_RESULT="$result" "$code" ${FOGU_E2E_ARGS:-} ${only[@]+"${only[@]}"} --skip-welcome --skip-release-notes --disable-workspace-trust \
     --user-data-dir "$tmp/$1/user" --extensions-dir "$tmp/$1/extensions" \
-    --extensionDevelopmentPath="$ext" --extensionTestsPath="$here/$1.cjs" "$tmp/$1/workspace" > "$log" 2>&1 &
+    --extensionDevelopmentPath="$from" --extensionTestsPath="$here/$1.cjs" "$tmp/$1/workspace" > "$log" 2>&1 &
   local pid=$! since=0 waited=0
   while kill -0 "$pid" 2>/dev/null; do
     if [ -f "$result" ] && [ $((since += 1)) -gt "$quit" ]; then
@@ -83,6 +89,17 @@ for t in ${1:-json features version warning}; do
       chmod +x "$tmp/warns/fogu"
       vscode warning "$here/project" "\"fogu.path\": \"$tmp/warns/fogu\"" \
         && echo "e2e: a warning is shown as a warning, and a package is still found" || failed="$failed warning" ;;
+    installed)
+      { [ -n "$fogu" ] && [ -f "${VSIX:-}" ]; } || { echo "e2e: set FOGU to a fogu 0.9 executable, and VSIX to the .vsix" >&2; exit 1; }
+      mkdir -p "$tmp/empty"
+      echo '{"name": "empty", "publisher": "e2e", "version": "0.0.1", "engines": {"vscode": "*"}}' > "$tmp/empty/package.json"
+      # the command `code`, which installs without a window
+      # shellcheck disable=SC2086
+      "${CODE_CLI:-/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code}" ${FOGU_E2E_ARGS:-} \
+        --user-data-dir "$tmp/installed/user" --extensions-dir "$tmp/installed/extensions" --install-extension "$VSIX"
+      installed="$tmp/empty" FOGU_E2E_VERSION="$(node -p "require('$ext/package.json').version")" \
+        FOGU_E2E_EXTENSIONS="$tmp/installed/extensions" vscode installed "$here/project" "\"fogu.path\": \"$fogu\"" \
+        && echo "e2e: the packaged extension installs and finds errors" || failed="$failed installed" ;;
     *) echo "e2e: unknown test $t" >&2; exit 1 ;;
   esac
 done

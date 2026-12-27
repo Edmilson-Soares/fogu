@@ -206,3 +206,35 @@ jobs:
           name: vscode
           path: editors/vscode/fogu-lang.vsix
           if-no-files-found: error
+
+  # the file that people install, in a real VS Code, with the compiler of this change
+  vscode-installed:
+    needs: [vscode, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{fogu-linux-x86_64,vscode}"
+          path: got
+          merge-multiple: true
+      - name: VS Code
+        run: |
+          curl -fsSL --retry 5 https://update.code.visualstudio.com/latest/linux-deb-x64/stable -o /tmp/code.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/code.deb xvfb
+          code --version
+      - name: Install the extension and try it
+        run: |
+          mkdir fogu && tar -xzf got/fogu-*-linux-x86_64.tar.gz -C fogu --strip-components 1
+          xvfb-run -a editors/vscode/test/e2e/run.sh installed
+        env:
+          CODE: /usr/share/code/code
+          CODE_CLI: /usr/bin/code
+          FOGU: ${{ github.workspace }}/fogu/fogu
+          VSIX: ${{ github.workspace }}/got/fogu-lang.vsix
+          FOGU_E2E_ARGS: --no-sandbox
+          LIMIT: "180"

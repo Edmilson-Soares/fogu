@@ -30,7 +30,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | Everything, with Cargo | `cargo test` | the unit tests of the compiler, `tests/m1.rs` to `tests/m5.rs` (each calls its `run.sh`) and `tests/compiler`. **Not** `tests/std`, and not the unit tests of `crates/` |
 | One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `std` |
 | Unit tests of the compiler | `scripts/bazel.sh test //:unit_tests`, or `cargo test --lib` | 58 `#[test]` in `src/` |
-| Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in `crates/fogu-std/tests/handles.rs` |
+| Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in each of `handles.rs` and `channels.rs` of `crates/fogu-std/tests` |
 | Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 133 tests in the 12 files of `tests/compiler`: 113 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 131: two are only for Unix |
 | The examples | `scripts/smoke.sh [fogu]` | the 20 programs of `examples/`, in `run` and `build run`, both at `-O2` |
 | `link` with Rust and C | `scripts/native.sh [fogu]` | `examples/native` in 4 modes, then `fogu test` |
@@ -38,6 +38,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | The same failure in every mode | `FOGU=bin/fogu scripts/err-modes.sh [m1 m3 ...]` | section 3. Not in the CI |
 | The same program in memory and as an executable | `scripts/same.py [--fogu bin/fogu] [program.fg]...` | exit code, output, errors and the files left behind, `fogu run` against executables at `-O0` and `-O2`. Not in the CI |
 | Several cores, again and again | `scripts/repeat.sh [--times 20] [--limit 60] [program ...]` | 5 programs of `tests/m4`, each N times with each of 1 to 16 cores. It prints the commit, the system and the load, and keeps a timeout apart from a failure. Not in the CI |
+| Races in the runtime | `scripts/tsan.sh [times]` | the parts in Rust, with ThreadSanitizer: first races made on purpose, and then `handles` and `channels` of `crates/fogu-std/tests` (section 13). It needs a nightly Rust. Not in the CI |
 | Reads of freed memory | `FOGU=bin/fogu scripts/guard.sh [program.fg]...` | the programs of `tests/` that end well, with Guard Malloc (macOS) or valgrind (Linux). Not in the CI |
 | Memory that nobody points to at the end | `FOGU=bin/fogu scripts/leaks.sh [program.fg]...` | the same programs with `leaks` (macOS) or valgrind (Linux). Not in the CI |
 | Random programs about ownership | `scripts/fuzz.py [--fogu bin/fogu] --seed 1 --count 100 [--guard]` | each accepted program in 5 configurations, with the count of live values and, with `--guard`, guarded memory. Not in the CI |
@@ -127,7 +128,7 @@ The column "Checked by" says that the tests are in the tree. That they pass is t
 | The result of a task (`const t = fg f()`, `<-t`) is received once, and an error that nobody receives is written once to `stderr` | `tests/m4`: `results`, `results_select`, `results_abandoned`, `results_cores`, `discard`, `written*`, `err_deadlock_results` and the `cerr_result_*`; `handles` in `crates/fogu-std/tests` | An error **at run time** (an index, a division) in a task ends the program: it is not a result |
 | Reading files, looking up names and running programs do not stop the other tasks | `tests/m4`: `files`, `programs`, `globals` | The number of threads that wait has a limit: what happens past it was not measured here |
 | A deadlock is reported, with exit code 1 | `tests/m4`: `err_deadlock`, `err_deadlock_tasks`, with `jit` and `build run -O2` on one core and with `jit` on 4 | Other core counts only in section 3 |
-| The same results with several cores, and no leak | `tests/m4/run.sh`: `cores`, `deep_cores`, `results` and `results_cores`, built once, run 6 times with each of `FOGU_CORES=2, 3, 4, 8, 32` (30 runs each) with the count of live values; `shared` 5 times with 4 cores in memory; 6 `err_*` with 4 cores in memory. `tests/std/run.sh`: `net`, `http`, `tls`, `https`, `signal`, `json`, `bytes` and `binary` once with each of `FOGU_CORES=2, 4, 4, 4, 16`; `wake` 3 times with 4 cores. `dev.rs`: the option `--cores` | **No ThreadSanitizer and no other detector of races, anywhere.** The other 28 programs that run in `tests/m4`, and every program of `m1`, `m2`, `m3` and `m5`, run only on one core. Nothing decides or changes the order in which the cores run: a run tries whatever order the machine gives it. The repetitions are few (1 to 6 for each count); `scripts/repeat.sh` makes more, by hand (section 10) |
+| The same results with several cores, and no leak | `tests/m4/run.sh`: `cores`, `deep_cores`, `results` and `results_cores`, built once, run 6 times with each of `FOGU_CORES=2, 3, 4, 8, 32` (30 runs each) with the count of live values; `shared` 5 times with 4 cores in memory; 6 `err_*` with 4 cores in memory. `tests/std/run.sh`: `net`, `http`, `tls`, `https`, `signal`, `json`, `bytes` and `binary` once with each of `FOGU_CORES=2, 4, 4, 4, 16`; `wake` 3 times with 4 cores. `dev.rs`: the option `--cores` | **The code made from `.fg` files never ran with a detector of races**; the parts of the runtime in Rust did, by hand (section 13). The other 28 programs that run in `tests/m4`, and every program of `m1`, `m2`, `m3` and `m5`, run only on one core. Nothing decides or changes the order in which the cores run: a run tries whatever order the machine gives it. The repetitions are few (1 to 6 for each count); `scripts/repeat.sh` makes more, by hand (section 10) |
 | A program has no data race, because the compiler keeps on the first core every task that reaches what is shared (`src/frontend/cores.rs`) | The results of `tests/m4/shared`, `globals`, `cores` | `cores.rs` has no unit test of its own. Which case of the analysis each program reaches was **not verified** |
 | A core that waits for a socket wakes at once when another core has work for it | `tests/std/wake`: the slowest 1% of 3000 round trips under 5 ms, 3 times | A time measured on a shared machine |
 
@@ -168,7 +169,7 @@ On other systems: the Windows job runs all of `tests/std`; for the cross targets
 ### What no test does
 
 - No fuzzing guided by coverage, of the compiler or of any parser of the standard library. `scripts/fuzz.py` makes random programs from a seed, by hand.
-- No ThreadSanitizer and no other detector of races, anywhere. No AddressSanitizer. Guarded memory and the search for leaks are scripts that are run by hand on macOS (`scripts/guard.sh`, `scripts/leaks.sh`), not jobs of the CI; on Linux they would use valgrind, and that never ran.
+- No detector of races in the CI, nor on the code made from `.fg` files: only the parts of the runtime in Rust, by hand, on macOS (section 13). No AddressSanitizer. Guarded memory and the search for leaks are scripts that are run by hand on macOS (`scripts/guard.sh`, `scripts/leaks.sh`), not jobs of the CI; on Linux they would use valgrind, and that never ran.
 - No real limit of memory: macOS ignores `ulimit -v`, and nothing was tried on Linux.
 - No test that makes an allocation, a file or a socket fail on purpose.
 - No run that lasts hours, and no test with thousands of connections.
@@ -247,7 +248,7 @@ Shown today:
 
 Not shown:
 
-- That there is no other. In the CI no tool looks for reads of freed memory, and nothing anywhere looks for races (section 2).
+- That there is no other. In the CI no tool looks for reads of freed memory, and nothing looks for races in the code made from `.fg` files (section 2).
 - The memory of a server that runs for days, with connections that come and go. It was measured for a little over two hours (section 11).
 
 ### Condition 2: no wrong result, and the same result in memory and as an executable
@@ -277,7 +278,7 @@ Not shown:
 
 - **Real parallelism over 4 cores.** The machine of section 10 has 4 cores and 8 threads. Its runs with 9 to 16 try the order of events when there are more workers than the machine has; they do not try 16 cores at the same time.
 - The other programs with several cores: 5 are repeated by the script; the rest is in section 2.
-- No detector of races, and nothing that decides the order of the cores.
+- A detector of races ran only on the parts in Rust, with two tests (section 13), and nothing decides the order of the cores.
 
 ### Condition 6: the benchmarks and the sizes of the executables can be repeated with a script
 
@@ -345,6 +346,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Minor | **B04.** `repeat` with a huge count ended inside the runtime, without the error `out of memory` | the size was not checked before the memory was asked for | 55a1236 (#26) | `tests/std/err_repeat_huge`, `err_pad_huge` |
 | Minor | **B08.** `path.safeJoin` accepted the names that Windows reserves (`con.txt`) | it looked only for ways out of the folder | f487b5e, 51f4ada (#26) | `tests/std/path_names`; unit test `windows_names` |
 | Minor | **B09.** `fs.readText` replaced bytes that are not UTF-8, without an error | the conversion that loses bytes was used | 91fb1bb (#26) | `tests/std/utf8` |
+| Minor | `x != nil && f(&mut x)` was refused: `cannot borrow as '&mut' 'x' while it is borrowed` | what one side of `&&` or `\|\|` borrowed counted until the end of the statement | 1e5ead5 | `tests/m3/opt_lend_after`; `cerr_and_borrow_outer`, `cerr_and_borrow_same` and `cerr_and_moved` are still refused |
+| Minor | After `if c != nil`, `c.name ?? "x"` was refused: `this value may be nil` | `??` forgot what was known of every variable on its left, not only of the one it is applied to | 1e5ead5 | `tests/m3/opt_lend_after`; `cerr_opt_field_coalesce` is still refused |
 
 ## 6. Open defects and known limits
 
@@ -357,8 +360,6 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
-| Minor | `x != nil && f(&mut x)` is refused: `cannot borrow as '&mut' 'x' while it is borrowed`. With two `if` it works | open |
-| Minor | After `if c != nil`, with `c` a `T?`, `c.name ?? "x"` is refused: `this value may be nil: check it with 'if x != nil' first`. It works inside a method of the struct, with `self.name ?? "x"`, or in a function that takes the `T` | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
@@ -372,7 +373,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 
 - How the server knows: `http.problem` puts a seal in the text, an HMAC of the status and the message with a key that is new in each process and is never shown. An error that only looks like one (`error("404: users_secret")`, or a seal copied with another message) is internal. `tests/std/http_forge` tries them.
 - What it does not protect: a program that writes something secret in `http.problem`, or answers with `err.message` itself.
-- What is left for 0.10: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
+- What is left for 0.9.2: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
 
 ### Limits
 
@@ -655,7 +656,57 @@ No answer was wrong and no request failed. In a rest the allocator gives nothing
 | 4 | 100,000 | 808, 828, 829, 812, 818, 812, 811 | 812 | 808 to 829 |
 | 4 | 200,000 | 1037, 1052, 1615, 1036, 1459, 1481, 1039 | 1052 | 1036 to 1615 |
 
-With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; why is not known, and contention is only one of the possible reasons. A task does not change core once it started, so that is not one. Two sizes do not show how the time grows beyond them.
+With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; section 14 says why. Two sizes do not show how the time grows beyond them.
+
+## 13. Races between cores, in the runtime
+
+`scripts/tsan.sh 10`, on 27 December 2026, on the machine of section 12: the runtime at `a2fefd8`, after 0.9.0, with a nightly Rust of 26 December and ThreadSanitizer. **No race was detected in the parts in Rust, with these tests.** That is all it says.
+
+The build of the detector has two changes, which are not in any other: it is told of each change from the stack of a task to that of another, and the fence before the last reference to a channel is freed is a read of the same counter, since it does not follow fences. `runtime/channel.rs` says why that read is enough.
+
+**Does the detector see the tasks of Fôgu?** Without that, no report would mean nothing.
+
+| `tests/race`, 10 runs each | Reported |
+|---|---|
+| two tasks on different cores write the same number, with nothing between them | 10 |
+| the same, with a lock | 0 |
+| two tasks of one core, which take turns | 0 |
+
+**The tests**, with 4 cores, 10 runs each:
+
+| | What it does | Reported |
+|---|---|---|
+| `handles` | 15,000 tasks, whose results are received, abandoned, discarded or chosen with a time limit | 0 |
+| `channels` | 4 senders and 4 receivers on two channels, with room for 0, 1, 2 and 64 values: blocks of memory that change owner, `select`, time limits, closing, and who has the last reference; a long text that 4 tasks read; calls that other threads make (`runtime/worker.rs`) | 0 |
+
+**Would `channels` see a mistake?** The runtime was made wrong on purpose, in a copy, 5 runs each. In all three the test itself passes, and only the detector sees it:
+
+| Weaker than it has to be | Reported |
+|---|---|
+| giving back the lock of a channel | 5 |
+| counting the references to a channel | 5 |
+| the read before a channel is freed | 5 |
+
+The first form of the test missed the last two: who freed the channel had nearly always just used its lock. It has a case for that now.
+
+**Not covered:** the code that the compiler makes from `.fg` files; `fogu:tls` and `ring`; the network, the files, processes and signals of the library; any system other than macOS x86_64; more than 4 cores; and every order of events that did not happen. A race between two plain threads, made on purpose, was missed in 7 runs of 30: one run without a report proves little.
+
+## 14. Why `select` with 200,000 tasks took 1.0 or 1.5 seconds
+
+It is not `select`, nor the timers: it is starting the tasks while others end. `bench/starts.fg` says when the last task began. In 12 runs of `starts 200000 1 500` with 4 cores (27 December 2026, the machine and the executable of section 12) that was between 526 and 1491 ms, and the program always ended 482 to 550 ms after: the longest limit is 500 ms.
+
+A task that begins needs a stack. Each core keeps up to 64 (`SPARE`, in `runtime/task.rs`); past that, the stack of a task that ends goes back to the system, and a new one is asked for. In a sample of 2 s of a run with 1,500,000 tasks, `munmap`, `mprotect` and `mmap` are the first, second and fourth of the places where the cores were.
+
+**The same with more stacks kept.** The runtime was built with `SPARE` at 1024 and compared with that of 64, in 40 runs each, one of each in turn. A run is slow if its last task began after 600 ms; that was decided before.
+
+| Stacks kept by each core | Slow runs | Median of when the last task began | Range |
+|---|---|---|---|
+| 64, as published | 13 of 40 | 496 ms | 478 to 1028 |
+| 1024 | 3 of 40 | 493 ms | 480 to 838 |
+
+The probability of such a difference by chance is 0.5% (Fisher, one side). Before it there was a trial of 10 runs each, with 2 slow ones and none. A first series of 40 is not counted, since the computer went to sleep in the middle; it had 16 and 8. So the stacks are a cause, and not the only one: 3 runs were slow with 1024 too.
+
+**It was left as it is.** Four cores that keep 1024 stacks may hold some 64 MB after many tasks, where now they hold 4. That is a choice between time and memory for a version that changes the runtime, not for 0.9.1. Only seen on macOS; Linux and Windows were not measured.
 
 ## Evidence
 
@@ -669,4 +720,4 @@ With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,0
 | The runs of 23 December | the branch `v09-std-safety` at `8367142` | the same machine | section 9; history |
 | The runs of 16–17 December | three compilers of the branch `v09-validation` | the same machine | section 8; history |
 
-What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races; no run of days; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.
+What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races on the code made from `.fg` files; no run of days; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.

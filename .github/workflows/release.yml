@@ -37,6 +37,8 @@ jobs:
           done
           f=fogu-${TAG#v}-windows-x86_64.zip
           [ -f "dist/$f" ] || { echo "missing $f"; ls dist; exit 1; }
+          v=$(unzip -p dist/fogu-lang.vsix extension/package.json | jq -r .version)
+          [ "$v" = "${TAG#v}" ] || { echo "the extension says $v"; exit 1; }
 
       - name: Publish
         run: |
@@ -54,5 +56,6 @@ jobs:
             tar -xzOf "fogu-${TAG#v}-linux-x86_64.tar.gz" "fogu-${TAG#v}-linux-x86_64/$notice" > "alone/fogu-$notice.txt"
           done
           (cd alone && sha256sum *) >> SHA256SUMS
+          sha256sum *.vsix >> SHA256SUMS
           case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
           gh release create "$TAG" *.tar.gz *.zip *.vsix alone/* SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Fogu ${TAG#v}" --generate-notes --verify-tag $kind

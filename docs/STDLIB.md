@@ -24,9 +24,9 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 ## How stable each module is
 
-In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: 0.10 may change what the third column says, and the notes will say how to go from one to the other.
+In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: 0.9.2 may change the language, and brings what the third column says without breaking the promise above. The notes will say how to go from one to the other.
 
-| Module | What it does not have | What may change in 0.10 |
+| Module | What it does not have | What may change in 0.9.2 |
 |---|---|---|
 | text, lists, bytes | a position in a text is of a character, and at a random place of a long text that is not ASCII it is not found at once | — |
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |

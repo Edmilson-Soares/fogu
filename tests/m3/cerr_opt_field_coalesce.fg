@@ -1,0 +1,7 @@
+// `??` is for the field: the variable itself still has to be checked.
+struct Item { name: String? = nil }
+fn find(n: int): Item? { if n == 0 { return nil } return new Item() }
+fn main() {
+    const c = find(1)
+    print(c.name ?? "x")
+}

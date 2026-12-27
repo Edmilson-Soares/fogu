@@ -1,0 +1,7 @@
+// What a side gives away is gone for the next one.
+fn take(l: list<int>): bool { return len(l) == 1 }
+fn grow(x: &mut list<int>): bool { x.push(1) return true }
+fn main() {
+    let l = [1]
+    if take(l) && grow(&mut l) { print("no") }
+}
