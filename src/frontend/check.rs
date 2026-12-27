@@ -1177,6 +1177,12 @@ fn known_nil<'e>(cond: &'e Expr, when: bool, out: &mut Vec<&'e str>) {
     }
 }
 
+/// `x ?? y` and `x == nil` take `x` as it was declared, also where it is known not to be `nil`. For `x.name ?? y` and
+/// `x.name == nil` what is known of `x` is needed, to read what is inside.
+fn reads_inside(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::MethodCall(..))
+}
+
 /// Variables known not to be `nil` when `cond` is true (or false).
 fn known_some<'e>(cond: &'e Expr, when: bool, out: &mut Vec<&'e str>) {
     let var = |e: &'e Expr| match &e.kind {
@@ -2833,10 +2839,7 @@ impl<'a> Checker<'a> {
     }
 
     fn coalesce(&mut self, fr: &mut Frame, a: &Expr, b: &Expr, span: Span) -> R<TExpr> {
-        // `x ?? y` takes `x` as it was declared, also where it is known not to be nil; for `x.name ?? y`, what is known
-        // of `x` is needed to read its field
-        let inside = matches!(a.kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::MethodCall(..));
-        let x = if inside { self.value(fr, a)? } else { self.raw(fr, a)? };
+        let x = if reads_inside(a) { self.value(fr, a)? } else { self.raw(fr, a)? };
         let Type::Optional(inner) = x.ty else {
             return fail(format!("'??' needs a value that may be nil on the left, got {}", x.ty.name()), a.span);
         };
@@ -4190,7 +4193,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Binary(op, a, b) => {
                 let nil = matches!(a.kind, ExprKind::Nil) || matches!(b.kind, ExprKind::Nil);
-                let (a, b) = if nil {
+                let (a, b) = if nil && !reads_inside(a) && !reads_inside(b) {
                     let narrowed = std::mem::take(&mut fr.narrowed);
                     let r = self.operands(fr, a, b);
                     fr.narrowed = narrowed;

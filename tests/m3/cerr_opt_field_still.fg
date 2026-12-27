@@ -1,0 +1,7 @@
+// `c` is there; its field may still be nil.
+struct Item { name: String? = nil }
+fn find(): Item? { return new Item() }
+fn main() {
+    const c = find()
+    if c != nil { print(len(c.name)) }
+}

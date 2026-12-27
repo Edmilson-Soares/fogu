@@ -1,0 +1,7 @@
+// Without a check of `c`, its field cannot be compared either.
+struct Item { name: String? = nil }
+fn find(): Item? { return new Item() }
+fn main() {
+    const c = find()
+    print(c.name == nil)
+}

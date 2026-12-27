@@ -1,0 +1,25 @@
+// What is known of `c` is used to compare what is inside it with `nil`; that does not say that the field has a value.
+struct Item {
+    name: String? = nil
+    next: int? = nil
+    marks: list<int?> = [nil, 3]
+    fn label(): String? { if self.next == nil { return nil } return "label" }
+}
+fn find(n: int): Item? {
+    if n == 0 { return nil }
+    let i = new Item()
+    if n > 1 { i.name = "item" i.next = n }
+    return i
+}
+
+fn main() {
+    for n in 0..3 {
+        const c = find(n)
+        if c != nil { print(c.name == nil, nil != c.next, c.marks[0] == nil, c.marks[1] == nil, c.label() == nil) }
+        if c != nil && c.name != nil { print(c.name ?? "-") }
+        if c == nil || c.next == nil { print("no next") continue }
+        print(c.next ?? 0)
+    }
+    const x: int? = 1
+    if x != nil { print(x == nil, nil == x, x != nil) }
+}
