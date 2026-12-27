@@ -408,6 +408,12 @@ impl FnLower<'_> {
                 let val = self.expr(e);
                 self.declare(*place, val);
             }
+            TStmt::Poke(ptr, value) if added(value, |e| matches!(&e.kind, TKind::Deref(p) if same_place(p, ptr))).is_some() => {
+                let more = added(value, |_| true).unwrap();
+                let v = self.expr(more);
+                let p = self.expr(ptr);
+                self.append(p, more, v);
+            }
             TStmt::Poke(ptr, value) => {
                 let p = self.expr(ptr);
                 let v = self.expr(value);
@@ -418,14 +424,18 @@ impl FnLower<'_> {
                 }
                 self.poke(to, p, v);
             }
+            TStmt::Assign(place, e) if self.owns(*place) && added(e, |e| is_load(e, *place)).is_some() => {
+                let more = added(e, |_| true).unwrap();
+                let v = self.expr(more);
+                let old = self.read(*place);
+                let new = self.rt("fogu_str_append", &[Ty::Str, Ty::Str], Ty::Str, vec![old, v.clone()]);
+                self.write(*place, new);
+                self.release(more, v);
+            }
             TStmt::Assign(place, e) => {
                 let val = self.expr(e);
                 // the new value is computed before freeing the old one
-                let owned = match *place {
-                    Place::Local(s) => self.owned_slots.contains(&s),
-                    Place::Global(g) => self.m.owned_globals.contains(&g),
-                };
-                if owned {
+                if self.owns(*place) {
                     let t = match *place {
                         Place::Local(s) => self.types[s],
                         Place::Global(g) => self.global_types[g],
@@ -436,6 +446,15 @@ impl FnLower<'_> {
                 self.write(*place, val);
             }
             TStmt::Drop { places, .. } => self.drop_places(places),
+            TStmt::SetField(obj, index, value)
+                if added(value, |e| matches!(&e.kind, TKind::Field(o, i) if i == index && same_place(o, obj))).is_some() =>
+            {
+                let more = added(value, |_| true).unwrap();
+                let v = self.expr(more);
+                let object = self.expr(obj);
+                let addr = self.field_addr(object, *index);
+                self.append(addr, more, v);
+            }
             TStmt::SetField(obj, index, value) => {
                 let mark = self.held.len();
                 let v = self.operand(value);
@@ -454,6 +473,14 @@ impl FnLower<'_> {
             }
             TStmt::SetIndex(obj, index, value) => {
                 let mark = self.held.len();
+                let here = |e: &TExpr| matches!(&e.kind, TKind::Index(o, i) if same_place(o, obj) && same_place(i, index));
+                let whole = value;
+                let more = added(whole, here);
+                if let (Some(_), TKind::Binary(_, old, _)) = (more, &whole.kind) {
+                    let old = if let TKind::Convert(read) = &old.kind { read } else { old };
+                    self.expr(old); // a place that is not there is an error before the value is computed
+                }
+                let value = more.unwrap_or(whole);
                 // from left to right; the place is looked up last, because the value can change the list
                 let (addr, v) = if matches!(obj.ty, Type::Map(..)) {
                     let h = self.expr(obj);
@@ -469,6 +496,9 @@ impl FnLower<'_> {
                     (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
+                if more.is_some() {
+                    return self.append(addr, value, v);
+                }
                 // a new key starts at zero, and freeing zero does nothing
                 if value.ty.is_owned() {
                     let old = self.peek(value.ty, addr.clone());
@@ -1661,6 +1691,21 @@ impl FnLower<'_> {
         self.load(slot)
     }
 
+    fn owns(&self, place: Place) -> bool {
+        match place {
+            Place::Local(s) => self.owned_slots.contains(&s),
+            Place::Global(g) => self.m.owned_globals.contains(&g),
+        }
+    }
+
+    /// `+=` on the `String` at `addr`, with `more`, whose value is `v`.
+    fn append(&mut self, addr: Value, more: &TExpr, v: Value) {
+        let old = self.peek(Type::String, addr.clone());
+        let new = self.rt("fogu_str_append", &[Ty::Str, Ty::Str], Ty::Str, vec![old, v.clone()]);
+        self.poke(Type::String, addr, new);
+        self.release(more, v);
+    }
+
     /// Evaluates an operand that waits for the following ones: if it is an owned value,
     /// a later `?` has to free it.
     fn operand(&mut self, e: &TExpr) -> Value {
@@ -2410,5 +2455,47 @@ impl FnLower<'_> {
                 }
             },
         }
+    }
+}
+
+/// In `p += more`, or `p = p + more`, on a `String`: `more`, if `here` says that the left side is `p`.
+/// A global is read, as a copy, before `more`, which could change it: the copy is not needed if `more` only reads.
+fn added<'a>(value: &'a TExpr, here: impl Fn(&TExpr) -> bool) -> Option<&'a TExpr> {
+    match &value.kind {
+        TKind::Binary(BinOp::Add, a, more) if value.ty == Type::String && a.ty == Type::String => match &a.kind {
+            TKind::Convert(read) => (read.ty.is_text() && only_reads(more) && here(read)).then_some(more),
+            _ => here(a).then_some(more),
+        },
+        _ => None,
+    }
+}
+
+/// Nothing in `e` can change a variable, or let another task run.
+fn only_reads(e: &TExpr) -> bool {
+    use TKind::*;
+    let reads = matches!(
+        e.kind,
+        Int(_) | Float(_) | Bool(_) | Str(_) | Load(_) | Field(..) | Index(..) | Deref(_) | Neg(_) | Not(_) | Binary(..) | Ternary(..) | Convert(_) | Len(_)
+    );
+    reads && super::own::children(e).into_iter().all(only_reads)
+}
+
+fn is_load(e: &TExpr, place: Place) -> bool {
+    match (&e.kind, place) {
+        (TKind::Load(Place::Local(a)), Place::Local(b)) | (TKind::Load(Place::Global(a)), Place::Global(b)) => *a == b,
+        _ => false,
+    }
+}
+
+/// Are both the same variable, or the same field of it? Neither does anything but read.
+fn same_place(a: &TExpr, b: &TExpr) -> bool {
+    match (&a.kind, &b.kind) {
+        (_, TKind::Load(p)) => is_load(a, *p),
+        (TKind::AddrOf(Place::Local(a)), TKind::AddrOf(Place::Local(b))) => a == b,
+        (TKind::Field(a, i), TKind::Field(b, j)) => i == j && same_place(a, b),
+        (TKind::Deref(a), TKind::Deref(b)) => same_place(a, b),
+        (TKind::Int(a), TKind::Int(b)) => a == b,
+        (TKind::Str(a), TKind::Str(b)) => a == b,
+        _ => false,
     }
 }
