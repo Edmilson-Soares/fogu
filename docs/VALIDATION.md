@@ -372,7 +372,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 
 - How the server knows: `http.problem` puts a seal in the text, an HMAC of the status and the message with a key that is new in each process and is never shown. An error that only looks like one (`error("404: users_secret")`, or a seal copied with another message) is internal. `tests/std/http_forge` tries them.
 - What it does not protect: a program that writes something secret in `http.problem`, or answers with `err.message` itself.
-- What is left for 0.10: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
+- What is left for 0.9.2: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
 
 ### Limits
 
