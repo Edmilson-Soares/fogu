@@ -1,0 +1,10 @@
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+fn load(n: int): (list<int>, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return [n, n], nil
+}
+export const v, err = half(3)
+export const l, lerr = load(4)

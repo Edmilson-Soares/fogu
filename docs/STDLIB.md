@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `http` `io` `json` `math` `net` `signal` `time` `tls` |
+| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -29,7 +29,7 @@ Only what a program uses goes into it: with `import std` the executable has the 
 - `src/frontend/stdlib.rs` lists the modules, and `src/frontend/runtime.rs` the native functions for the JIT.
 - The tests are in `tests/std`, for JIT and native, with the check of leaks. Where Fogu 0.8 has the same function, the expected output comes from it.
 
-The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. Nothing may wait there: the module asks again after a `timeout`, and so the other tasks go on. Still missing: closing resources (files, sockets) at the end of a scope.
+The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. What has to wait there gives the turn to the other tasks: for a connection with `task::wait_system`, and for a call that stops a thread with a `Pool` of `runtime/worker.rs`, which makes it in another one. The native function puts the text in the buffer only when its task is back, so two tasks do not mix theirs. Still missing: closing resources (files, sockets) at the end of a scope.
 
 ## Text and lists
 
@@ -51,6 +51,8 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
 
+For `repeat`, `pad_start`, `pad_end` and `replace`, as for `bytes(n)`, the runtime counts the size before anything is made: a size that is invalid or that cannot be reserved ends the program with `out of memory`. That does not promise that every exhaustion of the memory is caught: on systems that give memory before it is used (Linux, macOS), a size that can be reserved but not filled may still slow the system down or be ended by it.
+
 ```fg
 const adults = people.filter((p) => p.age >= limit).sort((a, b) => a.age - b.age)
 print(adults.map((p) => p.name).join(", "))
@@ -62,6 +64,25 @@ print(adults.map((p) => p.name).join(", "))
 - A list that is a variable of the module, used by functions, cannot be borrowed: these methods, as `first` and `join`, need a variable of the function.
 
 A method, a field or an index can be taken from a value that has no variable: `f()?.name.trim()`, `"a,b".split(",")[1]`. What is inside such a value (a list, a struct) needs a variable for the whole.
+
+### Numbers from text
+
+`parseInt(text)` and `parseFloat(text)` are built in, with no import, and give the number and an error. They are for text from outside the program: a query, a form, a file, a line of input.
+
+```
+const id, err = parseInt(req.query.get("id", ""))
+if err { return nil, http.problem(400, err.message) }   // cannot convert 'abc' to int
+const total = parseInt(a)? + parseInt(b)?
+```
+
+| | |
+|---|---|
+| `parseInt(text)` | `(int, error)`. Decimal digits with an optional `+` or `-`: `"42"`, `"-7"`, `"+3"`, `"007"`. A number that does not fit in 64 bits is an error (`out of range`) |
+| `parseFloat(text)` | `(float, error)`. Also `"1.5"`, `".5"`, `"5."`, `"2.5e-3"`. Only finite numbers: `"inf"`, `"NaN"` and `"1e999"` are errors |
+
+The whole text is the number: `""`, `"12x"`, `"1_000"`, `"0x10"` and spaces before or after it (`" 7"`, `"7\n"`) are errors. To accept spaces, `parseInt(s.trim())`.
+
+`int(text)` and `float(text)` are not like these: a text that is not a number **ends the program**, with `cannot convert 'abc' to int`. They are for text that the program itself made; one HTTP request with `?id=abc` would end a whole server. They also take spaces around the number.
 
 ## Bytes
 
@@ -111,7 +132,7 @@ Differences from Fogu 0.8: the names are like the others here (`to_list`), `push
 | `gcd(a, b)` `lcm(a, b)` `factorial(n)` `isPrime(n)` | `int` |
 | `band` `bor` `bxor` `bnot` `shl` `shr` `ushr` `popcount` `clz` `ctz` | bits of an `int`; a shift of 64 or more gives 0 (`shr` keeps the sign), and a negative one goes the other way |
 | `sum(&l)` `mean(&l)` `median(&l)` | `list<float>`; the list is not changed |
-| `random()` `uniform(lo, hi)` `randomInt(lo, hi)` `seed(n)` | xoshiro256**, not for passwords or keys; `random` is in [0, 1), `randomInt` includes both ends |
+| `random()` `uniform(lo, hi)` `randomInt(lo, hi)` `seed(n)` | xoshiro256**: **never for keys, tokens, salts or passwords**, which come from [`crypto.randomBytes`](#fogucrypto); `random` is in [0, 1), `randomInt` includes both ends |
 
 A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of an empty list, `floor` of a NaN) and an integer result that does not fit end the program with a message. What a floating-point function cannot calculate is NaN, as in C.
 
@@ -124,6 +145,23 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 | `min` and `max` of any number of values or of a list | of two values |
 | `sign(2.5)` is `1.0` | `1` |
 | `choice(list)`, `shuffle(list)` | do not exist yet: `list[math.randomInt(0, len(list) - 1)]` |
+
+## `fogu:crypto`
+
+The random bytes of the system (through the `getrandom` crate: `getrandom(2)` on Linux, or `/dev/urandom` on kernels older than 3.17, which have no `getrandom(2)`; `CCRandomGenerateBytes` on macOS; `ProcessPrng` on Windows). Each is the generator of the system. They are the source for keys, tokens, session ids, salts and nonces.
+
+```
+import * as crypto from "fogu:crypto"
+
+const key = crypto.randomBytes(32)?
+const token = crypto.randomBytes(16)?.hex()
+```
+
+| | |
+|---|---|
+| `randomBytes(n)` | `(bytes, error)`: `n` new bytes, 0 to 1 MiB (1048576) in one call. A negative `n` or one above that is an error, as is a system that gives no random bytes: there is no other source to fall back on |
+
+`math.random`, `math.randomInt` and `math.uniform` must never be used for secrets: whoever sees some of their numbers can tell the next ones, and `seed` makes them all known. Mixing them with the time or with a hash does not change that. Hashes and HMAC are not in the standard library yet.
 
 ## `fogu:io`
 
@@ -146,7 +184,9 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
 | `realpath(path)` `cwd()` `tempDir()` | |
 
-A file with a zero byte is not text, and `readText` refuses it: `readBytes` takes any file. Reading a file stops all the tasks until it finishes.
+A file with a zero byte, or with bytes that are not UTF-8, is not text: `readText` and `readLines` give an error, and never change what they read, so a file read and written back is the same. `readBytes` takes any file, and `readBytes(path)?.text()` turns what is not UTF-8 into U+FFFD, on purpose.
+
+While a task reads or writes a file, lists a folder, searches with `glob`, copies, uses `fsync` or `removeAll`, the other tasks go on. For a task these functions are a wait, as `sleep` is: a global `let` that was read before may have changed after. `stat`, `exists`, `mkdir`, `remove`, `realpath` and a `move` inside one disk answer at once, and do not give the turn. A relative path is looked up when the operation begins, which after a `chdir` may be in the new folder. When the program ends, or calls `exit`, a write that has begun is finished; the task that asked for it does not go on.
 
 ### `io.path`
 
@@ -154,7 +194,9 @@ A file with a zero byte is not text, and `readText` refuses it: `readBytes` take
 |---|---|
 | `join(a, b)` `normalize(p)` `isAbsolute(p)` `dirname(p)` `basename(p)` `stem(p)` `extname(p)` `sep` | only text: the file may not exist |
 | `absolute(p)` `real(p)` | from the working folder; `real` resolves links and gives an error if the file does not exist |
-| `isInside(base, p)` `safeJoin(base, name)` | for names that come from outside: `safeJoin` is an error if the result is not inside `base`. `join("data", "../x")` is `x` |
+| `isInside(base, p)` `safeJoin(base, name)` | for names that come from outside: `safeJoin` is an error if the result is not inside `base` (`..`, an absolute path, `C:`, `//server/share`). `join("data", "../x")` is `x` |
+
+On Windows `safeJoin` also refuses the names that do not open a file of that name: a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, also with `¹²³`, `CONIN$`, `CONOUT$`), with an extension or not and in any case (`con.txt`, `Aux.tar.gz`), a part with a `:` (`a:b`, a stream of the file), and a part that ends in a dot or a space (`a.`, `a `), which Windows drops. On the other systems these are names like any other.
 
 ### `io.process`
 
@@ -238,7 +280,19 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 | `http.empty(status)` `http.redirect(to)` `http.reply(status, contentType, body)` | |
 | `r.status` `r.headers` `r.cookies` `r.body` | to change before it is returned; each of `cookies` is a `Set-Cookie` |
 
-`return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. Any other error is a 500 without its message, which goes to `stderr`. An error that ends a program (an index out of the list, for example) ends the server.
+`return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. The status is one of an error, 400 to 599: with any other (`http.problem(200, "x")`, `http.problem(5, "x")`) the error is not sealed and the client receives a 500, and the server only takes a status of exactly three ASCII digits followed by `": "`. Any other error is a 500 `{"error": "internal error"}`, and its message goes to `stderr`: what the text says does not matter, so `error("404: table users_secret")`, from the program or from the client of another service, never reaches the client. What makes an error public is a seal at the start of its text: `http.problem(status, message)` makes the text `"\x01http:" + MAC + "\x01" + "<status>: <message>"`, where the MAC is an HMAC-SHA256 of `"<status>: <message>"` with a key that the runtime makes from 32 random bytes of the system, once in each run, the first time it needs it. The server answers with the status and message only if the seal verifies over the rest of the text; no text from outside (a query, a form, a JSON body, another service) can make a seal that does. A seal that leaks, in a body or in a log, is harmless: it only fits that same status and message, which the client already saw, and any change makes the error a 500. So `error(err.message)` of a problem is still that problem, and `error("ctx: " + err.message)` is a new text, a 500. To answer with a problem of your own, give `http.problem` the text that you want the client to see, not `err.message` of another problem: that one carries its seal, and `http.problem(502, "upstream: " + err.message)` would put that seal, JSON-escaped (`\u0001http:…`), into the answer.
+
+```fg
+const why = "no access for " + name
+const _, err = lookup(name)                                   // may be http.problem(403, why)
+if err { return nil, http.problem(502, "upstream: " + why) }  // not "upstream: " + err.message
+```
+
+With the text in a variable of your own, the client receives `{"error": "upstream: no access for ana"}` and nothing else. If the system gives no random bytes there is no key, and every error is a 500; the log of `stderr` says so once, at the first error that needed the key: `http: no random source is available, so every http.problem answers 500`.
+
+`err.message` and `print(err)` of a problem show the seal, with its control bytes. The runtime also takes what looks like a seal out of every text body that it writes, those of the answers of a server and those of the requests of a client (`api.send`, `api.post`, …), so that they are not cluttered with it; that is a courtesy, not what keeps the errors private, and it applies to any text: one that holds a seal, from wherever it came, loses those 71 bytes. A body of bytes (`http.binary`, or a text with a zero byte) is sent as it is; in JSON the control bytes of a seal are escaped (`\u0001`), so it does not look like one and stays. The log of `stderr` shows a problem whose seal verifies as `http: problem: <status>: <message>`, and any other error as `http: error: <text>`, whatever its text says (`error("problem: 404: x")` is `http: error: problem: 404: x`), on one line: control characters (also U+0085, U+2028 and U+2029), the format characters that hide or reorder text (U+200B to U+200F, U+202A to U+202E, U+2060 to U+2069, U+FEFF), line breaks and `\` escaped as `\n` or `\u{202e}`, at most 4 KiB, with `…(n bytes more)` after it. This is until an error has a code of its own, after beta.2.
+
+An error that ends a program (an index out of the list, for example) ends the server. A number in a query or a form is text from the client: `parseInt(req.query.get("id", ""))` gives an error to answer with a 400, where `int(...)` would end the server.
 
 ### Several cores
 

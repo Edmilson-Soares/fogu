@@ -1,0 +1,1 @@
+export fn load(name: String): (String, error) { return "loaded " + name, nil }

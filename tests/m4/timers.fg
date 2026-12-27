@@ -1,0 +1,72 @@
+// Timers: the order in which they end, those that are cancelled, several in one `select`, and a number that is
+// only quick if nobody goes through all of them.
+import * as time from "fogu:time"
+
+fn after(n: int, ms: int, out: chan<int>) {
+    select { case <-timeout(ms): out <- n }
+}
+
+fn first(n: int, a: int, b: int, go: chan<int>, out: chan<int>) {
+    select {
+        case v = <-go: out <- n * 100 + (v ?? 0)
+        case <-timeout(a): out <- n * 10 + 1
+        case <-timeout(b): out <- n * 10 + 2
+    }
+}
+
+fn busy(ms: int) {
+    const end = time.now() + ms
+    while time.now() < end {}
+}
+
+fn patient(go: chan<int>, out: chan<int>) {
+    select {
+        case v = <-go: if v == nil { out <- 1 }
+        case <-timeout(60s): out <- 1000000
+    }
+}
+
+fn main() {
+    const out = chan<int>(100)
+    // added in another order; all end while the program is busy, and go on in the order of their times
+    fg after(3, 30, out)
+    fg after(1, 10, out)
+    fg after(4, 40, out)
+    fg after(2, 20, out)
+    busy(80)
+    let line = ""
+    for i in 0..4 { line = line + str(<-out ?? 0) }
+    print(line)
+
+    // two times in one `select`: the shorter one, wherever it is, and the other never comes
+    const never = chan<int>()
+    fg first(1, 5, 50, never, out)
+    print(<-out ?? 0)
+    fg first(2, 50, 5, never, out)
+    print(<-out ?? 0)
+    time.sleep(80)
+    print(len(out))
+
+    // the channel wins, and cancels the times of the task, between others that stay
+    const go = chan<int>()
+    fg after(5, 60, out)
+    fg first(3, 20, 40, go, out)
+    fg after(6, 30, out)
+    go <- 7
+    print(<-out ?? 0)
+    print(<-out ?? 0)
+    print(<-out ?? 0)
+
+    // many at once, all cancelled, and then many that end
+    const all = chan<int>()
+    const done = chan<int>()
+    for i in 0..20000 { fg patient(all, done) }
+    close(all)
+    let total = 0
+    for i in 0..20000 { total += <-done ?? 0 }
+    print(total)
+    for i in 0..5000 { fg after(1, 1 + i % 50, done) }
+    total = 0
+    for i in 0..5000 { total += <-done ?? 0 }
+    print(total)
+}

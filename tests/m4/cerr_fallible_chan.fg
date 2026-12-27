@@ -1,0 +1,11 @@
+// a channel that came with an error is not one until the error is checked
+fn open(ok: bool): (chan<int>, error) {
+    if !ok { return nil, error("closed today") }
+    return chan<int>(1), nil
+}
+
+fn main() {
+    const c, err = open(false)
+    c <- 1
+    print(err)
+}

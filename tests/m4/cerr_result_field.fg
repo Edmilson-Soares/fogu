@@ -1,0 +1,5 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+struct S { t: task<int> }
+fn main() {}

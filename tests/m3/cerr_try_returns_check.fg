@@ -1,0 +1,13 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+fn save(n: int) {
+    const h = half(n)?
+    return check(h)
+}
+fn main() { print(save(4)) }

@@ -6,6 +6,10 @@ use crate::runtime::text::{bytes, Str};
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
 per_thread! { static ITEMS: Vec<Buffer> = Vec::new(); }
+per_thread! {
+    /// Did the last `fogu_text_parse_*` fail? Its message is then in `OUT`.
+    static FAILED: bool = false;
+}
 
 /// The text of a program comes from outside too, and may not be UTF-8.
 fn text<'a>(s: Str) -> std::borrow::Cow<'a, str> {
@@ -79,15 +83,44 @@ pub unsafe extern "C" fn fogu_text_starts(s: Str, part: Str) -> i64 {
 pub unsafe extern "C" fn fogu_text_ends(s: Str, part: Str) -> i64 {
     bytes(s).ends_with(bytes(part)).into()
 }
+// What is made from a number of the program, or from the parts of a text, has its size counted first:
+// one too big is "out of memory", as with `bytes(n)`, and not an abort inside Rust.
+
+/// `OUT`, empty, with room for `size` bytes.
+fn room(size: Option<usize>) -> &'static mut Vec<u8> {
+    unsafe { OUT.get() }.room(size)
+}
+
 #[no_mangle]
 pub extern "C" fn fogu_text_replace(s: Str, old: Str, by: Str) {
-    let (s, old) = (text(s), text(old));
-    // nothing to look for
-    out(if old.is_empty() { s.into_owned() } else { s.replace(&*old, &text(by)) });
+    let (s, old, by) = (text(s), text(old), text(by));
+    if old.is_empty() {
+        return out(&*s); // nothing to look for
+    }
+    let found = s.matches(&*old).count();
+    let size = found.checked_mul(by.len()).and_then(|n| n.checked_add(s.len() - found * old.len()));
+    let all = room(size);
+    let mut last = 0;
+    for (at, _) in s.match_indices(&*old) {
+        all.extend_from_slice(s[last..at].as_bytes());
+        all.extend_from_slice(by.as_bytes());
+        last = at + old.len();
+    }
+    all.extend_from_slice(s[last..].as_bytes());
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_repeat(s: Str, n: i64) {
-    out(text(s).repeat(n.max(0) as usize));
+    let s = text(s);
+    let n = n.max(0) as usize;
+    let size = s.len().checked_mul(n);
+    let all = room(size);
+    if let (Some(size), false) = (size, s.is_empty() || n == 0) {
+        // doubling what is there: what is copied is always a number of whole copies
+        all.extend_from_slice(s.as_bytes());
+        while all.len() < size {
+            all.extend_from_within(..(size - all.len()).min(all.len()));
+        }
+    }
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
@@ -100,9 +133,26 @@ pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_text_pad(s: Str, n: i64, by: Str, start: i64) {
     let (s, by) = (text(s), text(by));
-    let missing = (n - s.chars().count() as i64).max(0) as usize;
-    let fill: String = by.chars().cycle().take(missing).collect();
-    out(if start != 0 { fill + &s } else { s.into_owned() + &fill });
+    let missing = n.saturating_sub(s.chars().count() as i64).max(0) as usize;
+    let each = by.chars().count();
+    if missing == 0 || each == 0 {
+        return out(&*s);
+    }
+    // whole copies of `by`, and then its first characters
+    let (whole, rest) = (missing / each, missing % each);
+    let part = &by[..by.char_indices().nth(rest).map_or(by.len(), |(at, _)| at)];
+    let size = whole.checked_mul(by.len()).and_then(|n| n.checked_add(part.len())?.checked_add(s.len()));
+    let all = room(size);
+    if start == 0 {
+        all.extend_from_slice(s.as_bytes());
+    }
+    for _ in 0..whole {
+        all.extend_from_slice(by.as_bytes());
+    }
+    all.extend_from_slice(part.as_bytes());
+    if start != 0 {
+        all.extend_from_slice(s.as_bytes());
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_text_begin() {
@@ -111,4 +161,62 @@ pub unsafe extern "C" fn fogu_text_begin() {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_text_add(s: Str) {
     OUT.get().add(bytes(s));
+}
+
+// `parseInt` and `parseFloat`: the whole text is the number, as Rust reads it, with no spaces around it.
+
+/// For a message: at most 180 bytes, without cutting a character.
+fn shown(s: &[u8]) -> &[u8] {
+    let mut n = s.len().min(180);
+    while n > 0 && n < s.len() && s[n] & 0xC0 == 0x80 {
+        n -= 1;
+    }
+    &s[..n]
+}
+
+fn refuse(s: &[u8], to: &str, why: &str) {
+    out([b"cannot convert '", shown(s), b"' to ", to.as_bytes(), why.as_bytes()].concat());
+    unsafe { *FAILED.get() = true };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_failed() -> i64 {
+    std::mem::take(FAILED.get()).into()
+}
+/// The number, or 0 and the problem.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_parse_int(s: Str) -> i64 {
+    use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+    let s = bytes(s);
+    *FAILED.get() = false;
+    match std::str::from_utf8(s).map(str::parse::<i64>) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) if matches!(e.kind(), PosOverflow | NegOverflow) => {
+            refuse(s, "int", ": out of range");
+            0
+        }
+        _ => {
+            refuse(s, "int", "");
+            0
+        }
+    }
+}
+/// Only finite numbers: "inf", "NaN" and "1e999" are not a value that came from a form.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_parse_float(s: Str) -> f64 {
+    let s = bytes(s);
+    *FAILED.get() = false;
+    let digits = s.strip_prefix(b"-").or_else(|| s.strip_prefix(b"+")).unwrap_or(s);
+    let named = digits.first().is_some_and(|c| c.is_ascii_alphabetic());
+    match std::str::from_utf8(s).map(str::parse::<f64>) {
+        Ok(Ok(v)) if !named && v.is_finite() => v,
+        Ok(Ok(_)) if !named => {
+            refuse(s, "float", ": out of range");
+            0.0
+        }
+        _ => {
+            refuse(s, "float", "");
+            0.0
+        }
+    }
 }

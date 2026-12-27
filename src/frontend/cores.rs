@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 /// The native functions whose state belongs to each core, or has locks. The modules with files, processes
 /// and signals are not here, nor is what the program declares in C.
-const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_tls_", "fogu_io_print"];
+const FREE: &[&str] = &["fogu_bytes_", "fogu_text_", "fogu_json_", "fogu_math_", "fogu_crypto_", "fogu_time_", "fogu_net_", "fogu_http_", "fogu_tls_", "fogu_io_print"];
 
 #[derive(Default)]
 struct Reach {
@@ -131,7 +131,7 @@ fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
             }
             TStmt::SetIndex(a, b, c) => [a, b, c].into_iter().for_each(|e| expression(e, see)),
             TStmt::Print(args) => args.iter().for_each(|e| expression(e, see)),
-            TStmt::Expr(e) => expression(e, see),
+            TStmt::Expr(e) | TStmt::Discard(e) => expression(e, see),
             TStmt::If(c, a, b) => {
                 expression(c, see);
                 statements(a, see);
@@ -172,7 +172,7 @@ fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
                             expression(c, see);
                             expression(v, see);
                         }
-                        TOp::Timeout(e) => expression(e, see),
+                        TOp::Timeout(e) | TOp::Task(e) => expression(e, see),
                     }
                     statements(&case.body, see);
                 }

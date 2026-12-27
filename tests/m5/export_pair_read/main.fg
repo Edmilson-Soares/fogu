@@ -1,0 +1,6 @@
+// the body of main of the importer checks the exported errors
+import * as m from "./lib"
+fn main() {
+    if m.err != nil { print("failed:", m.err) } else { print(m.v) }
+    if m.lerr != nil { print("lfailed") } else { print(m.l.len()) }
+}

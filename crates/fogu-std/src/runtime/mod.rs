@@ -2,6 +2,7 @@
 
 pub mod bytes;
 pub mod channel;
+pub mod handle;
 pub mod list;
 pub mod map;
 pub mod memory;
@@ -10,3 +11,4 @@ pub mod output;
 pub mod system;
 pub mod task;
 pub mod text;
+pub mod worker;

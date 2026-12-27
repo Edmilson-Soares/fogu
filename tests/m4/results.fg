@@ -1,0 +1,105 @@
+// `const t = fg f()` and `<-t`, with each kind of result; the task ends before the `<-` or after it
+import * as other from "./results/other.fg"
+
+struct User { name: String = "" tags: list<String> = [] }
+
+fn pause(ms: int) { select { case <-timeout(ms): {} } }
+
+fn user(id: int, ms: int) {
+    pause(ms)
+    if id < 0 { return nil, error("no user " + str(id)) }
+    let u = new User()
+    u.name = "user" + str(id)
+    u.tags.push("tag" + str(id))
+    return u, nil
+}
+fn number(x: int, ms: int): int { pause(ms) return x * 2 }
+fn half(x: float): float { return x / 2.0 }
+fn small(x: int): i8 { return i8(x) }
+fn letter(c: char): char { return c }
+fn even(x: int): bool { return x % 2 == 0 }
+fn text(x: int, ms: int): String { pause(ms) return "text" + str(x) }
+fn fixed(x: int): str { return x > 0 ? "positive" : "other" }
+fn items(n: int): list<String> { let l: list<String> = [] for i in 0..n { l.push("i" + str(i)) } return l }
+fn table(k: String): map<str, int> { let m: map<str, int> = {} m[k] = 7 return m }
+fn raw(): bytes { return bytes("abc") }
+fn maybe(x: int): int? { if x > 0 { return x } return nil }
+fn maybe_text(x: int): String? { if x > 0 { return "some" + str(x) } return nil }
+fn only(x: int): error { if x > 0 { return error("only" + str(x)) } return nil }
+fn check(x: int) { if x > 0 { return nil, error("bad" + str(x)) } return nil, nil }
+fn say(s: String) { pause(1) print("said", s) }
+fn open(n: int): chan<int> { const c = chan<int>(n) for i in 0..n { c <- i } close(c) return c }
+fn double(f: fn(int): int, x: int): int { return f(f(x)) }
+fn start(x: int): task<int> { return fg number(x, 1) }
+fn try_start(x: int): (task<int>, error) { if x < 0 { return nil, error("not started") } return fg number(x, 0), nil }
+fn sum(a: task<int>, b: task<int>): int { return <-a + <-b }
+fn either(t) { return <-t }
+fn fibonacci(n: int): int {
+    if n < 2 { return n }
+    const a = fg fibonacci(n - 1)
+    const b = fg fibonacci(n - 2)
+    return <-a + <-b
+}
+fn names(): (String, error) {
+    const a = fg user(1, 1)
+    const b = fg user(2, 0)
+    const x = (<-a)?
+    return x.name + "+" + (<-b)?.name, nil
+}
+fn done(t: task) { <-t print("done") }
+
+fn main() {
+    for ms in [0, 2] {
+        const good = fg user(1, ms)
+        const bad = fg user(-1, ms)
+        const n = fg number(21, ms)
+        const s = fg text(5, ms)
+        if ms == 0 { pause(3) }
+        const u, err = <-good
+        if err != nil { return }
+        print(u.name, u.tags)
+        const v, err2 = <-bad
+        print(err2)
+        print(<-n, <-s)
+    }
+    print(<-fg half(5.0), <-fg small(-3), <-fg letter("x"), <-fg even(4))
+    print(<-fg fixed(1), <-fg items(3), <-fg table("k" + "1"), <-fg raw())
+    print(<-fg maybe(3), <-fg maybe(0), <-fg maybe_text(3), <-fg maybe_text(0))
+    print(<-fg only(1), <-fg only(0))
+    const c = fg check(4)
+    const _, err = <-c
+    print(err)
+    const d = fg check(0)
+    const _, none = <-d
+    print(none)
+
+    const t = fg say("hello" + "!")
+    <-t
+    const first = fg say("again" + "!")
+    <-fg done(first)
+
+    for x in <-fg open(3) { print("value", x) }
+    const by = 10
+    print(<-fg double(fn(x: int): int { return x + by }, 1))
+    const f = fn(x: int): String { return "f" + str(x + by) }
+    print(<-fg f(1))
+
+    print(<-start(4), <-<-fg start(5))
+    const good, e1 = try_start(6)
+    if e1 != nil { return }
+    print(<-good)
+    const never, e2 = try_start(-6)
+    print(e2)
+    print(<-fg sum(fg number(1, 2), fg number(2, 0)), <-fg either(fg text(9, 0)))
+    print(<-fg fibonacci(12))
+    const all, e3 = names()
+    print(all, e3)
+    let again = fg number(1, 0)
+    again = fg number(2, 0)
+    const moved: task<int> = again
+    print(<-moved)
+    const m: task<(String, error)> = fg other.load("x" + "1")
+    const loaded, e4 = <-m
+    print(loaded, e4)
+    print(typeof(fg say("never")))
+}

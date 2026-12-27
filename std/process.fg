@@ -34,6 +34,7 @@ extern fn fogu_io_command_input(text: str)
 extern fn fogu_io_command_timeout(ms: int)
 extern fn fogu_io_command_start(capture: int): int
 extern fn fogu_io_child_done(id: int): int
+extern fn fogu_io_child_wait(id: int)
 extern fn fogu_io_child_result(id: int): int
 extern fn fogu_io_child_timed_out(id: int): int
 extern fn fogu_io_child_pid(id: int): int
@@ -121,12 +122,8 @@ export struct Process {
     isRunning(): bool { unsafe { return fogu_io_child_done(self.id) == 0 } }
     // Waits for the end, while the other tasks go on; the code.
     wait(): int {
-        let pause = 1
         unsafe {
-            while fogu_io_child_done(self.id) == 0 {
-                select { case <-timeout(pause): {} }
-                if pause < 16 { pause = pause * 2 }
-            }
+            fogu_io_child_wait(self.id)
             return fogu_io_child_result(self.id)
         }
     }

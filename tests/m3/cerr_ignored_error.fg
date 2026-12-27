@@ -1,0 +1,8 @@
+fn check(n: int): error {
+    if n > 0 { return error("too big") }
+    return nil
+}
+fn main() {
+    check(1)
+    print("lost")
+}

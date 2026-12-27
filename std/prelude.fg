@@ -1,4 +1,4 @@
-// The methods of text and lists. `s.upper()` calls `text_upper(s)`, and `s.slice(1, 3)`, which has
+// The methods of text and lists, and `parseInt` and `parseFloat`. `s.upper()` calls `text_upper(s)`, and `s.slice(1, 3)`, which has
 // one more argument than `s.slice(1)`, `text_slice_to(s, 1, 3)`. Nothing here uses those methods,
 // and there are no top-level variables: no one imports this module.
 // Positions are of characters; a negative one counts from the end.
@@ -31,6 +31,9 @@ extern fn fogu_bytes_read(b: u64, at: int, size: int, signed: int, big: int): in
 extern fn fogu_bytes_write(b: u64, at: int, size: int, signed: int, v: int, big: int)
 extern fn fogu_bytes_read_float(b: u64, at: int, size: int, big: int): float
 extern fn fogu_bytes_write_float(b: u64, at: int, size: int, v: float, big: int)
+extern fn fogu_text_parse_int(s: str): int
+extern fn fogu_text_parse_float(s: str): float
+extern fn fogu_text_failed(): int
 extern fn fogu_text_begin()
 extern fn fogu_text_add(s: str)
 
@@ -93,6 +96,23 @@ fn text_pad_start(s: str, n: int, by: str): String {
 fn text_pad_end(s: str, n: int, by: str): String {
     unsafe { fogu_text_pad(s, n, by, 0) }
     return out()
+}
+
+// `parseInt(s)` and `parseFloat(s)`: the whole text is the number, or it is an error. Unlike `int(s)`, which
+// ends the program, these are for text from outside.
+fn parse_int(s: str): (int, error) {
+    unsafe {
+        const v = fogu_text_parse_int(s)
+        if fogu_text_failed() != 0 { return nil, error(out()) }
+        return v, nil
+    }
+}
+fn parse_float(s: str): (float, error) {
+    unsafe {
+        const v = fogu_text_parse_float(s)
+        if fogu_text_failed() != 0 { return nil, error(out()) }
+        return v, nil
+    }
 }
 
 fn list_join(l, by: str): String {

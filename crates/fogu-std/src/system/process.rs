@@ -1,14 +1,15 @@
 //! `fogu:process`: other programs. `fogu_io_command`, what it needs, `fogu_io_command_start`; then
-//! `fogu_io_child_done` until it says so. Nothing here waits: the other tasks of the program go on.
+//! `fogu_io_child_wait`. While a program runs, the other tasks of this one go on.
 
 use super::io::{problem, set_text, tell, At, Done, STDERR};
 use super::name;
 use crate::global::Global;
 use crate::runtime::output::fogu_flush;
 use crate::runtime::text::{bytes, Str};
+use crate::runtime::worker::{Effect, PROGRAMS};
 use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -24,25 +25,26 @@ struct Wanted {
 
 /// What a program writes, kept by a thread that only reads it.
 #[derive(Clone, Default)]
-struct Output(Arc<Mutex<(Vec<u8>, bool)>>);
+struct Output(Arc<(Mutex<(Vec<u8>, bool)>, Condvar)>);
 
 impl Output {
     fn of(source: Option<impl Read + Send + 'static>) -> Output {
         let kept = Output::default();
         match source {
-            None => kept.0.lock().unwrap().1 = true,
+            None => kept.0 .0.lock().unwrap().1 = true,
             Some(mut source) => {
                 let to = kept.clone();
                 std::thread::spawn(move || {
                     let mut part = [0; 16 * 1024];
                     loop {
                         match source.read(&mut part) {
-                            Ok(n) if n > 0 => to.0.lock().unwrap().0.extend_from_slice(&part[..n]),
+                            Ok(n) if n > 0 => to.0 .0.lock().unwrap().0.extend_from_slice(&part[..n]),
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                             _ => break,
                         }
                     }
-                    to.0.lock().unwrap().1 = true;
+                    to.0 .0.lock().unwrap().1 = true;
+                    to.0 .1.notify_all();
                 });
             }
         }
@@ -50,12 +52,25 @@ impl Output {
     }
 
     fn ended(&self) -> bool {
-        self.0.lock().unwrap().1
+        self.0 .0.lock().unwrap().1
+    }
+
+    /// Until it ends, or until the limit.
+    fn wait(&self, limit: Option<Instant>) {
+        let (kept, ended) = &*self.0;
+        let mut kept = kept.lock().unwrap();
+        while !kept.1 {
+            kept = match limit.map(|l| l.saturating_duration_since(Instant::now())) {
+                None => ended.wait(kept).unwrap(),
+                Some(Duration::ZERO) => return,
+                Some(left) => ended.wait_timeout(kept, left).unwrap().0,
+            };
+        }
     }
 
     /// It may not be text: the zero bytes are left out.
     fn take(&self) -> Vec<u8> {
-        let mut text = std::mem::take(&mut self.0.lock().unwrap().0);
+        let mut text = std::mem::take(&mut self.0 .0.lock().unwrap().0);
         text.retain(|c| *c != 0);
         text
     }
@@ -172,6 +187,62 @@ pub unsafe extern "C" fn fogu_io_child_done(id: i64) -> i64 {
     // a program that it left behind may keep the output open: after the limit nobody waits for it
     let late = s.limit.is_some_and(|l| Instant::now() >= l);
     (s.status.is_some() && (late || (s.stdout.ended() && s.stderr.ended()))).into()
+}
+
+/// Until the program with this number ends, or until the limit. Its code stays there for `Child`: until that one
+/// takes it, the system gives the number to no other program, and another task can still end this one.
+#[cfg(unix)]
+fn wait_exit(number: usize, limit: Option<Instant>) {
+    let mut pause = 1;
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let now = if limit.is_some() { libc::WNOHANG } else { 0 };
+        let done = unsafe { libc::waitid(libc::P_PID, number as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT | now) };
+        let interrupted = done != 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+        if !interrupted && (done != 0 || unsafe { info.si_pid() } != 0) {
+            return;
+        }
+        // the system has no wait with a limit; this thread has nothing else to do
+        if let Some(limit) = limit {
+            let left = limit.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(pause)));
+            pause = (pause * 2).min(16);
+        }
+    }
+}
+#[cfg(windows)]
+fn wait_exit(handle: usize, limit: Option<Instant>) {
+    extern "system" {
+        fn WaitForSingleObject(handle: usize, ms: u32) -> u32;
+    }
+    const FOREVER: u32 = u32::MAX;
+    let ms = |l: Instant| l.saturating_duration_since(Instant::now()).as_nanos().div_ceil(1_000_000).min(FOREVER as u128 - 1) as u32;
+    unsafe { WaitForSingleObject(handle, limit.map_or(FOREVER, ms)) };
+}
+
+/// Until `fogu_io_child_done`.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_child_wait(id: i64) {
+    while fogu_io_child_done(id) == 0 {
+        fogu_flush();
+        let s = started(id);
+        let (running, limit) = (s.status.is_none(), s.limit);
+        let (stdout, stderr) = (s.stdout.clone(), s.stderr.clone());
+        #[cfg(unix)]
+        let child = s.child.id() as usize;
+        #[cfg(windows)]
+        let child = std::os::windows::io::AsRawHandle::as_raw_handle(&s.child) as usize;
+        PROGRAMS.call(Effect::Reads, move || {
+            if running {
+                wait_exit(child, limit);
+            }
+            stdout.wait(limit);
+            stderr.wait(limit);
+        });
+    }
 }
 
 /// After the end: the code, with the output in `fogu_io_text` and `fogu_io_stderr`.

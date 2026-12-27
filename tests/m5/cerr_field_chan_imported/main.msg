@@ -1,0 +1,1 @@
+field 'c' needs a default value: a new channel of its type, '= chan<...>()'

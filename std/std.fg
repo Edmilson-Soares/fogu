@@ -1,6 +1,7 @@
 // fogu:std - the whole standard library in one import: std.io.fs, std.net.tcp, std.math...
 // Only what a program uses goes into it.
 
+import * as crypto from "fogu:crypto"
 import * as http from "fogu:http"
 import * as io from "fogu:io"
 import * as json from "fogu:json"
@@ -10,4 +11,4 @@ import * as signal from "fogu:signal"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 
-export { http, io, json, math, net, signal, time, tls }
+export { crypto, http, io, json, math, net, signal, time, tls }

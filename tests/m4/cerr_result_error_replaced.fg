@@ -1,0 +1,8 @@
+// the error of a task counts as the one of a call: it is checked before it is replaced
+fn check(n: int): error { return error("bad " + str(n)) }
+fn main() {
+    const t = fg check(1)
+    let e = <-t
+    e = check(2)
+    if e != nil { print(e) }
+}

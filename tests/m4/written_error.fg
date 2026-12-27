@@ -1,0 +1,10 @@
+// the error of a written task that nobody received names it 'fn'
+fn main() {
+    let some = 0
+    const t = fg fn(): (int, error) { return nil, error("lost") }()
+    if some > 0 {
+        const v, err = <-t
+        if err == nil { print(v) }
+    }
+    print("on")
+}

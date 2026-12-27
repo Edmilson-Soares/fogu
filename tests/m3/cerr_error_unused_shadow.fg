@@ -1,0 +1,11 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// a local that shadows a global used by a function is checked like any local
+let e = 5
+fn show(): int { return e }
+fn main() {
+    const e = check(1)
+    print(show())
+}

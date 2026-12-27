@@ -32,11 +32,14 @@ for name in net http tls https signal json bytes binary; do
   done
 done
 # a core that waits for a socket wakes at once when another core has something for it: no timer tick
+# (wake.fg says what it measures; in the modes above it runs on one core, where only the leaks are new)
 $fogu build "$dir/wake.fg" -o "$tmp/wake" >/dev/null || fail=1
 for i in 1 2 3; do
   FOGU_CORES=4 "$tmp/wake" </dev/null >"$tmp/out" 2>"$tmp/err"; got=$?
   [ $got = 0 ] && cmp -s "$tmp/out" "$dir/wake.out" \
     || { echo "FAIL wake (FOGU_CORES=4): exit $got"; diff "$dir/wake.out" "$tmp/out" | head -5; head -5 "$tmp/err"; fail=1; }
+  # a measure that was late and was taken again is not a failure, and it is written down: the machine was busy
+  grep '^wake: ' "$tmp/err" | sed 's/^/note: /'
 done
 echo "done cores"
 rm -rf "$tmp"

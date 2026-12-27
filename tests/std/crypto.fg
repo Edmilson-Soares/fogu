@@ -1,0 +1,24 @@
+import * as crypto from "fogu:crypto"
+import { randomBytes } from "fogu:crypto"
+
+// Bytes from the random source of the system, for keys, tokens and salts.
+fn main() {
+    for n in [1, 16, 32, 1000, 1048576] { print(n, len(crypto.randomBytes(n)?)) }
+    const a = randomBytes(32)?
+    const b = randomBytes(32)?
+    print(a == b, a.hex().len())
+    const none = randomBytes(0)?
+    print(len(none), none)
+    for n in [-1, -9223372036854775807, 1048577, 9223372036854775807] {
+        const _, err = randomBytes(n)
+        print(n, err)
+    }
+    // not every byte the same: 1 MiB of zeros, or of one value, would not come from a random source
+    const big = randomBytes(1048576)?
+    let seen: list<int> = []
+    for i in 0..256 { seen.push(0) }
+    for x in big { seen[x] += 1 }
+    let fewest = 1048576
+    for c in seen { if c < fewest { fewest = c } }
+    print(fewest > 3000)
+}

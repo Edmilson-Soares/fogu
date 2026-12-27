@@ -6,10 +6,12 @@ use crate::global::Global;
 use crate::runtime::{self, bytes::view};
 use crate::runtime::output::{fogu_flush, Stream};
 use crate::runtime::text::{bytes, Str};
+use crate::runtime::worker::{self, Effect, FILES};
 use std::ffi::{c_int, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::UNIX_EPOCH;
 
 static TEXT: Global<Buffer> = Global::new(Buffer::new());
@@ -76,6 +78,10 @@ fn path(text: &[u8]) -> PathBuf {
 }
 
 // ---- files and folders ----
+//
+// What may take long goes through `FILES.run`, and the other tasks go on: it does not touch the state of this
+// module, which has the result only when the task is back. The module copies it before anything else that waits.
+// What the system answers at once (`stat`, `mkdir`, `remove`, a rename) is not worth another thread.
 
 /// Of the last `fogu_io_kind`: the size and when it changed.
 static FOUND: Global<(i64, i64)> = Global::new((0, 0));
@@ -105,25 +111,33 @@ pub unsafe extern "C" fn fogu_io_kind(p: Str) -> i64 {
     }
 }
 
-fn read(p: &[u8], out: &mut Vec<u8>, binary: bool) -> Done {
+fn read(p: &[u8], binary: bool) -> Done<Vec<u8>> {
     if path(p).is_dir() {
         return Err(problem(p, "is a folder"));
     }
-    out.clear();
-    File::open(path(p)).at(p)?.read_to_end(out).at(p)?;
+    let mut out = Vec::new();
+    File::open(path(p)).at(p)?.read_to_end(&mut out).at(p)?;
     if !binary && out.contains(&0) {
         return Err(problem(p, "is not text: it has a zero byte (readBytes takes any file)"));
     }
-    Ok(())
+    // replacing what is not UTF-8 would change the file when it is written back
+    if !binary && std::str::from_utf8(&out).is_err() {
+        return Err(problem(p, "is not UTF-8 text (readBytes takes any file)"));
+    }
+    Ok(out)
+}
+/// To `fogu_io_text`.
+fn keep(read: Done<Vec<u8>>) -> i64 {
+    tell(read.map(|text| unsafe { TEXT.get() }.0 = text))
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_read(p: Str) -> i64 {
-    tell(read(bytes(p), &mut TEXT.get().0, false))
+    keep(FILES.run(Effect::Reads, &[bytes(p)], |a| read(a[0], false)))
 }
 /// A file with any bytes; `fogu_io_data` gives them.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_read_bytes(p: Str) -> i64 {
-    tell(read(bytes(p), &mut TEXT.get().0, true))
+    keep(FILES.run(Effect::Reads, &[bytes(p)], |a| read(a[0], true)))
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_data() -> i64 {
@@ -147,7 +161,8 @@ fn write(p: &[u8], data: &[u8], append: bool) -> Done {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_write(p: Str, data: i64, append: i64) -> i64 {
-    tell(write(bytes(p), view(data), append != 0))
+    let job = if append != 0 { |a: &[&[u8]]| write(a[0], a[1], true) } else { |a: &[&[u8]]| write(a[0], a[1], false) };
+    tell(FILES.run(Effect::Changes, &[bytes(p), view(data)], job))
 }
 
 /// What was written to the file, or the names in the folder, are on the disk when it returns.
@@ -178,12 +193,12 @@ fn sync(p: &[u8]) -> Done {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_fsync(p: Str) -> i64 {
-    tell(sync(bytes(p)))
+    tell(FILES.run(Effect::Changes, &[bytes(p)], |a| sync(a[0])))
 }
 
 /// The file has the old text or the new one, never a part: also if the power goes.
 fn write_atomic(p: &[u8], data: &[u8]) -> Done {
-    static COUNT: Global<u32> = Global::new(0);
+    static COUNT: AtomicU32 = AtomicU32::new(0);
     let start = p.iter().rposition(|c| is_slash(*c) || (cfg!(windows) && *c == b':')).map_or(0, |n| n + 1);
     let (folder, file) = p.split_at(start);
     if file.is_empty() {
@@ -192,8 +207,7 @@ fn write_atomic(p: &[u8], data: &[u8]) -> Done {
     if path(p).is_dir() {
         return Err(io::Error::from_raw_os_error(libc::EISDIR)).at(p);
     }
-    let count = unsafe { COUNT.get() };
-    *count += 1;
+    let count = COUNT.fetch_add(1, Relaxed) + 1;
     // in the same folder, or the rename would be a copy
     let temporary = [folder, b".", file, format!(".{}-{count}.tmp", std::process::id()).as_bytes()].concat();
     let replace = || {
@@ -213,7 +227,7 @@ fn write_atomic(p: &[u8], data: &[u8]) -> Done {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_write_atomic(p: Str, data: i64) -> i64 {
-    tell(write_atomic(bytes(p), view(data)))
+    tell(FILES.run(Effect::Changes, &[bytes(p), view(data)], |a| write_atomic(a[0], a[1])))
 }
 
 fn names(p: &[u8]) -> Done<Vec<Vec<u8>>> {
@@ -224,8 +238,9 @@ fn names(p: &[u8]) -> Done<Vec<Vec<u8>>> {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_list(p: Str) -> i64 {
+    let found = FILES.run(Effect::Reads, &[bytes(p)], |a| names(a[0]));
     ITEMS.get().clear();
-    tell(names(bytes(p)).map(|names| ITEMS.get().extend(names.into_iter().map(Buffer))))
+    tell(found.map(|names| ITEMS.get().extend(names.into_iter().map(Buffer))))
 }
 
 /// Does the name match, with `*` and `?`?
@@ -270,15 +285,18 @@ fn glob(at: &[u8], parts: &[&[u8]], found: &mut Vec<Vec<u8>>) {
         }
     }
 }
-#[no_mangle]
-pub unsafe extern "C" fn fogu_io_glob(pattern: Str) {
-    let pattern = bytes(pattern);
+fn find(pattern: &[u8]) -> Vec<Vec<u8>> {
     let (root, rest) = pattern.split_at(root_length(pattern));
     let parts: Vec<&[u8]> = rest.split(|c| is_slash(*c)).filter(|p| !p.is_empty() && *p != b".").collect();
     let mut found = Vec::new();
     glob(root, &parts, &mut found);
     found.sort();
     found.dedup();
+    found
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_glob(pattern: Str) {
+    let found = FILES.run(Effect::Reads, &[bytes(pattern)], |a| find(a[0]));
     *ITEMS.get() = found.into_iter().map(Buffer).collect();
 }
 
@@ -332,7 +350,7 @@ fn remove_all(p: &[u8]) -> Done {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_remove_all(p: Str) -> i64 {
-    tell(remove_all(bytes(p)))
+    tell(FILES.run(Effect::Changes, &[bytes(p)], |a| remove_all(a[0])))
 }
 
 fn copy(from: &[u8], to: &[u8]) -> Done {
@@ -373,7 +391,7 @@ fn same_file(_a: &Path, _b: &Path) -> bool {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_copy(from: Str, to: Str) -> i64 {
-    tell(copy(bytes(from), bytes(to)))
+    tell(FILES.run(Effect::Changes, &[bytes(from), bytes(to)], |a| copy(a[0], a[1])))
 }
 
 #[no_mangle]
@@ -381,7 +399,9 @@ pub unsafe extern "C" fn fogu_io_move(from: Str, to: Str) -> i64 {
     let (from, to) = (bytes(from), bytes(to));
     tell(match fs::rename(path(from), path(to)) {
         // another disk: only for files
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices && path(from).is_file() => copy(from, to).and_then(|_| remove(from)),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices && path(from).is_file() => {
+            FILES.run(Effect::Changes, &[from, to], |a| copy(a[0], a[1]).and_then(|_| remove(a[0])))
+        }
         moved => moved.at(from),
     })
 }
@@ -513,6 +533,36 @@ pub unsafe extern "C" fn fogu_io_is_inside(base: Str, p: Str) -> i64 {
         (Some(base), Some(p)) => p.starts_with(base).into(),
         _ => 0,
     }
+}
+
+/// Would Windows open a device, or another file, for this name? A part that is a device (`CON`, `NUL`,
+/// `COM1`, also with an extension or in any case), that has a ':' (a drive or a stream of a file), or that
+/// ends in a dot or a space, which Windows drops.
+fn unsafe_on_windows(name: &[u8]) -> bool {
+    name.split(|c| *c == b'/' || *c == b'\\').any(|part| {
+        if matches!(part, b"" | b"." | b"..") {
+            return false;
+        }
+        if part.contains(&b':') || part.ends_with(b".") || part.ends_with(b" ") {
+            return true;
+        }
+        let stem = part.split(|c| *c == b'.').next().unwrap_or_default();
+        let stem = &stem[..stem.iter().rposition(|c| *c != b' ').map_or(0, |n| n + 1)];
+        let stem = stem.to_ascii_uppercase();
+        match &stem[..] {
+            b"CON" | b"PRN" | b"AUX" | b"NUL" | b"CONIN$" | b"CONOUT$" => true,
+            // COM0 to COM9 and LPT0 to LPT9, also with ¹, ² or ³
+            [b'C', b'O', b'M', rest @ ..] | [b'L', b'P', b'T', rest @ ..] => {
+                matches!(rest, [b'0'..=b'9'] | [0xC2, 0xB9 | 0xB2 | 0xB3])
+            }
+            _ => false,
+        }
+    })
+}
+/// 1 if `safeJoin` must refuse the name on this system: only Windows has such names.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_windows_name(name: Str) -> i64 {
+    (cfg!(windows) && unsafe_on_windows(bytes(name))).into()
 }
 
 // ---- the program and the environment ----
@@ -666,6 +716,7 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_exit(code: i64) {
+    worker::finish();
     fogu_flush();
     unsafe { libc::exit((code & 255) as c_int) }
 }
@@ -694,4 +745,18 @@ pub unsafe extern "C" fn fogu_io_unset_env(key: Str) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_exec_path() {
     set_text(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default().as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_names() {
+        for name in ["con", "CON", "con.txt", "Aux.tar.gz", "nul", "prn", "com1", "COM9.log", "lpt0", "Lpt9", "com\u{b9}", "lpt\u{b3}.x",
+            "conin$", "CONOUT$", "con .txt", "x/prn/y", "x\\nul", "a.", "a ", "a. ", "x/y.", "b./c", "a:b", "C:x", "C:/x"] {
+            assert!(super::unsafe_on_windows(name.as_bytes()), "{name}");
+        }
+        for name in ["console.txt", "com10", "comx", "lpt", "a.b", ".profile", "x/./y", "../x", "nul-x", "x.con", "con_x", "\u{e9}", ""] {
+            assert!(!super::unsafe_on_windows(name.as_bytes()), "{name}");
+        }
+    }
 }

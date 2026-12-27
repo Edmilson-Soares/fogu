@@ -81,7 +81,9 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     /// `f()?`: propagates the error.
     Try(Box<Expr>),
-    /// `<-ch`.
+    /// `fg f()` as a value: the handle of the task.
+    Fg(Box<Expr>),
+    /// `<-ch`, or `<-t` of a task.
     Recv(Box<Expr>),
     /// `chan<T>(n)` or `chan(n)`.
     MakeChan(Option<(String, Span)>, Option<Box<Expr>>),
@@ -135,8 +137,8 @@ pub enum StmtKind {
 
 #[derive(Debug, Clone)]
 pub enum SelectOp {
-    /// `case v = <-ch:` or `case <-ch:`.
-    Receive { var: Option<String>, channel: Expr },
+    /// `case v = <-ch:` or `case <-ch:`; `case v, err = <-t:` for a task that can fail.
+    Receive { var: Option<String>, error: Option<String>, channel: Expr },
     /// `case ch <- v:`.
     Send { channel: Expr, value: Expr },
     /// `case <-timeout(d):`.
@@ -214,6 +216,9 @@ pub struct Program {
     pub inner_names: std::collections::HashSet<String>,
     /// The `const` of the imported modules: text in them is copied by who reads it, and never moved.
     pub constants: std::collections::HashSet<String>,
+    /// The exported top-level variables of every module (by their names in the linked program): who
+    /// reads them is outside the module.
+    pub exported_vars: std::collections::HashSet<String>,
 }
 
 /// `import d from "p"`, `import * as n from "p"`, `import { a, b as c } from "p"`.
