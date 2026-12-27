@@ -45,6 +45,15 @@ impl AsRef<[u8]> for Digits {
     }
 }
 
+/// In the largest unit that has no decimal part: `90s`, `2m`, `1500ms`.
+pub fn duration(ns: i64) -> Digits {
+    const UNITS: [(&str, i64); 6] = [("h", 3_600_000_000_000), ("m", 60_000_000_000), ("s", 1_000_000_000), ("ms", 1_000_000), ("us", 1_000), ("ns", 1)];
+    let (unit, size) = if ns == 0 { ("s", 1) } else { *UNITS.iter().find(|u| ns % u.1 == 0).expect("ns has size 1") };
+    let mut out = Digits::new();
+    let _ = write!(out, "{}{unit}", ns / size);
+    out
+}
+
 /// The shortest text that reads back as the same value, always with a decimal part; the exponent only
 /// appears from 1e21 up or below 1e-6.
 pub fn float(v: f64) -> Digits {

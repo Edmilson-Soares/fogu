@@ -1,0 +1,1 @@
+fn main() { const n: int = 5s print(n) }

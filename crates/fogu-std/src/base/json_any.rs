@@ -235,6 +235,7 @@ unsafe fn write_value(v: Any, depth: Option<usize>, level: usize, out: &mut Vec<
         Value::Float(f) if !f.is_finite() => out.extend_from_slice(b"null"),
         Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
         Value::Text(s) => write_text(bytes(s), out),
+        Value::Duration(ns) => write_text(number::duration(ns).as_ref(), out),
         Value::Error(_) => write_text(b"<error>", out),
         Value::Function(_) => write_text(b"<fn>", out),
         Value::Struct(_) => write_text(b"<struct>", out),

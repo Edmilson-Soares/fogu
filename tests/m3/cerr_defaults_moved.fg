@@ -1,0 +1,2 @@
+fn f(a: String, b: String = a) { print(a, b) }
+fn main() { f("a" + "b") }

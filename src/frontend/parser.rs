@@ -51,7 +51,7 @@ const EQUALITY: u8 = 4;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser::new(toks);
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -73,8 +73,7 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
         } else {
             let s = p.statement()?;
             if !matches!(s.kind, StmtKind::Let { .. } | StmtKind::LetPair { .. }) {
-                return Err(Diagnostic::new("statements go inside a function: the top level only has declarations", s.span)
-                    .with_note("move this into 'fn main() { ... }'"));
+                prog.script.get_or_insert(s.span);
             }
             prog.main.push(s);
         }
@@ -623,7 +622,7 @@ impl Parser {
         while !self.is(")") {
             let (name, span) = self.ident()?;
             self.expect(":")?;
-            params.push(Param { name, ty: Some(self.type_name()?), span });
+            params.push(Param { name, ty: Some(self.type_name()?), default: None, rest: false, span });
             if !self.eat(",") {
                 break;
             }
@@ -720,13 +719,26 @@ impl Parser {
         self.expect("(")?;
         let mut params = Vec::new();
         while !self.is(")") {
+            let rest = self.eat("...");
             let (name, span) = self.ident()?;
             self.hide(&name);
-            let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
-            if self.is("=") {
-                return self.error("default parameters are not supported yet");
+            let mut ty = if self.eat(":") { Some(self.type_name()?) } else { None };
+            if rest {
+                let Some((element, at)) = ty else {
+                    return Err(Diagnostic::new(format!("what is the type of each one? write it: ...{name}: int"), span));
+                };
+                ty = Some((format!("list<{element}>"), at));
             }
-            params.push(Param { name, ty, span });
+            let default = if !rest && self.eat("=") { Some(self.expr()?) } else { None };
+            if let (None, Some(before)) = (&default, params.iter().find(|p: &&Param| p.default.is_some())) {
+                if !rest {
+                    return Err(Diagnostic::new(format!("'{name}' needs a value too: '{}', before it, has one", before.name), span));
+                }
+            }
+            params.push(Param { name, ty, default, rest, span });
+            if rest && !self.is(")") {
+                return Err(Diagnostic::new("'...' is only for the last parameter, which has no value of its own", span));
+            }
             if !self.eat(",") {
                 break;
             }
@@ -1080,6 +1092,8 @@ impl Parser {
             StmtKind::Break
         } else if self.eat_word("continue") {
             StmtKind::Continue
+        } else if self.is_word("return") && self.functions == 0 {
+            return Err(Diagnostic::new("'return' outside a function", start).with_note("'process.exit(0)' of 'fogu:process' ends a program"));
         } else if self.eat_word("return") {
             let none = self.nl() || self.is(";") || self.is("}") || self.peek() == &Tok::Eof;
             let value = if none { None } else { Some(self.expr()?) };
@@ -1383,7 +1397,7 @@ impl Parser {
             }
             Tok::Ident(s) if s == "fn" && matches!(self.peek_at(1), Tok::Punct("(")) => {
                 let f = self.function_after_keyword("fn".into(), self.span())?;
-                super::check::names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut self.inner_names);
+                super::check::names_of(&f, &HashSet::new(), &mut self.inner_names);
                 ExprKind::Lambda(Box::new(f))
             }
             // a variable may have this name, and another statement may follow it: `x = fg y = 1`
@@ -1415,7 +1429,7 @@ impl Parser {
             }
             Tok::Punct("(") if self.at_short_function(0) => {
                 let f = self.short_function()?;
-                super::check::names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut self.inner_names);
+                super::check::names_of(&f, &HashSet::new(), &mut self.inner_names);
                 ExprKind::Lambda(Box::new(f))
             }
             Tok::Punct("(") => {

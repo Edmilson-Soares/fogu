@@ -6,8 +6,9 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 
 ## Program
 
-- Every program has a `fn main() { ... }` in the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
-- The top level of a file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. Statements go inside a function.
+- A program starts in the `fn main() { ... }` of the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
+- Without a `main`, the statements at the top level of the entry file are the program ([M5.md](M5.md)).
+- The top level of any other file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`.
 - Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
 
 ## Types
@@ -54,6 +55,45 @@ const v = if ready { a } else { b }
 - `if` and `match` are also values. A branch may have statements before its value, which is its last line, and nothing leaves it before that: no `return`, nor a `break` of a loop around it.
 - A variable that such a block changes is not known to be other than `nil` until the statement ends, whether or not the block runs.
 - `&`, `|`, `^`, `~`, `<<` and `>>` are for integers, also as `&=`, `|=`, `^=`, `<<=` and `>>=`. `&`, `<<` and `>>` have the precedence of `*`, and `|` and `^` that of `+`: `(bits & 8) != 0` needs no parentheses. A shift of 64 places or more leaves 0, or the sign; a negative number of places ends the program.
+
+## Parameters with a value, and any number of arguments
+
+```
+fn join(sep: str = ", ", ...parts: str): String { return parts.join(sep) }
+```
+
+- A parameter with a value may be left out of the call. Those after it need a value too. The value is evaluated in each call that needs it, and sees the parameters before it.
+- `...parts: str` is the last parameter: a `list<str>` with the arguments that are left, or empty.
+- `nil` is an argument, not a missing one.
+- This is for calls by name, `new` and `fg`. Where a function is a value, its type says how many arguments it takes: `fn(str): String` can hold a function whose other parameters have a value.
+
+## Durations
+
+`5ns` `10us` `20ms` `1.5s` `3m` `2h` `1d` are of the type `duration`, which counts nanoseconds.
+
+- Durations are added, subtracted, compared and sorted. By a number they give a duration (`2 * d`, `d / 3`), and divided by another, how many times it fits, a `float`.
+- `d.ns`, `d.us` and `d.ms` are `int`, without the part that is left; `d.seconds`, `d.minutes` and `d.hours` are `float`. `int(d)` is refused: it does not say in what unit.
+- What takes milliseconds in the standard library, in a parameter called `ms`, also takes a duration: `time.sleep(20ms)`. So does `timeout`.
+- As text it uses the largest unit that leaves no decimal part: `90s`, `2m`, `1500ms`. In JSON it is that text.
+
+## Interfaces and embed
+
+```
+interface Shape { area(): float  scale(by: float) }
+interface Figure { embed Shape, name: String }
+
+fn show(f: Figure) { print(f.name, f.area()) }
+```
+
+- An interface says which fields and methods a struct must have. The struct does not mention it: it is enough to have them, with the same types.
+- It is the type of a parameter (`Shape`, `&Shape`, `&mut Shape`, `list<Shape>`), of a result (also `(Shape, error)`), of a variable, or of a field whose default value is a `new`.
+- A parameter with an interface looks at the value and does not take it, as one without a type. To change it, it is `&mut Shape`.
+- Only what the interface has can be used through that parameter or variable, or through each element of the list in a `for`.
+- The compiler makes one function for each struct that it receives, so nothing is looked up while the program runs. A variable or a field is therefore of one struct, the one of its first value. A list of several structs is an `any`.
+- An `any` is accepted where an interface is, and what it has is looked for when it is used.
+- Not yet: `Shape?`, `map<str, Shape>`, `chan<Shape>`, the parameters of a function that is a value, and interfaces with type parameters.
+
+`embed Other` in a struct gives it the fields and methods of a struct declared before it. What the struct declares itself stays in place of what it would receive, also when a method that it received uses it; of two `embed` with the same name, the last one stays. The `new` of the other struct does not run.
 
 ## What runs when a function ends
 

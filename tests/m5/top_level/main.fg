@@ -1,0 +1,18 @@
+#!/usr/bin/env fogu
+import { greeting } from "./lib"
+let total = 0
+fn add(n: int) { total += n }
+for i in 0..4 { add(i) }
+print(greeting, total)
+const l = ["a", "b"]
+if l.len() > 1 {
+    let t = l[0] + "!"
+    print(t, l)
+}
+const name = `n${total}`
+fn show() { print(name) }
+show()
+const c: chan<int> = chan(1)
+fn send(to: chan<int>) { to <- 5 }
+fg send(c)
+print(<-c)

@@ -176,6 +176,10 @@ pub struct SelectCase {
 pub struct Param {
     pub name: String,
     pub ty: Option<(String, Span)>,
+    /// What it has when a call does not give it.
+    pub default: Option<Expr>,
+    /// `...xs: int`: a list with the arguments from here on.
+    pub rest: bool,
     pub span: Span,
 }
 
@@ -226,6 +230,8 @@ pub struct Program {
     pub functions: Vec<Function>,
     /// Top-level `let` and `const`; in the linked program, followed by the body of `main`.
     pub main: Vec<Stmt>,
+    /// The first statement at the top level that is not a declaration: the file is itself the program.
+    pub script: Option<Span>,
     pub imports: Vec<Import>,
     pub exports: Vec<Export>,
     /// The text that belongs to the standard modules, in the linked program.

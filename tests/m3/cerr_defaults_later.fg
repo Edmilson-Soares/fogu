@@ -1,0 +1,2 @@
+fn f(a: int = b, b: int = 1) { }
+fn main() { f() }

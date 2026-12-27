@@ -133,6 +133,7 @@ impl FnLower<'_> {
                 self.wrap(Type::String, s)
             }
             Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_any_uint", &[Ty::I64], Ty::I64, vec![v]),
+            Type::Duration => self.rt("fogu_any_duration", &[Ty::I64], Ty::I64, vec![v]),
             Type::Int | Type::Sized(_) => self.rt("fogu_any_int", &[Ty::I64], Ty::I64, vec![v]),
             Type::Optional(inner) => {
                 let some = self.present(t, v.clone());
@@ -283,6 +284,7 @@ impl FnLower<'_> {
                 let b = self.rt("fogu_any_to_bool", &one, Ty::I64, vec![v, wanted]);
                 self.flag(b)
             }
+            Type::Duration => self.rt("fogu_any_to_duration", &one, Ty::I64, vec![v, wanted]),
             Type::Char => self.rt("fogu_any_to_char", &one, Ty::I64, vec![v, wanted]),
             Type::Int | Type::Sized(_) => {
                 let (lo, hi) = match t {

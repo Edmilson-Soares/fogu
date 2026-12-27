@@ -25,7 +25,7 @@ fn copies_key(k: &TExpr, value: &TExpr) -> bool {
 /// Type code in the names of the memory and FFI helpers.
 fn code(t: Type) -> &'static str {
     match t {
-        Type::Int => "i64",
+        Type::Int | Type::Duration => "i64",
         Type::Sized(k) => k.name(),
         Type::Float => "f64",
         Type::F32 => "f32",
@@ -64,7 +64,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Task(_) | Type::Fn(_) | Type::Any => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Duration | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Task(_) | Type::Fn(_) | Type::Any => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -1623,6 +1623,7 @@ impl FnLower<'_> {
             Type::Bytes => self.rt("fogu_print_bytes", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Error => self.rt("fogu_print_error", &[Ty::Str], Ty::Unit, vec![v]),
             Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Duration => self.rt("fogu_print_duration", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Char => self.rt("fogu_print_char", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Int | Type::Sized(_) => self.rt("fogu_print_int", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Float | Type::F32 => self.rt("fogu_print_float", &[Ty::F64], Ty::Unit, vec![v]),
@@ -2414,6 +2415,7 @@ impl FnLower<'_> {
                 self.in_range(t, v)
             }
             (Str, Bool) => self.cmp_str_nonempty(v),
+            (Duration, String) => self.rt("fogu_duration_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (Char, String) => self.rt("fogu_char_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f == u64t => self.rt("fogu_uint_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f.is_int() => self.rt("fogu_int_to_str", &[Ty::I64], Ty::Str, vec![v]),

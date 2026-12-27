@@ -1,0 +1,4 @@
+fn f(): error { return error("bad") }
+print(1)
+f()?
+print(2)

@@ -76,6 +76,8 @@ pub enum Type {
     /// `float` / `float64`.
     Float,
     F32,
+    /// In nanoseconds.
+    Duration,
     /// Unicode scalar value.
     Char,
     Bool,
@@ -162,6 +164,7 @@ impl Type {
             Type::Sized(k) => k.name(),
             Type::Float => "float",
             Type::F32 => "float32",
+            Type::Duration => "duration",
             Type::Char => "char",
             Type::Bool => "bool",
             Type::Str => "str",
@@ -357,6 +360,7 @@ fn named_type(n: &str, structs: &[TypeName]) -> Option<Type> {
         "isize" => Type::Sized(Isize),
         "float" | "float64" => Type::Float,
         "float32" => Type::F32,
+        "duration" => Type::Duration,
         "char" => Type::Char,
         "bool" => Type::Bool,
         "str" => Type::Str,
@@ -801,7 +805,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     }
     let mut shared = HashSet::new();
     for f in &prog.functions {
-        names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut shared);
+        names_of(f, &HashSet::new(), &mut shared);
     }
     // `new` uses the default values in any place
     for d in prog.structs.iter().flat_map(|s| &s.fields).filter_map(|f| f.default.as_ref()) {
@@ -907,6 +911,7 @@ fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)
                     ExprKind::Neg(a) if matches!(a.kind, ExprKind::Float(_)) => Type::Float,
                     ExprKind::Float(_) => Type::Float,
                     ExprKind::Bool(_) => Type::Bool,
+                    ExprKind::Duration(_) => Type::Duration,
                     ExprKind::Str(_) | ExprKind::Template(_) => Type::String,
                     ExprKind::New(n, _) => named_type(n, names).unwrap_or(Type::Unknown),
                     _ => Type::Any,
@@ -953,7 +958,7 @@ fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)
             let mut f = f.clone();
             f.name = format!("{}.{}", st.name, f.name);
             let this = format!("&{}{}", if mutable { "mut " } else { "" }, st.name);
-            f.params.insert(0, Param { name: "self".into(), ty: Some((this, f.span)), span: f.span });
+            f.params.insert(0, Param { name: "self".into(), ty: Some((this, f.span)), default: None, rest: false, span: f.span });
             prog.functions.push(f);
             prog.functions.len() - 1
         };
@@ -1096,7 +1101,7 @@ fn names_in_expr(e: &Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
             v.iter().for_each(|e| expr(e, bound, out))
         }
         ExprKind::Lambda(f) => {
-            names_in(&f.body, bound.iter().cloned().chain(f.params.iter().map(|p| p.name.clone())).collect(), out)
+            names_of(f, bound, out)
         }
         ExprKind::Template(v) | ExprKind::New(_, v) | ExprKind::List(v) => {
             v.iter().for_each(|e| expr(e, bound, out))
@@ -1136,6 +1141,16 @@ fn names_in_expr(e: &Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
         }
         _ => {}
     }
+}
+
+/// The names that a function uses, of those that are not in `bound` nor its own.
+pub fn names_of(f: &Function, bound: &HashSet<String>, out: &mut HashSet<String>) {
+    let mut bound = bound.clone();
+    for p in &f.params {
+        p.default.iter().for_each(|e| names_in_expr(e, &bound, out));
+        bound.insert(p.name.clone());
+    }
+    names_in(&f.body, bound, out);
 }
 
 /// Names that a function uses without declaring them (`bound` are those declared so far):
@@ -1800,6 +1815,28 @@ fn scoped(fr: &Frame, from: usize) -> Vec<Place> {
     v
 }
 
+/// The type of a parameter that the call does not give: the function gives it its value.
+const ABSENT: Type = Type::Unit;
+
+/// The arguments for `params`, with `None` where the parameter has its own value.
+fn complete(name: &str, params: &[Param], args: &[Expr], span: Span) -> R<Vec<Option<Expr>>> {
+    let rest = params.last().is_some_and(|p| p.rest);
+    let least = params.iter().take_while(|p| p.default.is_none() && !p.rest).count();
+    if args.len() < least || (args.len() > params.len() && !rest) {
+        let takes = match (rest, least == params.len()) {
+            (true, _) => format!("at least {least}"),
+            (false, true) => least.to_string(),
+            (false, false) => format!("{least} to {}", params.len()),
+        };
+        return fail(format!("'{name}' takes {takes} argument(s), got {}", args.len()), span);
+    }
+    let given = |(i, p): (usize, &Param)| match args.get(i) {
+        Some(a) if p.rest => Some(Expr { kind: ExprKind::List(args[i..].to_vec()), span: a.span }),
+        a => a.cloned(),
+    };
+    Ok(params.iter().enumerate().map(given).collect())
+}
+
 impl<'a> Checker<'a> {
     fn run(&mut self) -> R<TFunction> {
         let prog = self.prog;
@@ -1811,7 +1848,12 @@ impl<'a> Checker<'a> {
         for (i, f) in prog.functions.iter().enumerate() {
             if f.params.iter().all(|p| p.ty.is_some()) {
                 let types = f.params.iter().map(|p| annotation(p.ty.as_ref().unwrap(), &self.names)).collect::<R<Vec<_>>>()?;
-                self.instantiate(i, types, f.span)?;
+                self.instantiate(i, types.clone(), f.span)?;
+                // and the values of its parameters
+                if f.params.iter().any(|p| p.default.is_some()) {
+                    let types = f.params.iter().zip(types).map(|(p, t)| if p.default.is_some() { ABSENT } else { t }).collect();
+                    self.instantiate(i, types, f.span)?;
+                }
             }
         }
         let (locals, boxed) = (fr.locals, fr.boxed);
@@ -1865,7 +1907,7 @@ impl<'a> Checker<'a> {
         self.instances.insert(key.clone(), id);
         self.functions.push(TFunction {
             name: f.name.clone(),
-            params: key.1.clone(),
+            params: key.1.iter().copied().filter(|t| *t != ABSENT).collect(),
             ret: initial,
             locals: Vec::new(),
             boxed: HashSet::new(),
@@ -1884,14 +1926,19 @@ impl<'a> Checker<'a> {
             fallible,
             ..Frame::default()
         };
-        for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate() {
+        for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate().filter(|(_, (_, ty))| **ty != ABSENT) {
             let place = Place::Local(fr.locals.len());
             fr.locals.push((p.name.clone(), *ty));
             self.note(&p.name, p.span, *ty);
             // what it keeps is a copy: to change it would do nothing outside
             fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false });
         }
-        let mut body = self.stmts(&mut fr, &f.body)?;
+        let mut body = Vec::new();
+        for (p, _) in f.params.iter().zip(&key.1).filter(|(_, ty)| **ty == ABSENT) {
+            let init = p.default.clone().unwrap_or(Expr { kind: ExprKind::List(Vec::new()), span: p.span });
+            self.stmt(&mut fr, &Stmt { kind: StmtKind::Let { name: p.name.clone(), mutable: true, ty: p.ty.clone(), init }, span: p.span }, &mut body)?;
+        }
+        body.extend(self.stmts(&mut fr, &f.body)?);
         if !always_exits(&f.body) {
             self.leave(&mut fr, &mut body)?;
         }
@@ -2200,11 +2247,13 @@ impl<'a> Checker<'a> {
     /// The types of the parameters of a function that is a value: its own, or those of the place.
     fn value_params(&self, params: &[Param], want: Option<&FnType>, span: Span) -> R<Vec<Type>> {
         if let Some(w) = want {
-            if w.params.len() != params.len() {
+            let least = params.iter().filter(|p| p.default.is_none() && !p.rest).count();
+            if w.params.len() > params.len() || w.params.len() < least {
                 return fail(format!("this function takes {} argument(s), but its place wants {}", params.len(), w.params.len()), span);
             }
         }
         params.iter().enumerate().map(|(i, p)| match (&p.ty, want) {
+            (_, Some(w)) if i >= w.params.len() => Ok(ABSENT),
             (Some(t), _) => annotation(t, &self.names),
             (None, Some(w)) => Ok(w.params[i]),
             (None, None) => Ok(Type::Any),
@@ -2213,6 +2262,7 @@ impl<'a> Checker<'a> {
 
     fn closure(&mut self, idx: usize, kept: Vec<TExpr>, types: Vec<Type>, params: Vec<Type>, want: Option<&FnType>, span: Span) -> R<TExpr> {
         let (id, ret) = self.instantiate(idx, types, span)?;
+        let params = params.into_iter().filter(|t| *t != ABSENT).collect();
         let ty = Type::Fn(Box::leak(Box::new(FnType { params, ret })));
         if let Some(w) = want {
             let known = |t: Type| !matches!(t, Type::Unknown | Type::Fallible(Type::Unknown));
@@ -2239,7 +2289,7 @@ impl<'a> Checker<'a> {
     fn lambda(&mut self, fr: &mut Frame, f: &Function, want: Option<&FnType>, borrows: bool, span: Span) -> R<TExpr> {
         let params = self.value_params(&f.params, want, span)?;
         let mut used = HashSet::new();
-        names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut used);
+        names_of(f, &HashSet::new(), &mut used);
         let mut used: Vec<String> = used.into_iter().collect();
         used.sort();
         let (mut names, mut kept, mut types) = (Vec::new(), Vec::new(), Vec::new());
@@ -2274,7 +2324,7 @@ impl<'a> Checker<'a> {
                 ty if ty.is_compound() => (v, Type::Ref(false, intern(ty))),
                 ty => (v, ty),
             };
-            names.push(Param { name, ty: None, span });
+            names.push(Param { name, ty: None, default: None, rest: false, span });
             kept.push(v);
             types.push(ty);
         }
@@ -2346,7 +2396,12 @@ impl<'a> Checker<'a> {
         if self.prog.functions.iter().any(|f| f.name == name) || is_builtin(name) {
             return fail(format!("'{name}' is a function of the language: it cannot be a value"), span);
         }
-        fail(format!("undefined variable '{name}'"), span)
+        let e = Diagnostic::new(format!("undefined variable '{name}'"), span);
+        let later = self.prog.main.iter().find(|s| matches!(&s.kind, StmtKind::Let { name: n, .. } if n == name));
+        Err(match later {
+            Some(s) if fr.in_function => e.with_note_at("it is declared at line {line}, and has no value yet when this function is called", s.span),
+            _ => e,
+        })
     }
 
     fn condition(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
@@ -3227,11 +3282,11 @@ impl<'a> Checker<'a> {
     /// Duration in nanoseconds; an integer counts milliseconds, as in Fogu 0.8.
     fn duration(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let span = e.span;
-        if let ExprKind::Duration(ns) = e.kind {
-            let ns = i64::try_from(ns).map_err(|_| Diagnostic::new("duration is too long", span))?;
-            return Ok(TExpr { kind: TKind::Int(ns), ty: Type::Int, span });
+        let ms = self.value(fr, e)?;
+        if ms.ty == Type::Duration {
+            return Ok(ms);
         }
-        let ms = self.value_as(fr, e, Type::Int)?;
+        let ms = coerce(ms, Type::Int, span)?;
         let million = TExpr { kind: TKind::Int(1_000_000), ty: Type::Int, span };
         Ok(TExpr { kind: TKind::Binary(BinOp::Mul, Box::new(ms), Box::new(million)), ty: Type::Int, span })
     }
@@ -3276,13 +3331,15 @@ impl<'a> Checker<'a> {
             return fail(format!("'fg' needs a function of the program, not '{name}'"), e.span);
         };
         let f = self.prog.functions[idx].clone();
-        if f.params.len() != args.len() {
-            return fail(format!("'{name}' takes {} argument(s), got {}", f.params.len(), args.len()), e.span);
-        }
+        let given = complete(name, &f.params, args, e.span)?;
         // a task does not borrow: it receives copies or becomes the owner of the values
         let mut values = Vec::new();
         let mut types = Vec::new();
-        for (p, a) in f.params.iter().zip(args) {
+        for (p, a) in f.params.iter().zip(&given) {
+            let Some(a) = a else {
+                types.push(ABSENT);
+                continue;
+            };
             let v = match &p.ty {
                 Some(t) => {
                     let want = annotation(t, &self.names)?;
@@ -3517,6 +3574,9 @@ impl<'a> Checker<'a> {
             };
             return Ok(TExpr { kind: TKind::Binary(op, Box::new(a), Box::new(b)), ty, span });
         }
+        if a.ty == Duration || b.ty == Duration {
+            return durations(op, a, b, span);
+        }
         if matches!(op, Shl | Shr) && a.ty.is_int() && b.ty.is_int() {
             let ty = a.ty;
             // the places are a number of their own: `1u8 << n` does not ask for a `u8`
@@ -3633,6 +3693,9 @@ impl<'a> Checker<'a> {
         }
         if let Type::Chan(Type::Named(..)) = obj.ty.inner_ref() {
             return self.shared_field(obj, field, span);
+        }
+        if obj.ty == Type::Duration {
+            return duration_field(obj, field, span);
         }
         let (obj, id) = self.as_struct(obj, object.span)?;
         let (index, ty) = self.field(id, field, span)?;
@@ -3991,7 +4054,7 @@ impl<'a> Checker<'a> {
         if name == "find" && matches!(elem, Type::Optional(_)) {
             return fail("'find' does not take a list of values that may be nil: use 'find_index'", span);
         }
-        if name == "sort" && args.is_empty() && !(elem.is_number() || elem.is_text() || elem == Type::Char) {
+        if name == "sort" && args.is_empty() && !(elem.is_number() || elem.is_text() || matches!(elem, Type::Char | Type::Duration)) {
             return fail(format!("how is a {} compared? write it: l.sort((a, b) => a.x - b.x)", elem.name()), span);
         }
         let item = viewed(elem);
@@ -4504,7 +4567,7 @@ impl<'a> Checker<'a> {
                 Type::List(_) => zero(TKind::ListNew(Vec::new())),
                 Type::Map(..) => zero(TKind::MapNew(Vec::new())),
                 // a function field without a value stops cleanly when it is called
-                Type::Int | Type::Sized(_) | Type::Ptr(..) | Type::Fn(_) => zero(TKind::Int(0)),
+                Type::Int | Type::Duration | Type::Sized(_) | Type::Ptr(..) | Type::Fn(_) => zero(TKind::Int(0)),
                 // refused by the field rules (no default) or never a field
                 _ => return fail(format!("internal compiler error: field of type {} has no zero value", ty.name()), span),
             });
@@ -4592,39 +4655,47 @@ impl<'a> Checker<'a> {
     fn user_call(&mut self, fr: &mut Frame, idx: usize, this: Option<TExpr>, args: &[Expr], span: Span) -> R<TExpr> {
         let f = self.prog.functions[idx].clone();
         let skip = usize::from(this.is_some());
-        if f.params.len() - skip != args.len() {
-            return fail(format!("'{}' takes {} argument(s), got {}", f.name, f.params.len() - skip, args.len()), span);
-        }
-        let mut vals: Vec<TExpr> = this.into_iter().collect();
-        for (p, a) in f.params.iter().skip(skip).zip(args) {
-            vals.push(match &p.ty {
-                Some(t) => {
-                    let want = annotation(t, &self.names)?;
-                    if want == Type::Ref(false, &Type::Bytes) && self.is_standard(f.span) {
-                        vals.push(self.bytes_argument(fr, a)?);
-                        continue;
-                    }
-                    self.value_as(fr, a, want)?
-                }
-                None => self.value(fr, a)?,
-            });
-        }
-        // a parameter without annotation borrows: it receives `str` or `&Name`, never becomes the owner
+        let given = complete(&f.name, &f.params[skip..], args, span)?;
+        let mut vals: Vec<TExpr> = Vec::new();
         let mut types = Vec::new();
-        for (k, (p, v)) in f.params.iter().zip(&mut vals).enumerate() {
-            if k >= skip && p.ty.is_none() && v.ty == Type::String {
-                if is_place(v) {
+        if let Some(v) = this {
+            types.push(f.params[0].ty.as_ref().map_or(Ok(v.ty), |t| annotation(t, &self.names))?);
+            vals.push(v);
+        }
+        for (p, a) in f.params[skip..].iter().zip(&given) {
+            let Some(a) = a else {
+                types.push(ABSENT);
+                continue;
+            };
+            if let Some(t) = &p.ty {
+                let want = annotation(t, &self.names)?;
+                let standard = self.is_standard(f.span);
+                vals.push(match want {
+                    Type::Ref(false, Type::Bytes) if standard => self.bytes_argument(fr, a)?,
+                    // `sleep(5s)`: the time that the standard library takes is in milliseconds
+                    Type::Int if standard && p.name == "ms" => {
+                        let v = self.value(fr, a)?;
+                        if v.ty == Type::Duration { duration_field(v, "ms", a.span)? } else { coerce(v, want, a.span)? }
+                    }
+                    _ => self.value_as(fr, a, want)?,
+                });
+                types.push(want);
+                continue;
+            }
+            // a parameter without annotation borrows: it receives `str` or `&Name`, never becomes the owner
+            let mut v = self.value(fr, a)?;
+            if v.ty == Type::String {
+                if is_place(&v) {
                     v.ty = Type::Str;
                 }
                 types.push(Type::Str);
-            } else if k >= skip && p.ty.is_none() && (v.ty.is_compound() || v.ty == Type::Error || matches!(v.ty, Type::Optional(t) if t.is_owned())) {
-                *v = self.address_of(fr, v.clone(), false)?;
-                types.push(v.ty);
-            } else if let Some(t) = &p.ty {
-                types.push(annotation(t, &self.names)?);
             } else {
+                if v.ty.is_compound() || v.ty == Type::Error || matches!(v.ty, Type::Optional(t) if t.is_owned()) {
+                    v = self.address_of(fr, v, false)?;
+                }
                 types.push(v.ty);
             }
+            vals.push(v);
         }
         // `math.max("a", 1)`: the mistake is in the call, not inside the standard module
         let outside = !self.is_standard(span) && self.is_standard(f.span);
@@ -4783,7 +4854,7 @@ impl<'a> Checker<'a> {
                 self.make_chan(fr, ty, capacity.as_deref(), span)
             }
             ExprKind::MakeChan(None, capacity) => self.make_chan(fr, Type::Chan(&Type::Any), capacity.as_deref(), span),
-            ExprKind::Duration(_) => fail("a duration is only used in 'timeout(...)' for now", e.span),
+            ExprKind::Duration(ns) => t(TKind::Int(*ns as i64), Type::Duration),
             ExprKind::Try(inner) => {
                 let before = fr.tried.iter().find(|t| t.0 == inner.span).map(|t| t.1.clone());
                 if let Some(TExpr { ty: Type::Any, .. }) = before {
@@ -4858,7 +4929,7 @@ impl<'a> Checker<'a> {
                     return Ok(any::any_call("negative", vec![a], Type::Any, span));
                 }
                 let signed = !matches!(a.ty, Type::Sized(k) if !k.is_signed());
-                if !(a.ty.is_number() && signed || a.ty == Type::Unknown) {
+                if !(a.ty.is_number() && signed || matches!(a.ty, Type::Duration | Type::Unknown)) {
                     return fail(format!("operator '-' not applicable to '{}'", a.ty.name()), e.span);
                 }
                 let ty = a.ty;
@@ -5036,6 +5107,7 @@ impl<'a> Checker<'a> {
                 ("typeof", _) => Ok(TExpr { kind: TKind::Str(super::modules::demangle(&from.name())), ty: Type::Str, span }),
                 (_, Some(to)) => {
                     let ok = match to {
+                        _ if from == Type::Duration => to.is_text(),
                         Type::Char => from.is_int() || from == Type::Char,
                         Type::Str | Type::String => true,
                         Type::Float | Type::F32 => from != Type::Char,
@@ -5081,6 +5153,38 @@ impl<'a> Checker<'a> {
         };
         self.user_call(fr, idx, None, args, span)
     }
+}
+
+/// `1s + 5ms`, `2 * d`, `d / 3`, `d / 500ms` (how many times, a `float`), `d < 1m`.
+fn durations(op: BinOp, a: TExpr, b: TExpr, span: Span) -> R<TExpr> {
+    use BinOp::*;
+    use Type::{Duration, Float, Int};
+    let to = |v: TExpr, ty: Type| if v.ty == ty { v } else { TExpr { kind: TKind::Convert(Box::new(v)), ty, span } };
+    let binary = |a: TExpr, b: TExpr, ty: Type| TExpr { kind: TKind::Binary(op, Box::new(a), Box::new(b)), ty, span };
+    Ok(match (op, a.ty, b.ty) {
+        (Eq | Ne | Lt | Le | Gt | Ge, Duration, Duration) => binary(a, b, Type::Bool),
+        (Add | Sub | Rem, Duration, Duration) => binary(a, b, Duration),
+        (Div, Duration, Duration) => binary(to(a, Float), to(b, Float), Float),
+        (Mul | Div, Duration, Int) | (Mul, Int, Duration) => to(binary(to(a, Int), to(b, Int), Int), Duration),
+        (Mul | Div, Duration, Float) | (Mul, Float, Duration) => to(binary(to(a, Float), to(b, Float), Float), Duration),
+        (_, x, y) => return fail(format!("operator '{}' not applicable between '{}' and '{}'", op.symbol(), x.name(), y.name()), span),
+    })
+}
+
+/// `d.seconds`: how many, as a `float`, or the whole ones of the small units.
+fn duration_field(d: TExpr, field: &str, span: Span) -> R<TExpr> {
+    let (nanos, ty) = match field {
+        "ns" => (1, Type::Int),
+        "us" => (1_000, Type::Int),
+        "ms" => (1_000_000, Type::Int),
+        "seconds" => (1_000_000_000, Type::Float),
+        "minutes" => (60_000_000_000, Type::Float),
+        "hours" => (3_600_000_000_000, Type::Float),
+        _ => return fail(format!("a duration has no field '{field}': it has ns, us, ms, seconds, minutes and hours"), span),
+    };
+    let unit = TExpr { kind: TKind::Int(nanos), ty: Type::Duration, span };
+    let to = |v| Box::new(TExpr { kind: TKind::Convert(Box::new(v)), ty, span });
+    Ok(TExpr { kind: TKind::Binary(BinOp::Div, to(d), to(unit)), ty, span })
 }
 
 /// References do not take part in operators: the target is compared.

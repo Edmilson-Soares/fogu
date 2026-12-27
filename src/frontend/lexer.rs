@@ -140,10 +140,14 @@ fn number(s: &str) -> Result<(Tok, usize), String> {
     }
     let text = s[..end].replace('_', "");
     let rest = &s[end..];
-    for (unit, nanos) in [("ns", 1.0), ("us", 1e3), ("ms", 1e6), ("s", 1e9), ("m", 6e10), ("h", 3.6e12)] {
+    for (unit, nanos) in [("ns", 1.0), ("us", 1e3), ("ms", 1e6), ("s", 1e9), ("m", 6e10), ("h", 3.6e12), ("d", 8.64e13)] {
         if rest.starts_with(unit) && !rest[unit.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
             let v: f64 = text.parse().map_err(|_| "invalid duration".to_string())?;
-            return Ok((Tok::Duration((v * nanos) as u64), end + unit.len()));
+            let nanos = (v * nanos).round();
+            if nanos >= i64::MAX as f64 {
+                return Err("the duration is too long: it has at most 64 bits of nanoseconds".to_string());
+            }
+            return Ok((Tok::Duration(nanos as u64), end + unit.len()));
         }
     }
     let tok = if float {

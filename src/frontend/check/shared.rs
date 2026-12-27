@@ -21,7 +21,7 @@ fn of(id: u32, name: &str, argument: Option<Type>) -> Type {
 pub fn method(st: &Struct, f: &Function) -> Function {
     let mut f = f.clone();
     if !f.name.starts_with("new") {
-        f.params.insert(0, Param { name: "self".into(), ty: None, span: f.span });
+        f.params.insert(0, Param { name: "self".into(), ty: None, default: None, rest: false, span: f.span });
     }
     f.name = format!("{}.{}", st.name, f.name);
     f

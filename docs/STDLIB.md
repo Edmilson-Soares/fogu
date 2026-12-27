@@ -258,7 +258,7 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 | Fogu 0.8 | Fogu 0.9 |
 |---|---|
 | `math.sqrt(4)` | `math.sqrt(4.0)`: there are no implicit conversions |
-| `round(x, digits)`, `log(x, base)` | `roundTo(x, digits)`, `log(x) / log(base)`: there are no optional arguments yet |
+| `round(x, digits)`, `log(x, base)` | `roundTo(x, digits)`, `log(x) / log(base)` |
 | `min` and `max` of any number of values or of a list | of two values |
 | `sign(2.5)` is `1.0` | `1` |
 | `choice(list)`, `shuffle(list)` | do not exist yet: `list[math.randomInt(0, len(list) - 1)]` |

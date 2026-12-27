@@ -147,6 +147,10 @@ pub extern "C" fn fogu_print_char(c: i64) {
     Stream::Out.write(encode(c, &mut [0; 4]));
 }
 #[no_mangle]
+pub extern "C" fn fogu_print_duration(ns: i64) {
+    Stream::Out.write(number::duration(ns));
+}
+#[no_mangle]
 pub unsafe extern "C" fn fogu_print_error(e: Str) {
     if e.is_null() {
         return Stream::Out.write("nil");

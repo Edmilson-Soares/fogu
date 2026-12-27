@@ -1,0 +1,3 @@
+show()
+const name = "x" + "y"
+fn show() { print(name) }

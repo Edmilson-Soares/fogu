@@ -1,0 +1,1 @@
+fn main() { print(int(5s)) }

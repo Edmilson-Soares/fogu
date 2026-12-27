@@ -286,7 +286,18 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
             return fail("a library has no 'main' function, and neither does a test file", f.span);
         }
     }
+    // the editor asks for a library when it finds no `main`: with statements, the file is a program
+    let start = if start == Start::Library && program.script.is_some() { Start::Main } else { start };
+    if let (Some(at), true) = (program.script, start != Start::Main) {
+        return fail("statements go inside a function: a file of tests only has declarations at the top level", at);
+    }
+    if let (Some(at), Some(f)) = (program.script, program.functions.iter().find(|f| f.name == "main")) {
+        return Err(Diagnostic::new("statements go inside a function: this file has a 'main', where the program starts", at)
+            .with_note_at("'main' is at line {line}: move this into it", f.span));
+    }
     let first: Vec<String> = match start {
+        // without `main`, the statements of the file are the program
+        Start::Main if program.script.is_some() => Vec::new(),
         Start::Main => vec!["main".into()],
         Start::Library => Vec::new(),
         Start::Test(name) => vec![name.into()],
@@ -414,6 +425,10 @@ impl Loader<'_> {
                     let shown = if is_path(&spec) { display_path(&self.sources.0[source].path, &spec) } else { file.display().to_string() };
                     let next = self.sources.add(shown, text);
                     let parsed = parse(self.sources, next)?;
+                    if let Some(at) = parsed.script {
+                        return Err(Diagnostic::new("statements go inside a function: the top level of an imported file only has declarations", at)
+                            .with_note("only the file that is run may have statements outside functions"));
+                    }
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
                     if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {
@@ -590,6 +605,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         externs: Vec::new(),
         functions: Vec::new(),
         main: Vec::new(),
+        script: None,
         imports: Vec::new(),
         exports: Vec::new(),
         standard: sources.0.iter().filter(|s| stdlib::find(&s.path).is_some()).map(|s| Span::new(s.base, s.base + s.src.len())).collect(),
@@ -995,7 +1011,7 @@ impl Resolver<'_> {
     }
 
     fn function(&mut self, f: &mut Function, method: bool) -> R<()> {
-        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
+        let mut locals = HashSet::new();
         if method {
             locals.insert("self".to_string());
         }
@@ -1008,6 +1024,13 @@ impl Resolver<'_> {
             self.ty(t)?;
         }
         self.scopes.push(locals);
+        // the value of a parameter sees those before it
+        for p in &mut f.params {
+            if let Some(e) = &mut p.default {
+                self.expr(e)?;
+            }
+            self.declare(&mut p.name);
+        }
         for s in &mut f.body {
             self.stmt(s)?;
         }
@@ -1187,8 +1210,7 @@ impl Resolver<'_> {
             ExprKind::Lambda(f) => {
                 // it sees the variables around it
                 self.function(f, false)?;
-                let names = f.params.iter().map(|p| p.name.clone()).collect();
-                check::names_in(&f.body, names, &mut self.inner_names.borrow_mut());
+                check::names_of(f, &HashSet::new(), &mut self.inner_names.borrow_mut());
             }
             ExprKind::Var(name) => self.name(name, span)?,
             ExprKind::Call(name, args) => {

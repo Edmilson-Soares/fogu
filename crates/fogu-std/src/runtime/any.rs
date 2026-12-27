@@ -54,6 +54,8 @@ pub enum Value {
     Bool(bool),
     Int(i64),
     Float(f64),
+    /// In nanoseconds.
+    Duration(i64),
     Text(Str),
     Bytes(i64),
     /// Its message.
@@ -119,6 +121,7 @@ impl Value {
             Value::Bool(_) => "bool",
             Value::Int(_) => "int",
             Value::Float(_) => "float",
+            Value::Duration(_) => "duration",
             Value::Text(_) => "str",
             Value::Bytes(_) => "buffer",
             Value::Error(_) => "error",
@@ -315,7 +318,7 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
                     ((*o).end)((*o).handle);
                     drop_value(o);
                 }
-                Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {}
+                Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Duration(_) => {}
             }
             drop_value(n);
         }
@@ -386,6 +389,7 @@ pub unsafe fn shallow(v: Any) -> Any {
             make(Value::Map(new))
         }
         Value::Float(f) => make(Value::Float(f)),
+        Value::Duration(ns) => make(Value::Duration(ns)),
         Value::Int(i) => make(Value::Int(i)),
         Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) => retain(v),
     }
@@ -425,6 +429,10 @@ pub unsafe extern "C" fn fogu_any_uint(v: i64) -> Any {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_float(v: f64) -> Any {
     make(Value::Float(v))
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_duration(ns: i64) -> Any {
+    make(Value::Duration(ns))
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_bool(v: i64) -> Any {
@@ -554,6 +562,10 @@ pub unsafe extern "C" fn fogu_any_to_float32(v: Any, wanted: Str) -> f64 {
         die([format!("{f:e} does not fit in ").as_bytes(), text::bytes(wanted)].concat());
     }
     f
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_to_duration(v: Any, wanted: Str) -> i64 {
+    if let Value::Duration(ns) = read(v) { ns } else { mismatch(wanted, read(v)) }
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_to_bool(v: Any, wanted: Str) -> i64 {
@@ -768,6 +780,7 @@ unsafe fn write_inside(v: Any, out: &mut Vec<u8>) {
             Value::Bool(b) => out.extend_from_slice(if b { b"true" } else { b"false" }),
             Value::Int(i) => out.extend_from_slice(Digits::of(i).as_ref()),
             Value::Float(f) => out.extend_from_slice(number::float(f).as_ref()),
+            Value::Duration(ns) => out.extend_from_slice(number::duration(ns).as_ref()),
             Value::Text(s) => out.extend_from_slice(text::bytes(s)),
             Value::Error(s) => out.extend_from_slice(&[b"error: ", text::bytes(s)].concat()),
             Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
@@ -822,6 +835,7 @@ pub unsafe extern "C" fn fogu_any_typeof(v: Any) -> Str {
         Value::Bool(_) => c"bool",
         Value::Int(_) => c"int",
         Value::Float(_) => c"float",
+        Value::Duration(_) => c"duration",
         Value::Text(_) => c"str",
         Value::Bytes(_) => c"buffer",
         Value::Error(_) => c"error",
@@ -878,6 +892,7 @@ unsafe fn equal_all(a: Any, b: Any, held: &mut Vec<Any>) -> bool {
             (Nil, Nil) => true,
             (Int(a), Int(b)) => a == b,
             (Float(a), Float(b)) => a == b,
+            (Duration(a), Duration(b)) => a == b,
             (Int(a), Float(b)) | (Float(b), Int(a)) => a as f64 == b,
             (Text(a), Text(b)) | (Error(a), Error(b)) => text::bytes(a) == text::bytes(b),
             (Bytes(a), Bytes(b)) => bytes::view(a) == bytes::view(b),
@@ -932,7 +947,7 @@ unsafe fn equal_all(a: Any, b: Any, held: &mut Vec<Any>) -> bool {
 pub unsafe fn order(a: Any, b: Any) -> Option<Ordering> {
     use Value::*;
     match (read(a), read(b)) {
-        (Int(a), Int(b)) => Some(a.cmp(&b)),
+        (Int(a), Int(b)) | (Duration(a), Duration(b)) => Some(a.cmp(&b)),
         (Float(a), Float(b)) => a.partial_cmp(&b),
         (Int(a), Float(b)) => (a as f64).partial_cmp(&b),
         (Float(a), Int(b)) => a.partial_cmp(&(b as f64)),
@@ -964,6 +979,14 @@ pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
         (Float(a), Float(b)) => (a, b),
         (Int(a), Float(b)) => (a as f64, b),
         (Float(a), Int(b)) => (a, b as f64),
+        // as in typed code: a time by a number is a time, and by another, how many times
+        (Duration(a), Duration(b)) if matches!(symbol, '+' | '-' | '%') => return make(Duration(whole(symbol, a, b))),
+        (Duration(a), Duration(b)) if symbol == '/' => (a as f64, b as f64),
+        (Duration(a), Int(b)) if matches!(symbol, '*' | '/') => return make(Duration(whole(symbol, a, b))),
+        (Int(a), Duration(b)) if symbol == '*' => return make(Duration(whole(symbol, a, b))),
+        (Duration(a), Float(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a as f64 * b))),
+        (Duration(a), Float(b)) if symbol == '/' => return make(Duration(number::fogu_float_to_int(a as f64 / b))),
+        (Float(a), Duration(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a * b as f64))),
         (Text(a), Text(b)) if symbol == '+' => return make(Text(text::fogu_str_concat(a, b))),
         (List(a), List(b)) if symbol == '+' => {
             let all: Vec<Any> = items(a).iter().chain(items(b)).map(|v| retain(*v)).collect();
@@ -1007,6 +1030,7 @@ pub unsafe extern "C" fn fogu_any_negative(v: Any) -> Any {
     match read(v) {
         Value::Int(i) => make(Value::Int(whole('-', 0, i))),
         Value::Float(f) => make(Value::Float(-f)),
+        Value::Duration(ns) => make(Value::Duration(whole('-', 0, ns))),
         v => die(format!("operator '-' not applicable to '{}'", v.name())),
     }
 }
@@ -1061,6 +1085,15 @@ pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
         Value::Struct(o) => match (*o).field(name) {
             Some(k) => ((*o).access)((*o).handle, k, 0),
             None => no_member(o, "field", name),
+        },
+        Value::Duration(ns) => match text::bytes(name) {
+            b"ns" => make(Value::Int(ns)),
+            b"us" => make(Value::Int(ns / 1_000)),
+            b"ms" => make(Value::Int(ns / 1_000_000)),
+            b"seconds" => make(Value::Float(ns as f64 / 1e9)),
+            b"minutes" => make(Value::Float(ns as f64 / 6e10)),
+            b"hours" => make(Value::Float(ns as f64 / 3.6e12)),
+            _ => die([b"a duration has no field '", text::bytes(name), b"'"].concat()),
         },
         Value::Error(s) if text::bytes(name) == b"message" => make(Value::Text(fogu_str_copy(s))),
         v => die([b"access '.", text::bytes(name), b"' not applicable to '", v.name().as_bytes(), b"'"].concat()),
