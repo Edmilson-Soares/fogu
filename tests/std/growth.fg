@@ -1,7 +1,5 @@
-// Texts and maps that grow and shrink: the results, and a time that is in proportion to the size. Each part
-// that has a limit took from half a minute to some hours when the cost was that of the square.
-import * as time from "fogu:time"
-
+// Texts and maps that grow and shrink: the results, at every size around the ones where they change their form.
+// How long it takes is in growth_time.
 let log = ""
 let logs = [""]
 
@@ -19,11 +17,6 @@ struct Page {
 }
 
 fn check(what: str, ok: bool) { if !ok { print("wrong:", what) } }
-
-fn within(what: str, start: float, seconds: float) {
-    const took = time.monotonic() - start
-    print(what, took < seconds ? "in time" : `too slow: ${took} s`)
-}
 
 fn pick(s: str, other: str, first: bool): String { return first ? String(s) : String(other) }
 
@@ -98,32 +91,6 @@ fn main() {
     logs[0] += logs[0]
     print(log, logs)
 
-    // time
-    let start = time.monotonic()
-    let s = ""
-    for i in 0..1000000 { s += "abcdefghi€" }
-    print(len(s))
-    for i in 0..1000000 {
-        log += "abcdefghi€"
-        logs[0] += "abcdefghi€"
-    }
-    print(len(log), len(logs[0]))
-    within("text +=", start, 10.0)
-    start = time.monotonic()
-    let t = 0
-    for i in 0..1000000 { t += len(s.slice(i, i + 1)) }
-    let at = 0
-    while at < len(s) { at += 10 }
-    print(t, at)
-    within("slice", start, 10.0)
-    start = time.monotonic()
-    let m: map<int, int> = {}
-    for i in 0..300000 { m[i] = i }
-    for i in 0..299990 { m.remove(i) }
-    let left = 0
-    for k, v in m { left += k - v + 1 }
-    print(len(m), left)
-    within("map.remove", start, 10.0)
     // the order of what is left, and of what comes again
     let names: map<String, int> = {}
     for i in 0..12 { names[`n${i}`] = i }
