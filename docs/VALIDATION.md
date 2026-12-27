@@ -352,7 +352,7 @@ At `d5968e1`. The severities are those of section 5; "Limit" is something the de
 
 ### Open defects
 
-Each one was reproduced on 2026-12-27 with the compiler of section 10. **The two serious ones stop 0.9.0 (final); neither stops a beta**, whose rule is in `docs/RELEASE.md`.
+Each one was reproduced on 2026-12-27 with the compiler of section 10. None is serious or critical: the two serious ones of beta.2 are corrected (section 5).
 
 | | Defect | State |
 |---|---|---|

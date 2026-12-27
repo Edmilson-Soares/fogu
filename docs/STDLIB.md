@@ -22,6 +22,25 @@ fn main() {
 
 Only what a program uses goes into it: with `import std` the executable has the same size as with the import of one module.
 
+## How stable each module is
+
+In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: 0.10 may change what the third column says, and the notes will say how to go from one to the other.
+
+| Module | What it does not have | What may change in 0.10 |
+|---|---|---|
+| text, lists, bytes | a position in a text is of a character, and at a random place of a long text that is not ASCII it is not found at once | — |
+| `fogu:crypto` | only random bytes: no hash, no cipher, no signature, nothing for passwords | functions are added |
+| `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
+| `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
+| `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors: a code besides the message |
+| `fogu:json` | reading a text in parts; changing a text into a struct | errors: a code besides the message |
+| `fogu:math` | numbers of any size, matrices | — |
+| `fogu:net` | sockets of a file (Unix) | errors: a code besides the message |
+| `fogu:signal` | on Windows, all but Ctrl+C, Ctrl+Break and the end of the session | — |
+| `fogu:test` | `describe`, `it`, `expect` | those are added, and what there is stays |
+| `fogu:time` | named zones (`America/Sao_Paulo`) | — |
+| `fogu:tls` | the newest one: its functions had less use than the others. It does not look at the `keyUsage` of a server certificate | the options |
+
 ## How a module is made
 
 - `std/<name>.fg` is a normal Fogu module: what has `export` is the API, with the same rules for types and ownership as any program. `import * as fs from "fogu:fs"` with `export { fs }` puts a module inside another.
