@@ -1,0 +1,4 @@
+// fg launches a call, not a function
+fn main() {
+    fg fn() { print(1) }
+}

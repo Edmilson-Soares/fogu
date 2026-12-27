@@ -24,6 +24,8 @@ pub struct Parser {
     inner_names: HashSet<String>,
 }
 
+const INNER_FUNCTION: &str = "a function inside another one is a value: const f = fn(...) { ... }";
+
 const MAX_DEPTH: usize = 200;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
@@ -549,20 +551,36 @@ impl Parser {
     }
 
     /// Is this `(` the start of `(a, b) => ...`?
-    fn at_short_function(&self) -> bool {
+    fn at_short_function(&self, from: usize) -> bool {
+        self.after_parentheses(from).is_some_and(|i| matches!(self.peek_at(i), Tok::Punct("=>")))
+    }
+
+    /// What comes after the `)` of the `(` that is `from` tokens ahead.
+    fn after_parentheses(&self, from: usize) -> Option<usize> {
         let mut depth = 0;
-        for i in 0.. {
+        for i in from.. {
             match self.peek_at(i) {
                 Tok::Punct("(") => depth += 1,
                 Tok::Punct(")") => depth -= 1,
-                Tok::Eof => return false,
+                Tok::Eof => return None,
                 _ => {}
             }
             if depth == 0 {
-                return matches!(self.peek_at(i + 1), Tok::Punct("=>"));
+                return Some(i + 1);
             }
         }
-        false
+        None
+    }
+
+    /// `(fn(x) { ... })(` or `((x) => ...)(`, `i` tokens ahead: what `fg` may launch. `fg((x) => x)` is a call.
+    fn at_function_in_parentheses(&self, i: usize) -> bool {
+        matches!(self.peek_at(i), Tok::Punct("("))
+            && match self.peek_at(i + 1) {
+                Tok::Ident(s) => s == "fn" && matches!(self.peek_at(i + 2), Tok::Punct("(")),
+                Tok::Punct("(") => self.at_short_function(i + 1),
+                _ => false,
+            }
+            && self.after_parentheses(i).is_some_and(|end| matches!(self.peek_at(end), Tok::Punct("(")) && !self.toks[self.pos + end].nl)
     }
 
     /// `(x) => value` or `(x) => { ... }`.
@@ -630,7 +648,7 @@ impl Parser {
         let start = self.span();
         let kind = if self.is("{") {
             StmtKind::Block(self.block()?)
-        } else if self.is_word("fg") && matches!(self.peek_at(1), Tok::Ident(_)) && !self.toks[self.pos + 1].nl {
+        } else if self.is_word("fg") && (matches!(self.peek_at(1), Tok::Ident(_)) || self.at_function_in_parentheses(1)) && !self.toks[self.pos + 1].nl {
             self.bump();
             StmtKind::Spawn(self.expr()?)
         } else if self.is_word("be") && matches!(self.peek_at(1), Tok::Ident(_)) {
@@ -701,9 +719,10 @@ impl Parser {
             }
         } else if self.is_word("import") || self.is_word("export") {
             return self.error("imports and exports go at the top level of a file");
-        } else if self.is_word("fn") {
-            return self.error("a function inside another one is a value: const f = fn(...) { ... }");
+        } else if self.is_word("fn") && !matches!(self.peek_at(1), Tok::Punct("(")) {
+            return self.error(INNER_FUNCTION);
         } else {
+            let at = self.pos;
             let e = self.expr()?;
             if self.is("<-") && !self.nl() {
                 self.bump();
@@ -743,7 +762,10 @@ impl Parser {
                 },
                 None => {
                     use ExprKind::*;
-                    if !matches!(e.kind, Call(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
+                    if matches!(e.kind, Lambda(_)) && self.toks[at].tok == Tok::Ident("fn".into()) {
+                        return Err(Diagnostic::new(INNER_FUNCTION, self.toks[at].span));
+                    }
+                    if !matches!(e.kind, Call(..) | CallValue(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
                         return Err(Diagnostic::new("this expression does nothing: its value is not used", e.span)
                             .with_note("an operator at the start of a line does not continue the line above"));
                     }
@@ -888,6 +910,7 @@ impl Parser {
 
     fn primary(&mut self) -> R<Expr> {
         let span = self.span();
+        let function = self.is_word("fn");
         let kind = match self.peek().clone() {
             Tok::Int(v) => {
                 self.bump();
@@ -962,7 +985,7 @@ impl Parser {
                 ExprKind::Lambda(Box::new(f))
             }
             // a variable may have this name, and another statement may follow it: `x = fg y = 1`
-            Tok::Ident(s) if s == "fg" && matches!((self.peek_at(1), self.peek_at(2)), (Tok::Ident(_), Tok::Punct("(" | "."))) && !self.toks[self.pos + 1].nl => {
+            Tok::Ident(s) if s == "fg" && (matches!((self.peek_at(1), self.peek_at(2)), (Tok::Ident(_), Tok::Punct("(" | "."))) || self.at_function_in_parentheses(1)) && !self.toks[self.pos + 1].nl => {
                 self.bump();
                 self.enter()?;
                 let call = self.primary()?;
@@ -985,7 +1008,7 @@ impl Parser {
                     ExprKind::Var(name)
                 }
             }
-            Tok::Punct("(") if self.at_short_function() => {
+            Tok::Punct("(") if self.at_short_function(0) => {
                 let f = self.short_function()?;
                 super::check::names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut self.inner_names);
                 ExprKind::Lambda(Box::new(f))
@@ -1055,7 +1078,7 @@ impl Parser {
                 continue;
             }
             let group = matches!(self.toks[self.pos - 1].tok, Tok::Punct(")"));
-            if self.is("(") && !self.nl() && (call || group || matches!(r.kind, ExprKind::Index(..))) {
+            if self.is("(") && !self.nl() && (call || group || function && matches!(r.kind, ExprKind::Lambda(_)) || matches!(r.kind, ExprKind::Index(..))) {
                 chain += 1;
                 if chain > MAX_DEPTH {
                     return self.error("expression is too long");

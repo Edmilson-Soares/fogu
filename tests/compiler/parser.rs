@@ -247,6 +247,8 @@ fn tasks_and_channels() {
         ),
         ("const t = fg f(1) const u: task<(int, error)> = fg m.g() <-fg h()", "(const t _ (fg (call f 1))) (const u task<(int,error)> (fg (method m g))) (recv (fg (call h)))"),
         ("const f = fn(a: task, b: task<task<int>>) {} const x = (<-t)? + 1", "(const f _ (fn a:task b:task<task<int>> _ {})) (const x _ (+ (try (recv t)) 1))"),
+        ("fg fn(a: int) {}(1) fg (() => {})() const t = fg (() => 1)()", "(fg (value (fn a:int _ {}) 1)) (fg (value (fn _ {}))) (const t _ (fg (value (fn _ {(return 1)}))))"),
+        ("fn() {}(); (() => {})() fg(1) fg((x) => x)", "(value (fn _ {})) (value (fn _ {})) (call fg 1) (call fg (fn x:_ _ {(return x)}))"),
         ("select { case v, err = <-t: f() }", "(select [v,err<-t {(call f)}])"),
         // these words only have a meaning where they can be what they name
         ("let task = 1 let fg = 2 task = fg fg = task", "(let task _ 1) (let fg _ 2) (= task fg) (= fg task)"),

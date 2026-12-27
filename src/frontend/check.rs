@@ -2527,18 +2527,27 @@ impl<'a> Checker<'a> {
 
     /// The call of a task. With `kept`, its result goes to a handle; without it, it is discarded.
     fn spawn(&mut self, fr: &mut Frame, e: &Expr, kept: bool) -> R<TExpr> {
-        let ExprKind::Call(name, args) = &e.kind else {
-            return fail("'fg' launches a function call: fg f(...)", e.span);
+        let (name, args, written) = match &e.kind {
+            ExprKind::Call(name, args) => (name.as_str(), args, None),
+            ExprKind::CallValue(f, args) if matches!(f.kind, ExprKind::Lambda(_)) => ("this function", args, Some(f)),
+            _ => return fail("'fg' launches a function call: fg f(...)", e.span),
         };
         let received = |ret: Type| {
             if kept || !matches!(ret, Type::Fallible(_) | Type::Error) {
                 return Ok(());
             }
-            let message = format!("the error of '{name}' would be lost: receive it, or handle it in the task");
+            let (shown, name) = if written.is_some() { (name.to_string(), "fn") } else { (format!("'{name}'"), name) };
+            let message = format!("the error of {shown} would be lost: receive it, or handle it in the task");
             Err(Diagnostic::new(message, e.span).with_note(format!("const t = fg {name}(...), and then const v, err = <-t; or 'const _ = fg ...' to discard it")))
         };
-        if self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
-            let call = self.call(fr, name, args, e.span)?;
+        if written.is_some() || self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
+            let call = match written {
+                Some(f) => {
+                    let f = self.expr(fr, f)?;
+                    self.call_value(fr, name, f, args, e.span)?
+                }
+                None => self.call(fr, name, args, e.span)?,
+            };
             let TKind::CallValue(f, _) = &call.kind else { unreachable!("a value") };
             let Type::Fn(f) = f.ty else { unreachable!("checked: a function") };
             if let Some(t) = f.params.iter().find(|t| matches!(t, Type::Ref(..) | Type::Str | Type::Ptr(..))) {
@@ -3889,7 +3898,7 @@ impl<'a> Checker<'a> {
             ExprKind::Fg(call) => {
                 let name = match &call.kind {
                     ExprKind::Call(name, _) => super::modules::demangle(name),
-                    _ => String::new(),
+                    _ => "fn".into(),
                 };
                 let call = self.spawn(fr, call, true)?;
                 let ty = Type::Task(intern(call.ty));
