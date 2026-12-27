@@ -2,7 +2,7 @@
 
 This page says, for each property that Fôgu claims, which tests check it and what no test checks. It is the page that `docs/RELEASE.md` points at for its conditions 1, 2, 3, 6 and 7.
 
-It describes the branch `main` at commit `d5968e1` (2026-12-27), version 0.9.0-beta.1 on the way to beta.2: `main` with the pull requests #26 to #31. Every count was taken from that tree with `ls` and `grep`; where something could not be checked, it says **not verified**.
+Section 11 has the candidate of 0.9.0. The rest describes the branch `main` at commit `d5968e1` (2026-12-27), version 0.9.0-beta.1 on the way to beta.2: `main` with the pull requests #26 to #31. Every count was taken from that tree with `ls` and `grep`; where something could not be checked, it says **not verified**.
 
 Ten scripts and two programs arrive in the repository together with this page: `scripts/same.py`, `guard.sh`, `leaks.sh`, `fuzz.py`, `flow.py`, `arith.py`, `err-modes.sh`, `repeat.sh`, `bench/cores.py` (with its 5 programs), `bench/sizes.py`, and the programs `bench/growth.fg` and `bench/slow_file.fg`. Section 10 has what they give with the code of this commit. Sections 8 and 9 have what some of them gave before, with older compilers: they are history.
 
@@ -248,7 +248,7 @@ Shown today:
 Not shown:
 
 - That there is no other. In the CI no tool looks for reads of freed memory, and nothing anywhere looks for races (section 2).
-- The memory of a server that runs for hours, with connections that come and go.
+- The memory of a server that runs for days, with connections that come and go: it is being measured (section 11).
 
 ### Condition 2: no wrong result, and the same result in memory and as an executable
 
@@ -334,8 +334,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | `fogu:http`: a redirect from https to http was followed without a word, and the request went again in clear text | no rule for the change of scheme | 44590f3 | `tests/std/https` |
 | Serious | `fogu:tls`: an error could print a key, or the password of an address | a value that was not PEM was read as a file name and shown; the user and password were cut at the wrong place | 07f7118, 470e4b9 | `tests/std/tls_secrets`, with the text that must not appear |
 | Serious | Windows, several cores: a core that waited for sockets was not woken by another, and a server fell from tens of thousands of requests a second to about 2100 | the wake-up of Windows did nothing | 0018b65 | `tests/std/wake` (945c408) |
-| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | after beta.2 | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
-| Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | after beta.2 | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
+| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | 8ec77f4 (#34) | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
+| Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | 4173124, 7111ca0 (#35) | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
@@ -581,6 +581,27 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 ### The size of an executable
 
 `print("hello")` with `-O2`, by `bench/sizes.py`: 395,336 bytes, and it needs only `libSystem`. It was 390,632 on 23 December.
+
+## 11. The candidate of 0.9.0
+
+**What was tested.** The compiler of commit `aaaf068`, sha256 of the executable `be35de5590328f13773f0eef9ea860f8b11c2a2bd3c41941cbc1e58355fbce8a`: `main` at `912aa41` with one more change, in `bench/soak.py`. The same machine as in section 10, on 27 December 2026, with the two long runs below at the same time.
+
+| Check | Result |
+|---|---|
+| suites `m1` to `m5` and `tests/std` | 0 failures |
+| `scripts/guard.sh` | 132 programs with guarded memory, 0 failures |
+| `scripts/leaks.sh` | 117 programs, 0 failures |
+| `scripts/same.py` | 199 programs, 0 differences |
+| `scripts/err-modes.sh` | 51 programs, 408 runs: 49 OK, 2 KNOWN, 0 DIFF, 0 WRONG, 0 TIMEOUT |
+| `scripts/repeat.sh --times 5` | 5 programs with each of 1 to 16 cores: 400 of 400 |
+| `scripts/fuzz.py --seed 1 --count 100` | 61 ran, 39 refused, 0 failures |
+| `scripts/arith.py --seed 3 --count 200` | 200 operations, 0 bad |
+| `cargo test --test compiler`; `--lib`; `-p fogu-std` | 133, 58 and 30 tests, 0 failures, on the same sources at `dee7829` |
+| `bench/deep.py`, `programs_bench.py` | run to their end; `programs_bench.py` needed a correction, since it only ran on Linux |
+
+### The network for days
+
+`bench/soak.py --minutes 4320`: **not finished when this was written.** One server that is always there, and one that is killed every 10 minutes.
 
 ## Evidence
 
