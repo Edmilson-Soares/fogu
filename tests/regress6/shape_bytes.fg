@@ -1,0 +1,13 @@
+// Class 12: a struct whose field is bytes is placed in an `any`: it compiles, prints, and its
+// methods and fields work through the `any`. Expected from the rules of DYNAMIC.md (a struct prints as
+// Name{field: value} with the fields in alphabetical order, as in 0.8).
+struct S {
+    b: bytes = bytes("hi")
+    add(n: int) { self.b.push(n) }
+}
+fn main() {
+    let s: any = new S()
+    print(s)
+    s.add(33)
+    print(s, len(s.b))
+}

@@ -7,13 +7,68 @@ use super::{task, text};
 use crate::per_thread;
 use std::ptr::write_bytes;
 
-/// Memory that is not a value of the program: it is not counted.
+/// Memory that is not a value of the program: it is not counted as one, but its bytes are, for the
+/// collector of cycles (`made`): text, bytes and the items of lists that garbage holds count too.
 pub unsafe fn raw(size: usize) -> *mut u8 {
     let p: *mut u8 = libc::malloc(size.max(1)).cast();
     if p.is_null() {
         out_of_memory();
     }
+    let c = task::core();
+    (*c).made += size;
+    count_held(usable(p) as isize);
     p
+}
+
+/// The bytes that the program holds, on all cores (what one core made may be freed by another, so only the
+/// whole tells what stays). On Apple systems malloc keeps the count itself, for all threads, and nothing is
+/// counted block by block (`malloc_size` looks the block up: about a tenth of the time of a program that makes
+/// and frees millions of small values). Elsewhere each core counts the usable size of what it makes and frees.
+pub unsafe fn held() -> isize {
+    #[cfg(target_vendor = "apple")]
+    {
+        #[repr(C)]
+        struct Statistics {
+            blocks_in_use: libc::c_uint,
+            size_in_use: libc::size_t,
+            max_size_in_use: libc::size_t,
+            size_allocated: libc::size_t,
+        }
+        extern "C" {
+            fn malloc_zone_statistics(zone: *mut libc::c_void, stats: *mut Statistics);
+        }
+        let mut s = Statistics { blocks_in_use: 0, size_in_use: 0, max_size_in_use: 0, size_allocated: 0 };
+        malloc_zone_statistics(std::ptr::null_mut(), &mut s);
+        s.size_in_use as isize
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    task::held()
+}
+
+/// Malloc gave `bytes` here (or took them back, below 0), where malloc does not count them itself.
+#[inline(always)]
+unsafe fn count_held(bytes: isize) {
+    #[cfg(not(target_vendor = "apple"))]
+    task::count_held(bytes);
+    #[cfg(target_vendor = "apple")]
+    let _ = bytes;
+}
+
+/// The bytes that malloc gave for `p`, so that what is freed counts as much as what was made; 0 where the
+/// system does not say, or where `held` does not need it.
+#[inline(always)]
+unsafe fn usable(p: *mut u8) -> usize {
+    if p.is_null() {
+        return 0;
+    }
+    #[cfg(target_vendor = "apple")]
+    return 0;
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    return libc::malloc_usable_size(p.cast());
+    #[cfg(windows)]
+    return libc::_msize(p.cast());
+    #[allow(unreachable_code)]
+    0
 }
 
 pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
@@ -24,14 +79,19 @@ pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
 
 pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     let Some(size) = count.checked_mul(size_of::<T>()).filter(|n| *n < isize::MAX as usize) else { out_of_memory() };
+    let before = usable(p.cast());
     let moved: *mut T = libc::realloc(p.cast(), size.max(1)).cast();
     if moved.is_null() {
         out_of_memory();
     }
+    let c = task::core();
+    (*c).made += size;
+    count_held(usable(moved.cast()) as isize - before as isize);
     moved
 }
 
 pub unsafe fn raw_free<T>(p: *mut T) {
+    count_held(-(usable(p.cast()) as isize));
     libc::free(p.cast());
 }
 

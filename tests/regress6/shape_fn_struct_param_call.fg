@@ -1,0 +1,9 @@
+// Class 12: calling through an any a function field that takes a struct (not a reference to one): a
+// clear error, since an any has no struct to give it
+struct In { v: int = 1 }
+struct S { f: fn(In): int = fn(x: In): int { return x.v } }
+fn main() {
+    let x: any = new S()
+    let i: any = new In()
+    print(x.f(i))
+}

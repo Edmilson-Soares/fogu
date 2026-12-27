@@ -1,0 +1,5 @@
+a.equals(a)
+true
+b.equals(a)
+b.equals(b)
+1

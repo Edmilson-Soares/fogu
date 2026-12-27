@@ -302,6 +302,42 @@ pub unsafe extern "C" fn fogu_map_value_addr(h: i64, i: i64) -> i64 {
     m.values.add(i) as i64
 }
 
+/// The keys of a map of text and the places of the values, while no one changes it. Without the holes.
+pub unsafe fn entries(h: i64) -> Entries {
+    let m = map(h);
+    Entries { map: h, at: 0, left: m.entries() as usize }
+}
+
+pub struct Entries {
+    map: i64,
+    at: usize,
+    left: usize,
+}
+
+impl Iterator for Entries {
+    type Item = (Str, *mut i64);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.left == 0 {
+            return None;
+        }
+        let m = unsafe { map(self.map) };
+        while m.is_dead(self.at) {
+            self.at += 1;
+        }
+        let place = self.at;
+        self.at += 1;
+        self.left -= 1;
+        Some(unsafe { (*m.keys.add(place) as Str, m.values.add(place)) })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl ExactSizeIterator for Entries {}
+
 #[no_mangle]
 pub unsafe extern "C" fn fogu_map_free(h: i64) {
     let m = map(h);
@@ -433,6 +469,9 @@ mod tests {
             }
             let left: Vec<_> = names.iter().enumerate().filter(|(i, _)| i % 3 != 0).map(|(_, n)| n.as_bytes()).collect();
             assert_eq!(fogu_map_len(h), left.len() as i64);
+            let seen: Vec<_> = entries(h).map(|(key, _)| bytes(key).to_vec()).collect();
+            assert_eq!(entries(h).len(), left.len());
+            assert_eq!(seen, left);
             for (i, n) in left.iter().enumerate() {
                 assert_eq!(bytes(*(fogu_map_key_addr(h, i as i64) as *const Str)), *n);
             }

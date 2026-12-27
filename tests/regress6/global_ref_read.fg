@@ -1,0 +1,21 @@
+// & of a field of a top-level variable reads it
+struct In { w: int = 0 }
+struct C {
+    v: int = 0
+    inner: In = new In()
+    l: list<int> = [0]
+    fn up() { self.v += 10 }
+}
+let c = new C()
+let xs = [0, 0]
+let m: map<str, int> = {k: 0}
+let arr: [int; 2] = [0, 0]
+fn bump(r: &mut int) { *r += 1 }
+fn whole(p: &mut C) { p.v += 100 }
+fn look(r: &int): int { return *r }
+fn f() { c.v = c.v + 1 print(look(&c.v)) }
+fn main() {
+    c.v = c.v + 1 print(look(&c.v))
+    f()
+    print(c.v)
+}

@@ -656,9 +656,34 @@ A value is read with the path to it: `user.tags[0]`, `[-1]` for the last one, `[
 - `set` on what is not an object, or `push` on what is not an array, ends the program.
 - A text with `\u0000` or half of a surrogate pair is an error.
 
+### As an object
+
+`parseAny` gives an `any`, whose parts are read as fields, and `stringify` and `pretty` write any value:
+
+```
+import * as json from "fogu:json"
+
+fn main() {
+    const d, err = json.parseAny("{\"user\": {\"name\": \"Ana\", \"tags\": [\"a\", 1]}}")
+    if err != nil { print(err.message) return }
+    print(d.user.name, d.user.tags[0], d.user.age ?? "?")
+    print(json.stringify({ name: "Rui", tags: [1, "two", nil] }))
+}
+```
+
+```
+Ana a ?
+{"name":"Rui","tags":[1,"two",null]}
+```
+
+| | |
+|---|---|
+| `json.parseAny(text)` | `(any, error)`: maps, lists, text, `int`, `float`, `bool` and `nil`, with the limits of `parse`. The text must be UTF-8 |
+| `json.stringify(x)` `json.pretty(x)` | of any value; the keys in alphabetical order. A value that contains itself, or with more than 200 levels, ends the program |
+
 ### Differences from Fogu 0.8
 
-Fogu 0.8 gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
+`json.parse` gives a `Json`; the maps and lists of Fogu 0.8 (`data.name`) come from `json.parseAny`. The keys of a `Json` keep their order, and `1e999` is an error instead of `null`.
 
 ## `fogu:toml`
 

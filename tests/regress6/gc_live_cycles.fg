@@ -1,0 +1,30 @@
+// Class 13: the live rows are themselves cycles (each row holds itself and its neighbour) and stay
+// reachable; meanwhile many small garbage cycles are made. Peak memory must not grow with the live rows
+// beyond what they take: run.sh compares ROWS + GARBAGE with ROWS alone plus GARBAGE alone (`rsscmp`).
+// Arguments: ROWS GARBAGE (default 2000 20000). Live rows must survive: the sums are exact.
+import io from "fogu:io"
+fn arg(i: int, d: int): int {
+    if len(io.process.args) > i { return int(io.process.args[i]) }
+    return d
+}
+fn main() {
+    let rows = arg(0, 2000)
+    let garbage = arg(1, 20000)
+    let db: any = []
+    let prev: any = nil
+    for i in 0..rows {
+        let row = { id: i, name: "row " + str(i), prev: prev }
+        row.me = row
+        db.push(row)
+        prev = row
+    }
+    let sum = 0
+    for i in 0..garbage {
+        let m = { k: i, pad: [i, i, i, i] }
+        m.me = m
+        sum += m.me.k
+    }
+    let check = 0
+    for r in db { check += r.me.id }
+    print(len(db), sum, check)
+}

@@ -1,0 +1,5 @@
+// a map whose values have one type is a typed map: a later line does not make it an any
+fn main() {
+    let m = { a: 1 }
+    m["b"] = "x"
+}

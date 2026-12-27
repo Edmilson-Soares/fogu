@@ -1,0 +1,2 @@
+{total: 10} [{n: 1, seen: true}, {n: 2, seen: true}, {n: 3, seen: true}, {n: 4, seen: true}]
+{v: [1, 2, 3]} true

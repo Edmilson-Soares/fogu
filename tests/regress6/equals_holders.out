@@ -1,0 +1,13 @@
+  b.equals(a)
+  b.equals(b)
+  c.equals(a)
+  c.equals(b)
+  c.equals(c)
+true 2
+  q.equals(p)
+  q.equals(q)
+true
+  f2.equals(f1)
+  f2.equals(f2)
+  f1.equals(f1)
+1 true

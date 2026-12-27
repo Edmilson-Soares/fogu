@@ -1,0 +1,20 @@
+// Class 5: two maps and a function in a cycle (a -> b -> a, a.f captures b).
+// Run with N from the command line (default 20000). The memory must stay bounded: run.sh compares
+// the max RSS with N=1000000 to that with N=100000 (see the `rss` line of the .expect).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+fn main() {
+    let n = count()
+    let sum = 0
+    for i in 0..n {
+        let a = { i: i, pad: [i, i, i, i] }
+        let b = { back: a }
+        a.b = b
+        a.f = fn() { return b.back.i }
+        sum += a.f()
+    }
+    print(sum)
+}

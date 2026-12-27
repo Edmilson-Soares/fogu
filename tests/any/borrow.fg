@@ -1,0 +1,36 @@
+// references to a struct of an any that do not overlap, or only read
+struct P {
+    n: int = 0
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) self.n += 1 }
+    count(): int { return len(self.tags) }
+    equals(o): bool { return self.n == o.n }
+}
+let g = { p: nil }
+fn read_both(a: &P, b: &P): int { return len(a.tags) + len(b.tags) }
+fn grow(p: &mut P) { p.add("grown") }
+fn look(p: &mut P): int {
+    // a method that only reads, while `&mut` is in use, ends before it
+    return g.p.count() + len(p.tags)
+}
+fn fails(p: &mut P): (int, error) {
+    if p.n > 0 { return 0, error("no") }
+    return 1, nil
+}
+fn main() {
+    g.p = new P()
+    g.p.add("a")
+    print(read_both(g.p, g.p))
+    grow(g.p)
+    grow(g.p)
+    print(g.p.count(), look(g.p))
+    const r, err = fails(g.p)
+    print(r, err)
+    // every reference ended: it changes again
+    g.p.add("b")
+    g.p.n = 10
+    print(g.p.n, g.p.count(), g.p == g.p)
+    let other = new P()
+    other.n = 10
+    print(g.p == other)
+}

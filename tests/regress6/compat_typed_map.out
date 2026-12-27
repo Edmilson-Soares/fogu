@@ -1,0 +1,8 @@
+{zeta: [1], alpha: [2], mid: [3]}
+[zeta, alpha, mid]
+zeta 1 1
+alpha 1 2
+mid 1 3
+[1] [1, 9]
+{b: 1, a: 2, c: 3} -1 true
+[a, c, b]

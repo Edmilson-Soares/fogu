@@ -1,0 +1,10 @@
+struct In { tags: list<int> = [] }
+struct Out { inner: In? = nil }
+fn main() {
+    let o = new Out()
+    o.inner = new In()
+    let g: Out? = o
+    if g != nil {
+        print(g.inner != nil)
+    }
+}

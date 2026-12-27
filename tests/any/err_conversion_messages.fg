@@ -1,0 +1,6 @@
+// what comes out of an any into a list says which part does not fit
+fn main() {
+    let v: any = [1, "x"]
+    let l: list<int> = v
+    print(l)
+}

@@ -1,0 +1,62 @@
+// a struct in an any whose typed function fields have a closure that keeps the struct, with no list or
+// map in the cycle: fn, list<fn>, map<str, fn>, the fn field of a nested struct, a closure kept by a
+// const, two structs through closures. 20,000 of each are freed: FOGU_MEMCHECK says 0 strings live,
+// and it takes a moment (it crawled past 10,000)
+import time from "fogu:time"
+struct Holder {
+    f: fn(): any = fn(): any { return nil }
+    t: String = ""
+    set(f: fn(): any) { self.f = f }
+}
+struct L {
+    fs: list<fn(): any> = []
+    t: String = ""
+    add(f: fn(): any) { self.fs.push(f) }
+}
+struct M {
+    named: map<str, fn(): any> = {}
+    t: String = ""
+    put(f: fn(): any) { self.named["f"] = f }
+}
+struct In { f: fn(): any = fn(): any { return nil } }
+struct Out {
+    inner: In = new In()
+    t: String = ""
+    set(f: fn(): any) { self.inner.f = f }
+}
+fn main() {
+    const start = time.monotonic()
+    const n = 20000
+    for i in 0..n {
+        let h: any = new Holder()
+        h.t = `holder ${i}`
+        h.set(fn(): any { return h })
+        let l: any = new L()
+        l.t = `list ${i}`
+        l.add(fn(): any { return l })
+        let m: any = new M()
+        m.t = `map ${i}`
+        m.put(fn(): any { return m })
+        let o: any = new Out()
+        o.t = `nested ${i}`
+        o.set(fn(): any { return o })
+        let c: any = new Holder()
+        c.t = `const ${i}`
+        const g = fn(): any { return c }
+        c.set(g)
+        let a: any = new Holder()
+        a.t = `a ${i}`
+        let b: any = new Holder()
+        b.t = `b ${i}`
+        a.set(fn(): any { return b })
+        b.set(fn(): any { return a })
+        let text = `payload ${i}`
+        let p: any = new Holder()
+        p.set(fn(): any { return [p, text] })
+    }
+    // what is still held survives
+    let kept: any = new Holder()
+    kept.t = "kept"
+    kept.set(fn(): any { return kept })
+    print(kept.f().t, time.monotonic() - start < 30.0)
+}

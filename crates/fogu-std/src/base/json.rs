@@ -7,26 +7,30 @@ use crate::runtime::text::{bytes, Str};
 
 // ---- tokens ----
 
-struct Reader {
+pub(super) struct Reader {
     source: Vec<u8>,
-    at: usize,
-    token: Buffer,
-    problem: Buffer,
-    integer: i64,
-    number: f64,
+    pub at: usize,
+    pub token: Buffer,
+    pub problem: Buffer,
+    pub integer: i64,
+    pub number: f64,
 }
 per_thread! { static READER: Reader = Reader { source: Vec::new(), at: 0, token: Buffer::new(), problem: Buffer::new(), integer: 0, number: 0.0 }; }
 
 type Read = Result<u8, &'static str>;
 
 impl Reader {
+    pub fn new(source: &[u8]) -> Reader {
+        Reader { source: source.to_vec(), at: 0, token: Buffer::new(), problem: Buffer::new(), integer: 0, number: 0.0 }
+    }
+
     /// The character `n` places ahead; 0 at the end, which no text has inside.
     fn peek(&self, n: usize) -> u8 {
         self.source.get(self.at + n).copied().unwrap_or(0)
     }
 
     /// Remembers the first problem, with its line and column.
-    fn fail(&mut self, why: &[u8]) {
+    pub fn fail(&mut self, why: &[u8]) {
         if !self.problem.0.is_empty() {
             return;
         }
@@ -141,7 +145,7 @@ impl Reader {
     }
 
     /// The character of the token; `s` text, `i` int, `f` float, `t` true, `n` null, `z` the end.
-    fn next(&mut self) -> Read {
+    pub fn next(&mut self) -> Read {
         while matches!(self.peek(0), b' ' | b'\n' | b'\t' | b'\r') {
             self.at += 1;
         }
@@ -210,13 +214,13 @@ pub unsafe extern "C" fn fogu_json_number() -> f64 {
 
 // ---- paths: user.tags[0]["a key"] ----
 
-enum Step {
+pub(super) enum Step {
     Index(i64),
     Name(Buffer),
 }
 per_thread! { static STEPS: Vec<Step> = Vec::new(); }
 
-fn steps(mut p: &[u8]) -> Option<Vec<Step>> {
+pub(super) fn steps(mut p: &[u8]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     while !p.is_empty() {
         if let Some(key) = p.strip_prefix(b"[\"") {

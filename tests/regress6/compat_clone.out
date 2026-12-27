@@ -1,0 +1,3 @@
+{a: [1, 2], b: {c: 2}, s: text} {a: [1, 2], b: {c: 2}, extra: true, s: changed}
+{a: [1, 2], b: {c: 2}, s: text} {a: [1, 2, 3], b: {c: 3}, s: text}
+{a: [1]} {a: [1], b: 1}

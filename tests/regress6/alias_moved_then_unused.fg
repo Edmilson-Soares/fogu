@@ -1,0 +1,14 @@
+// `let b = a` of a list without a type that is not used after it is a move: a `&mut` may still change it
+fn put(m: &mut map<str, int>) { m["z"] = 26 }
+fn add(l: &mut list<int>) { l.push(2) }
+
+fn main() {
+    let n = {a: 1}
+    put(&mut n)
+    let moved = n
+    let l = [1]
+    add(&mut l)
+    let k = l
+    add(&mut k)
+    print(moved, k)
+}

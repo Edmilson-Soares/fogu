@@ -1,0 +1,28 @@
+// Class 4: a chain of maps, `{ next: ... }`, 200000 long, in an `any`: `clone` inside a task.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let a: any = nil
+    for i in 0..n { a = { next: a } }
+    return a
+}
+fn size(n: int): int { return 3 + n * len("{next: }") }
+fn work(out: chan<int>) {
+    let head = build(200000)
+    let w = [head]
+    let c = w.clone()
+    head = nil
+    w = nil
+    print(len(c))
+    c = nil
+    print("freed")
+    out <- 1
+}
+fn main() {
+    const out: chan<int> = chan(1)
+    fg work(out)
+    print(<-out ?? -1)
+}

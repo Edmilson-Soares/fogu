@@ -18,6 +18,9 @@ extern fn fogu_json_out_raw(text: str)
 extern fn fogu_json_out_line(depth: int)
 extern fn fogu_json_out_text(text: str)
 extern fn fogu_json_stop(message: str)
+extern fn fogu_json_parse(text: str): u64
+extern fn fogu_json_any_problem(): *u8
+extern fn fogu_json_text(value: u64, pretty: int): *u8
 
 const NULL = 0
 const BOOL = 1
@@ -314,3 +317,19 @@ fn separate(first: bool, depth: int) {
         if depth >= 0 { fogu_json_out_line(depth) }
     }
 }
+
+// ---- objects: JSON as an `any`, d.user.tags[0] ----
+
+// The whole text must be one value. A key that is repeated keeps the last value.
+export fn parseAny(text: str): (any, error) {
+    unsafe {
+        const value = fogu_json_parse(text)
+        if value == 0 { return nil, error(String(fogu_json_any_problem())) }
+        return fogu_own_any(value), nil
+    }
+}
+
+// The text of an object, a list or any other value. A function is "<fn>" and an error "<error>": JSON has neither.
+export fn stringify(value: &any): String { unsafe { return String(fogu_json_text(fogu_handle(value), 0)) } }
+// With two spaces for each level.
+export fn pretty(value: &any): String { unsafe { return String(fogu_json_text(fogu_handle(value), 1)) } }

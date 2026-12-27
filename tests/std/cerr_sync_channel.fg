@@ -1,5 +1,0 @@
-import * as sync from "fogu:sync"
-fn main() {
-    const c = sync.Channel(2)
-    c <- 1
-}

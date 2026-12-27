@@ -1,0 +1,6 @@
+out
+memcheck
+nogmalloc
+timeout 120
+rss 300 3000 3 100 20
+rsscores 1 4 8

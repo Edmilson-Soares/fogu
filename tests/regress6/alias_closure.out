@@ -1,0 +1,9 @@
+captured tag 0
+captured tag 1
+captured tag 2
+0
+before the closure ran, a long name
+second tag 0
+second tag 1
+second tag 2
+P{name: x, tags: []}

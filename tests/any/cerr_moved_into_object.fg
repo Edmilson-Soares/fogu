@@ -1,0 +1,6 @@
+// a typed list that goes into an object is moved: it is not shared without a word
+fn main() {
+    let l = [1, 2]
+    let o = { l: l, s: "x" }
+    print(o, l)
+}

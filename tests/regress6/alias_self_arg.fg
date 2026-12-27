@@ -1,0 +1,31 @@
+// Class 1: `self` in a method and an argument that are the same struct, held by an `any`.
+struct P {
+    tags: list<String> = []
+    name: String = "start"
+    add(s: String) { self.tags.push(s) }
+    merge(o: &P) { for t in o.tags { self.tags.push(t + "!") } }
+    reset(o: &P) { for t in o.tags { self.tags = [] print(t) } }
+    rename(o: &P) {
+        let s: str = o.name
+        self.name = "renamed-" + "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+        print(s)
+    }
+    swap(o: &mut P) { for t in self.tags { o.tags = ["other-" + "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"] print(t) } }
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.add("a")
+    m.p.add("b")
+    m.p.add("c")
+    m.p.merge(m.p)
+    print(m.p.tags)
+    m.p.reset(m.p)
+    print(m.p.tags)
+    m.p.add("first item " + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    m.p.add("second item " + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    m.p.swap(m.p)
+    print(m.p.tags)
+    m.p.name = "the old name, " + "long enough to be on the heap"
+    m.p.rename(m.p)
+    print(m.p.name)
+}
