@@ -9,7 +9,7 @@ fn h(p: &P, f) {
     }
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     for i in 0..4 { m.p.add("item number " + str(i)) }
     h(m.p, fn() { m.p.clear() })
 }

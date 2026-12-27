@@ -5,7 +5,7 @@ struct P {
     copy_to(o: &mut P) { for t in self.tags { o.tags = [] print(t) } }
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     m.p.add("first item " + "a")
     m.p.copy_to(m.p)
 }

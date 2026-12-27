@@ -10,7 +10,7 @@ fn both(a: &P, b: &mut P): int {
     return total
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     m.p.fill()
     print(both(m.p, m.p))
 }

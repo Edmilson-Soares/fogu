@@ -1,6 +1,6 @@
 struct S {
     named: map<str, any> = {}
-    put(k: String, x) { self.named[k] = x }
+    put(k: String, x: any) { self.named[k] = x }
 }
 fn make(): any {
     let s = new S()

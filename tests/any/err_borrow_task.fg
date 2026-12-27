@@ -18,7 +18,7 @@ fn task1(m: any, c: chan<int>, out: chan<int>) {
     out <- reader(m.p, c)
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     writer(m.p)
     const c: chan<int> = chan(0)
     const out: chan<int> = chan(1)
