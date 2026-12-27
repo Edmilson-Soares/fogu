@@ -7,7 +7,7 @@ usage: bench/soak.py [--fogu PATH] [--minutes N] [--cores N] [--port N] [--resta
 
 The result is right when: no answer was wrong; the server answered at every sample; it never ended by itself; and
 memory, files and threads at the end are not above those after the first tenth by more than the tolerance."""
-import argparse, json, os, random, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, json, os, random, re, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 p = argparse.ArgumentParser()
@@ -112,8 +112,19 @@ def client(f, seed):
         time.sleep(r.random() * 0.1)
 
 
+def memory(pid):
+    """In KB. On macOS what `ps` says also has pages that the program gave back and that the system did not take yet:
+    the footprint is what counts."""
+    if sys.platform == "darwin":
+        text = subprocess.run(["vmmap", "--summary", str(pid)], capture_output=True, text=True).stdout
+        found = re.search(r"Physical footprint: +([0-9.]+)([KMG])", text)
+        if found:
+            return int(float(found[1]) * {"K": 1, "M": 1024, "G": 1024**2}[found[2]])
+    return int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout or 0)
+
+
 def usage(pid):
-    rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout or 0)
+    rss = memory(pid)
     if os.path.isdir(f"/proc/{pid}"):
         return rss, len(os.listdir(f"/proc/{pid}/fd")), len(os.listdir(f"/proc/{pid}/task"))
     files = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "0-99999", "-Fn"], capture_output=True, text=True).stdout.count("\nf")
@@ -121,6 +132,8 @@ def usage(pid):
     return rss, files, threads
 
 
+signal.signal(signal.SIGTERM, lambda *_: problems.append("stopped from outside"))
+problems = []
 server = start()
 fogu = subprocess.Popen([f"{tmp}/client", str(a.port)], env=env, stdout=open(f"{tmp}/client.out", "wb"), stderr=open(f"{tmp}/client.err", "wb"))
 for i in range(12):
@@ -129,7 +142,7 @@ for i in range(12):
 begin = time.monotonic()
 length = a.minutes * 60
 step = min(60, max(2, length / 40))
-samples, problems, restarts, last = [], [], 0, begin
+samples, restarts, last = [], 0, begin
 out = open(a.out, "w") if a.out else None
 columns = "seconds,server_kb,server_files,server_threads,client_kb,client_files,answers,failed,dropped,wrong"
 print(columns, file=out or sys.stdout, flush=True)
@@ -162,7 +175,6 @@ while time.monotonic() - begin < length and not problems:
         time.sleep(1)
         restarting.clear()
 stop.set()
-time.sleep(1)
 for x in (server, fogu):
     x.kill()
 
