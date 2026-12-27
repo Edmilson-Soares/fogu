@@ -656,7 +656,7 @@ No answer was wrong and no request failed. In a rest the allocator gives nothing
 | 4 | 100,000 | 808, 828, 829, 812, 818, 812, 811 | 812 | 808 to 829 |
 | 4 | 200,000 | 1037, 1052, 1615, 1036, 1459, 1481, 1039 | 1052 | 1036 to 1615 |
 
-With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; why is not known, and contention is only one of the possible reasons. A task does not change core once it started, so that is not one. Two sizes do not show how the time grows beyond them.
+With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; section 14 says why. Two sizes do not show how the time grows beyond them.
 
 ## 13. Races between cores, in the runtime
 
@@ -690,6 +690,23 @@ The build of the detector has two changes, which are not in any other: it is tol
 The first form of the test missed the last two: who freed the channel had nearly always just used its lock. It has a case for that now.
 
 **Not covered:** the code that the compiler makes from `.fg` files; `fogu:tls` and `ring`; the network, the files, processes and signals of the library; any system other than macOS x86_64; more than 4 cores; and every order of events that did not happen. A race between two plain threads, made on purpose, was missed in 7 runs of 30: one run without a report proves little.
+
+## 14. Why `select` with 200,000 tasks took 1.0 or 1.5 seconds
+
+It is not `select`, nor the timers: it is starting the tasks while others end. `bench/starts.fg` says when the last task began. In 12 runs of `starts 200000 1 500` with 4 cores (27 December 2026, the machine and the executable of section 12) that was between 526 and 1491 ms, and the program always ended 482 to 550 ms after: the longest limit is 500 ms.
+
+A task that begins needs a stack. Each core keeps up to 64 (`SPARE`, in `runtime/task.rs`); past that, the stack of a task that ends goes back to the system, and a new one is asked for. In a sample of 2 s of a run with 1,500,000 tasks, `munmap`, `mprotect` and `mmap` are the first, second and fourth of the places where the cores were.
+
+**The same with more stacks kept.** The runtime was built with `SPARE` at 1024 and compared with that of 64, in 40 runs each, one of each in turn. A run is slow if its last task began after 600 ms; that was decided before.
+
+| Stacks kept by each core | Slow runs | Median of when the last task began | Range |
+|---|---|---|---|
+| 64, as published | 13 of 40 | 496 ms | 478 to 1028 |
+| 1024 | 3 of 40 | 493 ms | 480 to 838 |
+
+The probability of such a difference by chance is 0.5% (Fisher, one side). Before it there was a trial of 10 runs each, with 2 slow ones and none. A first series of 40 is not counted, since the computer went to sleep in the middle; it had 16 and 8. So the stacks are a cause, and not the only one: 3 runs were slow with 1024 too.
+
+**It was left as it is.** Four cores that keep 1024 stacks may hold some 64 MB after many tasks, where now they hold 4. That is a choice between time and memory for a version that changes the runtime, not for 0.9.1. Only seen on macOS; Linux and Windows were not measured.
 
 ## Evidence
 
