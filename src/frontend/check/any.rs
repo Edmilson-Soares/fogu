@@ -159,6 +159,9 @@ pub(super) fn binary(op: BinOp, a: TExpr, b: TExpr, span: Span) -> R<TExpr> {
         };
         return Ok(if op == Eq { same } else { not(same) });
     }
+    if matches!(op, BitAnd | BitOr | BitXor | Shl | Shr) {
+        return fail(format!("operator '{}' is not for an any: convert it first, e.g. int(x)", op.symbol()), span);
+    }
     let (a, b) = (into_any(a, span)?, into_any(b, span)?);
     let order = [Lt, Le, Gt, Ge].iter().position(|o| *o == op);
     Ok(match order {

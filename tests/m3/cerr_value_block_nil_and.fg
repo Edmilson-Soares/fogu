@@ -1,0 +1,5 @@
+fn main() {
+    let x: String? = "ab".repeat(3)
+    const ok = x != nil && (if true { x = nil true } else { false }) && x.len() > 0
+    print(ok)
+}

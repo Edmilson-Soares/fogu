@@ -2002,6 +2002,10 @@ impl FnLower<'_> {
                 let c = self.expr(c);
                 self.select(c, ir_ty(e.ty), a, b)
             }
+            TKind::Block(body, value) => {
+                self.stmts(body);
+                self.read(Place::Local(*value))
+            }
             TKind::Convert(a) => {
                 let v = self.expr(a);
                 let r = self.convert(a.ty, e.ty, v.clone());
@@ -2507,6 +2511,21 @@ impl FnLower<'_> {
                 r
             }
             Type::Bool => self.cmp(cmp.expect("checked: bool comparison"), Ty::Bool, x, y),
+            t if matches!(op, BitAnd | BitOr | BitXor | Shl | Shr) => {
+                let name = match op {
+                    BitAnd => "and",
+                    BitOr => "or",
+                    BitXor => "xor",
+                    Shl => "shl",
+                    _ if matches!(t, Type::Sized(IntKind::U64 | IntKind::Usize)) => "ushr",
+                    _ => "shr",
+                };
+                let r = self.rt(&format!("__fogu_{name}"), &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                match t {
+                    Type::Sized(k) if op == Shl && !k.is_whole() => self.rt(&format!("__fogu_wrap.{}", k.name()), &[Ty::I64], Ty::I64, vec![r]),
+                    _ => r,
+                }
+            }
             Type::Sized(IntKind::U64 | IntKind::Usize) => {
                 let p = [Ty::I64, Ty::I64];
                 match op {

@@ -1,0 +1,7 @@
+fn main() {
+    let x: String? = "ab".repeat(3)
+    if x != nil {
+        const n = if x.len() > 2 { x = nil 1 } else { 2 }
+        print(n, x.len())
+    }
+}

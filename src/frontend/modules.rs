@@ -1067,7 +1067,7 @@ impl Resolver<'_> {
                 self.expr(target)?;
                 self.expr(value)?;
             }
-            StmtKind::Expr(e) | StmtKind::Spawn(e) => self.expr(e)?,
+            StmtKind::Expr(e) | StmtKind::Spawn(e) | StmtKind::Give(e) => self.expr(e)?,
             StmtKind::If { cond, then, els } => {
                 self.expr(cond)?;
                 self.block(then, &[])?;
@@ -1226,9 +1226,10 @@ impl Resolver<'_> {
                     self.expr(p)?;
                 }
             }
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) | ExprKind::Fg(a) => {
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Look(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) | ExprKind::Fg(a) => {
                 self.expr(a)?
             }
+            ExprKind::Block(body) => self.block(body, &[])?,
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;

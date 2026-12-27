@@ -158,7 +158,7 @@ pub fn check(p: &mut TProgram) -> R<()> {
 
 impl Func<'_> {
     fn name(&self, local: usize) -> &str {
-        &self.locals[local].0
+        self.locals.get(local).map_or("the expression around", |l| &l.0)
     }
 
     /// Variable (view or reference) that still borrows from `local`.
@@ -786,6 +786,16 @@ impl Func<'_> {
                 self.borrowed.remove(local);
                 self.borrowed_mut.remove(local);
             }
+            TKind::Block(body, value) => {
+                // what the expression around it already borrows stays borrowed in its statements
+                let outer = (std::mem::take(&mut self.borrowed), std::mem::take(&mut self.borrowed_mut));
+                let keys = [usize::MAX - 2 * *value, usize::MAX - 2 * *value - 1];
+                self.refs.insert(keys[0], Loan { owners: outer.0.clone(), mutable: false });
+                self.refs.insert(keys[1], Loan { owners: outer.1.clone(), mutable: true });
+                self.stmts(body)?;
+                keys.iter().for_each(|k| drop(self.refs.remove(k)));
+                (self.borrowed, self.borrowed_mut) = outer;
+            }
             TKind::Nil => {}
             // a list, map or struct goes inside: it is moved as in any other place
             TKind::ToAny(a) => {
@@ -902,6 +912,8 @@ impl Func<'_> {
             }
             TKind::Ternary(c, a, b) => {
                 self.expr(c, Mode::Borrow)?;
+                // what it chooses has a single owner: whoever receives it
+                let mode = if e.ty.is_compound() { Mode::Consume } else { mode };
                 // borrowed on one side and temporary on the other: copy, so that the result
                 // always has the same owner
                 if mode == Mode::Borrow && e.ty == Type::String {
@@ -976,10 +988,22 @@ fn uses(e: &TExpr, l: usize) -> bool {
 
 /// Is there a part of `e` that satisfies `hit`?
 pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
+    if let TKind::Block(body, _) = &e.kind {
+        if within(body, hit) {
+            return true;
+        }
+    }
     hit(&e.kind) || children(e).into_iter().any(|c| contains(c, hit))
 }
 
-/// The expressions directly inside this one.
+/// The same, in what the statements do.
+fn within(body: &[TStmt], hit: &dyn Fn(&TKind) -> bool) -> bool {
+    let mut found = false;
+    super::cores::statements(body, &mut |part| found |= matches!(part, super::cores::Part::Expr(e) if hit(&e.kind)));
+    found
+}
+
+/// The expressions directly inside this one; not those of the statements of a block.
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
@@ -1001,7 +1025,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         // the call is not made here, but by the task
         TKind::Spawn(call, _) => children(call),
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
     }
 }
 

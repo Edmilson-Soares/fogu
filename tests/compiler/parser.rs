@@ -391,7 +391,7 @@ fn errors_in_statements() {
         ("let 1 = 2", "expected a name", "1"),
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
-        ("let match = 1", "`match` is not supported yet", "match"),
+        ("let match = 1", "`match` is a reserved word", "match"),
         ("defer f()", "`defer` is not supported yet", "defer"),
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),

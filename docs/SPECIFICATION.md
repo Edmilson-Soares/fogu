@@ -37,6 +37,24 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `*T` and `*mut T`; dereferencing, arithmetic and unverifiable FFI only in `unsafe`.
 - Deterministic destruction at end of scope; `Box<T>` and `list<T>` for dynamic memory; no general-purpose `free()`.
 
+## Choosing a value and bits
+
+```
+const size = match n {
+    0 | 1 => "small"
+    n if n > 100 => `big ${n}`
+    _ => { const m = n * 2 `other ${m}` }
+}
+const v = if ready { a } else { b }
+```
+
+- `match` compares the value with each pattern, in order, with `==`. `|` separates alternatives, a name takes any value, and `if` adds a condition. As a statement, an arm is a statement or a block.
+- Every value has to have an arm: the last one is `_`, or a name, unless there is one for `true` and one for `false`.
+- The name in an arm looks at the value: it does not move it.
+- `if` and `match` are also values. A branch may have statements before its value, which is its last line, and nothing leaves it before that: no `return`, nor a `break` of a loop around it.
+- A variable that such a block changes is not known to be other than `nil` until the statement ends, whether or not the block runs.
+- `&`, `|`, `^`, `~`, `<<` and `>>` are for integers, also as `&=`, `|=`, `^=`, `<<=` and `>>=`. `&`, `<<` and `>>` have the precedence of `*`, and `|` and `^` that of `+`: `(bits & 8) != 0` needs no parentheses. A shift of 64 places or more leaves 0, or the sign; a negative number of places ends the program.
+
 ## Errors
 
 `T?` is absence. Success or failure is as in Fogu 0.8: the function returns `v, err` (`return nil, error("x")`), it is received with `const v, err = f()` and `?` propagates. There is no `Result<T, E>`. `?.`, `??` and `match`.

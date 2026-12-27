@@ -18,6 +18,11 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     /// `a ?? b`.
     Coalesce,
 }
@@ -40,6 +45,11 @@ impl BinOp {
             Ge => ">=",
             And => "&&",
             Or => "||",
+            BitAnd => "&",
+            BitOr => "|",
+            BitXor => "^",
+            Shl => "<<",
+            Shr => ">>",
             Coalesce => "??",
         }
     }
@@ -62,6 +72,12 @@ pub enum ExprKind {
     Template(Vec<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    /// `~a`.
+    Flip(Box<Expr>),
+    /// What an arm of `match` gives a name to: a copy of a number, a look at what has an owner.
+    Look(Box<Expr>),
+    /// Statements that give a value; the last one is `Give`.
+    Block(Vec<Stmt>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
@@ -112,6 +128,8 @@ pub enum StmtKind {
     /// `for v in start..end`; `v` may be `_`.
     For { var: String, start: Expr, end: Expr, body: Vec<Stmt> },
     Block(Vec<Stmt>),
+    /// The value of an `ExprKind::Block`.
+    Give(Expr),
     Unsafe(Vec<Stmt>),
     /// `*p = v`; `target` is the pointer.
     AssignThrough { target: Expr, op: Option<BinOp>, value: Expr },
@@ -240,4 +258,17 @@ pub enum Export {
     Local { name: String, exported: String, span: Span },
     /// `export { a as b } from "p"`; with `names` as `None`, `export * from "p"`.
     From { path: String, names: Option<Vec<(String, String)>>, span: Span },
+}
+
+impl Expr {
+    /// Reading it again gives the same, and costs little.
+    pub fn is_simple(&self) -> bool {
+        use ExprKind::*;
+        match &self.kind {
+            Int(_) | Float(_) | Str(_) | Bool(_) | Var(_) | Nil => true,
+            Field(o, _) => o.is_simple(),
+            Index(o, i) => o.is_simple() && i.is_simple(),
+            _ => false,
+        }
+    }
 }

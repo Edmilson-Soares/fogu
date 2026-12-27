@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 type R<T> = Result<T, Diagnostic>;
 
 /// Fogu 0.8 reserved words that are not implemented yet.
-const NOT_YET: [&str; 4] = ["interface", "embed", "match", "defer"];
-const KEYWORDS: [&str; 22] =
-    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false"];
+const NOT_YET: [&str; 3] = ["interface", "embed", "defer"];
+const KEYWORDS: [&str; 23] =
+    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "match", "true", "false"];
 
 pub struct Parser {
     toks: Vec<Token>,
@@ -22,14 +22,33 @@ pub struct Parser {
     split: HashSet<usize>,
     /// For `Program::inner_names`.
     inner_names: HashSet<String>,
+    /// In a block that gives a value, which `return` cannot leave, nor `break` outside a loop of its own.
+    value: bool,
+    value_loop: bool,
+    /// The names that the arms of `match` give to its value. With `None`, a declaration hides the name.
+    aliases: Vec<(String, Option<Expr>)>,
+    /// In a pattern of `match`, where `|` separates the alternatives.
+    pattern: bool,
+}
+
+/// Where to go back to, after reading ahead.
+struct Mark {
+    pos: usize,
+    depth: usize,
+    aliases: usize,
+    /// `value`, `value_loop` and `pattern`: what fails ahead leaves them as they are.
+    inside: (bool, bool, bool),
 }
 
 const INNER_FUNCTION: &str = "a function inside another one is a value: const f = fn(...) { ... }";
 
 const MAX_DEPTH: usize = 200;
 
+/// The level of `==` in `Parser::operator`.
+const EQUALITY: u8 = 4;
+
 pub fn parse(toks: Vec<Token>) -> R<Program> {
-    let mut p = Parser { toks, pos: 0, depth: 0, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
+    let mut p = Parser::new(toks);
     let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
@@ -66,6 +85,28 @@ fn is_type_name(name: &str) -> bool {
 }
 
 impl Parser {
+    fn new(toks: Vec<Token>) -> Parser {
+        Parser {
+            toks,
+            pos: 0,
+            depth: 0,
+            tries: HashMap::new(),
+            split: HashSet::new(),
+            inner_names: HashSet::new(),
+            value: false,
+            value_loop: false,
+            aliases: Vec::new(),
+            pattern: false,
+        }
+    }
+    fn mark(&self) -> Mark {
+        Mark { pos: self.pos, depth: self.depth, aliases: self.aliases.len(), inside: (self.value, self.value_loop, self.pattern) }
+    }
+    fn back(&mut self, to: Mark) {
+        (self.pos, self.depth) = (to.pos, to.depth);
+        (self.value, self.value_loop, self.pattern) = to.inside;
+        self.aliases.truncate(to.aliases);
+    }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
     }
@@ -415,12 +456,11 @@ impl Parser {
         if let Some(&known) = self.tries.get(&self.pos) {
             return known;
         }
-        let (pos, depth) = (self.pos, self.depth);
+        let before = self.mark();
         self.bump();
         let ternary = self.expr().is_ok() && self.is(":");
-        self.pos = pos;
-        self.depth = depth;
-        self.tries.insert(pos, !ternary);
+        self.back(before);
+        self.tries.insert(self.pos, !ternary);
         !ternary
     }
 
@@ -602,10 +642,12 @@ impl Parser {
     /// From the name on (which is consumed here): parameters, return type and body.
     fn function_after_keyword(&mut self, name: String, start: Span) -> R<Function> {
         self.bump();
+        let hidden = self.aliases.len();
         let params = self.parameters()?;
         let ret = if self.eat(":") { Some(self.return_type()?) } else { None };
         let span = start.to(self.prev_span());
-        let body = self.block()?;
+        let body = self.apart(Self::block)?;
+        self.aliases.truncate(hidden);
         Ok(Function { name, params, ret, body, short: false, span })
     }
 
@@ -642,20 +684,30 @@ impl Parser {
             && self.after_parentheses(i).is_some_and(|end| matches!(self.peek_at(end), Tok::Punct("(")) && !self.toks[self.pos + end].nl)
     }
 
+    /// The body of a function: what is around it does not say what may leave it.
+    fn apart<T>(&mut self, body: impl Fn(&mut Self) -> R<T>) -> R<T> {
+        let around = (std::mem::take(&mut self.value), std::mem::take(&mut self.value_loop), std::mem::take(&mut self.pattern));
+        let r = body(self);
+        (self.value, self.value_loop, self.pattern) = around;
+        r
+    }
+
     /// `(x) => value` or `(x) => { ... }`.
     fn short_function(&mut self) -> R<Function> {
         let start = self.span();
+        let hidden = self.aliases.len();
         let params = self.parameters()?;
         self.expect("=>")?;
         let span = start.to(self.prev_span());
         let short = !self.is("{");
         let body = if short {
-            let value = self.expr()?;
+            let value = self.apart(Self::expr)?;
             let span = value.span;
             vec![Stmt { kind: StmtKind::Return(Some(value)), span }]
         } else {
-            self.block()?
+            self.apart(Self::block)?
         };
+        self.aliases.truncate(hidden);
         Ok(Function { name: "fn".into(), params, ret: None, body, short, span })
     }
 
@@ -664,6 +716,7 @@ impl Parser {
         let mut params = Vec::new();
         while !self.is(")") {
             let (name, span) = self.ident()?;
+            self.hide(&name);
             let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
             if self.is("=") {
                 return self.error("default parameters are not supported yet");
@@ -680,6 +733,7 @@ impl Parser {
     fn block(&mut self) -> R<Vec<Stmt>> {
         self.expect("{")?;
         self.enter()?;
+        let hidden = self.aliases.len();
         let mut out = Vec::new();
         loop {
             self.semicolons();
@@ -691,8 +745,231 @@ impl Parser {
             }
             out.push(self.statement()?);
         }
+        self.aliases.truncate(hidden);
         self.depth -= 1;
         Ok(out)
+    }
+
+    /// From here on, in this block, the name is not the one of a `match`.
+    fn hide(&mut self, name: &str) {
+        if !self.aliases.is_empty() {
+            self.aliases.push((name.to_string(), None));
+        }
+    }
+
+    /// A branch of `if c { a } else { b }`, whose last line is its value.
+    fn value_block(&mut self) -> R<Expr> {
+        let start = self.span();
+        self.expect("{")?;
+        self.enter()?;
+        let hidden = self.aliases.len();
+        let around = (std::mem::replace(&mut self.value, true), std::mem::replace(&mut self.value_loop, true));
+        let mut body = Vec::new();
+        let last = loop {
+            self.semicolons();
+            if self.is("}") || self.peek() == &Tok::Eof {
+                return self.error("expected a value: the last line of this block is what it gives");
+            }
+            if let Some(e) = self.last_value()? {
+                break e;
+            }
+            body.push(self.statement()?);
+        };
+        (self.value, self.value_loop) = around;
+        self.aliases.truncate(hidden);
+        self.depth -= 1;
+        if body.is_empty() {
+            return Ok(last);
+        }
+        let span = last.span;
+        body.push(Stmt { kind: StmtKind::Give(last), span });
+        Ok(Expr { kind: ExprKind::Block(body), span: start.to(self.prev_span()) })
+    }
+
+    /// The expression here, if the block ends after it.
+    fn last_value(&mut self) -> R<Option<Expr>> {
+        if self.tries.get(&self.pos) == Some(&false) {
+            return Ok(None);
+        }
+        let (start, at) = (self.mark(), self.pos);
+        if let Ok(e) = self.expr() {
+            self.semicolons();
+            if self.eat("}") {
+                return Ok(Some(e));
+            }
+        }
+        self.back(start);
+        self.tries.insert(at, false);
+        Ok(None)
+    }
+
+    /// `match value { pattern => result ... }`: the result of each arm with its condition, which the last
+    /// one does not have. With it, what gives the value a name, if it needs one.
+    fn match_arms<T>(&mut self, arm: impl Fn(&mut Self) -> R<T>, with: impl Fn(Stmt, T) -> T) -> R<(Option<Stmt>, Vec<(Option<Expr>, T)>)> {
+        let start = self.span();
+        self.bump();
+        let mut value = self.expr()?;
+        let span = value.span;
+        let mut bound = None;
+        if !value.is_simple() {
+            let name = format!("match@{}", start.start);
+            let init = std::mem::replace(&mut value, Expr { kind: ExprKind::Var(name.clone()), span });
+            bound = Some(Stmt { kind: StmtKind::Let { name, mutable: false, ty: None, init }, span });
+        }
+        self.expect("{")?;
+        self.enter()?;
+        let mut arms: Vec<(Option<Expr>, T)> = Vec::new();
+        let (mut yes, mut no, mut rest) = (false, false, false);
+        while !self.eat("}") {
+            let hidden = self.aliases.len();
+            let named = self.pos;
+            let condition = self.pattern(&value)?;
+            // what the arm does may change the value: the name is for the one that it had
+            let name = match self.aliases.get(hidden) {
+                Some((name, Some(_))) if bound.is_none() => Some(name.clone()),
+                _ => None,
+            };
+            if let Some(name) = &name {
+                self.hide(name);
+            }
+            if !self.eat("=>") {
+                self.expect("->")?;
+            }
+            let mut result = arm(self)?;
+            if let Some(name) = name {
+                let span = self.toks[named].span;
+                let init = Expr { kind: ExprKind::Look(Box::new(value.clone())), span };
+                result = with(Stmt { kind: StmtKind::Let { name, mutable: false, ty: None, init }, span }, result);
+            }
+            self.aliases.truncate(hidden);
+            if !self.eat(",") {
+                self.eat(";");
+            }
+            let is = |b: bool| matches!(&condition, Some(Expr { kind: ExprKind::Binary(BinOp::Eq, _, p), .. }) if matches!(p.kind, ExprKind::Bool(v) if v == b));
+            (yes, no) = (yes || is(true), no || is(false));
+            let last = condition.is_none() || (yes && no);
+            // what is after an arm for any value never runs
+            if !rest {
+                arms.push((condition.filter(|_| !last), result));
+            }
+            rest |= last;
+        }
+        self.depth -= 1;
+        if !rest {
+            return Err(Diagnostic::new("this 'match' does not say what to do with any other value", start).with_note("add an arm: _ => ..."));
+        }
+        Ok((bound, arms))
+    }
+
+    /// When `value` is what an arm wants; `None` if always.
+    fn pattern(&mut self, value: &Expr) -> R<Option<Expr>> {
+        if let (Tok::Ident(name), next) = (self.peek().clone(), self.peek_at(1).clone()) {
+            let binds = matches!(next, Tok::Punct("=>" | "->")) || next == Tok::Ident("if".into());
+            if binds && !KEYWORDS.contains(&name.as_str()) {
+                self.bump();
+                if name != "_" {
+                    self.aliases.push((name, Some(value.clone())));
+                }
+                return if self.eat_word("if") { self.expr().map(Some) } else { Ok(None) };
+            }
+        }
+        let mut found: Option<Expr> = None;
+        let mut any = false;
+        loop {
+            if self.eat_word("_") {
+                any = true;
+            } else {
+                let around = std::mem::replace(&mut self.pattern, true);
+                let wanted = self.binary(EQUALITY - 1)?;
+                self.pattern = around;
+                let span = wanted.span;
+                let same = Expr { kind: ExprKind::Binary(BinOp::Eq, Box::new(value.clone()), Box::new(wanted)), span };
+                found = Some(match found {
+                    Some(f) => Expr { span: f.span.to(span), kind: ExprKind::Binary(BinOp::Or, Box::new(f), Box::new(same)) },
+                    None => same,
+                });
+            }
+            if !self.eat("|") {
+                return Ok(found.filter(|_| !any));
+            }
+        }
+    }
+
+    /// What an arm gives: `{ key: value }` is a map, and any other `{` begins statements that end in the value.
+    fn arm_value(&mut self) -> R<Expr> {
+        let map = match (self.peek_at(1), self.peek_at(2)) {
+            (Tok::Punct("}" | "["), _) => true,
+            (Tok::Ident(_) | Tok::Str(_), Tok::Punct(":")) => true,
+            _ => false,
+        };
+        if self.is("{") && !map { self.value_block() } else { self.expr() }
+    }
+
+    /// `match` as a value.
+    fn match_value(&mut self) -> R<Expr> {
+        let start = self.span();
+        let (bound, arms) = self.match_arms(Self::arm_value, |named, value| {
+            let span = value.span;
+            Expr { kind: ExprKind::Block(vec![named, Stmt { kind: StmtKind::Give(value), span }]), span }
+        })?;
+        let span = start.to(self.prev_span());
+        let mut arms = arms.into_iter().rev();
+        let last = arms.next().expect("the arm for the other values").1;
+        let value = arms.fold(last, |rest, (condition, result)| {
+            let condition = condition.expect("only the last arm has none");
+            Expr { kind: ExprKind::Ternary(Box::new(condition), Box::new(result), Box::new(rest)), span }
+        });
+        Ok(match bound {
+            Some(s) => Expr { kind: ExprKind::Block(vec![s, Stmt { kind: StmtKind::Give(value), span }]), span },
+            None => value,
+        })
+    }
+
+    fn match_stmt(&mut self) -> R<StmtKind> {
+        let start = self.span();
+        let arm = |p: &mut Self| {
+            if p.is("{") {
+                p.block()
+            } else if p.eat_word("nil") {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![p.statement()?])
+            }
+        };
+        let (bound, arms) = self.match_arms(arm, |named, body| std::iter::once(named).chain(body).collect())?;
+        let span = start.to(self.prev_span());
+        let body = arms.into_iter().rev().fold(Vec::new(), |els, (condition, then)| match condition {
+            Some(cond) => vec![Stmt { kind: StmtKind::If { cond, then, els }, span }],
+            None => then,
+        });
+        Ok(StmtKind::Block(bound.into_iter().chain(body).collect()))
+    }
+
+    /// `if c { a } else { b }` as a value.
+    fn if_value(&mut self) -> R<Expr> {
+        let start = self.span();
+        self.bump();
+        self.enter()?;
+        let cond = self.expr()?;
+        let then = self.value_block()?;
+        if !self.eat_word("else") {
+            return self.error("expected `else`: this 'if' is a value");
+        }
+        let els = if self.is_word("if") { self.if_value()? } else { self.value_block()? };
+        self.depth -= 1;
+        Ok(Expr { kind: ExprKind::Ternary(Box::new(cond), Box::new(then), Box::new(els)), span: start.to(self.prev_span()) })
+    }
+
+    /// The value that a `match` around this point gives this name to.
+    fn alias(&self, name: &str) -> Option<&Expr> {
+        self.aliases.iter().rev().find(|a| a.0 == name)?.1.as_ref()
+    }
+
+    fn loop_body(&mut self) -> R<Vec<Stmt>> {
+        let around = std::mem::take(&mut self.value_loop);
+        let body = self.block();
+        self.value_loop = around;
+        body
     }
 
     fn enter(&mut self) -> R<()> {
@@ -724,22 +1001,27 @@ impl Parser {
             if self.eat(",") {
                 let (error, _) = self.ident()?;
                 self.expect("=")?;
-                StmtKind::LetPair { value: name, error, mutable, init: self.expr()? }
+                let init = self.expr()?;
+                self.hide(&name);
+                self.hide(&error);
+                StmtKind::LetPair { value: name, error, mutable, init }
             } else {
                 let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
                 self.expect("=")?;
-                StmtKind::Let { name, mutable, ty, init: self.expr()? }
+                let init = self.expr()?;
+                self.hide(&name);
+                StmtKind::Let { name, mutable, ty, init }
             }
         } else if self.is_word("if") {
             return self.if_stmt();
         } else if self.eat_word("while") {
             let cond = self.expr()?;
-            let body = self.block()?;
+            let body = self.loop_body()?;
             // the checker knows that it only ends with `break`
             if matches!(cond.kind, ExprKind::Bool(true)) { StmtKind::Loop { body } } else { StmtKind::While { cond, body } }
         } else if self.is_word("loop") && matches!(self.peek_at(1), Tok::Punct("{")) {
             self.bump();
-            StmtKind::Loop { body: self.block()? }
+            StmtKind::Loop { body: self.loop_body()? }
         } else if self.eat_word("for") {
             let (mut var, _) = self.ident()?;
             let mut index = None;
@@ -750,15 +1032,24 @@ impl Parser {
                 return self.error("expected `in`");
             }
             let from = self.expr()?;
-            if self.eat("..") {
+            let hidden = self.aliases.len();
+            let kind = if self.eat("..") {
                 if index.is_some() {
                     return self.error("a range has a single loop variable");
                 }
                 let to = self.expr()?;
-                StmtKind::For { var, start: from, end: to, body: self.block()? }
+                self.hide(&var);
+                StmtKind::For { var, start: from, end: to, body: self.loop_body()? }
             } else {
-                StmtKind::ForIn { index, var, list: from, body: self.block()? }
-            }
+                index.iter().chain([&var]).for_each(|n| self.hide(n));
+                StmtKind::ForIn { index, var, list: from, body: self.loop_body()? }
+            };
+            self.aliases.truncate(hidden);
+            kind
+        } else if self.value_loop && (self.is_word("break") || self.is_word("continue")) || self.value && self.is_word("return") {
+            return self.error("nothing leaves this block before its end");
+        } else if self.is_word("match") {
+            self.match_stmt()?
         } else if self.eat_word("break") {
             StmtKind::Break
         } else if self.eat_word("continue") {
@@ -782,6 +1073,7 @@ impl Parser {
             return self.error(INNER_FUNCTION);
         } else {
             let at = self.pos;
+            let renamed = matches!(self.peek(), Tok::Ident(n) if self.alias(n).is_some());
             let e = self.expr()?;
             if self.is("<-") && !self.nl() {
                 self.bump();
@@ -797,10 +1089,18 @@ impl Parser {
                 Tok::Punct("*=") => Some(Some(BinOp::Mul)),
                 Tok::Punct("/=") => Some(Some(BinOp::Div)),
                 Tok::Punct("%=") => Some(Some(BinOp::Rem)),
+                Tok::Punct("&=") => Some(Some(BinOp::BitAnd)),
+                Tok::Punct("|=") => Some(Some(BinOp::BitOr)),
+                Tok::Punct("^=") => Some(Some(BinOp::BitXor)),
+                Tok::Punct("<<=") => Some(Some(BinOp::Shl)),
+                Tok::Punct(">>=") => Some(Some(BinOp::Shr)),
                 _ => None,
             };
             match op {
                 Some(op) => match e.kind {
+                    ExprKind::Var(_) if renamed => {
+                        return Err(Diagnostic::new("this is the name of the value of 'match': it cannot be assigned to", start));
+                    }
                     ExprKind::Var(name) => {
                         self.bump();
                         StmtKind::Assign { name, op, value: self.expr()? }
@@ -883,8 +1183,8 @@ impl Parser {
             "??" => (Coalesce, 1),
             "||" => (Or, 2),
             "&&" => (And, 3),
-            "==" => (Eq, 4),
-            "!=" => (Ne, 4),
+            "==" => (Eq, EQUALITY),
+            "!=" => (Ne, EQUALITY),
             "<" => (Lt, 5),
             "<=" => (Le, 5),
             ">" => (Gt, 5),
@@ -892,9 +1192,14 @@ impl Parser {
             "+" => (Add, 6),
             // a `-` at the start of a line begins another statement
             "-" if !self.nl() => (Sub, 6),
+            "|" if !self.pattern => (BitOr, 6),
+            "^" => (BitXor, 6),
             "*" if !self.nl() => (Mul, 7),
             "/" => (Div, 7),
             "%" => (Rem, 7),
+            "<<" => (Shl, 7),
+            ">>" => (Shr, 7),
+            "&" if !self.nl() => (BitAnd, 7),
             _ => return None,
         })
     }
@@ -954,20 +1259,30 @@ impl Parser {
                 _ => wrap(ExprKind::Deref(Box::new(wrap(ExprKind::Deref(Box::new(e)))))),
             });
         }
-        let not = self.is("!");
-        if not || self.is("-") {
-            self.bump();
+        if self.is("!") || self.is("-") || self.is("~") {
+            let Tok::Punct(p) = self.bump().tok else { unreachable!() };
             self.enter()?;
             let e = self.unary()?;
             self.depth -= 1;
             let span = start.to(e.span);
-            let kind = if not { ExprKind::Not(Box::new(e)) } else { ExprKind::Neg(Box::new(e)) };
-            return Ok(Expr { kind, span });
+            let kind = match p {
+                "!" => ExprKind::Not,
+                "-" => ExprKind::Neg,
+                _ => ExprKind::Flip,
+            };
+            return Ok(Expr { kind: kind(Box::new(e)), span });
         }
         self.primary()
     }
 
     fn primary(&mut self) -> R<Expr> {
+        let around = std::mem::take(&mut self.pattern);
+        let r = self.postfix();
+        self.pattern = around;
+        r
+    }
+
+    fn postfix(&mut self) -> R<Expr> {
         let span = self.span();
         let function = self.is_word("fn");
         let kind = match self.peek().clone() {
@@ -1012,7 +1327,7 @@ impl Parser {
                     out.push(match part {
                         Part::Lit(s) => Expr { kind: ExprKind::Str(s), span },
                         Part::Code(toks) => {
-                            let mut p = Parser { toks, pos: 0, depth: self.depth, tries: HashMap::new(), split: HashSet::new(), inner_names: HashSet::new() };
+                            let mut p = Parser { depth: self.depth, aliases: self.aliases.clone(), ..Parser::new(toks) };
                             let e = p.expr()?;
                             if p.peek() != &Tok::Eof {
                                 return p.error("`${...}` takes exactly one expression");
@@ -1024,6 +1339,8 @@ impl Parser {
                 }
                 ExprKind::Template(out)
             }
+            Tok::Ident(s) if s == "match" => self.match_value()?.kind,
+            Tok::Ident(s) if s == "if" => self.if_value()?.kind,
             Tok::Ident(s) if s == "this" => return self.error("in a struct, use `self` instead of `this`"),
             Tok::Ident(s) if s == "self" => {
                 self.bump();
@@ -1062,7 +1379,9 @@ impl Parser {
             Tok::Ident(_) => {
                 let (mut name, _) = self.ident()?;
                 self.type_argument(&mut name);
-                if self.is("(") && !self.nl() {
+                if let Some(value) = self.alias(&name).cloned() {
+                    value.kind
+                } else if self.is("(") && !self.nl() {
                     ExprKind::Call(name, self.arguments()?)
                 } else {
                     ExprKind::Var(name)

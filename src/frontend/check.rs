@@ -423,6 +423,8 @@ pub enum TKind {
     /// Both operands already have the same type.
     Binary(BinOp, Box<TExpr>, Box<TExpr>),
     Ternary(Box<TExpr>, Box<TExpr>, Box<TExpr>),
+    /// Statements, and the local that has the value after them.
+    Block(Vec<TStmt>, usize),
     /// Conversion to the type of the expression.
     Convert(Box<TExpr>),
     /// Number of characters of a string.
@@ -651,6 +653,18 @@ struct Frame {
     tried: Vec<(Span, TExpr)>,
     /// What was known at each `break` and `continue` of the loop being checked.
     exits: Vec<HashSet<usize>>,
+    /// For each block around this point that gives a value: where it goes, and the type that its place wants.
+    gives: Vec<(usize, Option<Type>)>,
+    /// What the blocks inside the statement being checked assign to.
+    loose: Vec<usize>,
+}
+
+impl Frame {
+    /// Back to what was known about `nil`, but for what a block of this statement may have changed.
+    fn restore(&mut self, narrowed: HashSet<usize>) {
+        self.narrowed = narrowed;
+        self.loose.iter().for_each(|l| drop(self.narrowed.remove(l)));
+    }
 }
 
 /// A function that is also a value: its first parameters are what it keeps.
@@ -1008,7 +1022,8 @@ impl Writes<'_> {
         match &e.kind {
             ExprKind::MethodCall(o, name, args) => (rooted_at_self(o) && self.method(o, name)) || self.expr(o) || self.args(name, args),
             ExprKind::Ref(true, a) => rooted_at_self(a),
-            ExprKind::Try(a) | ExprKind::Fg(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) => self.expr(a),
+            ExprKind::Block(body) => self.any(body),
+            ExprKind::Look(a) | ExprKind::Try(a) | ExprKind::Fg(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) => self.expr(a),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.expr(a) || self.expr(b),
             ExprKind::Ternary(a, b, c) => self.expr(a) || self.expr(b) || self.expr(c),
             ExprKind::Call(name, v) => self.args(name, v),
@@ -1029,7 +1044,7 @@ impl Writes<'_> {
             StmtKind::Let { init, .. } => e(init),
             StmtKind::Assign { value, .. } => e(value),
             StmtKind::AssignThrough { target, value, .. } => e(target) || e(value),
-            StmtKind::Expr(x) => e(x),
+            StmtKind::Expr(x) | StmtKind::Give(x) => e(x),
             StmtKind::If { cond, then, els } => e(cond) || any(then) || any(els),
             StmtKind::While { cond, body } => e(cond) || any(body),
             StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => any(body),
@@ -1087,8 +1102,11 @@ fn names_in_expr(e: &Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
         | ExprKind::Try(a)
         | ExprKind::Neg(a)
         | ExprKind::Not(a)
+        | ExprKind::Flip(a)
+        | ExprKind::Look(a)
         | ExprKind::Ref(_, a)
         | ExprKind::Deref(a) => expr(a, bound, out),
+        ExprKind::Block(body) => names_in(body, bound.clone(), out),
         ExprKind::MakeChan(_, capacity) => capacity.iter().for_each(|a| expr(a, bound, out)),
         ExprKind::Binary(_, a, b) => {
             expr(a, bound, out);
@@ -1139,7 +1157,7 @@ pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<St
                 expr(target, &bound, out);
                 expr(value, &bound, out);
             }
-            StmtKind::Expr(e) => expr(e, &bound, out),
+            StmtKind::Expr(e) | StmtKind::Give(e) => expr(e, &bound, out),
             StmtKind::If { cond, then, els } => {
                 expr(cond, &bound, out);
                 names_in(then, bound.clone(), out);
@@ -1311,29 +1329,60 @@ impl Known {
     }
 }
 
+/// The expressions directly in this one.
+fn parts(e: &Expr) -> Vec<&Expr> {
+    use ExprKind::*;
+    match &e.kind {
+        Int(_) | Float(_) | Str(_) | Bool(_) | Var(_) | Nil | Duration(_) | Lambda(_) | Block(_) => Vec::new(),
+        Template(v) | Call(_, v) | New(_, v) | List(v) => v.iter().collect(),
+        Neg(a) | Not(a) | Flip(a) | Look(a) | Ref(_, a) | Deref(a) | Field(a, _) | Try(a) | Recv(a) | Fg(a) => vec![a],
+        Binary(_, a, b) | Index(a, b) => vec![a, b],
+        Ternary(a, b, c) => vec![a, b, c],
+        MethodCall(a, _, v) | CallValue(a, v) => std::iter::once(&**a).chain(v).collect(),
+        Map(v) => v.iter().flat_map(|(k, a)| [k, a]).collect(),
+        MakeChan(_, n) => n.iter().map(|n| &**n).collect(),
+    }
+}
+
+/// Names of variables that the blocks inside an expression assign to.
+fn assigned_in(e: &Expr, out: &mut HashSet<String>) {
+    if let ExprKind::Block(body) = &e.kind {
+        assigned(body, out);
+    }
+    parts(e).into_iter().for_each(|a| assigned_in(a, out));
+}
+
 /// Names of variables that the block assigns to.
 fn assigned(stmts: &[Stmt], out: &mut HashSet<String>) {
+    use StmtKind::*;
     for s in stmts {
-        match &s.kind {
-            StmtKind::Assign { name, .. } => {
+        let (exprs, bodies): (Vec<&super::ast::Expr>, Vec<&[Stmt]>) = match &s.kind {
+            Assign { name, value, .. } => {
                 out.insert(name.clone());
+                (vec![value], Vec::new())
             }
-            StmtKind::Select { cases, default } => {
-                cases.iter().for_each(|c| assigned(&c.body, out));
-                default.iter().for_each(|b| assigned(b, out));
+            Break | Continue | Return(None) => continue,
+            Let { init: e, .. } | LetPair { init: e, .. } | Expr(e) | Return(Some(e)) | Spawn(e) | Give(e) => (vec![e], Vec::new()),
+            If { cond, then, els } => (vec![cond], vec![then, els]),
+            While { cond, body } => (vec![cond], vec![body]),
+            Loop { body } | Block(body) | Unsafe(body) => (Vec::new(), vec![body]),
+            For { start, end, body, .. } => (vec![start, end], vec![body]),
+            ForIn { list, body, .. } => (vec![list], vec![body]),
+            AssignThrough { target: a, value: b, .. } | AssignField { object: a, value: b, .. } | ReturnPair(a, b) | Send { channel: a, value: b } => {
+                (vec![a, b], Vec::new())
             }
-            StmtKind::If { then, els, .. } => {
-                assigned(then, out);
-                assigned(els, out);
+            AssignIndex { object, index, value, .. } => (vec![object, index, value], Vec::new()),
+            Select { cases, default } => {
+                let exprs = cases.iter().flat_map(|c| match &c.op {
+                    SelectOp::Receive { channel, .. } => vec![channel],
+                    SelectOp::Send { channel, value } => vec![channel, value],
+                    SelectOp::Timeout(d) => vec![d],
+                });
+                (exprs.collect(), cases.iter().map(|c| &c.body[..]).chain(default.as_deref()).collect())
             }
-            StmtKind::While { body, .. }
-            | StmtKind::Loop { body }
-            | StmtKind::For { body, .. }
-            | StmtKind::ForIn { body, .. }
-            | StmtKind::Block(body)
-            | StmtKind::Unsafe(body) => assigned(body, out),
-            _ => {}
-        }
+        };
+        exprs.into_iter().for_each(|e| assigned_in(e, out));
+        bodies.into_iter().for_each(|b| assigned(b, out));
     }
 }
 
@@ -1715,6 +1764,15 @@ fn not_fallible(t: &TExpr) -> R<()> {
     Ok(())
 }
 
+/// The value with an owner of its own, without moving the variable where it is if that can be avoided.
+fn own_value(v: TExpr) -> TExpr {
+    match v.ty {
+        Type::String => kept_text(v),
+        t if t.is_owned() && !t.is_compound() && is_place(&v) => TExpr { ty: t, span: v.span, kind: TKind::CloneOpt(Box::new(v)) },
+        _ => v,
+    }
+}
+
 /// Variables of the scopes from `from` on, which cease to exist on leaving them.
 fn scoped(fr: &Frame, from: usize) -> Vec<Place> {
     let mut v: Vec<Place> = fr.scopes[from..].iter().flat_map(|s| s.values()).map(|v| v.place).collect();
@@ -1897,7 +1955,11 @@ impl<'a> Checker<'a> {
     fn stmts(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
         let mut out = Vec::new();
         for (i, s) in stmts.iter().enumerate() {
+            let loose = fr.loose.len();
             self.stmt(fr, s, &mut out)?;
+            if fr.gives.is_empty() {
+                fr.loose.truncate(loose);
+            }
             // receiving an error and never looking at it is the same as ignoring it
             let received = match &s.kind {
                 StmtKind::LetPair { error, .. } => Some(error),
@@ -2304,6 +2366,20 @@ impl<'a> Checker<'a> {
                 if vty == Type::Any && !*mutable {
                     out.push(frozen(place, s.span));
                 }
+            }
+            StmtKind::Give(e) => {
+                let &(slot, want) = fr.gives.last().expect("parsed: in a block that gives a value");
+                let v = match want {
+                    Some(t) => self.value_as(fr, e, t)?,
+                    None => self.value(fr, e)?,
+                };
+                not_fallible(&v)?;
+                if matches!(v.ty, Type::Ref(..)) {
+                    return fail("a reference cannot leave the block: give a copy", e.span);
+                }
+                let v = if v.ty == Type::Str { owned(v) } else { own_value(v) };
+                fr.locals[slot].1 = v.ty;
+                out.push(TStmt::Store(Place::Local(slot), v));
             }
             StmtKind::Spawn(e) => {
                 let call = self.spawn(fr, e, false);
@@ -2806,25 +2882,110 @@ impl<'a> Checker<'a> {
                 format!("'nil' does not fit in {}: only an optional (T?), an any, an error or a pointer can be nil", want.name()),
                 e.span,
             ),
-            ExprKind::Binary(op @ (Add | Sub | Mul | Div | Rem | Pow), a, b) if want.is_number() => {
+            ExprKind::Binary(op @ (Shl | Shr), a, b) if want.is_int() => {
+                let a = self.value_as(fr, a, want)?;
+                let b = self.value(fr, b)?;
+                self.binary(*op, a, b, e.span)
+            }
+            ExprKind::Binary(op @ (Add | Sub | Mul | Div | Rem | Pow | BitAnd | BitOr | BitXor), a, b) if want.is_number() => {
                 let a = self.value_as(fr, a, want)?;
                 let b = self.value_as(fr, b, want)?;
                 self.binary(*op, a, b, e.span)
             }
-            ExprKind::Ternary(c, a, b) => {
-                let c = self.condition(fr, c)?;
-                let a = self.value_as(fr, a, want)?;
-                let b = self.value_as(fr, b, want)?;
-                let ty = if a.ty == Type::String || b.ty == Type::String { Type::String } else { want };
-                // a `String` result has to be owned on both sides
-                let own = |v: TExpr| if ty == Type::String && v.ty == Type::Str { owned(v) } else { v };
-                let (a, b) = (own(a), own(b));
-                Ok(TExpr { kind: TKind::Ternary(Box::new(c), Box::new(a), Box::new(b)), ty, span: e.span })
-            }
+            ExprKind::Ternary(c, a, b) => self.ternary(fr, (c, a, b), Some(want), e.span),
+            ExprKind::Block(body) => self.block_value(fr, body, Some(want), e.span),
             _ => {
                 let v = self.value(fr, e)?;
                 coerce(v, want, e.span)
             }
+        }
+    }
+
+    /// `c ? a : b`: each side sees only what the condition guarantees it.
+    fn ternary(&mut self, fr: &mut Frame, (cond, a, b): (&Expr, &Expr, &Expr), want: Option<Type>, span: Span) -> R<TExpr> {
+        let c = self.condition(fr, cond)?;
+        let before = fr.narrowed.clone();
+        let mut sides = [None, None];
+        // a literal takes the type of the other side
+        let empty = |e: &Expr| matches!(&e.kind, ExprKind::List(v) if v.is_empty()) || matches!(&e.kind, ExprKind::Map(v) if v.is_empty());
+        let open = |e: &Expr| is_literal(e) || empty(e);
+        let order = if open(a) && !open(b) { [1, 0] } else { [0, 1] };
+        for k in order {
+            let e = if k == 0 { a } else { b };
+            let mut names = Vec::new();
+            known_some(cond, k == 0, &mut names);
+            fr.restore(before.clone());
+            self.narrow(fr, &names);
+            let other = sides[1 - k].as_ref().map(|v: &TExpr| v.ty);
+            sides[k] = Some(match (want, other) {
+                (Some(t), _) => self.value_as(fr, e, t)?,
+                (None, Some(t)) if empty(e) && (t.is_compound() || t == Type::Any) => self.value_as(fr, e, t)?,
+                (None, Some(t)) if is_literal(e) => self.adopt(fr, e, t)?,
+                _ => self.value(fr, e)?,
+            });
+        }
+        fr.restore(before);
+        let [Some(a), Some(b)] = sides else { unreachable!("both were checked") };
+        if matches!(a.ty, Type::Ref(..)) || matches!(b.ty, Type::Ref(..)) {
+            return fail("references cannot be chosen with '?:'", span);
+        }
+        if want.is_none() && a.ty != b.ty && !(a.ty.is_text() && b.ty.is_text()) && any::convertible(a.ty) && any::convertible(b.ty) && a.ty != Type::Unknown && b.ty != Type::Unknown {
+            let (a, b) = (any::into_any(a, span)?, any::into_any(b, span)?);
+            return Ok(TExpr { kind: TKind::Ternary(Box::new(c), Box::new(a), Box::new(b)), ty: Type::Any, span });
+        }
+        let ty = match (a.ty, b.ty) {
+            (x, y) if x == y => x,
+            (x, y) if x.is_text() && y.is_text() => Type::String,
+            (Type::Unknown, y) => y,
+            (x, Type::Unknown) => x,
+            _ => match want {
+                Some(t) => t,
+                None => return fail("both branches of '?:' must have the same type", span),
+            },
+        };
+        // the result has a single owner
+        let side = |v: TExpr| match ty {
+            Type::String if v.ty == Type::Str => Ok(owned(v)),
+            _ => coerce(v, ty, span),
+        };
+        Ok(TExpr { kind: TKind::Ternary(Box::new(c), Box::new(side(a)?), Box::new(side(b)?)), ty, span })
+    }
+
+    /// Statements that give a value.
+    fn block_value(&mut self, fr: &mut Frame, body: &[Stmt], want: Option<Type>, span: Span) -> R<TExpr> {
+        // the block may not run, or run before something else of the same statement: until that ends,
+        // nothing is known about the variables it changes
+        let mut names = HashSet::new();
+        assigned(body, &mut names);
+        for n in &names {
+            if let Some(Var { place: Place::Local(l), .. }) = fr.scopes.iter().rev().find_map(|s| s.get(n.as_str())) {
+                fr.loose.push(*l);
+            }
+        }
+        fr.restore(fr.narrowed.clone());
+        let slot = fr.locals.len();
+        fr.locals.push(("$value".into(), Type::Unknown));
+        fr.gives.push((slot, want));
+        let body = self.block(fr, body);
+        fr.gives.pop();
+        fr.restore(fr.narrowed.clone());
+        Ok(TExpr { kind: TKind::Block(body?, slot), ty: fr.locals[slot].1, span })
+    }
+
+    /// What has an owner is only looked at; the rest is a copy.
+    fn look(&mut self, fr: &mut Frame, v: TExpr) -> R<TExpr> {
+        let span = v.span;
+        match viewed(v.ty) {
+            Type::Ref(true, _) => {
+                let v = self.follow(v);
+                self.address_of(fr, v, false)
+            }
+            // a reference that it already is
+            Type::Ref(..) if matches!(v.ty, Type::Ref(..)) => Ok(v),
+            Type::Ref(..) => self.address_of(fr, v, false),
+            Type::Str => Ok(TExpr { ty: Type::Str, ..v }),
+            ty if ty.is_owned() && is_place(&v) => Ok(TExpr { kind: TKind::CloneOpt(Box::new(v)), ty, span }),
+            _ => Ok(v),
         }
     }
 
@@ -2859,7 +3020,7 @@ impl<'a> Checker<'a> {
     fn raw(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
         let narrowed = std::mem::take(&mut fr.narrowed);
         let r = self.value(fr, e);
-        fr.narrowed = narrowed;
+        fr.restore(narrowed);
         r
     }
 
@@ -2868,7 +3029,7 @@ impl<'a> Checker<'a> {
         for n in names {
             let found = fr.scopes.iter().rev().find_map(|s| s.get(*n));
             if let Some(Var { place: Place::Local(l), ty, .. }) = found {
-                if matches!(ty.inner_ref(), Type::Optional(_)) {
+                if matches!(ty.inner_ref(), Type::Optional(_)) && !fr.loose.contains(l) {
                     fr.narrowed.insert(*l);
                 }
             }
@@ -3066,11 +3227,11 @@ impl<'a> Checker<'a> {
             });
             fr.scopes.pop();
             typed.push(TCase { op, body: body?.0 });
-            fr.narrowed = narrowed.clone();
+            fr.restore(narrowed.clone());
             fr.unchecked = unchecked.clone();
         }
         let default = default.map(|b| self.block(fr, b)).transpose()?;
-        fr.narrowed = narrowed;
+        fr.restore(narrowed);
         fr.unchecked = unchecked;
         out.push(TStmt::Select { cases: typed, default });
         Ok(())
@@ -3205,6 +3366,12 @@ impl<'a> Checker<'a> {
             };
             return Ok(TExpr { kind: TKind::Binary(op, Box::new(a), Box::new(b)), ty, span });
         }
+        if matches!(op, Shl | Shr) && a.ty.is_int() && b.ty.is_int() {
+            let ty = a.ty;
+            // the places are a number of their own: `1u8 << n` does not ask for a `u8`
+            let by = if b.ty == Int { b } else { TExpr { kind: TKind::Convert(Box::new(b)), ty: Int, span } };
+            return Ok(TExpr { kind: TKind::Binary(op, Box::new(a), Box::new(by)), ty, span });
+        }
         let common = match (a.ty, b.ty) {
             (x, y) if x == y => x,
             (Unknown, y) => y,
@@ -3221,6 +3388,7 @@ impl<'a> Checker<'a> {
         let (ok, result) = match op {
             Add => (common.is_number() || common.is_text(), if common.is_text() { String } else { common }),
             Sub | Mul | Div | Rem | Pow => (common.is_number(), common),
+            BitAnd | BitOr | BitXor | Shl | Shr => (common.is_int(), common),
             Lt | Le | Gt | Ge => (common.is_number() || common.is_text() || common == Char, Bool),
             Eq | Ne => (!common.is_compound() || common == Bytes, Bool),
             And | Or => (common == Bool, Bool),
@@ -4542,6 +4710,25 @@ impl<'a> Checker<'a> {
                 let ty = a.ty;
                 t(TKind::Neg(Box::new(a)), ty)
             }
+            ExprKind::Flip(a) => {
+                let a = self.value(fr, a)?;
+                let ones = match a.ty {
+                    Type::Sized(k) if !k.is_signed() => k.range().1 as i64,
+                    t if t.is_int() || t == Type::Unknown => -1,
+                    t => return fail(format!("operator '~' not applicable to '{}'", t.name()), span),
+                };
+                let ty = a.ty;
+                let ones = TExpr { kind: TKind::Int(ones), ty, span };
+                t(TKind::Binary(BinOp::BitXor, Box::new(a), Box::new(ones)), ty)
+            }
+            ExprKind::Look(a) => {
+                let v = self.value(fr, a)?;
+                // what functions use may change under whoever looks at it
+                if global_root(&v) && (v.ty.is_text() || v.ty.is_compound()) {
+                    return Ok(if v.ty.is_text() { owned(v) } else { copy_of(v) });
+                }
+                self.look(fr, v)
+            }
             ExprKind::Not(a) => {
                 let a = self.condition(fr, a)?;
                 t(TKind::Not(Box::new(a)), Type::Bool)
@@ -4555,7 +4742,7 @@ impl<'a> Checker<'a> {
                 known_some(a, *op == BinOp::And, &mut names);
                 self.narrow(fr, &names);
                 let y = self.value(fr, b)?;
-                fr.narrowed = before;
+                fr.restore(before);
                 if x.ty == Type::Any || y.ty == Type::Any {
                     return self.any_logic(fr, *op, x, y, span);
                 }
@@ -4586,7 +4773,7 @@ impl<'a> Checker<'a> {
                     };
                     let was = local.is_some_and(|l| fr.narrowed.remove(&l));
                     let r = self.operands(fr, a, b);
-                    if was {
+                    if was && !fr.loose.contains(&local.unwrap()) {
                         fr.narrowed.insert(local.unwrap());
                     }
                     r?
@@ -4606,52 +4793,8 @@ impl<'a> Checker<'a> {
                 }
                 self.binary(*op, a, b, e.span)
             }
-            ExprKind::Ternary(cond, a, b) => {
-                let c = self.condition(fr, cond)?;
-                let before = fr.narrowed.clone();
-                let (mut yes, mut no) = (Vec::new(), Vec::new());
-                known_some(cond, true, &mut yes);
-                known_some(cond, false, &mut no);
-                self.narrow(fr, &yes);
-                self.narrow(fr, &no);
-                if !yes.is_empty() && !no.is_empty() {
-                    return fail("'?:' cannot check two values for nil: use 'if'", e.span);
-                }
-                let (a, b) = if yes.is_empty() && no.is_empty() {
-                    self.operands(fr, a, b)?
-                } else {
-                    // each branch sees only what the condition guarantees it
-                    fr.narrowed = before.clone();
-                    self.narrow(fr, &yes);
-                    let x = self.value(fr, a)?;
-                    fr.narrowed = before.clone();
-                    self.narrow(fr, &no);
-                    let y = if is_literal(b) { self.adopt(fr, b, x.ty)? } else { self.value(fr, b)? };
-                    (x, y)
-                };
-                fr.narrowed = before;
-                if matches!(a.ty, Type::Ref(..)) || matches!(b.ty, Type::Ref(..)) {
-                    return fail("references cannot be chosen with '?:'", e.span);
-                }
-                if a.ty != b.ty && !(a.ty.is_text() && b.ty.is_text()) && any::convertible(a.ty) && any::convertible(b.ty) && a.ty != Type::Unknown && b.ty != Type::Unknown {
-                    let (a, b) = (any::into_any(a, span)?, any::into_any(b, span)?);
-                    return t(TKind::Ternary(Box::new(c), Box::new(a), Box::new(b)), Type::Any);
-                }
-                if a.ty.is_compound() || b.ty.is_compound() {
-                    return fail("structs and lists cannot be chosen with '?:' yet", e.span);
-                }
-                let ty = match (a.ty, b.ty) {
-                    (x, y) if x == y => x,
-                    (x, y) if x.is_text() && y.is_text() => Type::String,
-                    (Type::Unknown, y) => y,
-                    (x, Type::Unknown) => x,
-                    _ => return fail("both branches of '?:' must have the same type", e.span),
-                };
-                let text = |v: TExpr| if ty == Type::String && v.ty == Type::Str { Ok(owned(v)) } else { coerce(v, ty, span) };
-                let a = text(a)?;
-                let b = text(b)?;
-                t(TKind::Ternary(Box::new(c), Box::new(a), Box::new(b)), ty)
-            }
+            ExprKind::Ternary(c, a, b) => self.ternary(fr, (c, a, b), None, span),
+            ExprKind::Block(body) => self.block_value(fr, body, None, span),
             ExprKind::Call(name, args) => self.call(fr, name, args, e.span),
         }
     }

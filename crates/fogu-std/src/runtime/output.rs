@@ -112,6 +112,7 @@ pub extern "C" fn fogu_panic(code: i64) {
     die(match code {
         0 => "division by zero",
         1 => "integer overflow",
+        3 => "negative number of places in a shift",
         _ => "negative integer exponent in '**' (use float)",
     })
 }

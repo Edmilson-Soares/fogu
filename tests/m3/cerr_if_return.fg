@@ -1,0 +1,8 @@
+fn f(a: bool) {
+    const n = if a { return 1 } else { 2 }
+    return n
+}
+
+fn main() {
+    print(f(true))
+}
