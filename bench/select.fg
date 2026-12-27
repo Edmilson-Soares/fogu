@@ -1,0 +1,19 @@
+// Tasks that each wait in a `select` for a time limit of 1 to 500 ms: usage: select <tasks>
+import * as time from "fogu:time"
+import * as process from "fogu:process"
+fn wait(never: chan<int>, ms: int, out: chan<int>) {
+    select {
+        case v = <-never: { out <- 0 }
+        case <-timeout(ms): { out <- 1 }
+    }
+}
+fn main() {
+    const n = int(process.args[0])
+    const never: chan<int> = chan()
+    const out: chan<int> = chan()
+    const start = time.monotonic()
+    for i in 0..n { fg wait(never, 1 + i % 500, out) }
+    let sum = 0
+    for i in 0..n { sum += (<-out) ?? 0 }
+    print(n, sum, int((time.monotonic() - start) * 1000.0), "ms")
+}

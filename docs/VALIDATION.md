@@ -615,6 +615,48 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 
 After the first half hour the memory of the first server rose by 0.3 MB in an hour and a half. Two hours are too few to say whether that ends: **memory that grows very slowly would not be seen here.**
 
+## 12. Measures made after the candidate
+
+They are not in the tag `v0.9.0`: the scripts entered `main` after it. They were run with the executable of section 11, sha256 `be35de55…bce8a`, on macOS 26.7.3, x86_64, i7-1068NG7 (4 cores, 8 threads), on 27 December 2026. Load of the machine 3 to 5, with nothing else of ours running for the times of `select`.
+
+### Blocks of memory in use
+
+`bench/live.py --fogu PATH`, and the same with `--tls`, with 4 cores. Eight clients check each answer; some go away in the middle of a request or, with `--tls`, of the handshake. They stop before each count. *Blocks* and *bytes* are what the program asked for and did not give back; *process* is the "Physical footprint" of `vmmap`. The script fails if an answer is wrong, a request fails, the server ends, or the blocks rise.
+
+| Run | Right answers | Wrong, failed | Blocks | Bytes, KB | Process, KB |
+|---|---|---|---|---|---|
+| HTTP, 50 s | 174,400; 352,400; 533,600; 717,600; 916,400 | 0, 0 | 414 at each count | 554 | 972, 984, 984, 988, 988 |
+| HTTPS, 280 s | 330,060; 712,760; 1,063,760; 1,425,040; 1,811,560 | 0, 0 | 1195 at each count | 424 | 1684, 1736, 1752, 1780, 1796 |
+
+In the second, 45,159 connections went away in the middle. The blocks do not rise, but **the memory of the process does**: by 52, 16, 28 and 16 KB from one count to the next, 112 KB in all.
+
+In one more run of 50 s with `--tls`, `vmmap` was compared between the first count and the fourth: 1460 to 1588 KB, 128 KB more. Of these, 48 KB are three more stacks of tasks, which each core keeps to use again, up to 64 (`SPARE`, in `crates/fogu-std/src/runtime/task.rs`). The other 80 KB are pages of the allocator of the system that hold nothing in use: the bytes in use rose by 1 KB. The stacks have a limit; that the pages of the allocator stop growing was **not** shown.
+
+`bench/live.py --tls --seconds 200 --rest 15`: five times 40 s of the same load and 15 s of rest, with a count before and after each rest.
+
+| | Right answers | Blocks | Bytes, KB | Pages of the allocator, KB, before and after the rest | Process, KB, before and after |
+|---|---|---|---|---|---|
+| 1 | 263,840 | 1193 | 423 | 860, 860 | 1612, 1612 |
+| 2 | 526,840 | 1193 | 424 | 880, 880 | 1648, 1648 |
+| 3 | 782,200 | 1193 | 424 | 892, 892 | 1660, 1660 |
+| 4 | 1,043,820 | 1193 | 424 | 896, 896 | 1664, 1664 |
+| 5 | 1,301,680 | 1195 | 424 | 908, 908 | 1692, 1692 |
+
+No answer was wrong and no request failed. In a rest the allocator gives nothing back. Its pages rose by 20, 12, 4 and 12 KB from one count to the next: slower than at first, but they had not stopped after 1.3 million requests.
+
+### `select` with a time limit
+
+`fogu build -O2 bench/select.fg`, then `FOGU_CORES=N select TASKS`: each task waits in a `select` for a channel where nothing comes and for a limit of 1 to 500 ms. Seven runs of each, one after the other; milliseconds. Each run has to count as many answers as tasks.
+
+| Cores | Tasks | Each run | Median | Range |
+|---|---|---|---|---|
+| 1 | 100,000 | 1388, 1342, 1406, 1356, 1399, 1384, 1373 | 1384 | 1342 to 1406 |
+| 1 | 200,000 | 2614, 2581, 2742, 2595, 2622, 2638, 2714 | 2622 | 2581 to 2742 |
+| 4 | 100,000 | 808, 828, 829, 812, 818, 812, 811 | 812 | 808 to 829 |
+| 4 | 200,000 | 1037, 1052, 1615, 1036, 1459, 1481, 1039 | 1052 | 1036 to 1615 |
+
+With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; why is not known, and contention is only one of the possible reasons. A task does not change core once it started, so that is not one. Two sizes do not show how the time grows beyond them.
+
 ## Evidence
 
 | What | Compiler | System | Result |

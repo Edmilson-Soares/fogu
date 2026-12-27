@@ -1,0 +1,14 @@
+// The server of bench/live.py --tls: usage: server_tls <port>
+import * as http from "fogu:http"
+import * as tls from "fogu:tls"
+import * as process from "fogu:process"
+import * as time from "fogu:time"
+fn main() {
+    const pair = tls.selfSigned(&["127.0.0.1"])?
+    let app = http.server()
+    app.get("/echo/:id", fn(req) { return http.text((req.params["id"] + ",").repeat(50)), nil })
+    app.post("/size", fn(req) { return http.text(str(len(req.body))), nil })
+    app.listenTls("127.0.0.1:" + process.args[0], &new tls.ServerOptions(pair.cert, pair.key))?
+    print("ready")
+    while true { time.sleep(60000) }
+}
