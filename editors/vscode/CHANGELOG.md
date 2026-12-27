@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- The extension has the same version as the Fôgu it is published with. There are no versions of the extension alone: a correction of it comes in the next version of Fôgu. It works with every `fogu` from 0.9 on.
+- The `.vsix` of a release is in its `SHA256SUMS`, and is installed in a VS Code and tried before it is published.
+
 ## 0.9.0-beta.1.3
 
 For Fôgu 0.9.0-beta.1. A full language server, `fogu lsp`, comes with a later compiler.

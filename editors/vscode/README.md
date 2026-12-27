@@ -52,10 +52,12 @@ Completion without a dot reads the locals up from the cursor within 50 ms, and t
 The extension is not in the Marketplace. Download the `.vsix` from the [site](https://fogu.vercel.app/download) or from the [releases](https://github.com/Edmilson-Soares/fogu/releases), then:
 
 ```sh
-code --install-extension fogu-0.9.0-beta.1.3.vsix
+code --install-extension fogu-lang.vsix
 ```
 
 Or, in VS Code: **Extensions** → **…** (Views and More Actions) → **Install from VSIX...**, and choose the file. A newer `.vsix` installs over the old one.
+
+Its version is that of the Fôgu it is published with. It works with every `fogu` from 0.9 on: that minimum only goes up when the extension uses something that an older compiler does not have.
 
 ## Build
 
@@ -70,6 +72,7 @@ code --install-extension fogu-lang.vsix
 - `json`: `fogu.json` and `fogu.lock` get JSON errors, outline and formatting;
 - `features`: on `test/e2e/project` (two files, a test file, and a package in `libs/`): hover, completion, signatures, definitions, errors, lenses, `*.test.fg`, snippets, packages, changes on disk, and every export of every standard module (completion, whole signature, doc comment, named import, definition). With `AUDIT=1` it prints the table of what works instead of failing;
 - `version`: a `fogu` that says it is 0.8.12 is reported, and not used;
+- `installed`: with `VSIX`, a packaged `.vsix` is installed as a person would, and that one is tried, not the folder of the sources;
 - `warning`: a `fogu` 0.9 whose checks also print a warning: it is shown as a warning, and a package is still found.
 
 Each test writes its result to a file; VS Code is stopped by its pid if it has not quit 20 seconds later (`QUIT`), or after 900 seconds (`LIMIT`), and `run.sh` goes on to the next test. The e2e settings turn off updates, telemetry and the welcome page.

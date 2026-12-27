@@ -117,7 +117,7 @@ The programs in `examples/` declare what they print in comments (`// expect-out:
 
 ## Releases
 
-Pushing a tag with the version that `fogu --version` prints builds, tests and publishes the compiler for Linux, macOS and Windows, with the VS Code extension (`.github/workflows/release.yml`). The version is `VERSION` in `src/driver/cli.rs`, and also in `Cargo.toml`:
+Pushing a tag with the version that `fogu --version` prints builds, tests and publishes the compiler for Linux, macOS and Windows, with the VS Code extension (`.github/workflows/release.yml`). The version is `VERSION` in `src/driver/cli.rs`, and also in `Cargo.toml` and in `package.json` and `package-lock.json` of `editors/vscode`, which has the same version:
 
     git tag v0.9.0 && git push origin v0.9.0
 
