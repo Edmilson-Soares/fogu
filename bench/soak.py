@@ -108,7 +108,8 @@ def client(f, seed):
             if not restarting.is_set() and not stop.is_set():
                 count("failed")
             time.sleep(0.05)
-        time.sleep(r.random() * 0.02)
+        # a system has some 16,000 to 28,000 ports for clients, and each one rests for up to a minute after its connection
+        time.sleep(r.random() * 0.1)
 
 
 def usage(pid):
