@@ -1,0 +1,46 @@
+// What the compiler suggests for `?` compiles and runs: each function below follows one hint.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// "'?' needs a function that returns (T, error) or error: annotate it ': error' to pass the error up, ..."
+fn annotated(n: int): error {
+    check(n)?
+    const h = half(n)?
+    print("half", h)
+    return nil
+}
+// "... or make it return a pair with 'return value, nil'"
+fn paired(n: int) {
+    check(n)?
+    const h = half(n)?
+    return h, nil
+}
+// "'run' does not return a value on every path: it returns error, so it must end with 'return nil'"
+fn run(n: int) {
+    check(n)?
+    return nil
+}
+fn main() {
+    print(annotated(0))
+    print(annotated(3))
+    print(annotated(-3))
+    const v, err = paired(-4)
+    print(v, err)
+    const w, err2 = paired(2)
+    print(w, err2)
+    print(run(0), run(5))
+    // the same for a function value
+    const f = fn(n: int) {
+        check(n)?
+        return nil
+    }
+    print(f(0), f(6))
+    // "'?' already takes the error: ..., or 'f()?' alone when f returns only error"
+    check(0)?
+    print("end")
+}

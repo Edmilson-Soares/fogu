@@ -1,0 +1,9 @@
+// a pair whose value is an error, inferred: refused like the annotation '(error, error)'
+fn save(n: int) {
+    if n > 10 { return error("too big"), nil }
+    return nil, nil
+}
+fn main() {
+    const v, err = save(40)
+    if err != nil { print("failed") } else { print("saved") }
+}

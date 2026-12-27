@@ -1,0 +1,10 @@
+// `?` on a call that returns only `error`, in `main`: the program ends with it
+fn check(n: int): error {
+    if n > 0 { return error("too big") }
+    return nil
+}
+fn main() {
+    print("start")
+    check(1)?
+    print("never")
+}

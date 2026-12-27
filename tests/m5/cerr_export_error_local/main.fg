@@ -1,0 +1,2 @@
+import * as m from "./lib"
+fn main() { print(m.f()) }

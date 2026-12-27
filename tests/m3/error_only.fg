@@ -1,0 +1,56 @@
+// A call that returns only `error` is checked, propagated or discarded on purpose.
+struct Box { items: list<int>
+ fn check(): error {
+     if self.items.len() == 0 { return error("empty box") }
+     return nil
+ } }
+fn check(n: int): error {
+    if n > 0 { return error(`too big: ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 == 1 { return nil, error(`odd: ${n}`) }
+    return n / 2, nil
+}
+// `?` on `error` in a function that returns `error`
+fn both(a: int, b: int): error {
+    const t = `${a}` + `${b}`
+    check(a)?
+    check(b)?
+    return nil
+}
+// `?` on a pair in a function that returns `error`
+fn halves(n: int): error {
+    const h = half(n)?
+    print("half", h)
+    return nil
+}
+// `?` on `error` in a function that returns a pair
+fn checked_half(n: int): (int, error) {
+    check(n - 10)?
+    const h = half(n)?
+    return h, nil
+}
+fn main() {
+    const e = check(1)
+    if e != nil {
+        print(e)
+    }
+    let ok = check(0)
+    print(ok == nil)
+    const _ = check(2)
+    print(both(0, 0))
+    print(both(0, 3))
+    print(both(4, 0))
+    print(halves(4))
+    print(halves(5))
+    const v, err = checked_half(12)
+    print(v, err)
+    const w, err2 = checked_half(8)
+    print(w, err2)
+    const b = new Box()
+    print(b.check())
+    const _ = b.check()
+    check(0)?
+    print("end")
+}

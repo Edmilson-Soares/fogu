@@ -1,0 +1,4 @@
+struct A { c: chan<map<String, int>> }
+fn main() {
+    const a = new A()
+}

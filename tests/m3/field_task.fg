@@ -1,0 +1,20 @@
+// A struct made in a task, and sent back over a channel, has empty list and map fields.
+struct S {
+    l: list<int>
+    m: map<String, int>
+}
+fn work(out: chan<S>) {
+    let s = new S()
+    s.l.push(1)
+    out <- s
+    out <- new S()
+}
+fn main() {
+    const out = chan<S>()
+    fg work(out)
+    const a = <-out
+    const b = <-out
+    if a != nil && b != nil {
+        print(a.l, a.m, b.l, b.m)
+    }
+}

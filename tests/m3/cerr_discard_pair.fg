@@ -1,0 +1,9 @@
+// Guard, not a fix: the rule for (T, error) pairs is unchanged; this was already refused before 0.9.0-beta.2,
+// with the same message, and must stay so.
+fn half(n: int): (int, error) {
+    if n % 2 == 1 { return nil, error("odd") }
+    return n / 2, nil
+}
+fn main() {
+    const _ = half(3)
+}

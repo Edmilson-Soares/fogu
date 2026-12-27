@@ -1,0 +1,59 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// The programs of the '?' hints, written as the hints say.
+// "returns only error or nil, so annotate it ': error'"
+fn save(n: int): error {
+    const h = half(n)?
+    if h > 10 { return error("too big") }
+    return nil
+}
+fn store(n: int): error {
+    const h = half(n)?
+    return check(h)
+}
+fn keep(n: int): error {
+    const h = half(n)?
+    const e = check(h)
+    return e
+}
+// "this one returns nothing, so annotate it ': error', and write 'return nil' for each 'return' and at its end"
+fn show(n: int): error {
+    const h = half(n)?
+    if h > 3 { return nil }
+    print(h)
+    return nil
+}
+// "this one returns int, so return it with the error, 'return value, nil'"
+fn next(n: int) {
+    const h = half(n)?
+    return h + 1, nil
+}
+fn main() {
+    print(save(4), save(3), save(40))
+    print(store(0), store(4), store(5))
+    print(keep(0), keep(4))
+    const v, err = next(4)
+    print(v, err)
+    const later = fn(n: int): error {
+        const h = half(n)?
+        if h > 10 { return error("too big") }
+        return nil
+    }
+    print(later(4), later(40))
+    print(show(3), show(8), show(2))
+    // a '=>' function: "write it as 'fn(...): error { return ... }'"
+    const g = fn(n: int): error { return check(half(n)?) }
+    print(g(3), g(4), g(0))
+    // "write it as 'fn(...) { return value, nil }'"
+    const f = fn(n: int) { return half(n)? + 1, nil }
+    const w, err2 = f(4)
+    print(w, err2)
+    const x, err3 = f(5)
+    print(x, err3)
+}

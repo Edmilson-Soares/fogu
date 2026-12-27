@@ -1,0 +1,11 @@
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// a local is checked whatever its name, also the name of a function that another function calls
+fn err(): int { return 1 }
+fn user(): int { return err() }
+fn main() {
+    const v, err = half(4)
+    print(v, user())
+}

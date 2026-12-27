@@ -1,0 +1,15 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// 'return' alone: the fix is ': error' with 'return nil'
+fn f(n: int) {
+    const h = half(n)?
+    if h > 3 { return }
+    print(h)
+}
+fn main() { f(3) }

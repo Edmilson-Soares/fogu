@@ -1,0 +1,11 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// passing an error up with `?` makes `run` return error: it must end with `return nil`
+fn run() {
+    check(1)?
+}
+fn main() {
+    print(run())
+}

@@ -464,6 +464,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         modules: modules.iter().map(|m| m.path.clone()).collect(),
         inner_names: HashSet::new(),
         constants: HashSet::new(),
+        exported_vars: HashSet::new(),
     };
     let mut externs: HashMap<String, String> = HashMap::new();
     let mut mains: Vec<Vec<Stmt>> = Vec::new();
@@ -504,6 +505,10 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             }
         }
         modules[m].exports = exports_of(&modules, &targets, m, &own, &imports)?;
+        all.exported_vars.extend(modules[m].exports.values().filter_map(|b| match b {
+            Binding::Symbol(s) if matches!(s.kind, Kind::Const | Kind::Let) => Some(s.target.clone()),
+            _ => None,
+        }));
         let mut r = Resolver {
             own: &own,
             imports: &imports,
