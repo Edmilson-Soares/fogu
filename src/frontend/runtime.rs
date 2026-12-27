@@ -88,6 +88,8 @@ symbols!(
     fogu_tls_peer, fogu_tls_problem, fogu_tls_self_signed, fogu_tls_server, fogu_tls_upgrade, fogu_tls_warm,
     // fogu:signal
     fogu_signal_name, fogu_signal_next, fogu_signal_watch,
+    // fogu:sync
+    fogu_sync_add, fogu_sync_change, fogu_sync_count, fogu_sync_fail, fogu_sync_give, fogu_sync_size, fogu_sync_start, fogu_sync_take, fogu_sync_wait,
     // the methods of text
     fogu_text_out, fogu_text_item, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_lines,
     fogu_text_chars, fogu_text_find, fogu_text_find_last, fogu_text_starts, fogu_text_ends, fogu_text_replace,

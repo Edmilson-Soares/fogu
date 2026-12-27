@@ -431,7 +431,6 @@ fn errors_in_statements() {
         ("select { case c: }", "expected `<-`", ":"),
         ("select { default: default: }", "a select has a single default", ":"),
         ("select { case <-timeout(): }", "'timeout' takes one duration", ":"),
-        ("let a: Box<int> = b", "generic and union types are not supported yet", "<"),
         ("let a: int | str = b", "generic and union types are not supported yet", "|"),
         ("let a: [int; n] = b", "expected the array length", "n"),
         ("let a: int[] = b", "the brackets go before the type: []int, the same as list<int>", "["),

@@ -88,6 +88,7 @@ fn an_annotation_is_checked_and_does_not_convert() {
         ("let x: str = 1", "type mismatch: expected str, got int", "1"),
         ("const x: int = u8(1)", "type mismatch: expected int, got u8", "u8(1)"),
         ("let x: int = 1.5", "type mismatch: expected int, got float", "1.5"),
+        ("let x: Box<int> = 1", "generic and union types are not supported yet", "Box<int>"),
         ("let x: thing = 1", "unknown or unsupported type 'thing' (int, i8..i64, u8..u64, float, float32, char, bool, str, String, &T, &mut T, *T, *mut T)", "thing"),
     ]);
 }

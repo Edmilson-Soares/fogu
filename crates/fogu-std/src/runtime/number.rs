@@ -171,7 +171,7 @@ macro_rules! power {
     }};
 }
 
-fn overflow() -> ! {
+pub fn overflow() -> ! {
     fogu_panic(1);
     unreachable!()
 }

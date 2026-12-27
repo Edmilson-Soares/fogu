@@ -1,0 +1,5 @@
+import * as sync from "fogu:sync"
+fn main() {
+    const mu = sync.Mutex()
+    print(mu.count)
+}

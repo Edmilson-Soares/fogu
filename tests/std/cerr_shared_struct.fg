@@ -1,0 +1,2 @@
+shared struct Mine { }
+fn main() { }

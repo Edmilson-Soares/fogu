@@ -1,0 +1,4 @@
+import * as sync from "fogu:sync"
+fn main() {
+    sync.Semaphore(2).release()
+}

@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `csv` `events` `http` `io` `json` `jwt` `log` `math` `net` `password` `regex` `signal` `time` `tls` `toml` |
+| `fogu:std` | `cli` `crypto` `csv` `events` `http` `io` `json` `jwt` `log` `math` `net` `password` `regex` `signal` `sync` `time` `tls` `toml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:toml` `fogu:regex` `fogu:events` | new | functions are added |
+| `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors: a code besides the message |
@@ -1051,6 +1051,47 @@ The first error ends the `emit`, which returns it with the number of listeners c
 ### Differences from Fogu 0.8
 
 `new events.EventEmitter()` instead of `events.EventEmitter()`. The data is one text, not any number of values of any type, and a listener always has that parameter. `emit` gives how many listeners it called and an error, instead of `true` or `false`. `off(name, f)` and `removeListener` are `remove(id)`, with the number that `on` gives; `removeAll(name)` is `off(name)`; `clear` is `removeAll`. A listener taken out during an `emit` is not called by it (in Fogu 0.8 it still is, that time). An error in a listener is a value that `emit` returns, of a listener of `onTry`.
+
+## `fogu:sync`
+
+What tasks share and wait for.
+
+```
+import * as sync from "fogu:sync"
+
+fn download(url: String, gate: sync.Semaphore, total: sync.Atomic<int>, wg: sync.WaitGroup) {
+    gate.acquire()
+    total.add(size(url))
+    gate.release()
+    wg.done()
+}
+
+fn main() {
+    const wg = sync.WaitGroup()
+    const gate = sync.Semaphore(4)              // four at a time
+    const total = sync.Atomic(0)
+    for url in urls() {
+        wg.add()
+        fg download(url, gate, total, wg)
+    }
+    wg.wait()
+    print(total.get())
+}
+```
+
+| | |
+|---|---|
+| `WaitGroup()` | `add(n)` and `add()`, `done()`, `wait()` until the count is zero, `count` |
+| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served |
+| `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
+| `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
+| `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
+| `Channel<T>(n)` | the same as `chan<T>(n)` |
+
+- They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
+- Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
+- `get()` gives a copy. An `Atomic` can have anything that a channel can: numbers, text, lists, structs, but not `T?`.
+- `const n = m.get()` followed by `m.set(n + 1)` is two steps, and another task may come between them: `add`, `compareAndSwap` or a `Mutex` make it one.
 
 ## `fogu:time`
 

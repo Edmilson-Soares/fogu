@@ -1,0 +1,129 @@
+// fogu:sync: the same program runs in Fogu 0.8, with `main()` at the end
+import * as sync from "fogu:sync"
+
+const mu = sync.Mutex()
+const wg = sync.WaitGroup()
+const total = sync.Atomic(0)
+
+fn first(go: chan<int>, log: chan<String>) {
+    mu.lock()
+    log <- "A locked"
+    <-go
+    log <- "A unlocks"
+    mu.unlock()
+    wg.done()
+}
+
+fn second(log: chan<String>) {
+    mu.lock()
+    log <- "B locked"
+    mu.unlock()
+    wg.done()
+}
+
+fn yield() {
+    select { case <-timeout(1): {} }
+}
+
+fn add(i: int) {
+    total.add(i)
+    wg.done()
+}
+
+// the number of the first that came in has to be the first that comes out: nobody else has the lock
+fn careful(lock, inside, wrong, all) {
+    for i in 0..100 {
+        lock.lock()
+        if inside.add(1) != 1 { wrong.add() }
+        inside.add(-1)
+        lock.unlock()
+    }
+    all.done()
+}
+
+fn limited(gate, inside, most, all) {
+    gate.acquire()
+    const now = inside.add(1)
+    while true {
+        const m = most.get()
+        if now <= m || most.compareAndSwap(m, now) { break }
+    }
+    yield()
+    inside.add(-1)
+    gate.release()
+    all.done()
+}
+
+fn waits(ready, out: chan<int>) {
+    ready.wait()
+    out <- 1
+}
+
+fn main() {
+    const go = chan<int>()
+    const log = chan<String>(10)
+    wg.add(2)
+    fg first(go, log)
+    print(<-log)
+    fg second(log)
+    print(mu.locked, wg.count, mu.tryLock())
+    go <- 1
+    wg.wait()
+    print(<-log, <-log, mu.locked, wg.count)
+
+    const once = sync.Once()
+    const runs = sync.Atomic(0)
+    print(once.done)
+    for i in 0..3 { once.do(() => runs.add(1)) }
+    print(runs.get(), once.done)
+
+    const n = sync.Atomic(5)
+    print(n.add(2), n.add(), n.get(), n.compareAndSwap(8, 0), n.compareAndSwap(8, 1), n.get())
+    const zero = sync.Atomic()
+    print(zero.get())
+    const word = sync.Atomic("a")
+    word.set(word.get() + "b")
+    print(word.get(), word.compareAndSwap("ab", "c"), word.load())
+    word.store("d")
+    print(word.get())
+    const list = sync.Atomic([1, 2])
+    list.set([3, 4, 5])
+    print(list.get(), list.get().len())
+
+    for i in 0..10 {
+        wg.add(1)
+        fg add(i)
+    }
+    wg.wait()
+    print(total.get())
+
+    const lock = sync.Mutex()
+    const inside = sync.Atomic(0)
+    const wrong = sync.Atomic(0)
+    wg.add(20)
+    for i in 0..20 { fg careful(lock, inside, wrong, wg) }
+    wg.wait()
+    print("lock", wrong.get(), inside.get(), lock.locked)
+
+    const gate = sync.Semaphore(3)
+    const most = sync.Atomic(0)
+    wg.add(30)
+    for i in 0..30 { fg limited(gate, inside, most, wg) }
+    wg.wait()
+    print("gate", inside.get(), most.get() <= 3, gate.available, gate.size)
+    gate.acquire()
+    print(gate.tryAcquire(), gate.tryAcquire(), gate.tryAcquire(), gate.available)
+    for i in 0..3 { gate.release() }
+    print(gate.available)
+
+    // all those that wait go on
+    const ready = sync.WaitGroup()
+    const out = chan<int>(5)
+    ready.add()
+    for i in 0..5 { fg waits(ready, out) }
+    ready.done()
+    let passed = 0
+    for i in 0..5 { passed += <-out ?? 0 }
+    print(passed)
+    ready.wait()
+}
