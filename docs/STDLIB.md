@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `http` `io` `json` `math` `net` `regex` `signal` `time` `tls` `toml` |
+| `fogu:std` | `cli` `crypto` `events` `http` `io` `json` `math` `net` `regex` `signal` `time` `tls` `toml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -812,6 +812,85 @@ select {
 ### Differences from Fogu 0.8
 
 It is a module, not `Fogu.signal`. The data of an event is text, and `wait` has no names or limit of time: that is `notify` with `select`.
+
+## `fogu:events`
+
+An emitter of events with names, as the `EventEmitter` of Fogu 0.8: the listeners of an event are called, one after the other, when it is emitted. It is all written in Fogu.
+
+```
+import * as events from "fogu:events"
+
+fn main() {
+    const bus = new events.EventEmitter()
+    bus.on("request", fn(path) { print("got:", path) })
+    bus.once("start", fn(data) { print("only the first time") })
+
+    print(bus.emit("request", "/home")?)        // got: /home, and then 1: one listener was called
+    bus.emit("start", "")?
+    print(bus.emit("start", "")?)               // 0: nobody listens any more
+    print(bus.listeners("request"), bus.eventNames(), bus.hasListeners("start"))    // 1 [request] false
+    bus.off("request")
+}
+```
+
+| | |
+|---|---|
+| `new EventEmitter()` | an emitter with no listeners |
+| `on(name, f)` | `f(data)` is called each time `name` is emitted; `data` is a `str`. Gives the number of the listener, for `remove` |
+| `once(name, f)` | the same, only the next time |
+| `onTry(name, f)` `onceTry(name, f)` | a listener that may fail: `fn(str): (bool, error)` |
+| `emit(name, data)` | `(int, error)`: calls the listeners of `name`, in the order in which they were added, and gives how many it called. It ends when they have all returned |
+| `remove(id)` | takes out one listener; `false` if the emitter does not have it |
+| `off(name)` | takes out the listeners of `name`; how many |
+| `removeAll()` | takes out all the listeners of the emitter; how many |
+| `listeners(name)` `hasListeners(name)` | how many listeners the event has, and whether it has any |
+| `eventNames()` | the events that have listeners, sorted |
+
+- The data is text, because there is no type yet for "any value". More than text goes as JSON: `bus.emit("user", d.stringify())` and, in the listener, `json.parse(data)`. A listener that keeps the data copies it: `String(data)`.
+- Any text is a name, also `""`. An event with no listeners is not an error: `emit` gives 0.
+- A function has no identity in Fogu 0.9, so one listener is taken out by its number: `const id = bus.on(...)`, `bus.remove(id)`.
+
+**An emitter is shared, like a channel.** `bus.clone()` is the same emitter, not another with the same listeners. A function that listens keeps what it uses (a reference is refused), so the one that uses the emitter keeps a clone, and so does a task:
+
+```
+const bus = new events.EventEmitter()
+const inner = bus.clone()
+const id = bus.on("line", fn(text) { if text == "end" { inner.off("line") } })
+fg reader(bus.clone())
+```
+
+An emitter of the whole program is a `const` at the top of a file, and each function takes its clone: `const bus = app.clone()`. A function can also receive it by reference (`bus: &events.EventEmitter`).
+
+**A listener that changes the listeners**, of the emitter that is calling it or of another:
+
+- one that is added during an `emit` is called from the next `emit` on;
+- one that is taken out is not called any more, also by the `emit` that is running, if its turn had not come;
+- one of `once` leaves before it is called: if it emits the same event, it is not called again;
+- an `emit` inside a listener runs whole before the listener goes on. One that emits its own event without end fills the stack, as any function that calls itself without end.
+
+**A listener that fails.** A function given to `on` returns nothing; one that returns an error is refused there, and is given to `onTry`. Its first value is not used: it is there because the type of a function that only returns an error cannot be written yet.
+
+```
+bus.onTry("save", fn(text) {
+    fs.writeText("out.txt", text)?
+    return nil, nil
+})
+const n, err = bus.emit("save", "hello")        // or bus.emit("save", "hello")?
+```
+
+The first error ends the `emit`, which returns it with the number of listeners called, the one that failed included. The next listeners are not called, and the emitter stays as it was: only a listener of `once` that failed has left. Because a listener may fail, what `emit` returns is never ignored, as with any function that can fail.
+
+**Tasks and cores.** The listeners run in the task that calls `emit`, not in tasks of their own (those of `fogu:signal` do). A listener that waits, on a channel or on the network, holds its `emit`; the other tasks go on, and may add, take out and emit meanwhile, with the rules above. Every task that uses an emitter stays on the first core, where one runs at a time (see `M4.md`): the listeners of all the emitters are in the module, which the compiler sees as shared. So with `FOGU_CORES` there is no data race, and also no listener on another core: a task that computes there gives its result through a channel to one that emits.
+
+### Limits
+
+- `emit`, `off`, `remove` and the others look at every listener of every emitter of the program: it is made for hundreds of listeners, not for one per connection of a busy server.
+- An emitter does not take its listeners with it at the end of its scope (nothing in Fogu 0.9 closes at the end of a scope yet): `removeAll()` frees them and what they keep. At the end of the program everything is freed.
+- A listener that never returns holds the place of the listeners that were taken out after its `emit` started, until the program ends.
+
+### Differences from Fogu 0.8
+
+`new events.EventEmitter()` instead of `events.EventEmitter()`. The data is one text, not any number of values of any type, and a listener always has that parameter. `emit` gives how many listeners it called and an error, instead of `true` or `false`. `off(name, f)` and `removeListener` are `remove(id)`, with the number that `on` gives; `removeAll(name)` is `off(name)`; `clear` is `removeAll`. A listener taken out during an `emit` is not called by it (in Fogu 0.8 it still is, that time). An error in a listener is a value that `emit` returns, of a listener of `onTry`.
 
 ## `fogu:time`
 

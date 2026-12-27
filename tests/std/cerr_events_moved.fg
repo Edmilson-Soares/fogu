@@ -1,0 +1,10 @@
+// An emitter goes to a task, or into a function, as a clone: the value itself is moved.
+import * as events from "fogu:events"
+
+fn work(bus: events.EventEmitter) { bus.off("save") }
+
+fn main() {
+    const bus = new events.EventEmitter()
+    fg work(bus)
+    print(bus.listeners("save"))
+}

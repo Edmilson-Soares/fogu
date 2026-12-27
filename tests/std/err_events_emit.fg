@@ -1,0 +1,11 @@
+// The error of a listener that reaches `main` ends the program.
+import * as events from "fogu:events"
+
+fn main() {
+    const bus = new events.EventEmitter()
+    bus.on("save", fn(v) { print("first", v) })
+    bus.onTry("save", fn(v) { return nil, error("cannot save '" + v + "'") })
+    bus.on("save", fn(v) { print("never") })
+    print(bus.emit("save", "a.txt")?)
+    print("never")
+}

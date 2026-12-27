@@ -1,0 +1,330 @@
+// fogu:events: an emitter of events, as in Fogu 0.8, with text as the data.
+import * as events from "fogu:events"
+import std from "fogu:std"
+
+let log = ""
+let count = 0
+let targets: list<int> = []
+
+fn note(what: str) { log = log + " " + what }
+
+fn show(what: str) {
+    print(what + ":" + log)
+    log = ""
+}
+
+const app = new events.EventEmitter()
+
+fn basics() {
+    const bus = new events.EventEmitter()
+    print(bus.emit("nobody", "x")?, bus.listeners("a"), bus.hasListeners("a"), bus.eventNames())
+
+    // in the order in which they were added, each time
+    bus.on("a", fn(v) { note("first:" + v) })
+    bus.once("a", fn(v) { note("once:" + v) })
+    const third = bus.on("a", fn(v) { note("third:" + v) })
+    bus.on("b", fn(v) { note("b:" + v) })
+    print(bus.listeners("a"), bus.hasListeners("a"), bus.hasListeners("c"), bus.eventNames())
+    print(bus.emit("a", "1")?, bus.emit("a", "2")?, bus.emit("b", "3")?, bus.emit("c", "4")?)
+    show("order")
+    print(bus.listeners("a"))
+
+    // one listener, an event, everything
+    print(bus.remove(third), bus.remove(third), bus.remove(0), bus.remove(-1), bus.remove(999999))
+    print(bus.emit("a", "5")?)
+    show("removed")
+    bus.on("a", fn(v) { })
+    print(bus.off("a"), bus.off("a"), bus.listeners("a"), bus.eventNames())
+    bus.on("z", fn(v) { })
+    bus.once("y", fn(v) { })
+    print(bus.eventNames(), bus.removeAll(), bus.removeAll(), bus.eventNames(), bus.emit("b", "6")?)
+    return nil, nil
+}
+
+fn names() {
+    // any text is a name and any text is the data: empty, long, not ASCII
+    const bus = new events.EventEmitter()
+    bus.on("", fn(v) { note("[" + v + "]") })
+    bus.on("ação ✓", fn(v) { note(v.upper()) })
+    bus.on("A", fn(v) { note("upper") })
+    bus.on("a", fn(v) { count += len(v) })
+    print(bus.emit("", "")?, bus.emit("", "empty name")?, bus.emit("ação ✓", "fôgu")?, bus.emit("a", "x".repeat(100000))?)
+    show("names")
+    print(count, bus.eventNames())
+    const other = new events.EventEmitter()
+    other.on("keep", fn(v) { targets.push(len(v)) })
+    for i in 0..3 { other.emit("keep", "v" + str(i))? }
+    print(targets.len(), bus.removeAll(), other.removeAll())
+    while targets.len() > 0 { targets.pop() }
+    return nil, nil
+}
+
+fn shared() {
+    // two emitters do not see each other; a clone is the same emitter
+    const one = new events.EventEmitter()
+    const two = new events.EventEmitter()
+    const same = one.clone()
+    const id = one.on("a", fn(v) { note("one") })
+    two.on("a", fn(v) { note("two") })
+    same.on("a", fn(v) { note("same") })
+    print(one.emit("a", "")?, two.emit("a", "")?, same.emit("a", "")?, one.listeners("a"), two.listeners("a"))
+    show("shared")
+    print(two.remove(id), same.remove(id), one.listeners("a"), two.off("a"), same.removeAll())
+
+    // by reference, and the one of the whole program
+    print(send(&two, "ref"), sendApp("app"))
+    const global = app.clone()
+    global.on("hello", fn(v) { note("hello " + v) })
+    print(sendApp("again"))
+    show("global")
+    print(global.removeAll())
+    return nil, nil
+}
+
+fn send(bus: &events.EventEmitter, data: str): int {
+    const n, err = bus.emit("a", data)
+    return err ? -1 : n
+}
+
+fn sendApp(data: str): int {
+    const bus = app.clone()
+    const n, err = bus.emit("hello", data)
+    return err ? -1 : n
+}
+
+// A listener that uses the emitter that is calling it.
+fn inside() {
+    const bus = new events.EventEmitter()
+    const me = bus.clone()
+
+    // what is added during an emit is called from the next one on
+    const adder = me.clone()
+    bus.on("add", fn(v) {
+        note("adds")
+        adder.on("add", fn(w) { note("added:" + w) })
+    })
+    print(bus.emit("add", "1")?, bus.emit("add", "2")?, bus.emit("add", "3")?, bus.listeners("add"))
+    show("add")
+    bus.off("add")
+
+    // what is removed during an emit is not called any more, also in that emit
+    const remover = me.clone()
+    const first = bus.on("rm", fn(v) { note("first") })
+    bus.on("rm", fn(v) {
+        note("removes")
+        // one that already ran, and the next one
+        note(str(remover.remove(first)) + str(remover.remove(first + 2)))
+    })
+    bus.on("rm", fn(v) { note("never") })
+    bus.on("rm", fn(v) { note("last") })
+    print(bus.emit("rm", "")?, bus.emit("rm", "")?, bus.listeners("rm"))
+    show("remove")
+    bus.off("rm")
+
+    // itself
+    const self1 = me.clone()
+    bus.on("self", fn(v) { note("stays") })
+    count = bus.on("self", fn(v) { note("leaves:" + str(self1.remove(count))) })
+    print(bus.emit("self", "")?, bus.emit("self", "")?, bus.listeners("self"))
+    show("itself")
+
+    // all those of the event, and all
+    const offer = me.clone()
+    bus.on("off", fn(v) { note("off:" + str(offer.off("off"))) })
+    bus.on("off", fn(v) { note("never") })
+    bus.on("other", fn(v) { note("other") })
+    print(bus.emit("off", "")?, bus.emit("off", "")?, bus.listeners("other"))
+    const clearer = me.clone()
+    bus.on("clear", fn(v) { note("clear:" + str(clearer.removeAll())) })
+    bus.on("clear", fn(v) { note("never") })
+    print(bus.emit("clear", "")?, bus.emit("clear", "")?, bus.emit("other", "")?, bus.eventNames())
+    show("off")
+
+    // `once` leaves before it runs: emitting the same event from it does not call it again
+    const again = me.clone()
+    bus.once("again", fn(v) {
+        note("once:" + v)
+        const n, err = again.emit("again", "inner")
+        note(str(n) + str(err == nil))
+    })
+    bus.on("again", fn(v) { note("on:" + v) })
+    print(bus.emit("again", "outer")?, bus.listeners("again"))
+    show("again")
+
+    // an emit inside another, a few levels down
+    const deep = me.clone()
+    bus.on("deep", fn(v) {
+        note(v)
+        if len(v) < 5 {
+            const _, err = deep.emit("deep", v + "+")
+            if err { note("failed") }
+        }
+    })
+    print(bus.emit("deep", "")?)
+    show("deep")
+    print(bus.removeAll())
+    return nil, nil
+}
+
+fn parse(text: str): (int, error) {
+    if text == "" { return 0, error("nothing to parse") }
+    return len(text), nil
+}
+
+fn forward(bus: &events.EventEmitter, data: str): (int, error) { return bus.emit("save", data)? * 10, nil }
+
+// A listener that fails.
+fn failures() {
+    const bus = new events.EventEmitter()
+    bus.on("save", fn(v) { note("before") })
+    bus.onTry("save", fn(v) {
+        note("parsed:" + str(parse(v)?))
+        return nil, nil
+    })
+    bus.on("save", fn(v) { note("after") })
+    print(bus.emit("save", "abc")?)
+
+    // the error comes out of `emit`, with how many were called; the next ones are not
+    const n, err = bus.emit("save", "")
+    print(n, err, err.message)
+    show("fails")
+    const tens, failed = forward(&bus, "")
+    print(tens, failed, forward(&bus, "four")?)
+    show("forward")
+
+    // the emitter is as before, and one of `once` that failed has left
+    bus.onceTry("save", fn(v) { return nil, error("only once") })
+    const m, once = bus.emit("save", "x")
+    print(m, once, bus.listeners("save"), bus.emit("save", "y")?)
+    show("once")
+
+    // the error of an emit inside a listener goes up through the listeners that return it
+    const inner = bus.clone()
+    bus.onTry("outer", fn(v) {
+        note("outer")
+        inner.emit("save", v)?
+        note("never")
+        return nil, nil
+    })
+    const k, up = bus.emit("outer", "")
+    print(k, up)
+    show("nested")
+    print(bus.removeAll())
+    return nil, nil
+}
+
+// Many listeners that come and go: the removed ones leave the lists, and the order stays.
+fn many() {
+    const bus = new events.EventEmitter()
+    const other = new events.EventEmitter()
+    other.on("tick", fn(v) { count += 1000000 })
+    let ids: list<int> = []
+    count = 0
+    for i in 0..2000 { ids.push(bus.on("tick", fn(v) { count += 1 })) }
+    print(bus.emit("tick", "")?, count, bus.listeners("tick"))
+    let gone = 0
+    for i in 0..2000 {
+        if i % 10 != 0 && bus.remove(ids[i]) { gone += 1 }
+    }
+    count = 0
+    print(gone, bus.emit("tick", "")?, count, bus.listeners("tick"), other.emit("tick", "")?, count)
+
+    // a listener that removes the 100 after it, and then adds 3
+    const me = bus.clone()
+    const edit = me.clone()
+    bus.off("tick")
+    count = 0
+    bus.on("n", fn(v) {
+        for i in 0..targets.len() { edit.remove(targets[i]) }
+        for i in 0..3 { edit.on("n", fn(w) { note("new" + w) }) }
+    })
+    for i in 0..100 { targets.push(bus.on("n", fn(v) { count += 1 })) }
+    bus.on("n", fn(v) { note("end" + v) })
+    print(bus.emit("n", "1")?, bus.emit("n", "2")?, count, bus.listeners("n"))
+    show("many")
+    for round in 0..50 {
+        for i in 0..40 { bus.once("r", fn(v) { count += 1 }) }
+        bus.emit("r", "")?
+    }
+    print(count, bus.listeners("r"), bus.removeAll(), other.removeAll())
+    return nil, nil
+}
+
+fn square(n: int, out: chan<int>) { out <- n * n }
+
+// Data that is more than text goes as JSON.
+fn number(text: str): int {
+    const d, bad = std.json.parse(text)
+    if bad { return 0 }
+    const n, err = d.int("")
+    return err ? 0 : n
+}
+
+fn emitter(bus: events.EventEmitter, from: int, done: chan<int>) {
+    let sent = 0
+    for i in 0..100 {
+        const n, err = bus.emit("add", str(from + i))
+        if !err { sent += n }
+    }
+    done <- sent
+}
+
+fn waiter(bus: events.EventEmitter, done: chan<int>) {
+    const n, err = bus.emit("wait", "")
+    done <- err ? -1 : n
+}
+
+// Tasks: an emitter goes to a task as a clone, and all of them see the same listeners.
+fn tasks() {
+    const bus = new events.EventEmitter()
+    count = 0
+    bus.on("add", fn(v) { count += number(v) })
+    const done = chan<int>()
+    for t in 0..8 { fg emitter(bus.clone(), t * 100, done) }
+    let sent = 0
+    for t in 0..8 { sent += <-done ?? 0 }
+    print(sent, count)
+
+    // tasks that compute on other cores give their results to the one that emits
+    const squares = chan<int>(4)
+    for n in 1..21 { fg square(n, squares) }
+    count = 0
+    for n in 1..21 { bus.emit("add", str(<-squares ?? 0))? }
+    print(count)
+
+    // a listener that waits in the middle of an emit: meanwhile another task changes the listeners
+    const gate = chan<int>()
+    const reached = chan<int>()
+    bus.on("wait", fn(v) {
+        note("waits")
+        reached <- 1
+        <-gate
+        note("goes on")
+    })
+    const late = bus.on("wait", fn(v) { note("removed meanwhile") })
+    bus.on("wait", fn(v) { note("last") })
+    fg waiter(bus.clone(), done)
+    <-reached
+    print(bus.remove(late), bus.on("wait", fn(v) { note("added meanwhile") }) > late, bus.listeners("wait"))
+    gate <- 1
+    print(<-done ?? 0)
+    show("waiting")
+    print(bus.removeAll())
+    // the tasks end before the program does
+    select { case <-timeout(5): {} }
+    return nil, nil
+}
+
+fn main() {
+    basics()?
+    names()?
+    shared()?
+    inside()?
+    failures()?
+    many()?
+    tasks()?
+    // from `fogu:std`
+    const bus = new std.events.EventEmitter()
+    bus.once("end", (v) => print(v))
+    print(bus.emit("end", "done")?, bus.emit("end", "done")?)
+}

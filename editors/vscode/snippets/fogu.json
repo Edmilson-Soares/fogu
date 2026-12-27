@@ -12,7 +12,7 @@
   "if else": { "prefix": "ife", "body": ["if ${1:condition} {", "\t$2", "} else {", "\t$0", "}"], "description": "Condition with else" },
   "handle error": { "prefix": "err", "body": ["const ${1:value}, err = ${2:call()}", "if err != nil {", "\t$0", "}"], "description": "Receive a value and its error" },
   "import": { "prefix": "import", "body": ["import { ${2:name} } from \"${1:./module}\""], "description": "Import names from a module" },
-  "import standard module": { "prefix": "importstd", "body": ["import * as ${1|fs,path,system,math,json,http,net,process,time,signal,io,std,test|} from \"fogu:${1}\""], "description": "Import a standard module: import * as fs from \"fogu:fs\"" },
+  "import standard module": { "prefix": "importstd", "body": ["import * as ${1|fs,path,system,math,json,http,net,process,time,signal,events,io,std,test|} from \"fogu:${1}\""], "description": "Import a standard module: import * as fs from \"fogu:fs\"" },
   "test": { "prefix": "test", "body": ["fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "Test for fogu test (in a .test.fg file), with equal from fogu:test" },
   "test file": { "prefix": "testfile", "body": ["import { equal, isTrue } from \"fogu:test\"", "", "fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "A .test.fg file: fogu test runs its functions test_*" },
   "select": { "prefix": "select", "body": ["select {", "\tcase ${1:value} = <-${2:channel}:", "\t\t$0", "\tcase <-timeout(${3:1s}):", "}"], "description": "Wait on several channels" }
