@@ -1,10 +1,10 @@
 struct In {
     items: list<any> = []
-    add(x) { self.items.push(x) }
+    add(x: any) { self.items.push(x) }
 }
 struct Out {
     inner: In = new In()
-    add(x) { self.inner.add(x) }
+    add(x: any) { self.inner.add(x) }
 }
 fn make(): any {
     let o = new Out()

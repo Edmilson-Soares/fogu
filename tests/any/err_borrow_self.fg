@@ -5,7 +5,7 @@ struct P {
     reset(o: &P) { for t in o.tags { self.tags = [] print(t) } }
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     m.p.add("first item " + "a")
     m.p.add("second item " + "b")
     m.p.reset(m.p)

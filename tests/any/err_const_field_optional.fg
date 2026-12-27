@@ -1,6 +1,6 @@
 struct S {
     maybe: any? = nil
-    set(x) { self.maybe = x }
+    set(x: any) { self.maybe = x }
 }
 fn make(): any {
     let s = new S()

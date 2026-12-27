@@ -7,7 +7,7 @@ fn h(p: &mut P, whole: any) {
     }
 }
 fn main() {
-    let m = { p: new P() }
+    let m: any = { p: new P() }
     m.p.add("item " + "one")
     h(m.p, m)
 }

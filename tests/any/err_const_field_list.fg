@@ -1,7 +1,7 @@
 // what a typed field `list<any>` of a struct in a const has is frozen too
 struct S {
     items: list<any> = []
-    add(x) { self.items.push(x) }
+    add(x: any) { self.items.push(x) }
 }
 fn make(): any {
     let s = new S()
