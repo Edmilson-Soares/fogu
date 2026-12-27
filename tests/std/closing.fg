@@ -1,0 +1,82 @@
+// Limits of time, and a server that closes, with many tasks at the same time.
+import * as http from "fogu:http"
+import * as net from "fogu:net"
+import * as time from "fogu:time"
+
+let entered = 0
+
+fn wait(ms: int, silent: chan<int>, out: chan<int>) {
+    const start = time.monotonic()
+    select {
+        case v = <-silent: { out <- 1 }
+        case <-timeout(ms): {
+            const late = (time.monotonic() - start) * 1000.0 - float(ms)
+            // never before its time; how late depends on the machine
+            out <- (late < -1.0 ? 1 : late > 5000.0 ? 2 : 0)
+        }
+    }
+}
+
+fn ask(base: String, limit: int, out: chan<String>) {
+    let c = http.client(base)
+    c.timeout = limit
+    const r, err = c.get("/slow")
+    if err { out <- "error" return }
+    out <- `${r.status} ${r.body}`
+    c.close()
+}
+
+fn count(out: chan<String>, n: int): String {
+    let seen: map<String, int> = {}
+    for i in 0..n {
+        const s = (<-out) ?? "nothing"
+        seen[s] = seen.get(s, 0) + 1
+    }
+    let all: list<String> = []
+    for k, n in seen { all.push(`${n} ${k}`) }
+    return all.join(", ")
+}
+
+fn main() {
+    // 20,000 limits at the same time, of 1 to 200 ms
+    const silent: chan<int> = chan()
+    const out: chan<int> = chan()
+    let start = time.monotonic()
+    for i in 0..20000 { fg wait(1 + i % 200, silent, out) }
+    let seen = [0, 0, 0]
+    for i in 0..20000 { seen[(<-out) ?? 0] += 1 }
+    print("limits:", seen, time.monotonic() - start < 10.0)
+
+    let app = http.server()
+    app.get("/slow", fn(req) {
+        entered += 1
+        time.sleep(300)
+        return http.text("done"), nil
+    })
+    app.listen("127.0.0.1:0")?
+    const base = "http://" + app.addr()
+    const answers: chan<String> = chan()
+
+    // the client gives up first: each one gets an error, and the server goes on
+    start = time.monotonic()
+    for i in 0..100 { fg ask(String(base), 50, answers) }
+    print("given up:", count(answers, 100), time.monotonic() - start < 5.0)
+
+    // the server closes while it works: who entered is answered, and `close` waits for them
+    for i in 0..1000 {
+        if entered == 100 { break }
+        time.sleep(10)
+    }
+    for i in 0..100 { fg ask(String(base), 9000, answers) }
+    for i in 0..1000 {
+        if entered == 200 { break }
+        time.sleep(10)
+    }
+    print("entered:", entered)
+    start = time.monotonic()
+    app.close()
+    print("closed:", time.monotonic() - start < 9.0)
+    print("answered:", count(answers, 100))
+    fg ask(String(base), 1000, answers)
+    print("after:", count(answers, 1))
+}

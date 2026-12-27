@@ -1,0 +1,37 @@
+// The server of bench/soak.py: usage: server <port>
+import * as http from "fogu:http"
+import * as process from "fogu:process"
+import * as time from "fogu:time"
+
+fn main() {
+    let app = http.server()
+    app.setMaxBody(200000)
+    app.get("/echo/:id", fn(req) {
+        let text = ""
+        for i in 0..50 { text += req.params["id"] + "," }
+        return http.text(text), nil
+    })
+    app.post("/size", fn(req) { return http.text(str(len(req.body))), nil })
+    app.get("/big", fn(req) { return http.text("0123456789".repeat(30000)), nil })
+    app.get("/slow", fn(req) {
+        const t = fg work(20)
+        const v, err = <-t
+        if err { return nil, err }
+        return http.text(v), nil
+    })
+    app.get("/broken", fn(req) {
+        const t = fg work(-1)
+        const v, err = <-t
+        if err { return nil, err }
+        return http.text(v), nil
+    })
+    app.listen("127.0.0.1:" + process.args[0])?
+    print("ready")
+    while true { time.sleep(60000) }
+}
+
+fn work(ms: int): (String, error) {
+    if ms < 0 { return nil, error("on purpose") }
+    time.sleep(ms)
+    return "done", nil
+}

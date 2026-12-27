@@ -1,0 +1,44 @@
+// A client that never ends: usage: client <port>. It goes on when the server goes away, and connects again.
+import * as http from "fogu:http"
+import * as process from "fogu:process"
+import * as time from "fogu:time"
+
+fn ask(base: String, who: int, counts: chan<int>) {
+    let c = http.client(base)
+    c.timeout = 3000
+    let n = 0
+    while true {
+        n += 1
+        const id = `${who}-${n}`
+        const r, err = c.get("/echo/" + id)
+        if err {
+            counts <- 1
+            time.sleep(50)
+        } else {
+            // 2: an answer that is not the one of this request, which can never be
+            counts <- (r.status == 200 && r.body == (id + ",").repeat(50) ? 0 : 2)
+            time.sleep(5)
+        }
+        if n % 200 == 0 {
+            c.close()
+            c = http.client(base)
+            c.timeout = 3000
+        }
+    }
+}
+
+fn main() {
+    const base = "http://127.0.0.1:" + process.args[0]
+    const counts: chan<int> = chan()
+    for i in 0..20 { fg ask(String(base), i, counts) }
+    let seen = [0, 0, 0]
+    let last = time.monotonic()
+    while true {
+        const k = (<-counts) ?? 0
+        seen[k] += 1
+        if time.monotonic() - last > 1.0 {
+            last = time.monotonic()
+            process.stdout.write(`${seen[0]} ${seen[1]} ${seen[2]}\n`)
+        }
+    }
+}
