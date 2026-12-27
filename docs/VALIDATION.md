@@ -630,7 +630,7 @@ They are not in the tag `v0.9.0`: the scripts entered `main` after it. They were
 
 In the second, 45,159 connections went away in the middle. The blocks do not rise, but **the memory of the process does**: by 52, 16, 28 and 16 KB from one count to the next, 112 KB in all.
 
-In one more run of 50 s with `--tls`, `vmmap` was compared between the first count and the fourth: 1460 to 1588 KB, 128 KB more. Of these, 48 KB are three more stacks of tasks, which each core keeps to use again, up to 64 (`SPARE`, in `crates/fogu-std/src/runtime/task.rs`). The other 80 KB are pages of the allocator of the system that hold nothing in use: the bytes in use rose by 1 KB. The stacks have a limit; that the pages of the allocator stop growing was **not** shown.
+In one more run of 50 s with `--tls`, `vmmap` was compared between the first count and the fourth: 1460 to 1588 KB, 128 KB more. Of these, 48 KB are three more stacks of tasks, which each core keeps to use again, up to 64 (`SPARE`, in `crates/fogu-std/src/runtime/task.rs`). The other 80 KB are pages of the allocator of the system that hold nothing in use: the bytes in use rose by 1 KB. The stacks have a limit; that the pages of the allocator stop growing was **not** shown. A run with a load that does not change, then a rest, is still to be made.
 
 ### `select` with a time limit
 
@@ -643,7 +643,7 @@ In one more run of 50 s with `--tls`, `vmmap` was compared between the first cou
 | 4 | 100,000 | 808, 828, 829, 812, 818, 812, 811 | 812 | 808 to 829 |
 | 4 | 200,000 | 1037, 1052, 1615, 1036, 1459, 1481, 1039 | 1052 | 1036 to 1615 |
 
-With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; why was not looked into. Two sizes do not show how the time grows beyond them.
+With one core, twice the tasks take twice the time (1.9). With 4 cores and 200,000 tasks the runs fall into two groups, near 1.04 and near 1.5 seconds; why is not known, and contention is only one of the possible reasons. A task does not change core once it started, so that is not one. Two sizes do not show how the time grows beyond them.
 
 ## Evidence
 
