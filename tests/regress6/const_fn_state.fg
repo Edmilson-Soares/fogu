@@ -7,7 +7,7 @@ fn counter() {
 }
 fn collector() {
     let seen: any = []
-    return fn(x) { seen.push(x) return len(seen) }
+    return fn(x: any) { seen.push(x) return len(seen) }
 }
 const c: any = { count: counter(), keep: collector() }
 
