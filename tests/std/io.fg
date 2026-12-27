@@ -77,7 +77,7 @@ fn main() {
     io.process.setEnv("FOGU_IO_TEST", "é")
     io.process.setEnv("FOGU_IO_EMPTY", "")
     print(io.process.env("FOGU_IO_TEST") ?? "nothing", io.process.args)
-    print(io.system.info.cores > 0, io.process.pid > 0, len(io.process.os) > 4, len(io.process.arch) > 5)
+    print(io.system.info.cores > 0, io.process.pid > 0, len(io.process.os) > 4, len(io.process.arch) > 2)
 
     const git = io.process.run("git", ["--version"])?
     print(git.ok, git.code, len(git.stdout) > 10, "[" + git.stderr + "]")

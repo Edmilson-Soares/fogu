@@ -1,6 +1,6 @@
 fn counter() {
     let xs = []
-    return fn(x) { xs.push(x) return len(xs) }
+    return fn(x: any) { xs.push(x) return len(xs) }
 }
 fn main() {
     let f = counter()
