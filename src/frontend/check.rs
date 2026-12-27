@@ -2833,7 +2833,10 @@ impl<'a> Checker<'a> {
     }
 
     fn coalesce(&mut self, fr: &mut Frame, a: &Expr, b: &Expr, span: Span) -> R<TExpr> {
-        let x = self.raw(fr, a)?;
+        // `x ?? y` takes `x` as it was declared, also where it is known not to be nil; for `x.name ?? y`, what is known
+        // of `x` is needed to read its field
+        let inside = matches!(a.kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::MethodCall(..));
+        let x = if inside { self.value(fr, a)? } else { self.raw(fr, a)? };
         let Type::Optional(inner) = x.ty else {
             return fail(format!("'??' needs a value that may be nil on the left, got {}", x.ty.name()), a.span);
         };
