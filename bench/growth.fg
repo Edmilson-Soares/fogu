@@ -1,0 +1,43 @@
+// B07: three operations whose cost grows with the square of the size.
+// The clock is the one that does not count the time in which the machine sleeps.
+// usage: fogu build -O2 bench/growth.fg -o growth && ./growth
+import * as time from "fogu:time"
+
+fn join(n: int): int {
+    let s = ""
+    for i in 0..n { s += "abcdefghij" }
+    return len(s)
+}
+
+fn slices(s: str, n: int): int {
+    let t = 0
+    for i in 0..n { t += len(s.slice(i, i + 1)) }
+    return t
+}
+
+fn removes(n: int): int {
+    let m: map<int, int> = {}
+    for i in 0..n { m[i] = i }
+    for i in 0..n { m.remove(i) }
+    return len(m)
+}
+
+fn main() {
+    print("operation, n, result, ms")
+    for n in [20000, 40000, 80000] {
+        const t = time.monotonic()
+        const r = join(n)
+        print("text +=", n, r, int((time.monotonic() - t) * 1000.0))
+    }
+    for n in [20000, 40000, 80000] {
+        const s = "abcdefghij".repeat(n / 10)
+        const t = time.monotonic()
+        const r = slices(s, n)
+        print("slice", n, r, int((time.monotonic() - t) * 1000.0))
+    }
+    for n in [2000, 4000, 8000] {
+        const t = time.monotonic()
+        const r = removes(n)
+        print("map.remove", n, r, int((time.monotonic() - t) * 1000.0))
+    }
+}
