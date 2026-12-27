@@ -360,6 +360,8 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
+| Minor | After `if c != nil`, with `c` a `T?`, comparing a field of `c` with `nil` is refused: `c.name == nil` gives `this value may be nil: check it with 'if x != nil' first`. `c.name ?? "x"` works. Found while 0.9.1 was checked; 0.9.0 has it too | open, for 0.9.2 |
+| Minor | `cargo test --test compiler` without `--release` ends with a stack overflow on macOS x86_64, in `robust::long_expressions_inside_parentheses_fit_in_the_stack`: code without optimization uses more of the stack. The sources of 0.9.0 do the same. With `--release`, as the compiler is published, the 133 tests pass | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
@@ -739,6 +741,29 @@ A task that begins needs a stack. Each core keeps up to 64 (`SPARE`, in `runtime
 The probability of such a difference by chance is 0.5% (Fisher, one side). Before it there was a trial of 10 runs each, with 2 slow ones and none. A first series of 40 is not counted, since the computer went to sleep in the middle; it had 16 and 8. So the stacks are a cause, and not the only one: 3 runs were slow with 1024 too.
 
 **It was left as it is.** Four cores that keep 1024 stacks may hold some 64 MB after many tasks, where now they hold 4. That is a choice between time and memory for a version that changes the runtime, not for 0.9.1. Only seen on macOS; Linux and Windows were not measured.
+
+## 15. The candidate of 0.9.1
+
+**What was tested.** The compiler of commit `fff0a55`, sha256 of the executable `c75f0157abbd799d83953d7b622bff81d8a06463011cc3ab9e45b1c20585a3c9`, on the machine of section 12, on 27 December 2026. What came after it in the branch changes only this page. The whole CI passed on the same commit: run [52161660183](https://github.com/Edmilson-Soares/fogu/actions/runs/52161660183), every job the first time, among them the one that installs the extension in VS Code.
+
+| Check | Result |
+|---|---|
+| suites `m1` to `m5` and `tests/std` | 0 failures |
+| `scripts/guard.sh` | 133 programs with guarded memory, 0 failures, after one was repeated (below) |
+| `scripts/leaks.sh` | 117 programs, 0 failures |
+| `scripts/same.py` | 200 programs, 0 differences |
+| `scripts/err-modes.sh` | 51 programs, 408 runs: 49 OK, 2 KNOWN, 0 DIFF, 0 WRONG, 0 TIMEOUT |
+| `scripts/repeat.sh --times 5` | 5 programs with each of 1 to 16 cores: 400 of 400 |
+| `scripts/fuzz.py --seed 2 --count 100` | 62 ran, 38 refused, 0 failures |
+| `scripts/arith.py --seed 4 --count 200` | 200 operations, 0 bad |
+| `cargo test --release --test compiler`; `--lib`; `-p fogu-std` | 133 tests, and the other two without failures |
+
+**What did not pass at first.**
+
+- `tests/std/closing` with guarded memory: 186 requests had entered and not 200, when the program stopped waiting for them. Four of these checks ran at the same time and the computer went to sleep in the middle. Alone it passed 3 times of 3, and all of `tests/std` passed again on a free machine.
+- `cargo test --test compiler` without `--release`: the stack overflow in the list of section 6. It is not new: the sources of 0.9.0 do the same.
+
+The network for hours was not run again: the runtime differs from that of 0.9.0 only in what is compiled for the detector of races.
 
 ## Evidence
 
