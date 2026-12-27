@@ -1,0 +1,1 @@
+interface A { go() } struct Rock { weight: int = 1 } struct H { a: A = new Rock() } fn main() { const h = new H() }

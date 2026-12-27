@@ -1,0 +1,1 @@
+interface A { go() } fn f(n: A) { } fn main() { f(nil) }

@@ -1,0 +1,1 @@
+interface A { go(x: int) } struct Rock { go(x: str) { } } fn f(n: A) { } fn main() { f(new Rock()) }

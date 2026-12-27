@@ -152,6 +152,7 @@ pub fn demangle(s: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
+    Interface,
     Fn,
     Struct,
     /// A `shared struct`.
@@ -579,6 +580,9 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
     for s in &p.structs {
         add(&s.name, if s.shared.is_some() { Kind::Shared } else { Kind::Struct }, s.span)?;
     }
+    for s in &p.interfaces {
+        add(&s.name, Kind::Interface, s.span)?;
+    }
     for f in &p.functions {
         add(&f.name, Kind::Fn, f.span)?;
     }
@@ -602,6 +606,7 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
 fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
+        interfaces: Vec::new(),
         externs: Vec::new(),
         functions: Vec::new(),
         main: Vec::new(),
@@ -703,6 +708,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             }
         }
         all.structs.extend(p.structs);
+        all.interfaces.extend(p.interfaces);
         all.functions.extend(p.functions);
         mains.push(p.main);
     }
@@ -711,6 +717,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let reached = reachable(roots, inner);
     let keep = |name: &str| reached.contains(name) || !standard.contains(name);
     all.structs.retain(|s| keep(&s.name));
+    all.interfaces.retain(|s| keep(&s.name));
     all.functions.retain(|f| keep(&f.name));
     all.externs.retain(|f| keep(&f.name));
     all.main.retain(|s| {
@@ -949,13 +956,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared) => out.push_str(shared_type(&s.target)),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared) => out.push_str(shared_type(&s.target)),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
                     _ => out.push_str(word),
                 }
             }
@@ -967,8 +974,11 @@ impl Resolver<'_> {
     /// Also says what each declaration refers to: the name of the declaration, and those names.
     fn program(&mut self, p: &mut Program) -> R<Uses> {
         let mut all = Uses::new();
-        for s in &mut p.structs {
+        for s in p.structs.iter_mut().chain(&mut p.interfaces) {
             s.name = self.own[&s.name].target.clone();
+            for e in &mut s.embeds {
+                self.ty(e)?;
+            }
             for f in &mut s.fields {
                 if let Some(t) = &mut f.ty {
                     self.ty(t)?;
@@ -1177,6 +1187,7 @@ impl Resolver<'_> {
                 if let Some(s) = self.member(object, field, span)? {
                     match s.kind {
                         Kind::Const | Kind::Let => e.kind = ExprKind::Var(s.target),
+                        Kind::Interface => return fail(format!("'{field}' is an interface, which is only for types"), span),
                         Kind::Struct => return fail(format!("'{field}' is a struct: create it with 'new'"), span),
                         Kind::Shared => return fail(format!("'{field}' is a type: {field}() creates one"), span),
                         Kind::Fn | Kind::Extern => return fail(format!("'{field}' is a function: call it"), span),

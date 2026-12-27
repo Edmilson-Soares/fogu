@@ -1,0 +1,1 @@
+interface A { embed B } interface B { x: int } struct S { x: int = 1 } fn f(a: A) { } fn main() { f(new S()) }

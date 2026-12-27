@@ -7,10 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
 
-/// Fogu 0.8 reserved words that are not implemented yet.
-const NOT_YET: [&str; 2] = ["interface", "embed"];
-const KEYWORDS: [&str; 24] =
-    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "match", "defer", "true", "false"];
+const KEYWORDS: [&str; 26] =
+    ["import", "export", "chan", "struct", "interface", "embed", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "match", "defer", "true", "false"];
 
 pub struct Parser {
     toks: Vec<Token>,
@@ -51,7 +49,7 @@ const EQUALITY: u8 = 4;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser::new(toks);
-    let mut prog = Program { structs: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -64,6 +62,8 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
             p.export(&mut prog)?;
         } else if p.is_word("struct") {
             prog.structs.push(p.struct_decl()?);
+        } else if p.is_word("interface") {
+            prog.interfaces.push(p.interface_decl()?);
         } else if p.at_shared() {
             prog.structs.push(p.shared_decl()?);
         } else if p.is_word("extern") {
@@ -167,7 +167,6 @@ impl Parser {
     fn ident(&mut self) -> R<(String, Span)> {
         let span = self.span();
         match self.peek().clone() {
-            Tok::Ident(s) if NOT_YET.contains(&s.as_str()) => self.error(format!("`{s}` is not supported yet")),
             Tok::Ident(s) if KEYWORDS.contains(&s.as_str()) => self.error(format!("`{s}` is a reserved word")),
             Tok::Ident(s) => {
                 self.bump();
@@ -274,6 +273,9 @@ impl Parser {
             let name = if self.is_word("struct") {
                 prog.structs.push(self.struct_decl()?);
                 prog.structs.last().unwrap().name.clone()
+            } else if self.is_word("interface") {
+                prog.interfaces.push(self.interface_decl()?);
+                prog.interfaces.last().unwrap().name.clone()
             } else if self.at_shared() {
                 prog.structs.push(self.shared_decl()?);
                 prog.structs.last().unwrap().name.clone()
@@ -584,14 +586,15 @@ impl Parser {
 
     fn struct_body(&mut self, name: String, start: Span) -> R<Struct> {
         self.expect("{")?;
-        let mut s = Struct { name, fields: Vec::new(), ctor: None, methods: Vec::new(), shared: None, span: start };
+        let mut s = Struct { name, fields: Vec::new(), embeds: Vec::new(), ctor: None, methods: Vec::new(), shared: None, span: start };
         loop {
             self.semicolons();
             if self.eat("}") {
                 return Ok(s);
             }
-            if self.is_word("embed") {
-                return self.error("`embed` is not supported yet");
+            if let Some(other) = self.embed()? {
+                s.embeds.push(other);
+                continue;
             }
             if self.is_word("fn") {
                 s.methods.push(self.function()?);
@@ -605,7 +608,60 @@ impl Parser {
                 let (field, span) = self.ident()?;
                 let ty = if self.eat(":") { Some(self.type_name()?) } else { None };
                 let default = if self.eat("=") { Some(self.expr()?) } else { None };
-                s.fields.push(FieldDecl { name: field, ty, default, span });
+                s.fields.push(FieldDecl { name: field, ty, needs: None, default, span });
+            }
+        }
+    }
+
+    /// `embed Other`, in a struct or an interface.
+    fn embed(&mut self) -> R<Option<(String, Span)>> {
+        if !self.is_word("embed") {
+            return Ok(None);
+        }
+        self.bump();
+        let (mut name, mut span) = self.ident()?;
+        while self.eat(".") {
+            let (part, at) = self.ident()?;
+            (name, span) = (format!("{name}.{part}"), span.to(at));
+        }
+        Ok(Some((name, span)))
+    }
+
+    /// `interface Name { method(x: int): str, field: int }`
+    fn interface_decl(&mut self) -> R<Struct> {
+        let start = self.span();
+        self.bump();
+        let (name, _) = self.ident()?;
+        if self.is("<") {
+            return self.error("generic interfaces are not supported yet");
+        }
+        self.expect("{")?;
+        let mut s = Struct { name, fields: Vec::new(), embeds: Vec::new(), ctor: None, methods: Vec::new(), shared: None, span: start };
+        loop {
+            while self.eat(";") || self.eat(",") {}
+            if self.eat("}") {
+                return Ok(s);
+            }
+            if let Some(other) = self.embed()? {
+                s.embeds.push(other);
+                continue;
+            }
+            self.eat_word("fn");
+            let (name, span) = self.ident()?;
+            if self.is("(") {
+                let params = self.parameters()?;
+                let ret = if self.eat(":") { Some(self.return_type()?) } else { None };
+                if self.is("{") {
+                    return self.error("a method of an interface has no body: each struct has its own");
+                }
+                s.methods.push(Function { name, params, ret, needs: None, body: Vec::new(), short: false, span });
+            } else {
+                self.expect(":")?;
+                let ty = Some(self.type_name()?);
+                if self.is("=") {
+                    return self.error("a field of an interface has no value: each struct has its own");
+                }
+                s.fields.push(FieldDecl { name, ty, needs: None, default: None, span });
             }
         }
     }
@@ -622,7 +678,7 @@ impl Parser {
         while !self.is(")") {
             let (name, span) = self.ident()?;
             self.expect(":")?;
-            params.push(Param { name, ty: Some(self.type_name()?), default: None, rest: false, span });
+            params.push(Param { name, ty: Some(self.type_name()?), needs: None, default: None, rest: false, span });
             if !self.eat(",") {
                 break;
             }
@@ -650,7 +706,7 @@ impl Parser {
         let span = start.to(self.prev_span());
         let body = self.apart(Self::block)?;
         self.aliases.truncate(hidden);
-        Ok(Function { name, params, ret, body, short: false, span })
+        Ok(Function { name, params, ret, needs: None, body, short: false, span })
     }
 
     /// Is this `(` the start of `(a, b) => ...`?
@@ -712,7 +768,7 @@ impl Parser {
             self.apart(Self::block)?
         };
         self.aliases.truncate(hidden);
-        Ok(Function { name: "fn".into(), params, ret: None, body, short, span })
+        Ok(Function { name: "fn".into(), params, ret: None, needs: None, body, short, span })
     }
 
     fn parameters(&mut self) -> R<Vec<Param>> {
@@ -735,7 +791,7 @@ impl Parser {
                     return Err(Diagnostic::new(format!("'{name}' needs a value too: '{}', before it, has one", before.name), span));
                 }
             }
-            params.push(Param { name, ty, default, rest, span });
+            params.push(Param { name, ty, needs: None, default, rest, span });
             if rest && !self.is(")") {
                 return Err(Diagnostic::new("'...' is only for the last parameter, which has no value of its own", span));
             }

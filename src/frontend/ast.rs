@@ -176,6 +176,8 @@ pub struct SelectCase {
 pub struct Param {
     pub name: String,
     pub ty: Option<(String, Span)>,
+    /// The interface in its type, which the checker moves here: it takes any type that satisfies it.
+    pub needs: Option<(String, Span)>,
     /// What it has when a call does not give it.
     pub default: Option<Expr>,
     /// `...xs: int`: a list with the arguments from here on.
@@ -188,6 +190,8 @@ pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Option<(String, Span)>,
+    /// The same as in a parameter, for what it returns.
+    pub needs: Option<(String, Span)>,
     pub body: Vec<Stmt>,
     /// `(x) => value`: the body is only the `return` of the value.
     pub short: bool,
@@ -198,6 +202,7 @@ pub struct Function {
 pub struct FieldDecl {
     pub name: String,
     pub ty: Option<(String, Span)>,
+    pub needs: Option<(String, Span)>,
     pub default: Option<Expr>,
     pub span: Span,
 }
@@ -206,6 +211,8 @@ pub struct FieldDecl {
 pub struct Struct {
     pub name: String,
     pub fields: Vec<FieldDecl>,
+    /// `embed Other`: it has its fields and methods.
+    pub embeds: Vec<(String, Span)>,
     /// The `new` method.
     pub ctor: Option<Function>,
     pub methods: Vec<Function>,
@@ -226,6 +233,8 @@ pub struct Extern {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub structs: Vec<Struct>,
+    /// Their methods have no body.
+    pub interfaces: Vec<Struct>,
     pub externs: Vec<Extern>,
     pub functions: Vec<Function>,
     /// Top-level `let` and `const`; in the linked program, followed by the body of `main`.

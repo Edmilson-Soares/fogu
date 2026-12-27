@@ -1,0 +1,1 @@
+interface A { go() } fn f(a: map<str, A>) { } fn main() { }

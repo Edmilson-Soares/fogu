@@ -1,0 +1,63 @@
+interface Shape {
+    area(): float
+    scale(factor: float)
+}
+interface Named { name: String }
+interface Figure {
+    embed Shape
+    embed Named,
+    fn describe(): String;
+}
+struct Square {
+    name: String = "square"
+    side: float = 2.0
+    area(): float { return self.side * self.side }
+    scale(factor: float) { self.side = self.side * factor }
+    describe(): String { return `${self.name} ${self.area()}` }
+}
+struct Circle {
+    name: String = "circle"
+    r: float = 1.0
+    area(): float { return 3.0 * self.r * self.r }
+    scale(factor: float, around: int = 0) { self.r = self.r * factor }
+    describe(): String { return `${self.name} ${self.area()}` }
+}
+fn total(shapes: list<Shape>): float {
+    let sum = 0.0
+    for s in shapes { sum += s.area() }
+    return sum
+}
+fn grow(f: &mut Figure): String {
+    f.scale(2.0)
+    return f.describe()
+}
+fn show(f: Figure): String { return f.describe() }
+fn both(a: &Shape, b: Shape): float { return a.area() + b.area() }
+fn make(round: bool): Named { return new Circle() }
+fn load(n: int): (Named, error) {
+    if n < 0 { return nil, error("negative") }
+    return new Square(), nil
+}
+struct Holder {
+    shape: Shape = new Square()
+    area(): float { return self.shape.area() }
+}
+fn main() {
+    print(total([new Square(), new Square()]), total([new Circle()]))
+    let q = new Square()
+    // it is not moved: the function looks at it
+    print(grow(&mut q))
+    print(show(new Circle()), show(q), q.side, both(q, new Circle()))
+    let n: Named = new Square()
+    print(n.name, make(true).name)
+    const s, err = load(1)
+    if err != nil { print(err) return }
+    print(s.name)
+    const _, bad = load(-1)
+    print(bad)
+    const h = new Holder()
+    print(h.area())
+    // what an `any` has is looked for when the program runs
+    const a: any = new Circle()
+    print(show(a))
+}

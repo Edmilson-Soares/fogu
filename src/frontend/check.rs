@@ -668,6 +668,10 @@ struct Frame {
     prologue: Vec<TStmt>,
     /// What the blocks inside the statement being checked assign to.
     loose: Vec<usize>,
+    /// Locals whose type is an interface, or a list of one: only what it says can be used.
+    contracts: HashMap<usize, usize>,
+    /// The variable of a `for` over one of those lists, before it is declared.
+    coming: Option<(String, usize)>,
 }
 
 /// `defer`: what each way out of the function does after that point.
@@ -753,9 +757,93 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name) || (name != "bool" && name != "buffer" && name != "task" && !is_any(name) && type_from_name(name).is_some())
 }
 
+/// Copies to each struct the fields and methods of those that it embeds, except the ones that it has.
+fn embedded(source: &Program) -> R<Program> {
+    let mut prog = source.clone();
+    for i in 0..prog.structs.len() {
+        let mut st = prog.structs[i].clone();
+        for (name, span) in std::mem::take(&mut st.embeds).into_iter().rev() {
+            let Some(base) = prog.structs[..i].iter().find(|s| s.name == name && s.shared.is_none()) else {
+                return fail(format!("'embed' needs a struct declared before this one, not '{name}'"), span);
+            };
+            let taken = |n: &str| st.fields.iter().any(|f| f.name == n) || st.methods.iter().any(|m| m.name == n);
+            let fields: Vec<FieldDecl> = base.fields.iter().filter(|f| !taken(&f.name)).cloned().collect();
+            let methods: Vec<Function> = base.methods.iter().filter(|m| !taken(&m.name)).cloned().collect();
+            st.fields.splice(0..0, fields);
+            st.methods.extend(methods);
+        }
+        prog.structs[i] = st;
+    }
+    Ok(prog)
+}
+
+/// Does a type, as it is written, have the name of an interface?
+fn names_interface(t: &(String, Span), interfaces: &[Struct]) -> bool {
+    !interfaces.is_empty() && words(&t.0).any(|w| interfaces.iter().any(|i| i.name == w))
+}
+
+fn words(ty: &str) -> impl Iterator<Item = &str> {
+    ty.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+}
+
+/// `Shape`, `&Shape`, `&mut Shape`, `list<Shape>` or, for a result, `(Shape,error)`: the part of the type around
+/// the interface, and which one it is.
+fn interface_in<'a>(ty: &'a str, interfaces: &[Struct]) -> Option<(&'a str, usize)> {
+    let (around, name) = if let Some(t) = ty.strip_prefix("&mut ") {
+        ("&mut", t)
+    } else if let Some(t) = ty.strip_prefix('&') {
+        ("&", t)
+    } else if let Some(t) = ty.strip_prefix("list<").and_then(|t| t.strip_suffix('>')) {
+        ("list", t)
+    } else if let Some(t) = ty.strip_prefix('(').and_then(|t| t.strip_suffix(",error)")) {
+        ("pair", t)
+    } else {
+        ("", ty)
+    };
+    interfaces.iter().position(|i| i.name == name).map(|i| (around, i))
+}
+
+/// An interface that is the type of something: the type comes from the value, which has to satisfy it.
+fn take_interface(ty: &mut Option<(String, Span)>, interfaces: &[Struct], places: &[&str]) -> R<Option<(String, Span)>> {
+    let Some(t) = ty.as_ref().filter(|t| names_interface(t, interfaces)) else { return Ok(None) };
+    match interface_in(&t.0, interfaces) {
+        Some((around, _)) if places.contains(&around) => Ok(ty.take()),
+        _ => Err(Diagnostic::new(format!("an interface cannot be used as in '{}' yet", t.0), t.1)
+            .with_note("it is for a parameter, a result or a variable: Shape, &Shape, &mut Shape or list<Shape>")),
+    }
+}
+
+fn open_types(f: &mut Function, interfaces: &[Struct]) -> R<()> {
+    for p in &mut f.params {
+        p.needs = take_interface(&mut p.ty, interfaces, if p.rest { &[] } else { &["", "&", "&mut", "list"] })?;
+        if let (Some(needs), Some(d)) = (&p.needs, &p.default) {
+            if matches!(d.kind, ExprKind::Nil) {
+                return fail(format!("'nil' does not fit in {}, which is an interface", needs.0), d.span);
+            }
+        }
+    }
+    f.needs = take_interface(&mut f.ret, interfaces, &["", "list", "pair"])?;
+    Ok(())
+}
+
 pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
+    let mut source = embedded(source)?;
+    let interfaces = source.interfaces.clone();
+    for f in &mut source.functions {
+        open_types(f, &interfaces)?;
+    }
+    for s in &mut source.structs {
+        s.ctor.iter_mut().chain(&mut s.methods).try_for_each(|f| open_types(f, &interfaces))?;
+        for f in &mut s.fields {
+            f.needs = take_interface(&mut f.ty, &interfaces, &[""])?;
+            if let (Some(needs), None) = (&f.needs, &f.default) {
+                return fail(format!("field '{}' needs a default value, which gives it its type: '{}' is an interface", f.name, needs.0), f.span);
+            }
+        }
+    }
+    let source = &source;
     let mut type_names = HashSet::new();
-    for st in &source.structs {
+    for st in source.structs.iter().chain(&source.interfaces) {
         if is_builtin(&st.name) || st.name == "bool" || st.name == "String" || !type_names.insert(st.name.as_str()) {
             return fail(format!("'{}' is already declared", st.name), st.span);
         }
@@ -918,6 +1006,10 @@ fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)
                 },
                 (None, None) => Type::Any,
             };
+            if let (Some(needs), false) = (&f.needs, matches!(ty, Type::Struct(..))) {
+                let d = f.default.as_ref().map_or(f.span, |d| d.span);
+                return fail(format!("the value of field '{}' has to be 'new Name()', which gives it its type: '{}' is an interface", f.name, needs.0), d);
+            }
             match ty {
                 Type::Task(_) => return Err(no_place("a field cannot be the handle of a task".into(), f.span)),
                 Type::Str | Type::Ref(..) | Type::Unknown => {
@@ -958,7 +1050,7 @@ fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)
             let mut f = f.clone();
             f.name = format!("{}.{}", st.name, f.name);
             let this = format!("&{}{}", if mutable { "mut " } else { "" }, st.name);
-            f.params.insert(0, Param { name: "self".into(), ty: Some((this, f.span)), default: None, rest: false, span: f.span });
+            f.params.insert(0, Param { name: "self".into(), ty: Some((this, f.span)), needs: None, default: None, rest: false, span: f.span });
             prog.functions.push(f);
             prog.functions.len() - 1
         };
@@ -1654,6 +1746,11 @@ pub fn is_place(e: &TExpr) -> bool {
     }
 }
 
+/// What keeps a value of this type: a view of a text becomes a text.
+fn text_owner(t: Type) -> Type {
+    if t == Type::Str { Type::String } else { t }
+}
+
 /// Structs, functions and references are not printed, nor what has them.
 fn printable(t: Type) -> bool {
     match t {
@@ -1841,6 +1938,13 @@ impl<'a> Checker<'a> {
     fn run(&mut self) -> R<TFunction> {
         let prog = self.prog;
         let mut fr = Frame { scopes: vec![HashMap::new()], base: 1, ..Frame::default() };
+        for (st, info) in prog.structs.iter().zip(&self.structs) {
+            for (f, (_, ty, _)) in st.fields.iter().zip(&info.fields) {
+                if let Some(needs) = &f.needs {
+                    self.satisfies(*ty, needs, f.default.as_ref().map_or(f.span, |d| d.span))?;
+                }
+            }
+        }
         let mut body = self.stmts(&mut fr, &prog.main)?;
         body.splice(0..0, std::mem::take(&mut fr.prologue));
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
@@ -1858,6 +1962,114 @@ impl<'a> Checker<'a> {
         }
         let (locals, boxed) = (fr.locals, fr.boxed);
         Ok(TFunction { name: "main".into(), params: Vec::new(), ret: Type::Unit, locals, boxed, body })
+    }
+
+    /// A value of the type `ty` is where the interface in `needs` is.
+    fn satisfies(&self, ty: Type, needs: &(String, Span), span: Span) -> R<()> {
+        // what an `any` has is only known when the program runs
+        let unknown = |t: Type| matches!(t, Type::Unknown | Type::Any);
+        let ty = if let Type::Fallible(t) = ty { *t } else { ty };
+        if unknown(ty.inner_ref()) {
+            return Ok(());
+        }
+        let (around, wanted) = interface_in(&needs.0, &self.prog.interfaces).expect("checked when it was declared");
+        if around == "&mut" && !matches!(ty, Type::Ref(true, _)) {
+            return fail(format!("type mismatch: expected {}, got {}", needs.0, ty.name()), span);
+        }
+        let ty = match (around, ty.inner_ref()) {
+            ("list", t) => match t.element() {
+                Some(e) if unknown(e) => return Ok(()),
+                Some(e) => e,
+                None => return fail(format!("type mismatch: expected {}, got {}", needs.0, ty.name()), span),
+            },
+            (_, t) => t,
+        };
+        let needs = &self.prog.interfaces[wanted].name;
+        let Type::Struct(id, name) = ty else {
+            return fail(format!("{} does not satisfy '{needs}', which is an interface", ty.name()), span);
+        };
+        let (fields, methods) = self.requirements(wanted)?;
+        let st = &self.structs[id as usize];
+        let lacks = |what: String| fail(format!("'{name}' does not satisfy '{needs}': {what}"), span);
+        for f in fields {
+            let Some((_, has, _)) = st.fields.iter().find(|g| g.0 == f.name) else {
+                return lacks(format!("it has no field '{}'", f.name));
+            };
+            match &f.ty {
+                Some(t) if names_interface(t, &self.prog.interfaces) => self.satisfies(*has, t, span)?,
+                Some(t) if text_owner(annotation(t, &self.names)?) != *has => {
+                    return lacks(format!("its field '{}' is {}, and not {}", f.name, has.name(), t.0));
+                }
+                _ => {}
+            }
+        }
+        for m in methods {
+            let Some(&(has, _)) = st.methods.get(&m.name) else {
+                return lacks(format!("it has no method '{}'", m.name));
+            };
+            let has = &self.prog.functions[has];
+            // the first parameter is `self`
+            let (params, rest) = (&has.params[1..], has.params.iter().any(|p| p.rest));
+            let wanted = m.params.iter().filter(|p| !p.rest).count();
+            let least = params.iter().filter(|p| p.default.is_none() && !p.rest).count();
+            if wanted < least || (wanted > params.len() && !rest) {
+                return lacks(format!("its method '{}' cannot take {wanted} argument(s)", m.name));
+            }
+            let typed = |t: &Option<(String, Span)>| match t {
+                Some(t) if !names_interface(t, &self.prog.interfaces) => return_type(t, &self.names).map(Some),
+                _ => Ok(None),
+            };
+            let pairs = params.iter().zip(&m.params).filter(|(a, b)| !a.rest && !b.rest);
+            for (a, b) in pairs {
+                if let (Some(a), Some(b)) = (typed(&a.ty)?, typed(&b.ty)?) {
+                    if a != b {
+                        return lacks(format!("in its method '{}' a parameter is {}, and not {}", m.name, a.name(), b.name()));
+                    }
+                }
+            }
+            if let (Some(a), Some(b)) = (typed(&has.ret)?, typed(&m.ret)?) {
+                if text_owner(a) != text_owner(b) {
+                    return lacks(format!("its method '{}' returns {}, and not {}", m.name, a.name(), b.name()));
+                }
+            } else if let (None, None, Some(b)) = (&has.ret, &has.needs, &m.ret) {
+                if !has.short && !any_stmt(&has.body, &|k| matches!(k, StmtKind::Return(Some(_)) | StmtKind::ReturnPair(..))) {
+                    return lacks(format!("its method '{}' returns nothing, and not {}", m.name, b.0));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `s.side`, where `s` is a `Shape`: only what the interface has.
+    fn in_contract(&self, fr: &Frame, object: &Expr, member: &str, span: Span) -> R<()> {
+        let ExprKind::Var(name) = &object.kind else { return Ok(()) };
+        let Some(Var { place: Place::Local(l), .. }) = fr.scopes.iter().rev().find_map(|s| s.get(name)) else { return Ok(()) };
+        let Some(&i) = fr.contracts.get(l) else { return Ok(()) };
+        // an `any`, or the methods of a list
+        if !matches!(fr.locals[*l].1.inner_ref(), Type::Struct(..)) {
+            return Ok(());
+        }
+        let (fields, methods) = self.requirements(i)?;
+        if fields.iter().any(|f| f.name == member) || methods.iter().any(|m| m.name == member) || member == "clone" {
+            return Ok(());
+        }
+        fail(format!("'{}' has no '{member}': it is an interface, and only what it has can be used here", self.prog.interfaces[i].name), span)
+    }
+
+    /// The fields and methods that an interface needs, with those of the interfaces that it embeds.
+    fn requirements(&self, i: usize) -> R<(Vec<&FieldDecl>, Vec<&Function>)> {
+        let own = &self.prog.interfaces[i];
+        let (mut fields, mut methods): (Vec<_>, Vec<_>) = (own.fields.iter().collect(), own.methods.iter().collect());
+        for (name, span) in &own.embeds {
+            let Some(other) = self.prog.interfaces[..i].iter().position(|o| o.name == *name) else {
+                return fail(format!("'embed' needs an interface declared before this one, not '{name}'"), *span);
+            };
+            let (more, others) = self.requirements(other)?;
+            let has = |n: &str| own.fields.iter().any(|f| f.name == n) || own.methods.iter().any(|m| m.name == n);
+            fields.extend(more.into_iter().filter(|f| !has(&f.name)));
+            methods.extend(others.into_iter().filter(|m| !has(&m.name)));
+        }
+        Ok((fields, methods))
     }
 
     fn instantiate(&mut self, idx: usize, args: Vec<Type>, span: Span) -> R<(usize, Type)> {
@@ -1930,6 +2142,10 @@ impl<'a> Checker<'a> {
             let place = Place::Local(fr.locals.len());
             fr.locals.push((p.name.clone(), *ty));
             self.note(&p.name, p.span, *ty);
+            if let (Some(needs), Place::Local(l)) = (&p.needs, place) {
+                self.satisfies(*ty, needs, span)?;
+                fr.contracts.extend(interface_in(&needs.0, &self.prog.interfaces).map(|(_, i)| (l, i)));
+            }
             // what it keeps is a copy: to change it would do nothing outside
             fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false });
         }
@@ -1999,6 +2215,9 @@ impl<'a> Checker<'a> {
                 return fail(format!("with these arguments, '{}' would return (error, error): {fix}", f.name), span);
             }
             return fail(format!("a function cannot return (error, error): {fix}"), f.span);
+        }
+        if let Some(needs) = &f.needs {
+            self.satisfies(value, needs, needs.1)?;
         }
         if value.keeps_task() {
             return Err(no_place(format!("'{}' returns {}, which cannot have the handle of a task", f.name, value.name()), f.span));
@@ -2254,6 +2473,10 @@ impl<'a> Checker<'a> {
         }
         params.iter().enumerate().map(|(i, p)| match (&p.ty, want) {
             (_, Some(w)) if i >= w.params.len() => Ok(ABSENT),
+            (Some(t), _) if names_interface(t, &self.prog.interfaces) => {
+                Err(Diagnostic::new("an interface cannot be the type of a parameter of a function that is a value", t.1)
+                    .with_note("write the struct, or `any`: one function takes values of one type"))
+            }
             (Some(t), _) => annotation(t, &self.names),
             (None, Some(w)) => Ok(w.params[i]),
             (None, None) => Ok(Type::Any),
@@ -2324,7 +2547,7 @@ impl<'a> Checker<'a> {
                 ty if ty.is_compound() => (v, Type::Ref(false, intern(ty))),
                 ty => (v, ty),
             };
-            names.push(Param { name, ty: None, default: None, rest: false, span });
+            names.push(Param { name, ty: None, needs: None, default: None, rest: false, span });
             kept.push(v);
             types.push(ty);
         }
@@ -2513,6 +2736,11 @@ impl<'a> Checker<'a> {
                 out.push(TStmt::Expr(v));
             }
             StmtKind::Let { name, mutable, ty, init } => {
+                let mut ty = ty.clone();
+                let needs = take_interface(&mut ty, &self.prog.interfaces, &["", "&", "&mut", "list"])?;
+                if let (Some(needs), ExprKind::Nil) = (&needs, &init.kind) {
+                    return fail(format!("'nil' does not fit in {}, which is an interface", needs.0), init.span);
+                }
                 let want = ty.as_ref().map(|t| annotation(t, &self.names)).transpose()?;
                 let promote = want.is_none() && self.promoted.contains(&s.span);
                 let v = match want {
@@ -2547,7 +2775,13 @@ impl<'a> Checker<'a> {
                     out.push(TStmt::Discard(v));
                     return Ok(());
                 }
+                if let Some(needs) = &needs {
+                    self.satisfies(vty, needs, init.span)?;
+                }
                 let place = self.declare(fr, name, vty, *mutable, s.span)?;
+                if let (Some(needs), Place::Local(l)) = (&needs, place) {
+                    fr.contracts.extend(interface_in(&needs.0, &self.prog.interfaces).map(|(_, i)| (l, i)));
+                }
                 if matches!((vty, place), (Type::Ref(..), Place::Global(_))) {
                     return fail("a reference cannot be a variable that functions use", s.span);
                 }
@@ -2675,6 +2909,7 @@ impl<'a> Checker<'a> {
                 }
             }
             StmtKind::AssignField { object, field, op, value } => {
+                self.in_contract(fr, object, field, s.span)?;
                 self.writable(fr, object)?;
                 let obj = self.value(fr, object)?;
                 if obj.ty == Type::Any {
@@ -2736,6 +2971,11 @@ impl<'a> Checker<'a> {
             StmtKind::ForIn { index, var, list, body } => {
                 let before = Known::of(fr);
                 self.widen(fr, body);
+                if let ExprKind::Var(n) = &list.kind {
+                    if let Some(Var { place: Place::Local(l), .. }) = fr.scopes.iter().rev().find_map(|s| s.get(n)) {
+                        fr.coming = fr.contracts.get(l).map(|i| (var.clone(), *i));
+                    }
+                }
                 self.for_in(fr, index.as_deref(), var, list, body, s.span, out)?;
                 before.join(fr);
             }
@@ -3676,6 +3916,7 @@ impl<'a> Checker<'a> {
     }
 
     fn field_of(&mut self, fr: &mut Frame, object: &Expr, field: &str, span: Span, binds: &mut Vec<(usize, TExpr)>) -> R<TExpr> {
+        self.in_contract(fr, object, field, span)?;
         let obj = self.object(fr, object, binds)?;
         if obj.ty == Type::Any {
             return Ok(any::field(obj, field, span));
@@ -4323,8 +4564,12 @@ impl<'a> Checker<'a> {
         let bind = |fr: &mut Frame, name: &str, value: TExpr, inner: &mut Vec<TStmt>| {
             if name != "_" {
                 let ty = value.ty;
-                let place = Place::Local(fr.locals.len());
+                let l = fr.locals.len();
+                let place = Place::Local(l);
                 fr.locals.push((name.to_string(), ty));
+                if let Some((_, i)) = fr.coming.take_if(|(n, _)| n == name) {
+                    fr.contracts.insert(l, i);
+                }
                 fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false });
                 inner.push(TStmt::Store(place, value));
             }
@@ -4595,6 +4840,7 @@ impl<'a> Checker<'a> {
     }
 
     fn method_of(&mut self, fr: &mut Frame, object: &Expr, name: &str, args: &[Expr], span: Span, binds: &mut Vec<(usize, TExpr)>) -> R<TExpr> {
+        self.in_contract(fr, object, name, span)?;
         let obj = self.object(fr, object, binds)?;
         if obj.ty == Type::Any {
             return self.any_method(fr, obj, name, args, span);
@@ -4681,6 +4927,9 @@ impl<'a> Checker<'a> {
                 });
                 types.push(want);
                 continue;
+            }
+            if let (Some(needs), ExprKind::Nil) = (&p.needs, &a.kind) {
+                return fail(format!("'nil' does not fit in {}, which is an interface", needs.0), a.span);
             }
             // a parameter without annotation borrows: it receives `str` or `&Name`, never becomes the owner
             let mut v = self.value(fr, a)?;

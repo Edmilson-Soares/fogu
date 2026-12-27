@@ -1,0 +1,1 @@
+interface A { go() } struct H { a: A } fn main() { }

@@ -1,0 +1,1 @@
+struct A { embed B } struct B { x: int = 1 } fn main() { print(new A().x) }
