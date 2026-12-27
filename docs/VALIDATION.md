@@ -31,7 +31,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `std` |
 | Unit tests of the compiler | `scripts/bazel.sh test //:unit_tests`, or `cargo test --lib` | 58 `#[test]` in `src/` |
 | Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in `crates/fogu-std/tests/handles.rs` |
-| Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 132 tests in the 12 files of `tests/compiler`: 112 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows fewer: some are only for Unix |
+| Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 132 tests in the 12 files of `tests/compiler`: 112 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 130: two are only for Unix |
 | The examples | `scripts/smoke.sh [fogu]` | the 20 programs of `examples/`, in `run` and `build run`, both at `-O2` |
 | `link` with Rust and C | `scripts/native.sh [fogu]` | `examples/native` in 4 modes, then `fogu test` |
 | Programs for another system | `scripts/cross.sh build <target> <folder>`, then `scripts/cross.sh run <folder>` on that system | 10 programs of `tests/std`, each at `-O0` and `-O2` |
@@ -82,9 +82,9 @@ What follows from the files above:
 
 - Linux and Windows are tested only in the CI. What is run by hand, as section 3, is run on one macOS x86_64 machine.
 - The unit tests of `crates/fogu-std` do not run on Windows (`cargo test` there is only the compiler's package; the log of the run named in [Evidence](#evidence) shows it). The one unit test of `crates/std-pack` is run by no job.
-- `scripts/smoke.sh` runs only on Windows; on the other systems the examples run inside the tests of the compiler (`tests/compiler/integration.rs`), which Windows runs too.
+- `scripts/smoke.sh` runs on every system of the `build` jobs, with the compiler of the package (`scripts/package.sh` calls it), and on Windows also with each C compiler. The examples also run inside the tests of the compiler (`tests/compiler/integration.rs`).
 - On 32-bit ARM only the 10 programs of `scripts/cross.sh` run, under QEMU. No program of `m1` to `m5` runs for a target that is not the machine of the job.
-- Bazel keeps results in a cache that the CI restores. In the run named in [Evidence](#evidence) the 10 targets were executed. The target `std` runs alone (`exclusive`), since it measures times. Whether a change that touches no input of a test (only a document, say) reports that test from the cache without running it was **not verified**.
+- Bazel keeps results in a cache that the CI restores, and a target whose inputs did not change is not run again. In the run of `main` named in [Evidence](#evidence) 8 of the 10 targets were executed; the 2 of `crates/fogu-std` came from the cache, from the CI of a pull request with the same sources. The target `std` runs alone (`exclusive`), since it measures times.
 
 ## 2. Property → what checks it → what is not checked
 
@@ -580,7 +580,7 @@ The best of 3 runs, in ms, load 9 to 11. When the size doubles, the time is abou
 
 | What | Compiler | System | Result |
 |---|---|---|---|
-| The whole CI: the 12 jobs of the `build` workflow | `main` at `d5968e1` | GitHub Actions, run @RUN@ | @RESULT@ |
+| The whole CI: the 12 jobs of the `build` workflow | `main` at `d5968e1` | GitHub Actions, run [52065034430](https://github.com/Edmilson-Soares/fogu/actions/runs/52065034430), 2026-12-27 | every job ended well, the first time. On Linux x86_64 and macOS arm64: `Executed 8 out of 10 tests: 10 tests pass`. On Windows: 57 unit tests, 130 tests of the compiler, the 5 suites `m1` to `m5` and `tests/std`, and the examples (40 runs) with each C compiler |
 | The CI of each pull request, before its merge | #31 at `d368349`, #27 at `2b0a724`, #28 at `995e474` | runs [52043071531](https://github.com/Edmilson-Soares/fogu/actions/runs/52043071531), [52046632368](https://github.com/Edmilson-Soares/fogu/actions/runs/52046632368), [52054211954](https://github.com/Edmilson-Soares/fogu/actions/runs/52054211954) | every job ended well. For #31 and #28 the job of macOS arm64 was repeated once, since GitHub had no machine for it the first time: no test had run |
 | The scripts and the measures of section 10 | `f420d5f`, the same tree as `d5968e1`; sha256 `e04ec07b…5e1c` | macOS 26.7.3, x86_64, i7-1068NG7; 2026-12-27 | section 10 |
 | `tests/m4/err_stack`, executables at `-O0` and `-O2`, 100 runs for each of 1, 2, 4 and 8 cores | the same | the same | the table of section 3 |
