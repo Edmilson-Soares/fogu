@@ -4,7 +4,7 @@ rise with the requests. The clients check each answer, and some go away in the m
 --tls, of the handshake. They stop for a moment before each count,
 or for as long as --rest says, and then there is a count before the rest and one after it.
 
-usage: bench/live.py [--fogu PATH] [--tls] [--seconds N] [--rest N] [--cores N] [--port N]
+usage: bench/live.py [--fogu PATH] [--tls] [--seconds N] [--counts N] [--rest N] [--cores N] [--port N]
 
 Only on macOS: the count comes from `vmmap --summary`. "blocks" and "bytes" are what the program asked for and did not
 give back; "footprint" is the memory of the whole process. The result is right when no answer was wrong, none failed,
@@ -16,6 +16,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--fogu", default=os.path.join(here, "../target/release/fogu"))
 p.add_argument("--tls", action="store_true")
 p.add_argument("--seconds", type=float, default=50)
+p.add_argument("--counts", type=int, default=5)
 p.add_argument("--rest", type=float, default=0)
 p.add_argument("--cores", default="4")
 p.add_argument("--port", type=int, default=18490)
@@ -84,8 +85,8 @@ def count(when=""):
     counts.append(int(zone[5]))
     return True
 
-for _ in range(5):
-    time.sleep(a.seconds / 5)
+for _ in range(a.counts):
+    time.sleep(a.seconds / a.counts)
     pause.set()
     time.sleep(1.5)
     if not count(): break
@@ -97,6 +98,6 @@ stop.set()
 for t in threads: t.join()
 alive = server.poll() is None
 server.kill()
-good = alive and len(counts) == (10 if a.rest else 5) and sum(right) and not sum(wrong) and not sum(failed) and counts[-1] <= counts[1] * 1.05 + 20
+good = alive and len(counts) == a.counts * (2 if a.rest else 1) and sum(right) and not sum(wrong) and not sum(failed) and counts[-1] <= counts[1] * 1.05 + 20
 print("OK" if good else "FAILED" + ("" if alive else ": the server ended by itself"))
 sys.exit(not good)

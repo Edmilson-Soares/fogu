@@ -2,7 +2,7 @@
 
 Support for `.fg` files, built on the compiler: what it shows comes from `fogu check --json --types`, from `fogu modules` (the source of the standard modules) and from the source files themselves. This version works with **Fôgu 0.9.0-beta.1**. A full language server, `fogu lsp`, comes with a later compiler.
 
-## What works with 0.9.0-beta.1
+## What works
 
 - Highlighting, also in the code blocks of Markdown (` ```fogu `).
 - Errors while typing, before saving, from `fogu check`: also in a file that does not compile yet, and in an imported file (the error is shown in that file). An `import` that cannot be resolved is an error on its line.
@@ -16,7 +16,7 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 - When an imported file changes, in the editor or on disk, the open files that import it are checked again; when `fogu.json` or `fogu.lock` change, packages are resolved again.
 - Icons, all with the fg mark: `.fg`; `*.test.fg`, with a ✓ badge; `fogu.json`, with a square `{}` badge; `fogu.lock`, with a padlock badge.
 
-## What compiler 0.9.0-beta.1 does not give, so the extension does not show it
+## What compiler 0.9.1 does not give, so the extension does not show it
 
 These come with `fogu lsp`:
 
@@ -26,7 +26,7 @@ These come with `fogu lsp`:
 - Find all references, rename, auto-import, code actions, semantic highlighting.
 - Enums, generics and `match`: they are not in the language yet.
 
-Ready for a later compiler: beta.1 prints no warnings, but a check line with `"severity": "warning"` is shown as a warning, not as the error of the check, and does not make a package unresolved.
+Ready for a later compiler: 0.9.1 prints no warnings, but a check line with `"severity": "warning"` is shown as a warning, not as the error of the check, and does not make a package unresolved.
 
 What the extension writes itself, because no Fôgu source or compiler output has it:
 
