@@ -1,0 +1,54 @@
+// What `&&` and `||` compared is over before the next side: it can be lent with `&mut` there.
+struct Item {
+    name: String? = nil
+    tags: list<String> = []
+    marks: list<int?> = [nil, 3]
+    n: int = 0
+    fn label(): String? { if self.n < 2 { return nil } return "label " + str(self.n) }
+}
+
+fn put(x: &mut list<int>?, v: int): bool { if x != nil { x.push(v) return true } return false }
+fn grow(x: &mut list<int>): bool { x.push(len(x)) return true }
+fn find(n: int): Item? {
+    if n == 0 { return nil }
+    let i = new Item()
+    if n > 1 { i.name = "item " + str(n) }
+    i.tags.push("t" + str(n))
+    i.n = n
+    return i
+}
+
+fn n0(): bool { return false }
+
+fn main() {
+    let x: list<int>? = [1]
+    if x != nil && put(&mut x, 2) { print(x, len(x)) }
+    if x == nil || put(&mut x, 3) { print(x) }
+    let none: list<int>? = nil
+    if none != nil && put(&mut none, 1) { print("no") }
+    if none == nil || put(&mut none, 1) { print(none) }
+    let l = [7]
+    if len(l) == 1 && grow(&mut l) && len(l) == 2 && grow(&mut l) { print(l) }
+    while len(l) < 6 && grow(&mut l) { }
+    print(l)
+    // the field of what is known not to be nil, with `??`
+    for n in 0..3 {
+        const c = find(n)
+        if c != nil { print(c.name ?? "no name", c.n, c.tags[0]) }
+        if c != nil && (c.name ?? "") == "" { print("empty") }
+        if c == nil { continue }
+        const s = c.name ?? "x" + str(c.n)
+        print(s)
+    }
+    // and the variable itself, as before
+    const m = find(2)
+    if m != nil { const again = m.name ?? "-" print(again) }
+    const count: int? = 4
+    const other: int? = 5
+    if count != nil { print(count ?? 0, count + 1) }
+    if count != nil && other != nil { print(count ?? other ?? 0, (n0() ? count : other) ?? 0) }
+    const few = find(1)
+    if few != nil { print(few.label() ?? "no label") }
+    const full = find(2)
+    if full != nil { print(full.label() ?? "no label", full.marks[0] ?? 8, full.marks[1] ?? 9) }
+}

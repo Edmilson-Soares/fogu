@@ -1,0 +1,6 @@
+// Twice in the same side.
+fn mix(a: &mut list<int>, b: &list<int>): bool { a.push(len(b)) return true }
+fn main() {
+    let l = [1]
+    if len(l) == 1 && mix(&mut l, &l) { print(l) }
+}
