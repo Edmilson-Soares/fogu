@@ -24,3 +24,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem"] }
 socket2 = { version = "0.6", features = ["all"] }
+
+[lints.rust]
+# scripts/tsan.sh: the runtime with the race detector
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fogu_tsan)"] }
