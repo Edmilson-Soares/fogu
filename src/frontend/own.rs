@@ -489,6 +489,7 @@ impl Func<'_> {
                 self.state = dead();
             }
             TStmt::Spawn(call) => self.expr(call, Mode::Borrow)?,
+            TStmt::Discard(task) => self.expr(task, Mode::Consume)?,
             TStmt::Send(channel, value) => {
                 self.expr(channel, Mode::Borrow)?;
                 self.expr(value, Mode::Consume)?;
@@ -497,7 +498,7 @@ impl Func<'_> {
                 // the channels and the values to send are evaluated before waiting
                 for case in cases.iter_mut() {
                     match &mut case.op {
-                        TOp::Receive(c, _) => self.expr(c, Mode::Borrow)?,
+                        TOp::Receive(c, _) | TOp::Task(c) => self.expr(c, Mode::Borrow)?,
                         TOp::Send(c, v) => {
                             self.expr(c, Mode::Borrow)?;
                             self.expr(v, Mode::Consume)?;
@@ -596,6 +597,8 @@ impl Func<'_> {
             // a global `str` is static, and so is the `str` that a function returns (`result`)
             TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
             TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
+            // what a task returned
+            TKind::Recv(_) => View::Static,
             // a new kind of expression is refused until it is listed here
             _ => View::Temporary,
         }
@@ -777,7 +780,10 @@ impl Func<'_> {
             }
             TKind::Nil => {}
             TKind::Some(a) => self.expr(a, mode)?,
-            TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
+            // a channel goes on; a task is received once
+            TKind::Recv(a) => self.expr(a, if matches!(a.ty, Type::Task(_)) { Mode::Consume } else { Mode::Borrow })?,
+            TKind::Spawn(call, _) => self.expr(call, Mode::Borrow)?,
+            TKind::MakeChan(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
             TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
             TKind::Coalesce(a, b) => {
                 // the result keeps whichever it chooses: both sides are moved
@@ -918,14 +924,14 @@ fn mentions(s: &TStmt, l: usize) -> bool {
         TStmt::Return(e, _) => e.iter().any(|e| uses(e, l)),
         TStmt::ReturnPair(v, e, _) => v.iter().any(|v| uses(v, l)) || uses(e, l),
         TStmt::StorePair(v, e, call) => v.iter().any(is) || is(e) || uses(call, l),
-        TStmt::Spawn(call) => uses(call, l),
+        TStmt::Spawn(call) | TStmt::Discard(call) => uses(call, l),
         TStmt::Send(c, v) => uses(c, l) || uses(v, l),
         TStmt::Select { cases, default } => {
             cases.iter().any(|c| {
                 let op = match &c.op {
                     TOp::Receive(ch, p) => is(p) || uses(ch, l),
                     TOp::Send(ch, v) => uses(ch, l) || uses(v, l),
-                    TOp::Timeout(d) => uses(d, l),
+                    TOp::Timeout(d) | TOp::Task(d) => uses(d, l),
                 };
                 op || any(&c.body)
             }) || default.as_ref().is_some_and(|b| any(b))
@@ -961,6 +967,8 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
+        // the call is not made here, but by the task
+        TKind::Spawn(call, _) => children(call),
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
     }

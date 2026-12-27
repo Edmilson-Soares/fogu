@@ -45,6 +45,7 @@ fn expr(e: &Expr) -> String {
         ExprKind::Index(a, i) => format!("([] {} {})", expr(a), expr(i)),
         ExprKind::Try(a) => format!("(try {})", expr(a)),
         ExprKind::Recv(a) => format!("(recv {})", expr(a)),
+        ExprKind::Fg(a) => format!("(fg {})", expr(a)),
         ExprKind::MakeChan(ty, size) => {
             let size = size.as_ref().map_or(String::new(), |s| format!(" {}", expr(s)));
             format!("(chan {}{size})", ty_or(ty))
@@ -100,7 +101,10 @@ fn stmt(s: &Stmt) -> String {
             let mut out = String::from("(select");
             for c in cases {
                 let op = match &c.op {
-                    SelectOp::Receive { var, channel } => format!("{}<-{}", var.as_deref().unwrap_or(""), expr(channel)),
+                    SelectOp::Receive { var, error, channel } => {
+                        let error = error.as_ref().map_or(String::new(), |e| format!(",{e}"));
+                        format!("{}{error}<-{}", var.as_deref().unwrap_or(""), expr(channel))
+                    },
                     SelectOp::Send { channel, value } => format!("{}<-{}", expr(channel), expr(value)),
                     SelectOp::Timeout(d) => format!("timeout {}", expr(d)),
                 };
@@ -241,7 +245,11 @@ fn tasks_and_channels() {
             "select { case v = <-c: print(v) f() case <-d: case e <- 1: break case <-timeout(1s): default: g() }",
             "(select [v<-c {(call print v) (call f)}] [<-d {}] [e<-1 {break}] [timeout 1000000000ns {}] [default {(call g)}])",
         ),
+        ("const t = fg f(1) const u: task<(int, error)> = fg m.g() <-fg h()", "(const t _ (fg (call f 1))) (const u task<(int,error)> (fg (method m g))) (recv (fg (call h)))"),
+        ("const f = fn(a: task, b: task<task<int>>) {} const x = (<-t)? + 1", "(const f _ (fn a:task b:task<task<int>> _ {})) (const x _ (+ (try (recv t)) 1))"),
+        ("select { case v, err = <-t: f() }", "(select [v,err<-t {(call f)}])"),
         // these words only have a meaning where they can be what they name
+        ("let task = 1 let fg = 2 task = fg fg = task", "(let task _ 1) (let fg _ 2) (= task fg) (= fg task)"),
         ("let fg = 1 fg += loop let select = fg", "(let fg _ 1) (+= fg loop) (let select _ fg)"),
         ("loop = 2 print(timeout, default, case, as, from)", "(= loop 2) (call print timeout default case as from)"),
     ]);

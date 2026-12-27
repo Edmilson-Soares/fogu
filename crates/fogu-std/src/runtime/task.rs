@@ -701,7 +701,7 @@ pub unsafe fn schedule() {
 }
 
 fn deadlock() -> ! {
-    die("deadlock: all tasks are blocked waiting on channels")
+    die("deadlock: all tasks are blocked waiting on channels or tasks")
 }
 
 /// Where each task starts, in its own stack.

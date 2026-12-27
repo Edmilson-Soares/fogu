@@ -7,6 +7,7 @@
 use super::ast::BinOp;
 use super::check::*;
 
+use crate::diag::Span;
 use crate::ir::*;
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
@@ -16,7 +17,7 @@ fn copies_key(k: &TExpr, value: &TExpr) -> bool {
     use TKind::*;
     k.ty.is_text()
         && is_place(k)
-        && super::own::contains(value, &|k| matches!(k, Call(..) | Extern(..) | New(..) | Recv(_) | Try(..) | Pop(_) | Remove(..)))
+        && super::own::contains(value, &|k| matches!(k, Call(..) | Extern(..) | New(..) | Recv(_) | Spawn(..) | Try(..) | Pop(_) | Remove(..)))
 }
 
 /// Type code in the names of the memory and FFI helpers.
@@ -30,7 +31,7 @@ fn code(t: Type) -> &'static str {
         Type::Bool => "b",
         Type::Str | Type::String | Type::Error => "s",
         Type::Fallible(t) => code(*t),
-        Type::Chan(_) | Type::Fn(_) => "i64",
+        Type::Chan(_) | Type::Task(_) | Type::Fn(_) => "i64",
         Type::Optional(inner) if inner.is_owned() => code(*inner),
         Type::Optional(_) => "i64",
         Type::Ref(..) | Type::Ptr(..) => "p",
@@ -61,7 +62,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Fn(_) => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Task(_) | Type::Fn(_) => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -97,7 +98,9 @@ struct Module_ {
     closure_drop: Option<usize>,
     closure_copy: Option<usize>,
     /// Task entry function, per launched function.
-    tasks: HashMap<usize, String>,
+    tasks: HashMap<(usize, bool), String>,
+    /// The functions that free a result that nobody received, by its type.
+    results: HashMap<Type, String>,
 }
 
 impl Module_ {
@@ -161,7 +164,8 @@ impl Module_ {
     }
 }
 
-pub fn lower(p: &TProgram) -> Module {
+/// `place` gives the file and the line of a part of the program, for the messages of its tasks.
+pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
     let mut m = Module_ {
         funcs: Vec::new(),
         externs: HashMap::new(),
@@ -182,6 +186,7 @@ pub fn lower(p: &TProgram) -> Module {
         closure_drop: None,
         closure_copy: None,
         tasks: HashMap::new(),
+        results: HashMap::new(),
     };
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
     let returns: Vec<Type> = p.functions.iter().map(|f| f.ret).collect();
@@ -236,6 +241,7 @@ pub fn lower(p: &TProgram) -> Module {
             externs: &p.externs,
             global_types: &p.globals,
             drops: &drops,
+            place,
             f: shell,
             cur: 0,
             loops: Vec::new(),
@@ -278,6 +284,7 @@ pub fn lower(p: &TProgram) -> Module {
             externs: &p.externs,
             global_types: &p.globals,
             drops: &drops,
+            place,
             f: shell,
             cur: 0,
             loops: Vec::new(),
@@ -327,6 +334,7 @@ struct FnLower<'a> {
     global_types: &'a [Type],
     /// Free function of each struct.
     drops: &'a [usize],
+    place: &'a dyn Fn(Span) -> String,
     f: Func,
     cur: BlockId,
     /// `(continue, break)` targets.
@@ -548,27 +556,11 @@ impl FnLower<'_> {
                 self.declare(*error, err);
             }
             TStmt::Spawn(call) => {
-                let values;
-                let (exprs, entry) = match &call.kind {
-                    TKind::Call(target, exprs) => (exprs, self.task_function(*target)),
-                    TKind::CallValue(f, args) => {
-                        values = std::iter::once((**f).clone()).chain(args.iter().cloned()).collect::<Vec<_>>();
-                        (&values, self.closure_task(f.ty))
-                    }
-                    _ => unreachable!("checked: a call"),
-                };
-                let mark = self.held.len();
-                let args: Vec<Value> = exprs.iter().map(|a| self.operand(a)).collect();
-                self.held.truncate(mark);
-                let n = Value::ConstInt(args.len() as i64, Ty::I64);
-                let pack = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
-                for (k, (a, v)) in exprs.iter().zip(args).enumerate() {
-                    let addr = self.field_addr(pack.clone(), k);
-                    self.poke(a.ty, addr, v);
-                }
-                let address = self.address_of(&entry);
-                let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
-                self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
+                self.spawn(call, None);
+            }
+            TStmt::Discard(task) => {
+                let h = self.expr(task);
+                self.rt("fogu_task_discard", &[Ty::I64], Ty::Unit, vec![h]);
             }
             TStmt::Send(channel, value) => {
                 let mark = self.held.len();
@@ -591,6 +583,91 @@ impl FnLower<'_> {
                 self.cur = self.new_block();
             }
         }
+    }
+
+    /// Launches the task of a call. With the name of the function, its result goes to a handle, which this gives.
+    fn spawn(&mut self, call: &TExpr, kept: Option<&str>) -> Value {
+        let values;
+        let (exprs, entry) = match &call.kind {
+            TKind::Call(target, exprs) => (exprs, self.task_function(*target, kept.is_some())),
+            TKind::CallValue(f, args) => {
+                values = std::iter::once((**f).clone()).chain(args.iter().cloned()).collect::<Vec<_>>();
+                (&values, self.closure_task(f.ty, kept.is_some()))
+            }
+            _ => unreachable!("checked: a call"),
+        };
+        let mark = self.held.len();
+        let args: Vec<Value> = exprs.iter().map(|a| self.operand(a)).collect();
+        self.held.truncate(mark);
+        let n = Value::ConstInt((args.len() + usize::from(kept.is_some())) as i64, Ty::I64);
+        let pack = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
+        for (k, (a, v)) in exprs.iter().zip(args).enumerate() {
+            let addr = self.field_addr(pack.clone(), k);
+            self.poke(a.ty, addr, v);
+        }
+        let handle = kept.map(|name| {
+            let free = self.result_free(call.ty);
+            let origin = format!("task '{name}', launched at {}", (self.place)(call.span));
+            let origin = self.m.string(&origin);
+            let h = self.rt("fogu_task_new", &[Ty::I64, Ty::Str], Ty::I64, vec![free, origin]);
+            let addr = self.field_addr(pack.clone(), exprs.len());
+            self.poke(Type::Int, addr, h.clone());
+            h
+        });
+        let address = self.address_of(&entry);
+        let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
+        self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
+        handle.unwrap_or(Value::Unit)
+    }
+
+    /// The function that frees the result of a task at an address; 0 if there is nothing to free.
+    fn result_free(&mut self, ret: Type) -> Value {
+        let ty = match ret {
+            Type::Fallible(t) => *t,
+            t => t,
+        };
+        // the runtime frees the error
+        if !ty.is_owned() || ty == Type::Error {
+            return Value::ConstInt(0, Ty::I64);
+        }
+        let name = match self.m.results.get(&ty) {
+            Some(name) => name.clone(),
+            None => {
+                let name = format!("$result${}", self.m.results.len());
+                self.m.results.insert(ty, name.clone());
+                self.generate(&name, |l| {
+                    let v = l.peek(ty, Value::Param(0));
+                    l.free(ty, v);
+                });
+                name
+            }
+        };
+        self.address_of(&name)
+    }
+
+    /// At the end of a task, after the call: its result goes to the handle.
+    fn deliver(&mut self, ret: Type, value: Option<Value>, error: Option<Value>, handle: Value) {
+        let error = match (error, &value) {
+            (Some(error), _) => error,
+            (None, Some(v)) if ret == Type::Error => v.clone(),
+            _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
+        };
+        if let Some(v) = value.filter(|_| ret != Type::Error) {
+            self.poke(ret, handle.clone(), v);
+        }
+        self.rt("fogu_task_end", &[Ty::I64, Ty::Str], Ty::Unit, vec![handle, error]);
+    }
+
+    /// `<-t`: as after a call, the error of a function that can fail is the pending one.
+    fn result(&mut self, handle: Value, ret: Type) -> Value {
+        self.rt("fogu_task_wait", &[Ty::I64], Ty::Unit, vec![handle.clone()]);
+        let v = match ret {
+            Type::Error => self.rt("fogu_err_take", &[], Ty::Str, vec![]),
+            t if ir_ty(t) == Ty::Unit => Value::Unit,
+            t => self.peek(t, handle.clone()),
+        };
+        self.rt("fogu_task_free", &[Ty::I64], Ty::Unit, vec![handle]);
+        v
     }
 
     /// `main` ends: the process exits with 0.
@@ -659,6 +736,9 @@ impl FnLower<'_> {
             Type::List(elem) | Type::Array(elem, _) => {
                 let (callee, name) = self.list_function(*elem, false);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
+            }
+            Type::Task(_) => {
+                self.rt("fogu_task_abandon", &[Ty::I64], Ty::Unit, vec![v]);
             }
             Type::Chan(element) => {
                 let (callee, name) = self.chan_function(*element);
@@ -841,6 +921,7 @@ impl FnLower<'_> {
             externs: self.externs,
             global_types: self.global_types,
             drops: self.drops,
+            place: self.place,
             f: shell,
             cur: 0,
             loops: Vec::new(),
@@ -916,6 +997,7 @@ impl FnLower<'_> {
             externs: self.externs,
             global_types: self.global_types,
             drops: self.drops,
+            place: self.place,
             f: shell,
             cur: 0,
             loops: Vec::new(),
@@ -1056,9 +1138,9 @@ impl FnLower<'_> {
     }
 
     /// The task that calls a value: the pack has the function and its arguments.
-    fn closure_task(&mut self, ty: Type) -> String {
+    fn closure_task(&mut self, ty: Type, kept: bool) -> String {
         let (callee, call) = self.closure_call(ty);
-        let name = format!("$spawn{call}");
+        let name = format!("{}{call}", if kept { "$task" } else { "$spawn" });
         if self.m.funcs.iter().any(|f| f.name == name) {
             return name;
         }
@@ -1069,14 +1151,10 @@ impl FnLower<'_> {
                 let addr = l.field_addr(Value::Param(0), k);
                 args.push(l.peek(*t, addr));
             }
+            let handle = kept.then(|| l.task_handle(args.len()));
             l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
-            let dst = (ir_ty(signature.ret) != Ty::Unit).then(|| l.temp());
             let object = args[0].clone();
-            l.emit(Inst::Call { dst, callee, name: call, args });
-            if let Some(t) = dst.filter(|_| signature.ret.is_owned()) {
-                l.free(signature.ret, Value::Temp(t));
-            }
-            l.free(ty, object);
+            l.run(callee, call, args, signature.ret, handle, |l| l.free(ty, object));
         });
         name
     }
@@ -1117,15 +1195,14 @@ impl FnLower<'_> {
     }
 
     /// The entry of a task: reads the arguments from a block, frees it and calls.
-    fn task_function(&mut self, target: usize) -> String {
-        if let Some(name) = self.m.tasks.get(&target) {
+    fn task_function(&mut self, target: usize, kept: bool) -> String {
+        if let Some(name) = self.m.tasks.get(&(target, kept)) {
             return name.clone();
         }
-        let name = format!("$spawn${target}");
-        self.m.tasks.insert(target, name.clone());
+        let name = format!("{}${target}", if kept { "$task" } else { "$spawn" });
+        self.m.tasks.insert((target, kept), name.clone());
         let params = self.signatures[target].clone();
         let callee_name = self.names[target].clone();
-        let ret_ir = self.m.funcs[target].ret;
         let ret = self.returns[target];
         self.generate(&name, |l| {
             let mut args = Vec::new();
@@ -1133,16 +1210,34 @@ impl FnLower<'_> {
                 let addr = l.field_addr(Value::Param(0), k);
                 args.push(l.peek(p, addr));
             }
+            let handle = kept.then(|| l.task_handle(params.len()));
             l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
-            let dst = (ret_ir != Ty::Unit).then(|| l.temp());
-            l.emit(Inst::Call { dst, callee: target, name: callee_name, args });
-            if let Some(t) = dst {
-                if ret.is_owned() {
-                    l.free(ret, Value::Temp(t));
-                }
-            }
+            l.run(target, callee_name, args, ret, handle, |_| {});
         });
         name
+    }
+
+    /// The handle, which goes after the arguments.
+    fn task_handle(&mut self, arguments: usize) -> Value {
+        let addr = self.field_addr(Value::Param(0), arguments);
+        self.peek(Type::Int, addr)
+    }
+
+    /// The call of a task, what is freed after it, and what is done with its result.
+    fn run(&mut self, callee: usize, name: String, args: Vec<Value>, ret: Type, handle: Option<Value>, after: impl FnOnce(&mut Self)) {
+        let dst = (ir_ty(ret) != Ty::Unit).then(|| self.temp());
+        self.emit(Inst::Call { dst, callee, name, args });
+        let value = dst.map(Value::Temp);
+        let Some(handle) = handle else {
+            if let Some(v) = value.filter(|_| ret.is_owned()) {
+                self.free(ret, v);
+            }
+            return after(self);
+        };
+        // collected right away, before any other call
+        let error = matches!(ret, Type::Fallible(_)).then(|| self.rt("fogu_err_take", &[], Ty::Str, vec![]));
+        after(self);
+        self.deliver(ret, value, error, handle);
     }
 
     fn receive(&mut self, channel: Value, item: Type) -> Value {
@@ -1171,6 +1266,7 @@ impl FnLower<'_> {
                     let name = if ir_ty(v.ty) == Ty::Str { "fogu_select_send_s" } else { "fogu_select_send" };
                     (name, vec![Ty::I64, Ty::I64, Ty::I64, ir_ty(v.ty)], vec![h, value])
                 }
+                TOp::Task(t) => ("fogu_select_task", vec![Ty::I64; 3], vec![self.expr(t)]),
                 TOp::Timeout(d) => ("fogu_select_timeout", vec![Ty::I64; 3], vec![self.expr(d)]),
             });
         }
@@ -1270,6 +1366,7 @@ impl FnLower<'_> {
             externs: self.externs,
             global_types: self.global_types,
             drops: self.drops,
+            place: self.place,
             f: shell,
             cur: 0,
             loops: Vec::new(),
@@ -1691,10 +1788,14 @@ impl FnLower<'_> {
             }
             TKind::Recv(channel) => {
                 let h = self.expr(channel);
+                if let Type::Task(result) = channel.ty {
+                    return self.result(h, *result);
+                }
                 let v = self.receive(h.clone(), e.ty);
                 self.release(channel, h);
                 v
             }
+            TKind::Spawn(call, name) => self.spawn(call, Some(name)),
             TKind::Close(channel) => {
                 let h = self.expr(channel);
                 self.rt("fogu_chan_close", &[Ty::I64], Ty::Unit, vec![h.clone()]);
@@ -1744,7 +1845,7 @@ impl FnLower<'_> {
             TKind::Move(p) => {
                 let v = self.read(*p);
                 let none = match e.ty {
-                    t if t.is_compound() => Value::ConstInt(0, Ty::I64),
+                    t if t.is_compound() || matches!(t, Type::Task(_)) => Value::ConstInt(0, Ty::I64),
                     _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
                 };
                 self.write(*p, none);

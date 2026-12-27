@@ -331,6 +331,14 @@ impl Parser {
             self.close_angle()?;
             return Ok((format!("map<{key},{value}>"), start.to(self.prev_span())));
         }
+        // the handle of a task: `task<int>`, `task<(User, error)>`; `task` alone has no result
+        if t.0 == "task" && self.eat("<") {
+            self.enter()?;
+            let (result, _) = self.return_type()?;
+            self.depth -= 1;
+            self.close_angle()?;
+            return Ok((format!("task<{result}>"), start.to(self.prev_span())));
+        }
         let mut t = t;
         while self.eat(".") {
             let (name, span) = self.ident()?;
@@ -420,10 +428,14 @@ impl Parser {
     }
 
     fn select_op(&mut self) -> R<SelectOp> {
+        let mut error = None;
         let var = match (self.peek(), self.peek_at(1)) {
-            (Tok::Ident(_), Tok::Punct("=")) => {
+            (Tok::Ident(_), Tok::Punct("=" | ",")) => {
                 let (name, _) = self.ident()?;
-                self.bump();
+                if self.eat(",") {
+                    error = Some(self.ident()?.0);
+                }
+                self.expect("=")?;
                 if !self.is("<-") {
                     return self.error("expected `<-`");
                 }
@@ -440,7 +452,7 @@ impl Parser {
                 }
                 return Ok(SelectOp::Timeout(args.remove(0)));
             }
-            return Ok(SelectOp::Receive { var, channel: self.unary()? });
+            return Ok(SelectOp::Receive { var, error, channel: self.unary()? });
         }
         let channel = self.unary()?;
         self.expect("<-")?;
@@ -767,6 +779,9 @@ impl Parser {
     pub fn expr(&mut self) -> R<Expr> {
         self.enter()?;
         let c = self.binary(0)?;
+        if matches!(c.kind, ExprKind::Recv(_)) && self.is_try() {
+            return self.error("`?` here belongs to what is received: write (<-t)? to propagate the error of a task");
+        }
         let r = if self.eat("?") {
             let a = self.expr()?;
             self.expect(":")?;
@@ -946,6 +961,14 @@ impl Parser {
                 super::check::names_in(&f.body, f.params.iter().map(|p| p.name.clone()).collect(), &mut self.inner_names);
                 ExprKind::Lambda(Box::new(f))
             }
+            // a variable may have this name, and another statement may follow it: `x = fg y = 1`
+            Tok::Ident(s) if s == "fg" && matches!((self.peek_at(1), self.peek_at(2)), (Tok::Ident(_), Tok::Punct("(" | "."))) && !self.toks[self.pos + 1].nl => {
+                self.bump();
+                self.enter()?;
+                let call = self.primary()?;
+                self.depth -= 1;
+                ExprKind::Fg(Box::new(call))
+            }
             Tok::Ident(s) if s == "nil" => {
                 self.bump();
                 ExprKind::Nil
@@ -1020,7 +1043,8 @@ impl Parser {
         let mut chain = 0;
         loop {
             let call = matches!(r.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..));
-            if call && !self.nl() && self.is_try() {
+            // `(<-t)?`: a receive only gets here inside parentheses
+            if (call || matches!(r.kind, ExprKind::Recv(_))) && !self.nl() && self.is_try() {
                 if self.is("?.") || self.split.contains(&self.pos) {
                     self.toks[self.pos].tok = Tok::Punct(".");
                     self.split.insert(self.pos);

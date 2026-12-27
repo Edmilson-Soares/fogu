@@ -1,0 +1,8 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn h(): (int, error) {
+    const t = fg f()
+    return <-t?, nil
+}
+fn main() { const v, err = h() print(v, err) }

@@ -18,3 +18,10 @@ rust_test(
     # not taken from the library: without it the tests of TLS are left out
     crate_features = ["tls"],
 )
+
+rust_test(
+    name = "handles",
+    srcs = ["tests/handles.rs"],
+    edition = "2021",
+    deps = [":fogu_std"],
+)

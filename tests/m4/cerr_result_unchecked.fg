@@ -1,0 +1,10 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn s(): (list<int>, error) { return [1], nil }
+fn main() {
+    const t = fg s()
+    const v, err = <-t
+    print(v)
+    print(err)
+}
