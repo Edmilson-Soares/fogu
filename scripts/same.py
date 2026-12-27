@@ -2,17 +2,23 @@
 """The same programs in memory (`fogu run`) and as executables (`fogu build`, -O0 and -O2): what they print, what they
 write to stderr, how they exit and the files that they leave in an empty folder have to be the same.
 
+The seal of `http.problem` is made with a key that is new in each run. In the two programs whose errors show it, only
+its 64 digits are left out of the comparison, and what they have to be is checked apart (`seals`).
+
 A stack overflow in `main` itself is left out: the compiler reports its own, an executable ends with a signal.
 
 usage: scripts/same.py [--fogu bin/fogu] [program.fg]...    (without any: tests/, examples/ and signals)
 """
-import argparse, glob, os, subprocess, sys, tempfile
+import argparse, glob, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # what they print depends on the moment, the process or the port
 VARY = {"tests/std/time.fg", "tests/std/process.fg", "tests/std/net.fg", "tests/std/http.fg", "tests/std/signal.fg", "tests/std/io.fg",
         "examples/http_api.fg",
         "tests/m4/err_stack_print.fg"}  # how deep it gets: the frames of -O0 and -O2 are not the same size
+# their stderr has the seal of `http.problem`, as `fogu:http` writes it: \\u{1}http:<64 digits>\\u{1}
+SEALED = {"tests/std/http_problem.fg", "tests/std/http_forge.fg"}
+SEAL = re.compile(rb"(?<=\\u\{1\}http:)[0-9a-f]{64}(?=\\u\{1\})|(?<=\\u\{1\}HTTP:)[0-9A-F]{64}(?=\\u\{1\})")
 MORE = {
     "exit": 'import * as process from "fogu:process"\nfn main() { print("a") process.exit(7) }',
     "stderr": 'import * as process from "fogu:process"\nfn main() { print("out") process.stderr.writeLine("err") print("more") }',
@@ -45,6 +51,34 @@ def run(cmd):
         return p.returncode, p.stdout, p.stderr, tree(folder)
 
 
+def seals(text):
+    """The text with each seal as its number, in the order in which they appear, and the seals: the same seal has the
+    same number, so where one is repeated is still compared. A seal of another form stays, and is a difference."""
+    found = []
+
+    def number(m):
+        seal = m[0].lower()
+        if seal not in found:
+            found.append(seal)
+        return b"<seal %d>" % found.index(seal)
+
+    return SEAL.sub(number, text), set(found)
+
+
+def differences(name, first, other):
+    """What is not the same in two runs: (what, one, the other)."""
+    first, other = list(first), list(other)
+    if name in SEALED:
+        (first[2], a), (other[2], b) = seals(first[2]), seals(other[2])
+        if not a or not b:
+            yield "no seal in stderr", a, b
+        if a & b:
+            yield "a seal of one run is in another: the key is not new", a, b
+    for what, x, y in zip(("exit", "stdout", "stderr", "files"), first, other):
+        if x != y:
+            yield what, x, y
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--fogu", default=os.path.join(ROOT, "bin", "fogu"))
@@ -72,12 +106,12 @@ def main():
             exe = os.path.join(work, "program")
             b = subprocess.run([fogu, "build", level, path, "-o", exe], capture_output=True, text=True)
             other = run([exe]) if b.returncode == 0 else ("build", b"", b.stderr.encode(), {})
-            for what, x, y in zip(("exit", "stdout", "stderr", "files"), first, other):
-                if x != y:
-                    failed += 1
-                    print(f"DIFFERENT {name} {level}: {what}\n  run:   {str(x)[:300]}\n  build: {str(y)[:300]}", flush=True)
+            for what, x, y in differences(name, first, other):
+                failed += 1
+                print(f"DIFFERENT {name} {level}: {what}\n  run:   {str(x)[:300]}\n  build: {str(y)[:300]}", flush=True)
     print(f"same: {ran} programs, differences={failed}")
     return 1 if failed else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
