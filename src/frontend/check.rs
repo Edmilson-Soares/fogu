@@ -627,6 +627,8 @@ struct Checker<'a> {
     /// Names used inside functions: the top-level variables with these names are globals.
     shared: HashSet<String>,
     depth: usize,
+    /// How many instances of each function are being checked, one inside another.
+    inside: HashMap<usize, usize>,
     /// Declarations that receive owned text and are therefore `String`.
     promoted: Vec<Span>,
     externs: Vec<TExtern>,
@@ -730,6 +732,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             global_names: HashMap::new(),
             shared: shared.clone(),
             depth: 0,
+            inside: HashMap::new(),
             promoted: promoted.clone(),
             externs: externs.clone(),
             structs: structs.clone(),
@@ -1592,9 +1595,15 @@ impl<'a> Checker<'a> {
         if let Some(&i) = self.instances.get(&key) {
             return Ok((i, self.functions[i].ret));
         }
-        self.depth += 1;
-        if self.depth > 100 || self.functions.len() > 2000 {
+        // only the types of the parameters can make instances without an end
+        let inside = self.inside.entry(idx).or_default();
+        *inside += 1;
+        if *inside > 100 || self.functions.len() > 2000 + self.prog.functions.len() + self.lambdas.len() {
             return fail("too many function instances: annotate the parameter types", span);
+        }
+        self.depth += 1;
+        if self.depth > 1000 {
+            return fail("more than 1000 functions call each other in a row", span);
         }
         let lambda = self.lambdas.get(&idx).cloned();
         let f = lambda.as_ref().map_or_else(|| &self.prog.functions[idx], |l| &l.function);
@@ -1712,6 +1721,7 @@ impl<'a> Checker<'a> {
         t.boxed = fr.boxed;
         t.body = body;
         self.depth -= 1;
+        *self.inside.entry(key.0).or_default() -= 1;
         Ok((id, ret))
     }
 
