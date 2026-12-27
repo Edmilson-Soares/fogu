@@ -280,7 +280,11 @@ function struct(w: World, name: string, module: string): { name: string; module:
   return { name: /struct\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name, module: found.module }
 }
 
-const bare = (type: string) => type.replace(/^[&*]+(mut\s+)?/, '').replace(/\?$/, '').trim()
+/** Without the reference and the `?`. `[]T` is `list<T>`, and in `[]T?` what may be nil is the element. */
+const bare = (type: string): string => {
+  const t = type.replace(/^[&*]+(mut\s+)?/, '').trim()
+  return t.startsWith('[]') ? `list<${t.slice(2).trim()}>` : t.replace(/\?$/, '').trim()
+}
 
 /** What can come after `ref.` */
 export function membersOf(w: World, ref: Ref): Member[] {

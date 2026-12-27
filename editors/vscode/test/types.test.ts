@@ -286,6 +286,9 @@ test('locals written after the last check', { skip }, () => {
   has('let v = json.parse("1")?\n    v.|', 'kind')
   has('const t, e = fs.stat("/")\n    t.|', 'size')
   has('let ws: list<String> = []\n    ws.|', 'push', 'join', 'clone', 'sort', 'map')
+  has('let ws: []String = []\n    ws.|', 'push', 'join', 'clone', 'sort', 'map')
+  has('let ps: []Person = []\n    ps[0].|', 'greet')
+  has('let ls: [][]int = []\n    ls[0].|', 'push')
   // an array has a fixed length
   const array = after('let a: [int; 3] = [1, 2, 3]\n    a.|')
   for (const name of ['len', 'clone', 'sort', 'map']) assert.ok(array.includes(name), `[int; 3] has ${name}: ${array}`)
