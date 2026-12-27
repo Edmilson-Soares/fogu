@@ -14,7 +14,7 @@ macro_rules! symbols {
 
 symbols!(
     fogu_flush, fogu_panic, fogu_print_int, fogu_print_float, fogu_print_bool, fogu_print_str,
-    fogu_print_space, fogu_print_newline, fogu_str_concat, fogu_str_cmp, fogu_str_len,
+    fogu_print_space, fogu_print_newline, fogu_str_concat, fogu_str_append, fogu_str_cmp, fogu_str_len,
     fogu_int_to_str, fogu_float_to_str, fogu_bool_to_str, fogu_str_to_int, fogu_str_to_float,
     fogu_float_to_int, fogu_ipow, fogu_fpow, fogu_fmod, fogu_print_uint, fogu_print_char, fogu_char_to_str,
     fogu_int_to_char, fogu_uint_to_str, fogu_str_to_uint, fogu_float_to_uint, fogu_upow,

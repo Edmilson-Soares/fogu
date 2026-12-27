@@ -335,6 +335,7 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | `fogu:tls`: an error could print a key, or the password of an address | a value that was not PEM was read as a file name and shown; the user and password were cut at the wrong place | 07f7118, 470e4b9 | `tests/std/tls_secrets`, with the text that must not appear |
 | Serious | Windows, several cores: a core that waited for sockets was not woken by another, and a server fell from tens of thousands of requests a second to about 2100 | the wake-up of Windows did nothing | 0018b65 | `tests/std/wake` (945c408) |
 | Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | after beta.2 | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
+| Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | after beta.2 | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
@@ -355,7 +356,6 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. **The two
 
 | | Defect | State |
 |---|---|---|
-| Serious | **B07.** `+=` on text copies the whole text each time; `slice` counts characters from the start; `map.remove` moves everything after the key. The cost grows with the square of the size: `bench/growth.fg`, with its times in section 10. The results are right. To avoid it today: put the parts in a list and use `join` | open; it has to be corrected before 0.9.0 |
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
 | Minor | `x != nil && f(&mut x)` is refused: `cannot borrow as '&mut' 'x' while it is borrowed`. With two `if` it works | open |
 | Minor | After `if c != nil`, with `c` a `T?`, `c.name ?? "x"` is refused: `this value may be nil: check it with 'if x != nil' first`. It works inside a method of the struct, with `self.name ?? "x"`, or in a function that takes the `T` | open |
@@ -386,6 +386,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
 | Limit | Some errors that are not read are still accepted: one that enters a name by assignment, is replaced inside an `if` or a loop, is copied, or is kept in a field. The 12 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
+| Limit | `g += x` on a global text copies it all when `x` calls a function or waits, since `g` is read first and the call may change it. `slice` at random places of a long text that is not only ASCII walks from the nearest of the start, the end and the last place | here |
 | Limit | At most 1000 functions that call one another in a row: `more than 1000 functions call each other in a row` | here |
 | Limit | With one core, tasks that are all started before any ends have their memory at the same time: 100,000 take about 400 MB (section 10) | here |
 | Limit | Tasks take turns: a loop that never waits keeps its core | `docs/M4.md` |
@@ -567,13 +568,15 @@ It is an open minor defect (section 6).
 
 `fogu build -O2 bench/growth.fg -o growth && ./growth`.
 
-The best of 3 runs, in ms, load 9 to 11. When the size doubles, the time is about 4 times as long, and for `map.remove` even more.
+With the code of beta.2, before the correction. The best of 3 runs, in ms, load 9 to 11. When the size doubles, the time is about 4 times as long, and for `map.remove` even more.
 
 | Operation | Size | ms | Size | ms | Size | ms |
 |---|---|---|---|---|---|---|
 | `s += "abcdefghij"`, so many times | 20,000 | 90 | 40,000 | 412 | 80,000 | 1877 |
 | `s.slice(i, i + 1)` for each character of a text | 20,000 | 274 | 40,000 | 1090 | 80,000 | 4506 |
 | `m.remove(i)` for each key of a map, from the first | 2,000 | 4 | 4,000 | 41 | 8,000 | 194 |
+
+After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `slice` 80,000 times in 6 ms, and 8,000 `remove` in less than 1 ms. `tests/std/growth_time` does each of them hundreds of thousands of times.
 
 ### The size of an executable
 

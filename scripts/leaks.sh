@@ -27,7 +27,9 @@ for f; do
   # what the tasks that did not end keep is not freed: the program ends
   FOGU_MEMCHECK=1 "$tmp/program" </dev/null 2>&1 | grep -q "discarded tasks" && continue
   n=$((n+1))
-  if ! leaks "$tmp/program" </dev/null >"$tmp/out" 2>&1; then
+  if ! FOGU_MEMCHECK=1 leaks "$tmp/program" </dev/null >"$tmp/out" 2>&1; then
+    # a task that only ends in some of the runs: this time it had not
+    grep -q "discarded tasks" "$tmp/out" && { n=$((n-1)); continue; }
     echo "FAIL $f"; grep -E "leaks for|ROOT LEAK|lost|by 0x" "$tmp/out" | head -8; fail=1
   fi
 done

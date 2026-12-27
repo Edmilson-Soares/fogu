@@ -1,0 +1,100 @@
+// Texts and maps that grow and shrink: the results, at every size around the ones where they change their form.
+// How long it takes is in growth_time.
+let log = ""
+let logs = [""]
+
+fn change(): String {
+    log += "[in]"
+    logs[0] += "[in]"
+    return "c"
+}
+
+struct Page {
+    name = ""
+    text = ""
+    new(name: String) { self.name = name }
+    fn add(s: str) { self.text += s }
+}
+
+fn check(what: str, ok: bool) { if !ok { print("wrong:", what) } }
+
+fn pick(s: str, other: str, first: bool): String { return first ? String(s) : String(other) }
+
+/// `slice` and `len` against the list of characters, forwards, backwards and at random.
+fn compare(s: str) {
+    const all = s.chars()
+    const n = len(all)
+    check("len", len(s) == n)
+    for i in 0..n { check("forwards", s.slice(i, i + 1) == all[i]) }
+    let i = n - 1
+    while i >= 0 {
+        check("backwards", s.slice(i, i + 1) == all[i])
+        i -= 1
+    }
+    let x = 7
+    for k in 0..300 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        const from = x / 7 % (n + 1)
+        const to = x / 1000 % (n + 1)
+        let want = ""
+        for j in from..to { want += all[j] }
+        check("random", s.slice(from, to) == want)
+        check("from the end", s.slice(from - n, n) == s.slice(from == n ? 0 : from, n))
+    }
+    check("outside", s.slice(n, n + 5) == "" && s.slice(-n - 9, 1) == s.slice(0, 1) && s.slice(3, 2) == "")
+}
+
+fn main() {
+    // every size around the one where a text changes its form, with characters of 1 to 4 bytes
+    let grown = ""
+    let bytes = 0
+    for i in 0..400 {
+        const piece = ["a", "é", "€", "𝄞", ""][i % 5]
+        const before = String(grown)
+        grown += piece
+        check("a copy does not grow", len(before) + len(piece) == len(grown))
+        check("the same", grown == before + piece)
+        check("joined", grown.starts_with(before) && grown.ends_with(piece))
+    }
+    print(len(grown), grown.slice(-6, 400))
+    compare(grown)
+    compare("plain ".repeat(60))
+    compare("çã€𝄞".repeat(50))
+
+    // with itself, with a part of itself, and in every place that a text can be
+    let twice = "ab€"
+    for i in 0..9 { twice += twice }
+    print(len(twice), twice == "ab€".repeat(512))
+    twice += twice.slice(0, 3)
+    twice += pick(twice, "x", true)
+    twice = twice + "end"
+    print(len(twice), twice.slice(-4, 100000))
+    let page = new Page("page")
+    let lines = ["", "x"]
+    let named: map<String, String> = { "k": "" }
+    const key = "k"
+    for i in 0..200 {
+        page.add("line é\n")
+        page.text += str(i)
+        lines[1] += "yz"
+        lines[0] += lines[1].slice(-1, 1000)
+        named["k"] += "v"
+        named[key] += str(i % 10)
+    }
+    print(page.name, len(page.text), len(lines[0]), len(lines[1]), len(named["k"]), named["k"].slice(0, 6))
+
+    // a global is read before what is added to it, which may change it
+    log += change()
+    logs[0] += change()
+    print(log, logs)
+    log += log + str(len(log)) + (len(log) > 3 ? "!" : "?")
+    logs[0] += logs[0]
+    print(log, logs)
+
+    // the order of what is left, and of what comes again
+    let names: map<String, int> = {}
+    for i in 0..12 { names[`n${i}`] = i }
+    for i in 0..12 { if i % 3 != 1 { names.remove(`n${i}`) } }
+    names["n0"] = 100
+    print(names, names.keys(), names.values())
+}

@@ -2,7 +2,7 @@
 
 use crate::buffer::Buffer;
 use crate::per_thread;
-use crate::runtime::text::{bytes, Str};
+use crate::runtime::text::{bytes, Head, Str};
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
 per_thread! { static ITEMS: Vec<Buffer> = Vec::new(); }
@@ -124,10 +124,18 @@ pub extern "C" fn fogu_text_repeat(s: Str, n: i64) {
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
+    let head = unsafe { Head::of(s) };
+    let known = head.and_then(|head| Some((head, head.count(unsafe { bytes(s) })?)));
+    let at = |i: i64, size: i64| if i < 0 { i.saturating_add(size).max(0) } else { i.min(size) };
+    if let Some((head, count)) = known {
+        let all = unsafe { bytes(s) };
+        let (from, to) = (at(from, count as i64), at(to, count as i64));
+        let byte = |i: i64| head.byte(all, i as usize, count);
+        return out(if from < to { &all[byte(from)..byte(to)] } else { &[] });
+    }
     let s = text(s);
     let size = s.chars().count() as i64;
-    let at = |i: i64| if i < 0 { i.saturating_add(size).max(0) } else { i.min(size) };
-    let (from, to) = (at(from), at(to));
+    let (from, to) = (at(from, size), at(to, size));
     out(s.chars().skip(from as usize).take((to - from).max(0) as usize).collect::<String>());
 }
 #[no_mangle]

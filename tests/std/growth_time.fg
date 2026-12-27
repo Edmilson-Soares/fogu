@@ -1,0 +1,40 @@
+// guard: no (guarded memory takes far too long for each of millions of texts; growth has the same operations)
+// The time of a text and of a map that grow and shrink is in proportion to their size. Each part took from half a
+// minute to some hours when the cost was that of the square.
+import * as time from "fogu:time"
+
+let log = ""
+let logs = [""]
+
+fn within(what: str, start: float, seconds: float) {
+    const took = time.monotonic() - start
+    print(what, took < seconds ? "in time" : `too slow: ${took} s`)
+}
+
+fn main() {
+    let start = time.monotonic()
+    let s = ""
+    for i in 0..1000000 { s += "abcdefghi€" }
+    print(len(s))
+    for i in 0..1000000 {
+        log += "abcdefghi€"
+        logs[0] += "abcdefghi€"
+    }
+    print(len(log), len(logs[0]))
+    within("text +=", start, 10.0)
+    start = time.monotonic()
+    let t = 0
+    for i in 0..1000000 { t += len(s.slice(i, i + 1)) }
+    let at = 0
+    while at < len(s) { at += 10 }
+    print(t, at)
+    within("slice", start, 10.0)
+    start = time.monotonic()
+    let m: map<int, int> = {}
+    for i in 0..300000 { m[i] = i }
+    for i in 0..299990 { m.remove(i) }
+    let left = 0
+    for k, v in m { left += k - v + 1 }
+    print(len(m), left)
+    within("map.remove", start, 10.0)
+}
