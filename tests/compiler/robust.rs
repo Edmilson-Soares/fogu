@@ -212,6 +212,24 @@ fn long_expressions_have_a_limit_instead_of_overflowing_the_stack() {
     });
 }
 
+#[test]
+fn programs_may_have_many_functions() {
+    with_main_stack(|| {
+        let chain = |n: usize| {
+            let calls: String = (0..n).map(|i| format!("fn f{i}(x: int): int {{ return f{}(x) + 1 }}\n", i + 1)).collect();
+            format!("{calls}fn f{n}(x: int): int {{ return x }}\nfn main() {{ print(f0(1)) }}")
+        };
+        assert!(survives(&chain(900), "p.fg"));
+        let e = fogu::frontend::compile(&chain(1100), "p.fg").unwrap_err();
+        assert!(e.starts_with("error: more than 1000 functions call each other in a row"), "{e}");
+        let many: String = (0..3000).map(|i| format!("fn f{i}(x: int): int {{ return x }}\n")).collect();
+        assert!(survives(&format!("{many}fn main() {{ print(f0(1)) }}"), "p.fg"));
+        // without types, the same function may need another instance for ever
+        let e = fogu::frontend::compile("fn f(x, n: int) { if n > 0 { f((a: int) => x, n - 1) } }\nfn main() { f(1, 3) }", "p.fg");
+        assert!(e.unwrap_err().starts_with("error: "));
+    });
+}
+
 /// Each of these took minutes when the work doubled with every level.
 #[test]
 fn the_cost_does_not_double_with_each_level() {

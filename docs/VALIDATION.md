@@ -31,7 +31,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `std` |
 | Unit tests of the compiler | `scripts/bazel.sh test //:unit_tests`, or `cargo test --lib` | 58 `#[test]` in `src/` |
 | Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in `crates/fogu-std/tests/handles.rs` |
-| Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 132 tests in the 12 files of `tests/compiler`: 112 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 130: two are only for Unix |
+| Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 133 tests in the 12 files of `tests/compiler`: 113 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 131: two are only for Unix |
 | The examples | `scripts/smoke.sh [fogu]` | the 20 programs of `examples/`, in `run` and `build run`, both at `-O2` |
 | `link` with Rust and C | `scripts/native.sh [fogu]` | `examples/native` in 4 modes, then `fogu test` |
 | Programs for another system | `scripts/cross.sh build <target> <folder>`, then `scripts/cross.sh run <folder>` on that system | 10 programs of `tests/std`, each at `-O0` and `-O2` |
@@ -334,6 +334,7 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | `fogu:http`: a redirect from https to http was followed without a word, and the request went again in clear text | no rule for the change of scheme | 44590f3 | `tests/std/https` |
 | Serious | `fogu:tls`: an error could print a key, or the password of an address | a value that was not PEM was read as a file name and shown; the user and password were cut at the wrong place | 07f7118, 470e4b9 | `tests/std/tls_secrets`, with the text that must not appear |
 | Serious | Windows, several cores: a core that waited for sockets was not woken by another, and a server fell from tens of thousands of requests a second to about 2100 | the wake-up of Windows did nothing | 0018b65 | `tests/std/wake` (945c408) |
+| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | after beta.2 | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
@@ -355,7 +356,6 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. **The two
 | | Defect | State |
 |---|---|---|
 | Serious | **B07.** `+=` on text copies the whole text each time; `slice` counts characters from the start; `map.remove` moves everything after the key. The cost grows with the square of the size: `bench/growth.fg`, with its times in section 10. The results are right. To avoid it today: put the parts in a list and use `join` | open; it has to be corrected before 0.9.0 |
-| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, is refused: `error: too many function instances: annotate the parameter types`, also when every type is annotated. A chain of 90 runs, one of 150 is refused; 2500 separate functions are refused | open; corrected only on the branch `v09-validation` (a1f69ea), which was never merged |
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
 | Minor | `x != nil && f(&mut x)` is refused: `cannot borrow as '&mut' 'x' while it is borrowed`. With two `if` it works | open |
 | Minor | After `if c != nil`, with `c` a `T?`, `c.name ?? "x"` is refused: `this value may be nil: check it with 'if x != nil' first`. It works inside a method of the struct, with `self.name ?? "x"`, or in a function that takes the `T` | open |
@@ -386,6 +386,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
 | Limit | Some errors that are not read are still accepted: one that enters a name by assignment, is replaced inside an `if` or a loop, is copied, or is kept in a field. The 12 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
+| Limit | At most 1000 functions that call one another in a row: `more than 1000 functions call each other in a row` | here |
 | Limit | With one core, tasks that are all started before any ends have their memory at the same time: 100,000 take about 400 MB (section 10) | here |
 | Limit | Tasks take turns: a loop that never waits keeps its core | `docs/M4.md` |
 | Limit | A task stays on the core where it started. A task that reaches a global that changes, a file, a process, a signal or a C function stays on the first core, and nothing tells the programmer which tasks those are | `docs/M4.md` |
@@ -414,7 +415,7 @@ No list of limits is complete: this one has what is known.
 
 These runs were made in one night on a branch named `v09-validation`, before most of what section 5 lists was in `main`. They are kept as they were written down then. **They are evidence for the compilers named here, not for `main` of today:**
 
-- The compiler called "final" had four changes that never reached `main`: `*o = v` through `&mut T?` (e12e55d with 1090ec0), more than 100 functions in a row (a1f69ea) and many tasks that wait on one channel (309ab15). The first two are still open defects (section 6), and #31 corrects the third in another way. Every other change of that branch is in `main` with another hash (the list is at the top of section 5).
+- The compiler called "final" had four changes that never reached `main`: `*o = v` through `&mut T?` (e12e55d with 1090ec0), more than 100 functions in a row (a1f69ea) and many tasks that wait on one channel (309ab15). The first is still an open defect (section 6), the second was corrected after beta.2 (section 5), and #31 corrects the third in another way. Every other change of that branch is in `main` with another hash (the list is at the top of section 5).
 - "By hand" and "not in the repository" mean that the run cannot be repeated from this repository.
 - 25a60f3 is a commit of that branch only: 1090ec0 with the expected output of one test.
 
