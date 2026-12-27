@@ -630,7 +630,19 @@ They are not in the tag `v0.9.0`: the scripts entered `main` after it. They were
 
 In the second, 45,159 connections went away in the middle. The blocks do not rise, but **the memory of the process does**: by 52, 16, 28 and 16 KB from one count to the next, 112 KB in all.
 
-In one more run of 50 s with `--tls`, `vmmap` was compared between the first count and the fourth: 1460 to 1588 KB, 128 KB more. Of these, 48 KB are three more stacks of tasks, which each core keeps to use again, up to 64 (`SPARE`, in `crates/fogu-std/src/runtime/task.rs`). The other 80 KB are pages of the allocator of the system that hold nothing in use: the bytes in use rose by 1 KB. The stacks have a limit; that the pages of the allocator stop growing was **not** shown. A run with a load that does not change, then a rest, is still to be made.
+In one more run of 50 s with `--tls`, `vmmap` was compared between the first count and the fourth: 1460 to 1588 KB, 128 KB more. Of these, 48 KB are three more stacks of tasks, which each core keeps to use again, up to 64 (`SPARE`, in `crates/fogu-std/src/runtime/task.rs`). The other 80 KB are pages of the allocator of the system that hold nothing in use: the bytes in use rose by 1 KB. The stacks have a limit; that the pages of the allocator stop growing was **not** shown.
+
+`bench/live.py --tls --seconds 200 --rest 15`: five times 40 s of the same load and 15 s of rest, with a count before and after each rest.
+
+| | Right answers | Blocks | Bytes, KB | Pages of the allocator, KB, before and after the rest | Process, KB, before and after |
+|---|---|---|---|---|---|
+| 1 | 263,840 | 1193 | 423 | 860, 860 | 1612, 1612 |
+| 2 | 526,840 | 1193 | 424 | 880, 880 | 1648, 1648 |
+| 3 | 782,200 | 1193 | 424 | 892, 892 | 1660, 1660 |
+| 4 | 1,043,820 | 1193 | 424 | 896, 896 | 1664, 1664 |
+| 5 | 1,301,680 | 1195 | 424 | 908, 908 | 1692, 1692 |
+
+No answer was wrong and no request failed. In a rest the allocator gives nothing back. Its pages rose by 20, 12, 4 and 12 KB from one count to the next: slower than at first, but they had not stopped after 1.3 million requests.
 
 ### `select` with a time limit
 

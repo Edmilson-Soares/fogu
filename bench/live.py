@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Counts the blocks of memory that a server in Fogu has in use, after more and more requests. A leak makes the count
 rise with the requests. The clients check each answer, and some go away in the middle: of a request, or, with
---tls, of the handshake. They stop for a moment before each count.
+--tls, of the handshake. They stop for a moment before each count,
+or for as long as --rest says, and then there is a count before the rest and one after it.
 
-usage: bench/live.py [--fogu PATH] [--tls] [--seconds N] [--cores N] [--port N]
+usage: bench/live.py [--fogu PATH] [--tls] [--seconds N] [--rest N] [--cores N] [--port N]
 
 Only on macOS: the count comes from `vmmap --summary`. "blocks" and "bytes" are what the program asked for and did not
 give back; "footprint" is the memory of the whole process. The result is right when no answer was wrong, none failed,
@@ -15,6 +16,7 @@ p = argparse.ArgumentParser()
 p.add_argument("--fogu", default=os.path.join(here, "../target/release/fogu"))
 p.add_argument("--tls", action="store_true")
 p.add_argument("--seconds", type=float, default=50)
+p.add_argument("--rest", type=float, default=0)
 p.add_argument("--cores", default="4")
 p.add_argument("--port", type=int, default=18490)
 a = p.parse_args()
@@ -72,21 +74,29 @@ def client(i):
 threads = [threading.Thread(target=client, args=(i,)) for i in range(CLIENTS)]
 for t in threads: t.start()
 counts = []
+
+def count(when=""):
+    text = subprocess.run(["vmmap", "--summary", str(server.pid)], capture_output=True, text=True).stdout
+    zone = next((l.split() for l in text.splitlines() if l.startswith("DefaultMallocZone")), None)
+    if server.poll() is not None or not zone: return False
+    foot = re.search(r"Physical footprint: +(\S+)", text)[1]
+    print(f"right {sum(right)}, wrong {sum(wrong)}, failed {sum(failed)}, cut {sum(cut)}: blocks {zone[5]}, bytes {zone[6]}, allocator {zone[3]}, footprint {foot}{when}", flush=True)
+    counts.append(int(zone[5]))
+    return True
+
 for _ in range(5):
     time.sleep(a.seconds / 5)
     pause.set()
     time.sleep(1.5)
-    text = subprocess.run(["vmmap", "--summary", str(server.pid)], capture_output=True, text=True).stdout
-    zone = next((l.split() for l in text.splitlines() if l.startswith("DefaultMallocZone")), None)
-    if server.poll() is not None or not zone: break
-    counts.append(int(zone[5]))
-    foot = re.search(r"Physical footprint: +(\S+)", text)[1]
-    print(f"right {sum(right)}, wrong {sum(wrong)}, failed {sum(failed)}, cut {sum(cut)}: blocks {zone[5]}, bytes {zone[6]}, footprint {foot}", flush=True)
+    if not count(): break
+    if a.rest:
+        time.sleep(a.rest)
+        if not count(" after the rest"): break
     pause.clear()
 stop.set()
 for t in threads: t.join()
 alive = server.poll() is None
 server.kill()
-good = alive and len(counts) == 5 and sum(right) and not sum(wrong) and not sum(failed) and counts[-1] <= counts[1] * 1.05 + 20
+good = alive and len(counts) == (10 if a.rest else 5) and sum(right) and not sum(wrong) and not sum(failed) and counts[-1] <= counts[1] * 1.05 + 20
 print("OK" if good else "FAILED" + ("" if alive else ": the server ended by itself"))
 sys.exit(not good)
