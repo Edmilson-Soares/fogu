@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Interleaved measurement of executables (CPU pinned with taskset, warm-up, distribution).
+"""Interleaved measurement of executables (CPU pinned with taskset where there is one, as on Linux; warm-up, distribution).
 usage: measure.py [--reps N] [--cpu K] name=path ..."""
-import argparse, statistics, subprocess, time
+import argparse, shutil, statistics, subprocess, time
+
+PIN = shutil.which("taskset")
 
 def pct(xs, p):
     xs = sorted(xs); k = (len(xs) - 1) * p / 100
@@ -10,7 +12,7 @@ def pct(xs, p):
 
 def run_once(path, cpu):
     t = time.perf_counter()
-    subprocess.run(["taskset", "-c", str(cpu), path], capture_output=True)
+    subprocess.run([*(["taskset", "-c", str(cpu)] if PIN else []), path], capture_output=True, check=True)
     return (time.perf_counter() - t) * 1000
 
 def measure(exes, reps=30, cpu=1, warm=3):

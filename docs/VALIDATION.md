@@ -2,7 +2,7 @@
 
 This page says, for each property that Fôgu claims, which tests check it and what no test checks. It is the page that `docs/RELEASE.md` points at for its conditions 1, 2, 3, 6 and 7.
 
-It describes the branch `main` at commit `d5968e1` (2026-12-27), version 0.9.0-beta.1 on the way to beta.2: `main` with the pull requests #26 to #31. Every count was taken from that tree with `ls` and `grep`; where something could not be checked, it says **not verified**.
+Section 11 has the candidate of 0.9.0. The rest describes the branch `main` at commit `d5968e1` (2026-12-27), version 0.9.0-beta.1 on the way to beta.2: `main` with the pull requests #26 to #31. Every count was taken from that tree with `ls` and `grep`; where something could not be checked, it says **not verified**.
 
 Ten scripts and two programs arrive in the repository together with this page: `scripts/same.py`, `guard.sh`, `leaks.sh`, `fuzz.py`, `flow.py`, `arith.py`, `err-modes.sh`, `repeat.sh`, `bench/cores.py` (with its 5 programs), `bench/sizes.py`, and the programs `bench/growth.fg` and `bench/slow_file.fg`. Section 10 has what they give with the code of this commit. Sections 8 and 9 have what some of them gave before, with older compilers: they are history.
 
@@ -248,7 +248,7 @@ Shown today:
 Not shown:
 
 - That there is no other. In the CI no tool looks for reads of freed memory, and nothing anywhere looks for races (section 2).
-- The memory of a server that runs for hours, with connections that come and go.
+- The memory of a server that runs for days, with connections that come and go. It was measured for a little over two hours (section 11).
 
 ### Condition 2: no wrong result, and the same result in memory and as an executable
 
@@ -293,7 +293,7 @@ Not shown:
 - The times of section 10 are of one machine that also does other work: they are good to compare inside a table.
 - `bench/sizes.py` does not build the program, and does not measure the time to start or the peak memory. The comparison with Fôgu 0.8.9 of section 8 (start time, peak memory, size with gzip) was made by hand around it.
 - `bench/cores.py` prints the version, the system and the number of threads, not the commit: `fogu --version` has no commit in it.
-- The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists. `bench/bench.py`, `programs_bench.py`, `scale.py` and `deep.py` were not run for this page: whether they still run was **not verified**.
+- The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists. `bench/bench.py`, `programs_bench.py`, `scale.py` and `deep.py` run to their end (section 11).
 
 ### Condition 7: the known limits are published, with how serious each is
 
@@ -334,8 +334,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | `fogu:http`: a redirect from https to http was followed without a word, and the request went again in clear text | no rule for the change of scheme | 44590f3 | `tests/std/https` |
 | Serious | `fogu:tls`: an error could print a key, or the password of an address | a value that was not PEM was read as a file name and shown; the user and password were cut at the wrong place | 07f7118, 470e4b9 | `tests/std/tls_secrets`, with the text that must not appear |
 | Serious | Windows, several cores: a core that waited for sockets was not woken by another, and a server fell from tens of thousands of requests a second to about 2100 | the wake-up of Windows did nothing | 0018b65 | `tests/std/wake` (945c408) |
-| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | after beta.2 | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
-| Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | after beta.2 | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
+| Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | 8ec77f4 (#34) | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
+| Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | 4173124, 7111ca0 (#35) | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
@@ -352,7 +352,7 @@ At `d5968e1`. The severities are those of section 5; "Limit" is something the de
 
 ### Open defects
 
-Each one was reproduced on 2026-12-27 with the compiler of section 10. **The two serious ones stop 0.9.0 (final); neither stops a beta**, whose rule is in `docs/RELEASE.md`.
+Each one was reproduced on 2026-12-27 with the compiler of section 10. None is serious or critical: the two serious ones of beta.2 are corrected (section 5).
 
 | | Defect | State |
 |---|---|---|
@@ -582,6 +582,39 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 
 `print("hello")` with `-O2`, by `bench/sizes.py`: 395,336 bytes, and it needs only `libSystem`. It was 390,632 on 23 December.
 
+## 11. The candidate of 0.9.0
+
+**What was tested.** The compiler of commit `aaaf068`, sha256 of the executable `be35de5590328f13773f0eef9ea860f8b11c2a2bd3c41941cbc1e58355fbce8a`: `main` at `912aa41` with one more change, in `bench/soak.py`. The same machine as in section 10, on 27 December 2026, with the two runs of the network below at the same time.
+
+| Check | Result |
+|---|---|
+| suites `m1` to `m5` and `tests/std` | 0 failures |
+| `scripts/guard.sh` | 132 programs with guarded memory, 0 failures |
+| `scripts/leaks.sh` | 117 programs, 0 failures |
+| `scripts/same.py` | 199 programs, 0 differences |
+| `scripts/err-modes.sh` | 51 programs, 408 runs: 49 OK, 2 KNOWN, 0 DIFF, 0 WRONG, 0 TIMEOUT |
+| `scripts/repeat.sh --times 5` | 5 programs with each of 1 to 16 cores: 400 of 400 |
+| `scripts/fuzz.py --seed 1 --count 100` | 61 ran, 39 refused, 0 failures |
+| `scripts/arith.py --seed 3 --count 200` | 200 operations, 0 bad |
+| `cargo test --test compiler`; `--lib`; `-p fogu-std` | 133, 58 and 30 tests, 0 failures, on the same sources at `dee7829` |
+| `bench/bench.py`, `scale.py`, `deep.py`, `programs_bench.py` | run to their end; the first two take some minutes; `programs_bench.py` needed a correction, since it only ran on Linux |
+
+### The network for hours
+
+`bench/soak.py`, two runs at the same time, ended by hand after 2 hours and 14 minutes. The plan was three days; **no run of days was made.** The server and the client in Fôgu were built by a compiler with the same runtime as the candidate, without the change of #34. In each run, 20 tasks of a client in Fôgu and 12 clients in Python, half of which go away in the middle of a request.
+
+| | A server that is always there (4 cores) | A server killed every 10 minutes (2 cores) |
+|---|---|---|
+| Right answers: client in Fôgu; Python | 24,430,368; 5,164,992 | 24,441,218; 5,161,191 |
+| Wrong answers | 0 | 0 |
+| Requests that failed | 0 | 4300, while the server was not there; it was started again 12 times |
+| Connections that went away in the middle | 837,106 | 837,907 |
+| Memory of the server, MB, after 1, 15, 31, 62, 93 and 125 minutes | 12.7, 7.9, 6.6, 6.6, 6.8, 6.9 | starts again each time: between 4 and 14 |
+| Memory of the client, MB, near the start and at the end | 1.4, 1.4 | 1.2, 1.2 |
+| Open files and threads of the server | the same | the same |
+
+After the first half hour the memory of the first server rose by 0.3 MB in an hour and a half. Two hours are too few to say whether that ends: **memory that grows very slowly would not be seen here.**
+
 ## Evidence
 
 | What | Compiler | System | Result |
@@ -594,4 +627,4 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 | The runs of 23 December | the branch `v09-std-safety` at `8367142` | the same machine | section 9; history |
 | The runs of 16–17 December | three compilers of the branch `v09-validation` | the same machine | section 8; history |
 
-What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races; no run of hours; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.
+What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races; no run of days; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.
