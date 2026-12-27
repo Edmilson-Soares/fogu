@@ -1,0 +1,6 @@
+// A size that no memory has ends with the error of the runtime, not inside Rust.
+fn main() {
+    print("before")
+    const s = "abc".repeat(4611686018427387904)
+    print("never", len(s))
+}

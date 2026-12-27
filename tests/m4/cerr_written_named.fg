@@ -1,0 +1,4 @@
+// a named function is not a statement
+fn main() {
+    fn() { print(1) }
+}

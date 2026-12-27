@@ -1,0 +1,12 @@
+error: too big: 1
+true
+nil
+error: too big: 3
+error: too big: 4
+half 2
+nil
+error: odd: 5
+0 error: too big: 2
+4 nil
+error: empty box
+end

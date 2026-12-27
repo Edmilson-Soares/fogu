@@ -1,0 +1,11 @@
+// nor is a function
+fn pick(ok: bool): (fn(int): int, error) {
+    if !ok { return nil, error("none") }
+    return fn(x: int): int { return x + 1 }, nil
+}
+
+fn main() {
+    const f, err = pick(false)
+    print(f(1))
+    print(err)
+}

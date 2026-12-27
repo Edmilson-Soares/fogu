@@ -1,0 +1,18 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// the same, through the default value of another struct, in a function without an annotation
+struct S { n: int = half(3)? }
+struct U { s: S = new S() }
+fn make() {
+    const u = new U()
+    return u.s.n
+}
+fn main() {
+    print(make())
+}

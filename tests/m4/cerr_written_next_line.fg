@@ -1,0 +1,5 @@
+// the call starts on the same line
+fn main() {
+    const f = fn() { print(1) }
+    (2)
+}

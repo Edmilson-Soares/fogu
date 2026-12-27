@@ -1,0 +1,9 @@
+// a function of the program may be named fg: only what calls the function in parentheses launches it
+fn fg(f: fn(int): int): int { return f(2) }
+fn main() {
+    print(fg((x) => x + 1))
+    const n = fg(fn(x: int): int { return x * 5 })
+    print(n)
+    fg((x) => x)
+    fg ((x: int) => { print("task", x) })(3)
+}

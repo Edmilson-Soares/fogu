@@ -4,6 +4,7 @@
 use super::number::{self, Digits};
 use super::task;
 use super::text::{bytes, encode, Str};
+use super::worker;
 use libc::FILE;
 
 #[cfg(windows)]
@@ -68,6 +69,7 @@ pub extern "C" fn fogu_flush() {
 
 /// Ends the program with an error.
 pub fn die(message: impl AsRef<[u8]>) -> ! {
+    worker::finish();
     fogu_flush();
     let line = [b"error: ", message.as_ref(), b"\n"].concat();
     Stream::Error.write(line);

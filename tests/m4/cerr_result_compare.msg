@@ -1,0 +1,1 @@
+operator '==' not applicable

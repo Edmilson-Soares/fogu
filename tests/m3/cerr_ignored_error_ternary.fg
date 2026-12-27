@@ -1,0 +1,8 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn main() {
+    const n = 1
+    n > 0 ? check(1) : check(0)
+}

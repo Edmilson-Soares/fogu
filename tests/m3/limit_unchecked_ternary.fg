@@ -1,0 +1,13 @@
+// Known limitation, see docs/M3.md (the unchecked error rule): the compiler accepts this program
+// although an error is lost. It flips to a refusal when the flow analysis lands; then this test becomes
+// a cerr_ test.
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// only an error from a call (or a pair) is tracked, not one from a ternary
+fn main() {
+    const n = 1
+    const e = n > 0 ? check(1) : nil
+    print("end")
+}

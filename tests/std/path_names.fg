@@ -1,0 +1,23 @@
+import * as io from "fogu:io"
+
+// `safeJoin` and the names that Windows treats as devices, or changes: there it refuses them, and on the
+// other systems they are names like any other. The output is the same on every system.
+fn refused(name: str): bool {
+    const _, err = io.path.safeJoin("data", name)
+    return err != nil
+}
+
+fn main() {
+    const windows = io.process.os == "windows"
+    for name in ["con.txt", "CON", "nul", "Aux.tar.gz", "prn", "com1", "COM9.log", "lpt1", "Lpt9", "com0", "com¹", "lpt³.x", "conin$", "CONOUT$", "con .txt", "x/prn/y", "a. ", "a.", "a ", "x/y.", "b./c", "a:b", "C:x", "C:/x", "\\\\server\\share\\x"] {
+        print(`[${name}]`, refused(name) == windows)
+    }
+    for name in ["console.txt", "com10", "comx", "lpt", "a.b", ".profile", "x/./y", "nul-x", "x.con", "con_x", "é"] {
+        print(`[${name}]`, !refused(name))
+    }
+    for name in ["..", "../x", "a/../../b", "/etc/passwd", "//server/share/x"] {
+        print(`[${name}]`, refused(name))
+    }
+    const _, err = io.path.safeJoin("data", "x/con.txt")
+    if err { print(err.message.contains("x/con.txt: is not a safe name on Windows")) } else { print(!windows) }
+}

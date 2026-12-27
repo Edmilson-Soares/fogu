@@ -237,7 +237,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.fogu",
-          "match": "(?<!\\.)\\b(?:print|len|typeof|close)(?=\\s*\\()"
+          "match": "(?<!\\.)\\b(?:print|len|typeof|close|parseInt|parseFloat)(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.call.fogu",

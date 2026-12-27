@@ -1,0 +1,17 @@
+// two errors on purpose: a struct with two error fields
+struct Two {
+    soft: error
+    hard: error
+}
+fn two(n: int): Two {
+    let t = new Two()
+    if n > 10 { t.soft = error("soft") }
+    if n < 0 { t.hard = error("hard") }
+    return t
+}
+fn main() {
+    for n in [40, 0 - 1, 5] {
+        const t = two(n)
+        if t.hard != nil { print("hard", t.hard) } else if t.soft != nil { print("soft", t.soft) } else { print("ok") }
+    }
+}

@@ -1,0 +1,9 @@
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error("odd") }
+    return n / 2, nil
+}
+fn q(n: int) {
+    const h = half(n)?
+    return h + 1
+}
+fn main() { print(q(4)) }

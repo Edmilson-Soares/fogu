@@ -1,0 +1,10 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn a(n: int) {
+    if n == 0 { return nil }
+    a(n - 1)?
+    return nil
+}
+fn main() { print(a(3)) }

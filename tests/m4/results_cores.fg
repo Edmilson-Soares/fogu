@@ -1,0 +1,59 @@
+// results between cores: every one arrives, and each error that nobody receives is written once
+fn work(n: int): (String, error) {
+    let x = 0
+    for i in 0..n { x = (x * 31 + i) % 1000 }
+    if n % 2 == 1 { return "lost" + str(x), error("failed") }
+    return "work" + str(x % 1), nil
+}
+fn length(s: String): int { return len(s) }
+fn receives(n: int): int {
+    const t = fg work(n * 2)
+    const s, err = <-t
+    if err != nil { return 0 }
+    return <-fg length(s)
+}
+// the owner leaves at about the moment when the task ends
+fn leaves(n: int): int {
+    const a = fg work(n % 200 * 2 + 1)
+    const b = fg work(n % 200 * 2 + 1)
+    const _ = b
+    let x = 0
+    for i in 0..n % 400 { x = (x * 31 + i) % 1000 }
+    if x == 1001 { const _, err = <-a print(err) }
+    return 1
+}
+fn chooses(n: int): int {
+    const a = fg work(n % 50 * 2)
+    const c = chan<int>()
+    let got = 0
+    while got == 0 {
+        select {
+            case s, err = <-a: { if err != nil { return 0 } return len(s) }
+            case v = <-c: got = v ?? 1
+            case <-timeout(1ms): {}
+        }
+    }
+    return got
+}
+fn passes(t: task<int>, depth: int): int {
+    if depth == 0 { return <-t }
+    return <-fg passes(t, depth - 1)
+}
+
+fn main() {
+    let total = 0
+    for round in 0..20 {
+        const out = chan<int>(300)
+        for i in 0..100 { fg send(out, i) }
+        for i in 0..300 { total += <-out ?? 0 }
+    }
+    print(total)
+    print(<-fg passes(fg length("abcd" + ""), 50))
+    // the tasks that nobody receives also end
+    select { case <-timeout(500ms): {} }
+}
+fn send(out: chan<int>, i: int) {
+    out <- receives(i)
+    out <- leaves(i)
+    out <- chooses(i)
+}

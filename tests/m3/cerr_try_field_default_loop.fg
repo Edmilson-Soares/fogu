@@ -1,0 +1,18 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd ${n}`) }
+    return n / 2, nil
+}
+// the same, in a loop with owned locals
+struct S { n: int = half(3)? }
+fn main() {
+    let names = ["a" + str(1), "b" + str(2)]
+    for i in 0..2 {
+        const s = new S()
+        print(s.n, names.len())
+    }
+    print("after")
+}

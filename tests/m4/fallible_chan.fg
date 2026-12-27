@@ -1,0 +1,28 @@
+// channels and functions that may fail, used after the error is checked
+fn open(ok: bool): (chan<int>, error) {
+    if !ok { return nil, error("closed today") }
+    return chan<int>(1), nil
+}
+
+fn pick(ok: bool): (fn(int): int, error) {
+    if !ok { return nil, error("none") }
+    return fn(x: int): int { return x + 1 }, nil
+}
+
+fn both(ok: bool): (int, error) {
+    const c = open(ok)?
+    const f = pick(ok)?
+    c <- 41
+    return f(<-c ?? 0), nil
+}
+
+fn main() {
+    for ok in [true, false] {
+        const c, err = open(ok)
+        if err != nil { print(err) } else { c <- 1 print(<-c) }
+        const f, bad = pick(ok)
+        if bad != nil { print(bad) } else { print(f(1)) }
+        const n, no = both(ok)
+        print(n, no)
+    }
+}

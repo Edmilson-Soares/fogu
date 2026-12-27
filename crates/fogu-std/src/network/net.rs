@@ -5,7 +5,9 @@ use crate::buffer::Buffer;
 use crate::per_thread;
 use crate::runtime::task::{self, Poll};
 use crate::runtime::bytes::{self as data, view};
+use crate::runtime::output::fogu_flush;
 use crate::runtime::text::{bytes, Str};
+use crate::runtime::worker::{Effect, NAMES};
 use crate::system::reason;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::VecDeque;
@@ -13,7 +15,7 @@ use std::io::{self, ErrorKind, Read};
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 // what the module copies right after the call, before any other task runs
@@ -301,25 +303,9 @@ fn look_up(host: &str, port: u16, what: &str) -> Done<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
-    let (send, receive) = mpsc::channel();
+    fogu_flush();
     let name = host.to_string();
-    let ask = move || {
-        let found = (name.as_str(), port).to_socket_addrs().map(|all| all.collect::<Vec<_>>());
-        let _ = send.send(found);
-    };
-    let thread = std::thread::Builder::new().spawn(ask);
-    let mut ms = 1;
-    let found = loop {
-        if let Err(e) = &thread {
-            return Err(problem(what, e));
-        }
-        match receive.try_recv() {
-            Ok(found) => break found,
-            Err(mpsc::TryRecvError::Disconnected) => break Err(ErrorKind::Other.into()),
-            Err(mpsc::TryRecvError::Empty) => unsafe { task::sleep(ms) },
-        }
-        ms = (ms + 1).min(10);
-    };
+    let found = NAMES.call(Effect::Reads, move || (name.as_str(), port).to_socket_addrs().map(|all| all.collect::<Vec<_>>()));
     found.map_err(|e| {
         let why = reason(&e);
         format!("{what}: {}", why.strip_prefix("failed to lookup address information: ").unwrap_or(&why))
