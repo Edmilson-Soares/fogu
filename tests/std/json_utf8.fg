@@ -6,8 +6,8 @@ fn main() {
     fs.writeBytes(path, [123, 34, 97, 34, 58, 32, 34, 255, 254, 34, 125])?
     const text = fs.readText(path)?
     fs.remove(path)?
-    const d, err = json.parse(text)
+    const d, err = json.parseAny(text)
     print(err)
-    const ok, none = json.parse("{\"a\": \"é\"}")
+    const ok, none = json.parseAny("{\"a\": \"é\"}")
     print(ok, none)
 }

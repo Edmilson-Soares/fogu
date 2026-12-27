@@ -3082,7 +3082,7 @@ impl<'a> Checker<'a> {
         if matches!(a.ty, Type::Ref(..)) || matches!(b.ty, Type::Ref(..)) {
             return fail("references cannot be chosen with '?:'", span);
         }
-        if want.is_none() && a.ty != b.ty && !(a.ty.is_text() && b.ty.is_text()) && any::convertible(a.ty) && any::convertible(b.ty) && a.ty != Type::Unknown && b.ty != Type::Unknown {
+        if want.is_none() && a.ty != b.ty && (a.ty == Type::Any || b.ty == Type::Any) && any::convertible(a.ty) && any::convertible(b.ty) && a.ty != Type::Unknown && b.ty != Type::Unknown {
             let (a, b) = (any::into_any(a, span)?, any::into_any(b, span)?);
             return Ok(TExpr { kind: TKind::Ternary(Box::new(c), Box::new(a), Box::new(b)), ty: Type::Any, span });
         }
@@ -3276,8 +3276,6 @@ impl<'a> Checker<'a> {
             return fail(format!("'fg' needs a function of the program, not '{name}'"), e.span);
         };
         let f = self.prog.functions[idx].clone();
-        let all = self.with_missing(&f.params, args, e.span)?;
-        let args = &all[..];
         if f.params.len() != args.len() {
             return fail(format!("'{name}' takes {} argument(s), got {}", f.params.len(), args.len()), e.span);
         }
@@ -4594,8 +4592,6 @@ impl<'a> Checker<'a> {
     fn user_call(&mut self, fr: &mut Frame, idx: usize, this: Option<TExpr>, args: &[Expr], span: Span) -> R<TExpr> {
         let f = self.prog.functions[idx].clone();
         let skip = usize::from(this.is_some());
-        let all = self.with_missing(&f.params[skip..], args, span)?;
-        let args = &all[..];
         if f.params.len() - skip != args.len() {
             return fail(format!("'{}' takes {} argument(s), got {}", f.name, f.params.len() - skip, args.len()), span);
         }
