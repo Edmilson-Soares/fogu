@@ -1,0 +1,15 @@
+// While one task waits for a slow file, the others go on. The file is a pipe that nobody writes to for a second.
+// usage: mkfifo pipe && (sleep 1; echo x > pipe) & fogu run bench/slow_file.fg
+// It prints how many steps another task made meanwhile: 0 in 0.9.0-beta.1, more than 100 now.
+import * as fs from "fogu:fs"
+import * as time from "fogu:time"
+
+let steps = 0
+fn counter() { while true { time.sleep(5) steps += 1 } }
+
+fn main() {
+    fg counter()
+    const _, err = fs.readText("pipe")
+    if err { print(err) }
+    print(steps)
+}
