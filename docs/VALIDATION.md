@@ -293,7 +293,7 @@ Not shown:
 - The times of section 10 are of one machine that also does other work: they are good to compare inside a table.
 - `bench/sizes.py` does not build the program, and does not measure the time to start or the peak memory. The comparison with Fôgu 0.8.9 of section 8 (start time, peak memory, size with gzip) was made by hand around it.
 - `bench/cores.py` prints the version, the system and the number of threads, not the commit: `fogu --version` has no commit in it.
-- The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists. `bench/bench.py`, `programs_bench.py`, `scale.py` and `deep.py` were not run for this page: whether they still run was **not verified**.
+- The three files of results in `bench/` say at their top that they are historical: they were measured with an earlier syntax that no longer exists. `bench/bench.py`, `programs_bench.py`, `scale.py` and `deep.py` run to their end (section 11).
 
 ### Condition 7: the known limits are published, with how serious each is
 
@@ -597,7 +597,7 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 | `scripts/fuzz.py --seed 1 --count 100` | 61 ran, 39 refused, 0 failures |
 | `scripts/arith.py --seed 3 --count 200` | 200 operations, 0 bad |
 | `cargo test --test compiler`; `--lib`; `-p fogu-std` | 133, 58 and 30 tests, 0 failures, on the same sources at `dee7829` |
-| `bench/deep.py`, `programs_bench.py` | run to their end; `programs_bench.py` needed a correction, since it only ran on Linux |
+| `bench/bench.py`, `scale.py`, `deep.py`, `programs_bench.py` | run to their end; the first two take some minutes; `programs_bench.py` needed a correction, since it only ran on Linux |
 
 ### The network for days
 
