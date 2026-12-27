@@ -158,7 +158,7 @@ fn check_and_jit() {
 /// In memory: it needs no C compiler and leaves no file.
 #[test]
 fn run_is_the_jit() {
-    let dir = Scratch::new("cli_run");
+    let dir = Scratch::new("run_is_the_jit");
     let ok = dir.write("ok.fg", "import * as process from \"fogu:process\"\nfn main() { for a in process.args { print(a) } }\n");
     let ok = ok.to_str().unwrap();
     for (args, expected) in [(&["run", ok, "--", "a", "run"][..], "a\nrun\n"), (&[ok, "--", "b"], "b\n"), (&[ok], "")] {

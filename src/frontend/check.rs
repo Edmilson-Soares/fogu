@@ -2004,7 +2004,7 @@ impl<'a> Checker<'a> {
         params.iter().enumerate().map(|(i, p)| match (&p.ty, want) {
             (Some(t), _) => annotation(t, &self.names),
             (None, Some(w)) => Ok(w.params[i]),
-            (None, None) => Ok(Type::Any),
+            (None, None) => fail(format!("what is the type of '{}'? write it: fn({}: int)", p.name, p.name), p.span),
         }).collect()
     }
 
@@ -2753,6 +2753,22 @@ impl<'a> Checker<'a> {
             return made;
         }
         if want == Type::Any {
+            // a function that goes into an `any` takes values of any type where it does not say which
+            let named = if let ExprKind::Var(n) = &e.kind { self.named_function(fr, n) } else { None };
+            let function = match (&e.kind, named) {
+                (ExprKind::Lambda(l), _) => Some(&**l),
+                (_, Some(i)) => Some(&self.prog.functions[i]),
+                _ => None,
+            };
+            if let Some(f) = function {
+                let params = f.params.iter().map(|p| p.ty.as_ref().map_or(Ok(Type::Any), |t| annotation(t, &self.names))).collect::<R<Vec<_>>>()?;
+                let place = FnType { params, ret: Type::Unknown };
+                let made = match named {
+                    Some(i) => self.function_value(i, Some(&place), e.span)?,
+                    None => self.lambda(fr, f, Some(&place), false, e.span)?,
+                };
+                return any::into_any(made, e.span);
+            }
             if let Some(made) = self.any_literal(fr, e) {
                 return made;
             }
