@@ -31,6 +31,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:signal", source: include_str!("../../std/signal.fg"), prefix: "fogu_signal_" },
     Module { name: "fogu:std", source: include_str!("../../std/std.fg"), prefix: "fogu_std_" },
     Module { name: "fogu:time", source: include_str!("../../std/time.fg"), prefix: "fogu_time_" },
+    Module { name: "fogu:toml", source: include_str!("../../std/toml.fg"), prefix: "fogu_toml_" },
     Module { name: PRELUDE, source: include_str!("../../std/prelude.fg"), prefix: "fogu_text_" },
     Module { name: TEST, source: include_str!("../../std/test.fg"), prefix: "fogu_test_" },
 ];

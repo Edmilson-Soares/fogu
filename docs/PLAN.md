@@ -63,7 +63,7 @@ Requested: `ssh`, `tls`, `password`, `oidc`, `jwt` and others. The API follows t
 | `fogu:crypto` | SHA-2, HMAC, random bytes, hexadecimal and Base64, comparison in constant time | nothing: first, because the others use it |
 | `fogu:password` | Argon2id: hash and verify | `fogu:crypto` |
 | `fogu:jwt` | create and verify; HS256 first, then RS256, ES256 and EdDSA with key sets (JWKS) | `fogu:crypto`, `fogu:json`, `fogu:time`; the public keys, a library |
-| `fogu:log`, `fogu:csv`, `fogu:toml`, `fogu:regex` | like the equivalent `fogu:*` | nothing |
+| `fogu:log`, `fogu:csv`, `fogu:regex` | like the equivalent `fogu:*` | nothing |
 | `fogu:tls` | client and server over `fogu:net`, with the certificates of the system | `fogu:net` with bytes, a library |
 | `fogu:http` with HTTPS, `fogu:websocket` | like the equivalent `fogu:*` | `fogu:tls` |
 | `fogu:oidc` | OpenID Connect client: discovery, code flow with PKCE, verification of the ID token | HTTPS, `fogu:jwt` with public keys |

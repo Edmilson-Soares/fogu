@@ -6,4 +6,5 @@ pub mod json;
 pub mod math;
 pub mod test;
 pub mod time;
+pub mod toml;
 pub mod text;
