@@ -1,0 +1,76 @@
+// Files in many tasks at once: each one gets its own text and its own error, and those that do not use files go on.
+import fs from "fogu:fs"
+import * as time from "fogu:time"
+import * as system from "fogu:system"
+
+fn save(folder: String, n: int, out: chan<int>) {
+    const path = `${folder}/${n}.txt`
+    const text = `file ${n} `.repeat(200 + n)
+    const _, failed = fs.writeText(path, text)
+    if failed != nil { print("write", failed) }
+    const back, err = fs.readText(path)
+    if err != nil { print("read", err) } else if back != text { print("mixed text", n) }
+    // an error has the path that this task asked for
+    const missing = `${folder}/none-${n}`
+    const _, no = fs.readBytes(missing)
+    if no == nil { print("no error", n) } else if !str(no).contains(missing + ":") { print("mixed error", n, no) }
+    out <- 1
+}
+
+fn lines(folder: String, n: int, out: chan<int>) {
+    for i in 0..20 {
+        const _, failed = fs.append(`${folder}/log-${n}`, `${n} ${i}\n`)
+        if failed != nil { print(failed) }
+    }
+    const found, err = fs.readLines(`${folder}/log-${n}`)
+    if err != nil { print(err) } else {
+        for i, line in found { if line != `${n} ${i}` { print("line", n, i, line) } }
+        out <- found.len()
+    }
+}
+
+fn counter(stop: chan<bool>, out: chan<bool>) {
+    let steps = 0
+    loop {
+        select {
+            case v = <-stop: {
+                out <- steps > 0
+                return
+            }
+            case <-timeout(1ms): steps += 1
+        }
+    }
+}
+
+fn late(folder: String) {
+    const _, err = fs.writeText(folder + "/late", "x".repeat(3000000))
+    print("not reached", err)
+}
+
+fn main() {
+    const folder = `${fs.tempDir()}/fogu-files-${system.info.pid}`
+    fs.mkdir(folder)?
+    const stop = chan<bool>()
+    const moved = chan<bool>()
+    fg counter(stop, moved)
+    const out = chan<int>()
+    for n in 0..100 { fg save(folder.slice(0), n, out) }
+    let total = 0
+    for i in 0..100 { total += <-out ?? 0 }
+    print(total)
+    for n in 0..20 { fg lines(folder.slice(0), n, out) }
+    total = 0
+    for i in 0..20 { total += <-out ?? 0 }
+    print(total)
+    const names = fs.list(folder)?
+    print(names.len(), fs.glob(folder + "/*.txt").len())
+    fs.copy(folder + "/7.txt", folder + "/copy")?
+    fs.writeAtomic(folder + "/copy", "new")?
+    fs.fsync(folder + "/copy")?
+    print(fs.readText(folder + "/copy")?)
+    time.sleep(5)
+    stop <- true
+    print(<-moved ?? false)
+    fs.removeAll(folder)?
+    print(fs.exists(folder))
+}

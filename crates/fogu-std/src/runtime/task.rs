@@ -50,7 +50,7 @@ struct Inbox {
     closed: Vec<i64>,
     /// It sleeps in `poll`, and not in the condition.
     polling: bool,
-    /// It sleeps without a time and without waiting for the system: only another core can wake it.
+    /// It sleeps without a time and without waiting for the system or for a worker: only another core can wake it.
     forever: bool,
 }
 
@@ -63,6 +63,8 @@ pub struct Core {
     timers: Timers,
     all: *mut Task,
     waits: *mut Wait,
+    /// How many tasks wait for another thread (`runtime::worker`).
+    outside: usize,
     turns: u32,
     /// How many times a task went on without giving its turn, see `overdue`.
     steps: u32,
@@ -126,6 +128,7 @@ fn new_core(number: usize) -> *mut Core {
         timers: Timers::EMPTY,
         all: null_mut(),
         waits: null_mut(),
+        outside: 0,
         turns: 0,
         steps: 0,
         polled: Vec::new(),
@@ -476,6 +479,47 @@ pub unsafe fn wake_system(key: i64) {
     }
 }
 
+/// What wakes a task from a thread that is not of a core. It does not touch the task, which may not exist if the
+/// program has ended.
+pub struct Waker {
+    core: *const Core,
+    task: *mut Task,
+}
+// Safety: only `ring` uses the core, which never ends, and it has locks.
+unsafe impl Send for Waker {}
+
+impl Waker {
+    pub fn wake(self) {
+        ring(unsafe { &*self.core }, |inbox| inbox.woken.push(self.task as usize));
+    }
+}
+
+/// Is there anything else to run while the current task waits?
+pub unsafe fn has_others() -> bool {
+    several() || !(*core()).all.is_null()
+}
+
+/// For the current task to wait for another thread. `None` if nothing else can run while it waits.
+pub unsafe fn outside() -> Option<Waker> {
+    if !has_others() {
+        return None;
+    }
+    let c = core();
+    if (*c).bell.is_none() {
+        (*c).bell = Bell::new();
+    }
+    (*c).bell.as_ref()?;
+    Some(Waker { core: c, task: (*c).current })
+}
+
+/// Until its `Waker` is used, which may have happened already.
+pub unsafe fn wait_outside() {
+    let c = core();
+    (*c).outside += 1;
+    schedule();
+    (*c).outside -= 1;
+}
+
 unsafe fn wake_here(key: i64) {
     let mut w = (*core()).waits;
     while !w.is_null() {
@@ -623,7 +667,7 @@ pub unsafe fn schedule() {
         start_queued(c);
     }
     loop {
-        if several() {
+        if several() || (*c).outside > 0 {
             read_mail(c);
         }
         if !(*c).timers.heap.is_empty() {
@@ -633,7 +677,7 @@ pub unsafe fn schedule() {
             break;
         }
         let time = next_deadline().map(|d| Duration::from_nanos((d - now()).max(0) as u64));
-        if several() {
+        if several() || (*c).outside > 0 {
             sleep_until(c, time);
         } else if (*c).waits.is_null() {
             let Some(time) = time else { deadlock() };
@@ -752,7 +796,10 @@ unsafe fn start_cores() {
     prepare(c);
     for (i, place) in CORES.iter().enumerate().take(wanted()) {
         let core = if i == 0 { c } else { new_core(i) };
-        (*core).bell = Bell::new();
+        // the first one may have it, and another thread may be using it
+        if (*core).bell.is_none() {
+            (*core).bell = Bell::new();
+        }
         if (*core).bell.is_none() {
             die("could not start the cores");
         }
@@ -837,7 +884,7 @@ unsafe fn sleep_until(c: *mut Core, time: Option<Duration>) {
     here.asleep.store(true, SeqCst);
     let polls = !here.waits.is_null();
     inbox.polling = polls;
-    if time.is_none() && !polls {
+    if time.is_none() && !polls && here.outside == 0 {
         inbox.forever = true;
         FOREVER.fetch_add(1, SeqCst);
     }
