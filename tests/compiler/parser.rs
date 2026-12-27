@@ -239,6 +239,7 @@ fn control_flow() {
 fn tasks_and_channels() {
     trees(&[
         ("fg f(1) fg p.run()", "(fg (call f 1)) (fg (method p run))"),
+        ("let a: []int = b let c: [][]str = d let e: map<str, []int> = f let g: []int? = h", "(let a list<int> b) (let c list<list<str>> d) (let e map<str,list<int>> f) (let g list<int?> h)"),
         ("let c = chan<int>(3) let d: chan<list<int>> = chan()", "(let c _ (chan int 3)) (let d chan<list<int>> (chan _))"),
         ("c <- a + 1 x = <-c y = -<-c", "(send c (+ a 1)) (= x (recv c)) (= y (neg (recv c)))"),
         (
@@ -433,6 +434,7 @@ fn errors_in_statements() {
         ("let a: Box<int> = b", "generic and union types are not supported yet", "<"),
         ("let a: int | str = b", "generic and union types are not supported yet", "|"),
         ("let a: [int; n] = b", "expected the array length", "n"),
+        ("let a: int[] = b", "the brackets go before the type: []int, the same as list<int>", "["),
     ] {
         assert_eq!(error(&format!("fn f() {{ {text} }}")), (message.to_string(), at.to_string()), "{text}");
     }
