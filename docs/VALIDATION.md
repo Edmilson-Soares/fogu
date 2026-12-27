@@ -248,7 +248,7 @@ Shown today:
 Not shown:
 
 - That there is no other. In the CI no tool looks for reads of freed memory, and nothing anywhere looks for races (section 2).
-- The memory of a server that runs for days, with connections that come and go: it is being measured (section 11).
+- The memory of a server that runs for days, with connections that come and go. It was measured for a little over two hours (section 11).
 
 ### Condition 2: no wrong result, and the same result in memory and as an executable
 
@@ -584,7 +584,7 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 
 ## 11. The candidate of 0.9.0
 
-**What was tested.** The compiler of commit `aaaf068`, sha256 of the executable `be35de5590328f13773f0eef9ea860f8b11c2a2bd3c41941cbc1e58355fbce8a`: `main` at `912aa41` with one more change, in `bench/soak.py`. The same machine as in section 10, on 27 December 2026, with the two long runs below at the same time.
+**What was tested.** The compiler of commit `aaaf068`, sha256 of the executable `be35de5590328f13773f0eef9ea860f8b11c2a2bd3c41941cbc1e58355fbce8a`: `main` at `912aa41` with one more change, in `bench/soak.py`. The same machine as in section 10, on 27 December 2026, with the two runs of the network below at the same time.
 
 | Check | Result |
 |---|---|
@@ -599,9 +599,21 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 | `cargo test --test compiler`; `--lib`; `-p fogu-std` | 133, 58 and 30 tests, 0 failures, on the same sources at `dee7829` |
 | `bench/bench.py`, `scale.py`, `deep.py`, `programs_bench.py` | run to their end; the first two take some minutes; `programs_bench.py` needed a correction, since it only ran on Linux |
 
-### The network for days
+### The network for hours
 
-`bench/soak.py --minutes 4320`: **not finished when this was written.** One server that is always there, and one that is killed every 10 minutes.
+`bench/soak.py`, two runs at the same time, ended by hand after 2 hours and 14 minutes. The plan was three days; **no run of days was made.** The server and the client in Fôgu were built by a compiler with the same runtime as the candidate, without the change of #34. In each run, 20 tasks of a client in Fôgu and 12 clients in Python, half of which go away in the middle of a request.
+
+| | A server that is always there (4 cores) | A server killed every 10 minutes (2 cores) |
+|---|---|---|
+| Right answers: client in Fôgu; Python | 24,430,368; 5,164,992 | 24,441,218; 5,161,191 |
+| Wrong answers | 0 | 0 |
+| Requests that failed | 0 | 4300, while the server was not there; it was started again 12 times |
+| Connections that went away in the middle | 837,106 | 837,907 |
+| Memory of the server, MB, after 1, 15, 31, 62, 93 and 125 minutes | 12.7, 7.9, 6.6, 6.6, 6.8, 6.9 | starts again each time: between 4 and 14 |
+| Memory of the client, MB, near the start and at the end | 1.4, 1.4 | 1.2, 1.2 |
+| Open files and threads of the server | the same | the same |
+
+After the first half hour the memory of the first server rose by 0.3 MB in an hour and a half. Two hours are too few to say whether that ends: **memory that grows very slowly would not be seen here.**
 
 ## Evidence
 
@@ -615,4 +627,4 @@ After the correction, one run of the same program: `+=` 80,000 times in 1 ms, `s
 | The runs of 23 December | the branch `v09-std-safety` at `8367142` | the same machine | section 9; history |
 | The runs of 16–17 December | three compilers of the branch `v09-validation` | the same machine | section 8; history |
 
-What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races; no run of hours; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.
+What was **not** done for this page: nothing was run on Linux, Windows or ARM outside the CI; no detector of races; no run of days; `fogu --version` does not print a commit, so the tie between the executable and `f420d5f` is the folder where it was built, and its sha256.
