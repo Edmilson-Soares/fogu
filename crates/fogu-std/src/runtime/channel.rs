@@ -13,11 +13,65 @@ struct Waiter {
     op: *mut Op,
     index: i64,
     value: i64,
+    queued: bool,
+    prior: *mut Waiter,
     next: *mut Waiter,
 }
 
 impl Waiter {
-    const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, next: null_mut() };
+    const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, queued: false, prior: null_mut(), next: null_mut() };
+}
+
+/// Those who wait, in order. Many tasks may wait for one channel: nothing here goes through them all.
+struct Queue {
+    first: *mut Waiter,
+    last: *mut Waiter,
+}
+
+impl Queue {
+    const EMPTY: Queue = Queue { first: null_mut(), last: null_mut() };
+
+    unsafe fn add(&mut self, w: *mut Waiter) {
+        (*w).queued = true;
+        (*w).prior = self.last;
+        (*w).next = null_mut();
+        if self.last.is_null() {
+            self.first = w;
+        } else {
+            (*self.last).next = w;
+        }
+        self.last = w;
+    }
+
+    /// It may have left already, with `take`.
+    unsafe fn remove(&mut self, w: *mut Waiter) {
+        if !(*w).queued {
+            return;
+        }
+        (*w).queued = false;
+        if (*w).prior.is_null() {
+            self.first = (*w).next;
+        } else {
+            (*(*w).prior).next = (*w).next;
+        }
+        if (*w).next.is_null() {
+            self.last = (*w).prior;
+        } else {
+            (*(*w).next).prior = (*w).prior;
+        }
+    }
+
+    /// The first one that still waits; the caller has to wake it.
+    unsafe fn take(&mut self) -> Option<*mut Waiter> {
+        while !self.first.is_null() {
+            let w = self.first;
+            self.remove(w);
+            if Op::claim((*w).op) {
+                return Some(w);
+            }
+        }
+        None
+    }
 }
 
 struct Channel {
@@ -29,8 +83,8 @@ struct Channel {
     /// While several cores run, who uses the rest has this. Nobody waits, or ends a program, for long with it.
     busy: AtomicBool,
     closed: bool,
-    receivers: *mut Waiter,
-    senders: *mut Waiter,
+    receivers: Queue,
+    senders: Queue,
 }
 
 impl Channel {
@@ -72,36 +126,6 @@ fn closed() -> ! {
     die("send on a closed channel")
 }
 
-/// The first one that still waits; the caller has to wake it.
-unsafe fn take(queue: *mut *mut Waiter) -> Option<*mut Waiter> {
-    while !(*queue).is_null() {
-        let w = *queue;
-        *queue = (*w).next;
-        if Op::claim((*w).op) {
-            return Some(w);
-        }
-    }
-    None
-}
-
-unsafe fn add(mut queue: *mut *mut Waiter, w: *mut Waiter) {
-    (*w).next = null_mut();
-    while !(*queue).is_null() {
-        queue = &raw mut (**queue).next;
-    }
-    *queue = w;
-}
-
-unsafe fn remove(mut queue: *mut *mut Waiter, w: *mut Waiter) {
-    while !(*queue).is_null() {
-        if *queue == w {
-            *queue = (*w).next;
-            return;
-        }
-        queue = &raw mut (**queue).next;
-    }
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn fogu_chan_new(capacity: i64) -> i64 {
     if !(0..=1 << 24).contains(&capacity) {
@@ -109,7 +133,7 @@ pub unsafe extern "C" fn fogu_chan_new(capacity: i64) -> i64 {
     }
     let c: *mut Channel = value(size_of::<Channel>()).cast();
     let items = if capacity > 0 { raw(capacity as usize * 8).cast() } else { null_mut() };
-    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: AtomicBool::new(false), closed: false, receivers: null_mut(), senders: null_mut() });
+    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: AtomicBool::new(false), closed: false, receivers: Queue::EMPTY, senders: Queue::EMPTY });
     c as i64
 }
 
@@ -167,7 +191,7 @@ unsafe fn try_send(h: i64, v: i64) -> bool {
     if c.closed {
         closed();
     }
-    if let Some(w) = take(&raw mut c.receivers) {
+    if let Some(w) = c.receivers.take() {
         (*(*w).op).received = v;
         wake((*w).op, (*w).index);
         return true;
@@ -183,13 +207,13 @@ unsafe fn try_receive(h: i64) -> Option<i64> {
     let c = channel(h);
     if c.count > 0 {
         let v = c.pop();
-        if let Some(w) = take(&raw mut c.senders) {
+        if let Some(w) = c.senders.take() {
             c.push((*w).value);
             wake((*w).op, (*w).index);
         }
         return Some(v);
     }
-    if let Some(w) = take(&raw mut c.senders) {
+    if let Some(w) = c.senders.take() {
         let v = (*w).value;
         wake((*w).op, (*w).index);
         return Some(v);
@@ -206,7 +230,7 @@ pub unsafe extern "C" fn fogu_chan_send(h: i64, v: i64) {
     let mut op = Op::new();
     let op = &raw mut op;
     let mut w = Waiter { op, value: v, ..Waiter::NONE };
-    add(&raw mut channel(h).senders, &raw mut w);
+    channel(h).senders.add(&raw mut w);
     channel(h).unlock();
     schedule();
     if (*op).closed {
@@ -224,7 +248,7 @@ pub unsafe extern "C" fn fogu_chan_receive(h: i64) -> i64 {
     let mut op = Op::new();
     let op = &raw mut op;
     let mut w = Waiter { op, ..Waiter::NONE };
-    add(&raw mut channel(h).receivers, &raw mut w);
+    channel(h).receivers.add(&raw mut w);
     channel(h).unlock();
     schedule();
     (*op).received
@@ -238,10 +262,10 @@ pub unsafe extern "C" fn fogu_chan_close(h: i64) {
         return c.unlock();
     }
     c.closed = true;
-    while let Some(w) = take(&raw mut c.receivers) {
+    while let Some(w) = c.receivers.take() {
         wake((*w).op, (*w).index);
     }
-    while let Some(w) = take(&raw mut c.senders) {
+    while let Some(w) = c.senders.take() {
         (*(*w).op).closed = true;
         wake((*w).op, (*w).index);
     }
@@ -368,10 +392,10 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
     let op = &raw mut op;
     for i in 0..count {
         let c = case(h, i);
-        (*c).waiter = Waiter { op, index: i, value: (*c).value, next: null_mut() };
+        (*c).waiter = Waiter { op, index: i, value: (*c).value, ..Waiter::NONE };
         match (*c).kind {
-            Kind::Receive => add(&raw mut channel((*c).channel).receivers, &raw mut (*c).waiter),
-            Kind::Send => add(&raw mut channel((*c).channel).senders, &raw mut (*c).waiter),
+            Kind::Receive => channel((*c).channel).receivers.add(&raw mut (*c).waiter),
+            Kind::Send => channel((*c).channel).senders.add(&raw mut (*c).waiter),
             Kind::Timeout => add_timer(&raw mut (*c).timer, (*c).value, op, i),
         }
     }
@@ -381,8 +405,8 @@ pub unsafe extern "C" fn fogu_select_wait(h: i64, has_default: i64) -> i64 {
     for i in 0..count {
         let c = case(h, i);
         match (*c).kind {
-            Kind::Receive => remove(&raw mut channel((*c).channel).receivers, &raw mut (*c).waiter),
-            Kind::Send => remove(&raw mut channel((*c).channel).senders, &raw mut (*c).waiter),
+            Kind::Receive => channel((*c).channel).receivers.remove(&raw mut (*c).waiter),
+            Kind::Send => channel((*c).channel).senders.remove(&raw mut (*c).waiter),
             Kind::Timeout => remove_timer(&raw mut (*c).timer),
         }
     }

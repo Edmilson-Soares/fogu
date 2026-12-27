@@ -1,0 +1,58 @@
+// Many tasks waiting for one channel: the order in which they go on, those that leave from the middle
+// and from the end of the queue, and a number that is only quick if nobody goes through the whole queue.
+fn waiter(n: int, go: chan<int>, out: chan<int>) {
+    const v = <-go ?? 0
+    out <- n * 100 + v
+}
+
+fn patient(n: int, ms: int, go: chan<int>, out: chan<int>) {
+    select {
+        case v = <-go: out <- n * 100 + (v ?? 0)
+        case <-timeout(ms): out <- 0 - n
+    }
+}
+
+fn sender(n: int, to: chan<int>) { to <- n }
+
+fn quiet(go: chan<int>, out: chan<int>) {
+    const v = <-go
+    if v == nil { out <- 1 }
+}
+
+fn main() {
+    const go = chan<int>()
+    const out = chan<int>(10)
+    // 2 leaves from the middle, and 4 from the end
+    fg waiter(1, go, out)
+    fg patient(2, 5, go, out)
+    fg waiter(3, go, out)
+    fg patient(4, 30, go, out)
+    print(<-out ?? 0)
+    print(<-out ?? 0)
+    // after the end left, another one arrives
+    fg waiter(5, go, out)
+    for i in 1..4 { go <- i }
+    for i in 0..3 { print(<-out ?? 0) }
+
+    // the first and only one leaves, and the queue works again
+    fg patient(6, 5, go, out)
+    print(<-out ?? 0)
+    fg waiter(7, go, out)
+    go <- 9
+    print(<-out ?? 0)
+
+    // those who send also go in order
+    const to = chan<int>()
+    for i in 0..5 { fg sender(i, to) }
+    let line = ""
+    for i in 0..5 { line = line + str(<-to ?? 0) }
+    print(line)
+
+    const all = chan<int>()
+    const done = chan<int>()
+    for i in 0..20000 { fg quiet(all, done) }
+    close(all)
+    let total = 0
+    for i in 0..20000 { total += <-done ?? 0 }
+    print(total)
+}
