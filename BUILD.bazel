@@ -40,6 +40,8 @@ rust_test(
     crate_root = "tests/compiler/main.rs",
     data = [":fogu"] + glob(["examples/**", "bench/programs/**", "tests/m*/**"]),
     edition = "2021",
+    # zig and go for `link` are where the machine has them; in CI their test fails without them
+    env_inherit = ["PATH", "FOGU_REQUIRE_NATIVE"],
     rustc_env = {
         "CARGO_BIN_EXE_fogu": "$(rootpath :fogu)",
         "CARGO_MANIFEST_DIR": ".",

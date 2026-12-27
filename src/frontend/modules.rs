@@ -277,8 +277,8 @@ fn uses_methods(src: &str, base: usize) -> bool {
         tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
                 Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&name.as_str()),
-                // `bytes(text, "hex")`
-                Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if name == "bytes"),
+                // `bytes(text, "hex")`, `parseInt(text)`
+                Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if matches!(name.as_str(), "bytes" | "parseInt" | "parseFloat")),
                 _ => false,
             })
     }

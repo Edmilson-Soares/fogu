@@ -1,4 +1,12 @@
-// The times of several tasks end while another one computes: they go on in the order of the times.
+// The times of several tasks end while another one computes: they go on in the order of their deadlines,
+// not in the order that they started.
+//
+// A deadline is the moment that the `select` starts waiting plus its time. With one core, `fg` runs the task
+// until it waits, so the seven timers start between `before` and the end of the last `fg`. If the machine
+// stops the program longer than 2 ms in there (the least difference between two of the times: 8 and 10),
+// the deadlines are in another order and the runtime is right to follow it: such an attempt does not count,
+// and the program tries again. It is for one core (run.sh): with several, a task starts later on another core,
+// and timers of different cores have no order between them.
 import * as time from "fogu:time"
 
 fn sleeper(ms: int, out: chan<int>) { select { case <-timeout(ms): out <- ms } }
@@ -11,11 +19,26 @@ fn either(out: chan<int>) {
     }
 }
 
-fn main() {
+/// true if all the timers started within 2 ms.
+fn attempt(order: &mut list<int>): bool {
     const out = chan<int>(0)
+    const before = time.monotonic()
     for ms in [15, 5, 20, 10, 5, 30] { fg sleeper(ms, out) }
     fg either(out)
+    const started = time.monotonic() - before
     const start = time.monotonic()
     while time.monotonic() - start < 0.06 { }
-    for i in 0..7 { print(<-out ?? 0) }
+    for i in 0..7 { order.push(<-out ?? 0) }
+    return started < 0.002
+}
+
+fn main() {
+    for tries in 0..50 {
+        let order: list<int> = []
+        if attempt(&mut order) {
+            for ms in order { print(ms) }
+            return
+        }
+    }
+    print("in 50 attempts, the timers never started within 2 ms")
 }

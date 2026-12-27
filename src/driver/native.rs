@@ -147,8 +147,15 @@ impl Builder<'_> {
     /// Zig compiles for every system by itself.
     fn zig(&self, name: &str, file: &Path) -> Result<Vec<String>, String> {
         let library = self.out.join(format!("{name}.a"));
+        let system = self.target.filter(|t| !t.is_host()).map_or(super::target::host(), |t| t.system);
+        let mut args = vec![library.display().to_string()];
+        // on Windows its standard library (the panics of ReleaseSafe) calls ntdll directly, which only the linker
+        // of zig adds by itself: not gcc, and not the DLL of `fogu run`, which has no library of Rust after it
+        if system == System::Windows {
+            args.extend(["-lntdll", "-lkernel32"].map(String::from));
+        }
         if self.ready {
-            return Ok(vec![library.display().to_string()]);
+            return Ok(args);
         }
         let mut command = Command::new("zig");
         command.arg("build-lib").arg(file).args(["-O", "ReleaseSafe", "-fPIC", "-lc", "-fno-emit-h", "--name", name]);
@@ -163,7 +170,7 @@ impl Builder<'_> {
             command.args(["-target", if triple.ends_with("msvc") { "x86_64-windows-msvc" } else { "x86_64-windows-gnu" }]);
         }
         run(command, "zig", "https://ziglang.org/download")?;
-        Ok(vec![library.display().to_string()])
+        Ok(args)
     }
 
     /// Go needs a C compiler too (cgo): the one that links the program.

@@ -249,7 +249,9 @@ fn sift(heap: &mut list<float>, from: int, end: int) {
     }
 }
 
-// Random numbers (xoshiro256**): not for passwords or keys. Without `seed`, each run is different.
+// Random numbers (xoshiro256**): never for keys, tokens, salts or passwords, which come from
+// `crypto.randomBytes` (fogu:crypto): who sees some of these numbers can tell the next ones. Without `seed`,
+// each run is different.
 
 export fn seed(n: int) { unsafe { fogu_math_seed(n) } }
 // In [0, 1).

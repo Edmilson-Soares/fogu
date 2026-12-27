@@ -508,7 +508,8 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     // before anything that gives the turn to another task, which would start its own here
     let mut out = std::mem::take(OUT.get());
     net::count_operation();
-    let body = if view(data).is_empty() { bytes(body) } else { view(data) };
+    let text = without_seal(bytes(body));
+    let body = if view(data).is_empty() { &text[..] } else { view(data) };
     if what > 0 {
         out.extend_from_slice(format!("content-length: {}\r\n", body.len()).as_bytes());
     }
@@ -523,6 +524,182 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     }
     net::write(id, &out).unwrap_or_else(|why| problem(Fail { status: 0, why }))
 }
+
+// ---- the seal of the errors of `http.problem` ----
+
+// The text of an error that `http.problem` made starts with a seal: "\x01http:", the HMAC-SHA256 of the rest
+// in hex, and "\x01". Only an error whose seal verifies is public: the client sees its status and message,
+// and a 500 for any other. The key is made once in each process from the random source of the system;
+// without it nothing is public. A seal that leaks, in a body or a log, is harmless: it only fits that same
+// text, which the client already saw, and any change to the text, the status or the seal is a 500.
+
+/// Before the MAC, and after it.
+const SEAL_START: &[u8] = b"\x01http:";
+const SEAL_END: u8 = 1;
+/// "\x01http:", 64 hex digits and "\x01".
+const SEAL: usize = SEAL_START.len() + 64 + 1;
+
+type Fill = fn(&mut [u8]) -> Result<(), getrandom::Error>;
+
+fn key() -> Option<&'static [u8; 32]> {
+    static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+    key_in(&KEY, getrandom::fill, |line| crate::runtime::output::Stream::Error.write(line))
+}
+/// The key in `lock`, made the first time: so `say` is told at most once that there is none.
+fn key_in<'a>(lock: &'a std::sync::OnceLock<Option<[u8; 32]>>, fill: Fill, say: impl FnOnce(&str)) -> Option<&'a [u8; 32]> {
+    lock.get_or_init(|| made_key(fill, say)).as_ref()
+}
+/// What the log of the server says, once, when the system gives no random bytes.
+const NO_KEY: &str = "http: no random source is available, so every http.problem answers 500\n";
+fn made_key(fill: Fill, say: impl FnOnce(&str)) -> Option<[u8; 32]> {
+    let mut key = [0u8; 32];
+    if fill(&mut key).is_err() {
+        say(NO_KEY);
+        return None;
+    }
+    Some(key)
+}
+
+/// HMAC-SHA256 (RFC 2104), with the `sha2` that the crate already has: `ring` is only reached through rustls.
+fn mac(key: &[u8; 32], text: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let pad = |with: u8| {
+        let mut block = [with; 64];
+        for (b, k) in block.iter_mut().zip(key) {
+            *b ^= k;
+        }
+        block
+    };
+    let inner = Sha256::new().chain_update(pad(0x36)).chain_update(text).finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&Sha256::new().chain_update(pad(0x5c)).chain_update(&inner[..]).finalize());
+    out
+}
+
+fn sealed(key: Option<&[u8; 32]>, text: &[u8]) -> Vec<u8> {
+    let Some(key) = key else { return text.to_vec() }; // nothing is public
+    let mut out = SEAL_START.to_vec();
+    for b in mac(key, text) {
+        out.extend_from_slice(format!("{b:02x}").as_bytes());
+    }
+    out.push(SEAL_END);
+    out.extend_from_slice(text);
+    out
+}
+
+/// Does the seal at the start verify over the rest? The comparison takes the same time for any MAC.
+fn verifies(key: Option<&[u8; 32]>, message: &[u8]) -> bool {
+    let Some(key) = key else { return false };
+    if message.len() < SEAL || !message.starts_with(SEAL_START) || message[SEAL - 1] != SEAL_END {
+        return false;
+    }
+    let hex = &message[SEAL_START.len()..SEAL - 1];
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let mut given = [0u8; 32];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        let (Some(high), Some(low)) = (digit(pair[0]), digit(pair[1])) else { return false };
+        given[i] = high << 4 | low;
+    }
+    let expected = mac(key, &message[SEAL..]);
+    given.iter().zip(expected).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+}
+
+per_thread! { static SEALED: Buffer = Buffer::new(); }
+/// Of the room of `SEALED`, what is kept from one problem to the next.
+const KEPT: usize = 64 << 10;
+/// The text of an error of `http.problem(status, message)`: `text` is "<status>: <message>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_seal(text: Str) -> Str {
+    let buffer = SEALED.get();
+    // The program copies the text after the call, so a huge one is let go at the next problem of the thread.
+    if buffer.0.capacity() > KEPT {
+        buffer.0 = Vec::new();
+    }
+    buffer.set(sealed(key(), bytes(text)));
+    buffer.pointer()
+}
+/// 1 if the error is public: its text after the first `SEAL` characters is "<status>: <message>".
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_verifies(message: Str) -> i64 {
+    verifies(key(), bytes(message)).into()
+}
+
+/// Without what looks like a seal: a courtesy, so that a body made from `err.message` is not cluttered with it.
+/// It is not what keeps errors private, which the MAC does.
+fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let looks = |at: &[u8]| {
+        at.len() >= SEAL && at.starts_with(SEAL_START) && at[SEAL - 1] == SEAL_END
+            && at[SEAL_START.len()..SEAL - 1].iter().all(|c| c.is_ascii_hexdigit())
+    };
+    if !text.windows(SEAL_START.len()).any(|w| w == SEAL_START) {
+        return text.into();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if looks(&text[i..]) {
+            i += SEAL;
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out.into()
+}
+
+/// Of a message in the log, at most this; then how much was left out.
+const LOGGED: usize = 4096;
+
+/// An error for the log of the server, on one line: a problem whose seal verifies is shown as "problem: " and
+/// its text, and any other error as "error: " and its text, which may say anything, also "problem: ". Both
+/// with the control characters escaped (also those of Unicode: C1, U+2028, U+2029, and the format characters
+/// that reorder or hide text: U+200B..U+200F, U+202A..U+202E, U+2060..U+2069, U+FEFF), so that a request can
+/// neither write lines of its own there, nor hide or move what is around it, nor pass for a verified problem.
+fn logged(key: Option<&[u8; 32]>, message: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    let mut text = message;
+    if verifies(key, message) {
+        out.extend_from_slice(b"problem: ");
+        text = &message[SEAL..];
+    } else {
+        out.extend_from_slice(b"error: ");
+    }
+    let mut end = text.len().min(LOGGED);
+    while end < text.len() && end > 0 && text[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    let shown = String::from_utf8_lossy(&text[..end]);
+    for c in shown.chars() {
+        match c {
+            '\n' => out.extend_from_slice(b"\\n"),
+            '\r' => out.extend_from_slice(b"\\r"),
+            '\t' => out.extend_from_slice(b"\\t"),
+            '\\' => out.extend_from_slice(b"\\\\"),
+            '\0'..='\x1f'
+            | '\x7f'..='\u{9f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}' => {
+                out.extend_from_slice(format!("\\u{{{:x}}}", c as u32).as_bytes())
+            }
+            c => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    if end < text.len() {
+        out.extend_from_slice(format!("…({} bytes more)", text.len() - end).as_bytes());
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_http_logged(message: Str) -> Str {
+    logged(key(), bytes(message), &mut OUT_LOG.get().0);
+    OUT_LOG.get().pointer()
+}
+per_thread! { static OUT_LOG: Buffer = Buffer::new(); }
 
 // ---- the servers of the program: what their connections, on any core, have in common ----
 
@@ -568,8 +745,18 @@ struct Url {
     target: String,
 }
 
+/// The address as an error shows it: without the user and the password. Everything up to the last `@` goes, as
+/// the password can have `/`, `?` and `#`.
+fn shown_url(url: &str) -> String {
+    let from = url.find("://").map_or(0, |n| n + 3);
+    match url[from..].rfind('@') {
+        Some(at) => format!("{}***{}", &url[..from], &url[from + at..]),
+        None => url.to_string(),
+    }
+}
+
 fn parse_url(url: &str) -> Result<Url, String> {
-    let wrong = |why: &str| Err(format!("{url:?}: {why}"));
+    let wrong = |why: &str| Err(format!("{:?}: {why}", shown_url(url)));
     if !url.bytes().all(|c| c.is_ascii_graphic()) {
         return wrong("an address has no spaces or accents: encode them, as %20");
     }
@@ -757,6 +944,97 @@ pub unsafe extern "C" fn fogu_http_encode(text: Str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn seal() {
+        // RFC 4231, test case 2, with the key padded with zeros as HMAC does
+        let mut jefe = [0u8; 32];
+        jefe[..4].copy_from_slice(b"Jefe");
+        let hex: String = super::mac(&jefe, b"what do ya want for nothing?").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+
+        let quiet = |line: &str| panic!("{line}");
+        let key = super::made_key(getrandom::fill, quiet).unwrap();
+        let other = super::made_key(getrandom::fill, quiet).unwrap();
+        assert_ne!(key, other);
+        let message = super::sealed(Some(&key), b"404: no such user");
+        assert_eq!(message.len(), super::SEAL + 17);
+        assert!(super::verifies(Some(&key), &message));
+        // any single bit changed, in the seal, the status or the text, does not verify
+        for i in 0..message.len() {
+            for bit in 0..8 {
+                let mut changed = message.clone();
+                changed[i] ^= 1 << bit;
+                assert!(!super::verifies(Some(&key), &changed), "byte {i}, bit {bit}");
+            }
+        }
+        assert!(!super::verifies(Some(&other), &message));
+        let mut longer = message.clone();
+        longer.push(b'!');
+        assert!(!super::verifies(Some(&key), &longer));
+        assert!(!super::verifies(Some(&key), &message[..message.len() - 1]));
+        assert!(!super::verifies(Some(&key), b"\x01http\x01404: x"));
+        assert!(!super::verifies(Some(&key), b"404: x"));
+        // without a key nothing is sealed, and nothing verifies
+        let mut said = String::new();
+        assert!(super::made_key(|_| Err(getrandom::Error::UNSUPPORTED), |line| said.push_str(line)).is_none());
+        assert_eq!(said, super::NO_KEY);
+        // and the log is told once in a process, not at each problem
+        let lock = std::sync::OnceLock::new();
+        let mut said = 0;
+        for _ in 0..3 {
+            assert!(super::key_in(&lock, |_| Err(getrandom::Error::UNSUPPORTED), |_| said += 1).is_none());
+        }
+        assert_eq!(said, 1);
+        assert_eq!(super::sealed(None, b"404: x"), b"404: x");
+        assert!(!super::verifies(None, &message));
+
+        // the courtesy in bodies
+        let body = [&b"a"[..], &message, b"b"].concat();
+        assert_eq!(&super::without_seal(&body)[..], b"a404: no such userb");
+        assert_eq!(&super::without_seal(b"\x01http\x01404: x")[..], b"\x01http\x01404: x");
+
+        // the log
+        let mut out = Vec::new();
+        super::logged(Some(&key), &message, &mut out);
+        assert_eq!(out, b"problem: 404: no such user");
+        let lookalike = [&b"\x01http:"[..], &[b'0'; 64], b"\x01404: x"].concat();
+        super::logged(Some(&key), &lookalike, &mut out);
+        assert_eq!(out, [&b"error: \\u{1}http:"[..], &[b'0'; 64], b"\\u{1}404: x"].concat());
+        // a text that says it is a problem is not shown as one
+        super::logged(Some(&key), b"problem: 404: x", &mut out);
+        assert_eq!(out, b"error: problem: 404: x");
+        super::logged(None, &message, &mut out);
+        assert!(out.starts_with(b"error: \\u{1}http:"));
+        super::logged(Some(&key), "a\nb\\c\x7f\u{85}\u{9b}\u{2028}\u{2029}é".as_bytes(), &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: a\\nb\\\\c\\u{7f}\\u{85}\\u{9b}\\u{2028}\\u{2029}é");
+        // the format characters, at both ends of each range, and those next to them that are kept
+        let format = "\u{200a}\u{200b}\u{200f}\u{2010}\u{202a}\u{202e}\u{202f}\u{205f}\u{2060}\u{2069}\u{206a}\u{feff}";
+        super::logged(Some(&key), format.as_bytes(), &mut out);
+        assert_eq!(
+            std::str::from_utf8(&out).unwrap(),
+            "error: \u{200a}\\u{200b}\\u{200f}\u{2010}\\u{202a}\\u{202e}\u{202f}\u{205f}\\u{2060}\\u{2069}\u{206a}\\u{feff}"
+        );
+        let sealed_format = super::sealed(Some(&key), "404: a\u{202e}b".as_bytes());
+        super::logged(Some(&key), &sealed_format, &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "problem: 404: a\\u{202e}b");
+        super::logged(Some(&key), "é".repeat(3000).as_bytes(), &mut out);
+        assert_eq!(std::str::from_utf8(&out).unwrap(), "error: ".to_string() + &"é".repeat(2048) + "…(1904 bytes more)");
+    }
+
+    /// A thread does not keep the room of one huge problem for all the others.
+    #[test]
+    fn seal_room() {
+        let huge = std::ffi::CString::new(format!("404: {}", "x".repeat(1 << 20))).unwrap();
+        let small = std::ffi::CString::new("404: x").unwrap();
+        unsafe {
+            super::fogu_http_seal(huge.as_ptr());
+            assert!(super::SEALED.get().0.capacity() > 1 << 20);
+            let text = super::fogu_http_seal(small.as_ptr());
+            assert!(std::ffi::CStr::from_ptr(text).to_bytes().ends_with(b"404: x"));
+            assert!(super::SEALED.get().0.capacity() <= super::KEPT);
+        }
+    }
+
     use super::*;
 
     /// It gives `step` bytes each time.
@@ -927,6 +1205,12 @@ mod tests {
         }
         for text in ["a.b", "ftp://a", "http://", "http://u:p@a/", "http://a b/", "http://a:x/", "http://a:70000/", "http://a/\r\nX: y", "http://a:b:1/"] {
             assert!(url(text).is_err(), "{text:?}");
+        }
+        assert_eq!(parse_url("https://u:secret@a/x").unwrap_err(), "\"https://***@a/x\": the user and password do not go in the address");
+        assert_eq!(parse_url("u:secret@a b").unwrap_err(), "\"***@a b\": an address has no spaces or accents: encode them, as %20");
+        for text in ["https://u:pa/secret@a/", "https://u:pa?secret@a/", "https://u:pa#secret@a/", "https://é:pa/sécret@a/x", "https://u:a@b@c/"] {
+            let why = parse_url(text).unwrap_err();
+            assert!(why.starts_with("\"https://***@") && !why.contains("secret"), "{why}");
         }
         for (to, expected) in [
             ("http://c/d", "http://c/d"), ("//c/d", "http://c/d"), ("/d", "http://a:1/d"), ("d?e", "http://a:1/b/d?e"),

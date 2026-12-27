@@ -1,0 +1,12 @@
+1 1
+16 16
+32 32
+1000 1000
+1048576 1048576
+false 64
+0 <0 bytes>
+-1 error: crypto.randomBytes: a negative number of bytes (-1)
+-9223372036854775807 error: crypto.randomBytes: a negative number of bytes (-9223372036854775807)
+1048577 error: crypto.randomBytes: at most 1048576 bytes in one call, got 1048577
+9223372036854775807 error: crypto.randomBytes: at most 1048576 bytes in one call, got 9223372036854775807
+true

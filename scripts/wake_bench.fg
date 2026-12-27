@@ -1,0 +1,81 @@
+// A server and its clients in one program, as a key-value server under load: for measuring by hand how
+// quickly the cores wake each other while they wait for sockets.
+//   FOGU_CORES=4 bin/fogu build scripts/wake_bench.fg -o wake_bench && FOGU_CORES=4 ./wake_bench
+// It prints the requests of each second, and at the end p50, p99 and the largest wait of a request. If the
+// cores only wake at a timer tick, the seconds swing between many requests and few, and p99 is near the
+// tick (15.6 ms on Windows). Change CLIENTS and SECONDS here.
+import * as net from "fogu:net"
+import * as time from "fogu:time"
+
+const CLIENTS = 32
+const SECONDS = 60
+
+struct Report { times: list<int> = [] seconds: list<int> = [] }
+
+fn serve(server: net.tcp.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err { return }
+        fg answer(conn)
+    }
+}
+
+fn answer(conn: net.tcp.Stream) {
+    while true {
+        const line, err = conn.readLine()
+        if err { break }
+        if line == nil { break }
+        const _, failed = conn.write("value of " + line + "\n")
+        if failed { break }
+    }
+    conn.close()
+}
+
+fn client(address: String, n: int, start: float, out: chan<Report>) {
+    let r = new Report()
+    for s in 0..SECONDS { r.seconds.push(0) }
+    const c, err = net.tcp.connect(address)
+    if err { out <- r  return }
+    let i = 0
+    while true {
+        const t = time.monotonic()
+        const second = int(t - start)
+        if second >= SECONDS { break }
+        const _, e = c.write(`key${n}:${i}\n`)
+        if e { break }
+        const line, e2 = c.readLine()
+        if e2 { break }
+        if line == nil { break }
+        r.times.push(int((time.monotonic() - t) * 1000000.0))
+        r.seconds[second] += 1
+        i += 1
+    }
+    c.close()
+    out <- r
+}
+
+fn main() {
+    const server = net.tcp.server("127.0.0.1:0")?
+    const address = server.addr()
+    fg serve(server.share())
+    const out = chan<Report>(CLIENTS)
+    const start = time.monotonic()
+    for n in 0..CLIENTS { fg client(String(address), n, start, out) }
+    let all: list<int> = []
+    let seconds: list<int> = []
+    for s in 0..SECONDS { seconds.push(0) }
+    for n in 0..CLIENTS {
+        const r = <-out
+        if r != nil {
+            for t in r.times { all.push(t) }
+            for s in 0..SECONDS { seconds[s] += r.seconds[s] }
+        }
+    }
+    for s in 0..SECONDS { print(`second ${s + 1}: ${seconds[s]} requests`) }
+    const sorted = seconds.sort()
+    print(`requests per second: lowest ${sorted[0]}, median ${sorted[SECONDS / 2]}, highest ${sorted[SECONDS - 1]}`)
+    if len(all) == 0 { print("no requests")  return }
+    const times = all.sort()
+    const size = len(times)
+    print(`${size} requests, ${CLIENTS} clients: p50 ${times[size / 2]} us, p99 ${times[size * 99 / 100]} us, largest ${times[size - 1]} us`)
+}
