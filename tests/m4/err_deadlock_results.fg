@@ -1,0 +1,7 @@
+fn waits(c: chan<int>): int { return <-c ?? 0 }
+fn main() {
+    const c = chan<int>()
+    const t = fg waits(c)
+    print("before")
+    print(<-t)
+}

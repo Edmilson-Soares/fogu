@@ -1,1 +1,1 @@
-error: deadlock: all tasks are blocked waiting on channels
+error: deadlock: all tasks are blocked waiting on channels or tasks

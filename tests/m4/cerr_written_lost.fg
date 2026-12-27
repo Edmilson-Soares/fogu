@@ -1,0 +1,4 @@
+// its error has nowhere to go
+fn main() {
+    fg fn(): (int, error) { return 1, nil }()
+}

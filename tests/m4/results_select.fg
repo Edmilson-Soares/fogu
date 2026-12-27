@@ -1,0 +1,71 @@
+// tasks in `select`: only the case that is chosen receives
+struct User { name: String = "" }
+fn pause(ms: int) { select { case <-timeout(ms): {} } }
+fn load(id: int, ms: int) {
+    pause(ms)
+    if id < 0 { return nil, error("no user " + str(id)) }
+    let u = new User()
+    u.name = "user" + str(id)
+    return u, nil
+}
+fn text(x: int, ms: int): String { pause(ms) return "text" + str(x) }
+fn nothing(ms: int) { pause(ms) }
+fn wait_for(id: int, ms: int): String {
+    const a = fg load(id, ms)
+    let turns = 0
+    while true {
+        select {
+            case u, err = <-a: {
+                if err != nil { return "error after waiting: " + str(turns > 0) }
+                return u.name + " after waiting: " + str(turns > 0)
+            }
+            case <-timeout(5ms): turns += 1
+        }
+    }
+}
+fn first(a: task<String>, b: task<String>): String {
+    select {
+        case x = <-a: return "a " + x
+        case x = <-b: return "b " + x
+    }
+}
+
+fn main() {
+    print(wait_for(1, 0))
+    print(wait_for(2, 30))
+    print(wait_for(-1, 30))
+    print(first(fg text(1, 0), fg text(2, 50)))
+    print(first(fg text(1, 50), fg text(2, 0)))
+
+    // another case first, and the task is received later
+    const t = fg text(3, 30)
+    const c = chan<int>(1)
+    c <- 5
+    select {
+        case x = <-t: print("early", x)
+        case v = <-c: print("channel", v, <-t)
+    }
+    const n = fg nothing(10)
+    select {
+        case <-n: { print("too early") return }
+        default: print("not yet")
+    }
+    select { case <-n: print("ended") }
+
+    // the same task in two cases, and one that nobody receives
+    const s = fg text(4, 1)
+    select {
+        case x = <-s: print("one", x)
+        case x = <-s: print("one", x)
+    }
+    const lost = fg text(5, 1)
+    select {
+        case x = <-lost: print("lost", x)
+        case <-timeout(0ms): print("left")
+    }
+    const ignored = fg text(6, 1)
+    select { case <-ignored: print("ignored") }
+    const _, err = <-fg load(-2, 1)
+    print(err)
+    pause(60) // all of them end, so that what is lost would be seen
+}

@@ -87,7 +87,7 @@ impl Sources {
     }
 
     /// `file:line`.
-    fn place(&self, span: Span) -> String {
+    pub fn place(&self, span: Span) -> String {
         let s = self.0.iter().rev().find(|s| s.base <= span.start).unwrap_or(&self.0[0]);
         let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
         format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
@@ -277,8 +277,8 @@ fn uses_methods(src: &str, base: usize) -> bool {
         tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
                 Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&name.as_str()),
-                // `bytes(text, "hex")`
-                Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if name == "bytes"),
+                // `bytes(text, "hex")`, `parseInt(text)`
+                Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if matches!(name.as_str(), "bytes" | "parseInt" | "parseFloat")),
                 _ => false,
             })
     }
@@ -972,11 +972,11 @@ impl Resolver<'_> {
             }
             StmtKind::Select { cases, default } => {
                 for c in cases {
-                    let mut bound = None;
+                    let mut bound = Vec::new();
                     match &mut c.op {
-                        SelectOp::Receive { var, channel } => {
+                        SelectOp::Receive { var, error, channel } => {
                             self.expr(channel)?;
-                            bound = var.clone();
+                            bound.extend(var.iter().chain(error.iter()).cloned());
                         }
                         SelectOp::Send { channel, value } => {
                             self.expr(channel)?;
@@ -984,7 +984,7 @@ impl Resolver<'_> {
                         }
                         SelectOp::Timeout(d) => self.expr(d)?,
                     }
-                    let bound: Vec<&str> = bound.as_deref().into_iter().collect();
+                    let bound: Vec<&str> = bound.iter().map(String::as_str).collect();
                     self.block(&mut c.body, &bound)?;
                 }
                 if let Some(body) = default {
@@ -1062,7 +1062,7 @@ impl Resolver<'_> {
                     self.expr(p)?;
                 }
             }
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) => {
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) | ExprKind::Fg(a) => {
                 self.expr(a)?
             }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {

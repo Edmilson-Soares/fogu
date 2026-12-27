@@ -1,0 +1,7 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn main() {
+    const t = fg g()
+    for i in 0..2 { print(<-t) }
+}

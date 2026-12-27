@@ -1,0 +1,55 @@
+// handles that nobody receives: the error is written once, unless it is discarded, and nothing is lost
+struct User { name: String = "" }
+
+fn pause(ms: int) { select { case <-timeout(ms): {} } }
+fn load(id: int, ms: int) {
+    pause(ms)
+    if id < 0 { return nil, error("no user " + str(id)) }
+    let u = new User()
+    u.name = "user" + str(id)
+    return u, nil
+}
+fn only(x: int): error { return error("only " + str(x)) }
+fn text(x: int): String { return "text" + str(x) }
+fn both(ms: int): (int, error) {
+    const a = fg load(-1, ms)
+    const b = fg load(-2, 1)
+    const c = fg load(3, 1)
+    const x = (<-a)?
+    const y = (<-b)?
+    const z = (<-c)?
+    print(x.name, y.name, z.name)
+    return 1, nil
+}
+fn takes(t: task<(User, error)>) { print("taken") }
+fn inner(): task<(User, error)> { return fg load(-6, 1) }
+
+fn main() {
+    const _, e1 = both(0)
+    print(e1)
+    const _, e2 = both(3)
+    print(e2)
+    const _ = fg load(-3, 0)
+    const _ = fg load(-3, 1)
+    const kept = fg load(-3, 1)
+    const _ = kept
+    takes(fg load(-4, 0))
+    takes(fg load(-5, 1))
+    {
+        const t = fg text(1)
+        const u = fg text(2)
+        print(<-u)
+    }
+    if true { const t = fg only(1) const never = false if never { print(<-t) } }
+    // the handle that nobody received was the result of a task that nobody received
+    { const t = fg inner() }
+    let t = fg load(-7, 0)
+    t = fg load(8, 0)
+    pause(20)
+    const u, err = <-t
+    if err == nil { print(u.name) }
+    const late = fg load(-9, 0)
+    const waits = false
+    if waits { const _, e = <-late print(e) }
+    print("end")
+}

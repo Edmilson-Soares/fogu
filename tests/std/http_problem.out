@@ -1,0 +1,9 @@
+/leak 500 {"error":"internal error"} false
+/leak2 500 {"error":"internal error"} false
+/leak3 500 {"error":"internal error"} false
+/problem 404 {"error":"no such user"} false
+/teapot 418 {"error":"418: short and stout"} false
+/users/me 200 1 false
+/users/ana 404 {"error":"no user ana"} false
+/wrapped 500 {"error":"internal error"} false
+true

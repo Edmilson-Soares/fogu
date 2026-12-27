@@ -1,0 +1,4 @@
+// a function that nobody calls does nothing
+fn main() {
+    (() => { print(1) })
+}

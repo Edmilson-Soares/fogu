@@ -1,0 +1,48 @@
+// a function called, or launched, where it is written
+fn twice(n: int): int { return n * 2 }
+
+struct Box {
+    items: list<int>
+    new(items: list<int>) { self.items = items }
+}
+
+fn main() {
+    (() => { print("short") })()
+    (fn(n: int) { print("long", n) })(2)
+    fn() { print("without parentheses") }()
+    const f = () => { print("named") } ; (() => { print("after it") })()
+    f()
+    const five = fn(a: int, b: int): int { return a + b }(2, 3)
+    print(five, ((n: int) => n + 1)(five))
+
+    fg fn() { print("task") }()
+    fg (() => { print("short task") })()
+    fg (fn(n: int) { print("task with", n) })(7)
+    const word = "kept " + str(five)
+    const done = chan<int>()
+    fg fn(n: int) {
+        print(word)
+        done <- n
+    }(9)
+    print(<-done)
+
+    // the result
+    const a = fg fn(): int { return twice(4) }()
+    const b = fg ((n: int) => twice(n))(5)
+    const c = fg fn(x: int): (list<int>, error) {
+        if x < 0 { return nil, error("negative") }
+        return [x, x], nil
+    }(-1)
+    print(<-a, <-b)
+    const v, err = <-c
+    if err != nil { print(err) } else { print(v) }
+
+    // it becomes the owner of what it uses
+    const box = new Box([1, 2, 3])
+    const size = fg fn(): int { return box.items.len() }()
+    print(<-size)
+
+    const all = chan<int>(3)
+    for i in 0..3 { fg fn(n: int) { all <- n * n }(i) }
+    print((<-all ?? 0) + (<-all ?? 0) + (<-all ?? 0))
+}

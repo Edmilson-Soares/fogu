@@ -93,6 +93,8 @@ pub enum Type {
     Error,
     /// `chan<T>`: shared between tasks, with reference counting.
     Chan(&'static Type),
+    /// `task<T>`: the handle of a task, with one owner. `T` is what the function returns: also `Unit` and `Fallible`.
+    Task(&'static Type),
     /// `fn(A): B`: a function and what it keeps, shared with reference counting.
     Fn(&'static FnType),
     /// `T?`: a `T` or `nil`.
@@ -134,6 +136,8 @@ impl Type {
             Type::Fallible(t) => return format!("({}, error)", t.name()),
             Type::Optional(t) => return format!("{}?", t.name()),
             Type::Chan(t) => return format!("chan<{}>", t.name()),
+            Type::Task(Type::Unit) => return "task".into(),
+            Type::Task(t) => return format!("task<{}>", t.name()),
             Type::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|t| t.name()).collect();
                 let ret = if f.ret == Type::Unit { String::new() } else { format!(": {}", f.ret.name()) };
@@ -142,7 +146,7 @@ impl Type {
             _ => {}
         }
         match self {
-            Type::Ref(..) | Type::Ptr(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Fallible(_) | Type::Optional(_) | Type::Chan(_) | Type::Fn(_) => unreachable!(),
+            Type::Ref(..) | Type::Ptr(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Fallible(_) | Type::Optional(_) | Type::Chan(_) | Type::Task(_) | Type::Fn(_) => unreachable!(),
             Type::Error => "error",
             Type::Struct(_, n) => n,
             Type::Int => "int",
@@ -161,7 +165,21 @@ impl Type {
     }
     /// Has an owner, which frees it.
     pub fn is_owned(self) -> bool {
-        matches!(self, Type::String | Type::Error | Type::Optional(_) | Type::Chan(_) | Type::Fn(_)) || self.is_compound()
+        matches!(self, Type::String | Type::Error | Type::Optional(_) | Type::Chan(_) | Type::Task(_) | Type::Fn(_)) || self.is_compound()
+    }
+    /// The handle of a task whose error would be lost with it.
+    pub fn is_fallible_task(self) -> bool {
+        matches!(self, Type::Task(Type::Fallible(_) | Type::Error | Type::Optional(Type::Error)))
+    }
+    /// Has the handle of a task in a place where it cannot be: the program could make tasks that wait for each other.
+    fn keeps_task(self) -> bool {
+        match self {
+            Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => {
+                matches!(t, Type::Task(_)) || t.keeps_task()
+            }
+            Type::Fallible(t) | Type::Task(t) => t.keeps_task(),
+            _ => false,
+        }
     }
     /// Structs, lists and arrays.
     pub fn is_compound(self) -> bool {
@@ -216,7 +234,7 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
     // an element has to be a value: neither a view nor a reference
     // in a container, `str` is owned text
     let element = |t: &str| {
-        let t = named_type(t, structs).filter(|t| !matches!(t, Type::Ref(..) | Type::Error))?;
+        let t = named_type(t, structs).filter(|t| !matches!(t, Type::Ref(..) | Type::Error | Type::Task(_)))?;
         Some(intern(if t == Type::Str { Type::String } else { t }))
     };
     if let Some(inner) = n.strip_prefix("fn(") {
@@ -271,11 +289,15 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
     if let Some(inner) = n.strip_prefix("chan<").and_then(|r| r.strip_suffix('>')) {
         // a closed channel gives `nil`: the element cannot itself be `nil`
         let t = match named_type(inner, structs)? {
-            Type::Ref(..) | Type::Ptr(..) | Type::Error | Type::Optional(_) => return None,
+            Type::Ref(..) | Type::Ptr(..) | Type::Error | Type::Optional(_) | Type::Task(_) => return None,
             Type::Str => Type::String,
             t => t,
         };
         return Some(Type::Chan(intern(t)));
+    }
+    if let Some(inner) = n.strip_prefix("task<").and_then(|r| r.strip_suffix('>')) {
+        let t = return_type(&(inner.to_string(), Span::default()), structs).ok()?;
+        return (!matches!(t, Type::Ref(..))).then(|| Type::Task(intern(t)));
     }
     if let Some(inner) = n.strip_prefix("list<").and_then(|r| r.strip_suffix('>')) {
         return Some(Type::List(element(inner)?));
@@ -287,7 +309,7 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
     if !n.starts_with(['&', '*']) {
         if let Some(rest) = n.strip_suffix('?') {
             let t = match named_type(rest, structs)? {
-                Type::Ref(..) | Type::Ptr(..) | Type::Error | Type::Optional(_) | Type::Chan(_) => return None,
+                Type::Ref(..) | Type::Ptr(..) | Type::Error | Type::Optional(_) | Type::Chan(_) | Type::Task(_) => return None,
                 Type::Str => Type::String,
                 t => t,
             };
@@ -303,7 +325,7 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
             let to = intern(named_type(rest, structs)?);
             // no reference to a reference or to a view; no pointers to text
             return match (is_ref, to) {
-                (true, Type::Ref(..) | Type::Str) => None,
+                (true, Type::Ref(..) | Type::Str | Type::Task(_)) => None,
                 (false, t) if t.is_owned() || matches!(t, Type::Ref(..) | Type::Str) => None,
                 (true, _) => Some(Type::Ref(mutable, to)),
                 (false, _) => Some(Type::Ptr(mutable, to)),
@@ -333,6 +355,7 @@ fn named_type(n: &str, structs: &[&'static str]) -> Option<Type> {
             Some(i) => Type::Struct(i as u32, structs[i]),
             // the name that Fogu 0.8 gives it
             None if n == "buffer" => Type::Bytes,
+            None if n == "task" => Type::Task(&Type::Unit),
             None => return None,
         },
     })
@@ -416,9 +439,11 @@ pub enum TKind {
     /// A call of a value that is a function.
     CallValue(Box<TExpr>, Vec<TExpr>),
     MakeChan(Box<TExpr>),
-    /// `<-ch`: the value, or `nil` if the channel is closed.
+    /// `<-ch`: the value, or `nil` if the channel is closed. `<-t`: what the function of the task returned.
     Recv(Box<TExpr>),
     Close(Box<TExpr>),
+    /// `fg f()` as a value: the call, and the name of the function for messages.
+    Spawn(Box<TExpr>, String),
     /// A `T` as `T?`.
     Some(Box<TExpr>),
     /// The value of a copyable `T?` known not to be `nil`.
@@ -465,6 +490,8 @@ pub enum TStmt {
     StorePair(Option<Place>, Place, TExpr),
     /// `fg f()`; the expression is the call.
     Spawn(TExpr),
+    /// `const _ = fg f()`: the task goes on, and its result and its error are not wanted.
+    Discard(TExpr),
     Send(TExpr, TExpr),
     Select { cases: Vec<TCase>, default: Option<Vec<TStmt>> },
 }
@@ -472,6 +499,8 @@ pub enum TStmt {
 #[derive(Debug, Clone)]
 pub enum TOp {
     Receive(TExpr, Place),
+    /// A task has ended; the body of the case begins by receiving it.
+    Task(TExpr),
     Send(TExpr, TExpr),
     /// Nanoseconds.
     Timeout(TExpr),
@@ -614,14 +643,14 @@ struct StructInfo {
     methods: HashMap<String, (usize, bool)>,
 }
 
-const BUILTINS: [&str; 4] = ["print", "len", "typeof", "error"];
+const BUILTINS: [&str; 6] = ["print", "len", "typeof", "error", "parseInt", "parseFloat"];
 
 /// Bytes for a native function, which takes an `i64` on every system; only the standard modules have them.
 const HANDLE: Type = Type::Sized(IntKind::U64);
 
-/// Builtin functions: `print`, `len`, `typeof` and one conversion per type name.
+/// Builtin functions: `print`, `len`, `typeof`, `error`, `parseInt`, `parseFloat` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {
-    BUILTINS.contains(&name) || (!matches!(name, "bool" | "buffer") && type_from_name(name).is_some())
+    BUILTINS.contains(&name) || (!matches!(name, "bool" | "buffer" | "task") && type_from_name(name).is_some())
 }
 
 pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
@@ -775,6 +804,7 @@ fn methods(source: &Program, names: &[&'static str]) -> R<(Program, Vec<StructIn
                 (None, None) => return fail(format!("field '{}' needs a type or a default value", f.name), f.span),
             };
             match ty {
+                Type::Task(_) => return Err(no_place("a field cannot be the handle of a task".into(), f.span)),
                 Type::Str | Type::Ref(..) | Type::Unknown => {
                     return fail(format!("a field cannot be {}: use String or another owned type", ty.name()), f.span)
                 }
@@ -895,7 +925,7 @@ impl Writes<'_> {
         match &e.kind {
             ExprKind::MethodCall(o, name, args) => (rooted_at_self(o) && self.method(o, name)) || self.expr(o) || self.args(name, args),
             ExprKind::Ref(true, a) => rooted_at_self(a),
-            ExprKind::Try(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) => self.expr(a),
+            ExprKind::Try(a) | ExprKind::Fg(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) => self.expr(a),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.expr(a) || self.expr(b),
             ExprKind::Ternary(a, b, c) => self.expr(a) || self.expr(b) || self.expr(c),
             ExprKind::Call(name, v) => self.args(name, v),
@@ -970,6 +1000,7 @@ fn names_in_expr(e: &Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
             v.iter().for_each(|e| expr(e, bound, out));
         }
         ExprKind::Recv(a)
+        | ExprKind::Fg(a)
         | ExprKind::Try(a)
         | ExprKind::Neg(a)
         | ExprKind::Not(a)
@@ -1053,9 +1084,9 @@ pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<St
                 for case in cases {
                     let mut inner = bound.clone();
                     match &case.op {
-                        SelectOp::Receive { var, channel } => {
+                        SelectOp::Receive { var, error, channel } => {
                             expr(channel, &bound, out);
-                            inner.extend(var.clone());
+                            inner.extend(var.iter().chain(error).cloned());
                         }
                         SelectOp::Send { channel, value } => {
                             expr(channel, &bound, out);
@@ -1297,11 +1328,18 @@ fn return_type(t: &(String, Span), structs: &[&'static str]) -> R<Type> {
 fn annotation(t: &(String, Span), structs: &[&'static str]) -> R<Type> {
     match named_type(&t.0, structs) {
         Some(ty) => Ok(ty),
+        None if t.0.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == "task") => {
+            Err(no_place(format!("'{}' cannot have the handle of a task", t.0), t.1))
+        }
         None => fail(
             format!("unknown or unsupported type '{}' (int, i8..i64, u8..u64, float, float32, char, bool, str, String, &T, &mut T, *T, *mut T)", t.0),
             t.1,
         ),
     }
+}
+
+fn no_place(message: String, span: Span) -> Diagnostic {
+    Diagnostic::new(message, span).with_note("a handle can only be a variable, a parameter, a result or an argument of 'fg'")
 }
 
 /// Constant that adopts the type of the context: literals and signs on literals.
@@ -1326,6 +1364,10 @@ fn int_literal(v: i128, ty: Type, span: Span) -> R<TExpr> {
     Ok(TExpr { kind: TKind::Int(v as i64), ty, span })
 }
 
+fn is_unknown(t: Type) -> bool {
+    matches!(t, Type::Unknown | Type::Fallible(Type::Unknown))
+}
+
 /// Requires `e` to have type `want`. There are no implicit conversions.
 fn coerce(e: TExpr, want: Type, span: Span) -> R<TExpr> {
     if e.ty == want || e.ty == Type::Unknown || want == Type::Unknown {
@@ -1333,6 +1375,12 @@ fn coerce(e: TExpr, want: Type, span: Span) -> R<TExpr> {
     }
     if want == Type::Str && e.ty == Type::String {
         return Ok(borrow(e));
+    }
+    if let (Type::Task(a), Type::Task(b)) = (e.ty, want) {
+        // the result of a function that is still being inferred
+        if is_unknown(*a) || is_unknown(*b) {
+            return Ok(e);
+        }
     }
     if let Type::Optional(inner) = want {
         if e.ty == *inner || (*inner == Type::String && e.ty == Type::Str) {
@@ -1494,9 +1542,19 @@ fn unchecked_error(name: &str, rest: &[Stmt]) -> Option<String> {
     }
 }
 
+fn channel_of(c: TExpr, span: Span) -> R<(TExpr, Type)> {
+    match c.ty {
+        Type::Chan(t) => Ok((c, *t)),
+        t => fail(format!("expected a channel, got {}", t.name()), span),
+    }
+}
+
 /// An error is not ignored: the pair can only be received with `v, err` or `?`.
 fn not_fallible(t: &TExpr) -> R<()> {
     if matches!(t.ty, Type::Fallible(_)) {
+        if matches!(t.kind, TKind::Recv(_)) {
+            return fail("this task can fail: receive it with 'const v, err = <-t' or propagate with '(<-t)?'", t.span);
+        }
         return fail("this call can fail: receive it with 'const v, err = ...' or propagate with '?'", t.span);
     }
     Ok(())
@@ -1637,6 +1695,9 @@ impl<'a> Checker<'a> {
             }
             return fail(format!("a function cannot return (error, error): {fix}"), f.span);
         }
+        if value.keeps_task() {
+            return Err(no_place(format!("'{}' returns {}, which cannot have the handle of a task", f.name, value.name()), f.span));
+        }
         let ret = if fallible { Type::Fallible(intern(value)) } else { value };
         if ret != Type::Unit && !always_returns(&f.body) {
             let who = if f.name == "fn" { "this function".to_string() } else { format!("'{}'", f.name) };
@@ -1663,7 +1724,7 @@ impl<'a> Checker<'a> {
                 StmtKind::LetPair { error, .. } => Some(error),
                 // `const e = check()`: a call that returns only an error
                 StmtKind::Let { name, init, .. }
-                    if matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..))
+                    if matches!(init.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..) | ExprKind::Recv(_))
                         && fr.scopes.last().and_then(|sc| sc.get(name)).is_some_and(|v| carries_error(v.ty)) =>
                 {
                     Some(name)
@@ -1680,6 +1741,17 @@ impl<'a> Checker<'a> {
             if let Some(error) = received.filter(|e| *e != "_" && !global(e) && !exported(e)) {
                 if let Some(why) = unchecked_error(error, &stmts[i + 1..]) {
                     return fail(why, s.span);
+                }
+            }
+            // and so is a task that can fail
+            if let StmtKind::Let { name, .. } = &s.kind {
+                if fr.scopes.last().and_then(|s| s.get(name)).is_some_and(|v| v.ty.is_fallible_task()) {
+                    let mut used = HashSet::new();
+                    names_in(&stmts[i + 1..], HashSet::new(), &mut used);
+                    if !used.contains(name) {
+                        let message = format!("the task '{name}' can fail and is never received");
+                        return Err(Diagnostic::new(message, s.span).with_note(format!("receive it with 'const v, err = <-{name}', or write 'const _ = fg ...' to discard it")));
+                    }
                 }
             }
         }
@@ -1707,6 +1779,9 @@ impl<'a> Checker<'a> {
         }
         let constant = ty == Type::String && !mutable && self.prog.constants.contains(name);
         let place = if top && (constant || self.shared.contains(name)) {
+            if let Type::Task(_) = ty {
+                return Err(no_place(format!("the task '{name}' cannot be a variable that functions use"), span));
+            }
             self.globals.push(ty);
             let place = Place::Global(self.globals.len() - 1);
             if constant {
@@ -1807,6 +1882,7 @@ impl<'a> Checker<'a> {
                 }
                 Type::Ref(..) | Type::Ptr(..) => return refused("which is a reference: give it what it needs as a copy"),
                 Type::Error => return refused("an error: keep its message"),
+                Type::Task(_) => return refused("the handle of a task: give it as an argument"),
                 _ if matches!(v.kind, TKind::Deref(_)) => return refused("which belongs to something else"),
                 Type::Optional(t) => {
                     let ty = v.ty;
@@ -1957,7 +2033,7 @@ impl<'a> Checker<'a> {
         if let Some(p) = discard {
             out.push(TStmt::Drop { places: vec![p], end: false });
         }
-        if ty.is_compound() && !matches!(ty, Type::Optional(_)) && value != "_" {
+        if (ty.is_compound() && !matches!(ty, Type::Optional(_)) || matches!(ty, Type::Chan(_) | Type::Task(_) | Type::Fn(_))) && value != "_" {
             match (first, second) {
                 (Some(Place::Local(v)), Place::Local(e)) if error != "_" => fr.unchecked.push((v, e)),
                 (Some(Place::Local(_)), Place::Local(_)) => {
@@ -2002,6 +2078,10 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let vty = want.unwrap_or(v.ty);
+                if name == "_" && matches!(vty, Type::Task(_)) {
+                    out.push(TStmt::Discard(v));
+                    return Ok(());
+                }
                 let place = self.declare(fr, name, vty, *mutable, s.span)?;
                 if matches!((vty, place), (Type::Ref(..), Place::Global(_))) {
                     return fail("a reference cannot be a variable that functions use", s.span);
@@ -2016,7 +2096,7 @@ impl<'a> Checker<'a> {
                 out.push(TStmt::Store(place, v));
             }
             StmtKind::Spawn(e) => {
-                let call = self.spawn(fr, e)?;
+                let call = self.spawn(fr, e, false)?;
                 out.push(TStmt::Spawn(call));
             }
             StmtKind::Send { channel, value } => {
@@ -2185,7 +2265,7 @@ impl<'a> Checker<'a> {
                     }
                     fn printable(t: Type) -> bool {
                         match t {
-                            Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::Chan(_) | Type::Fn(_) => false,
+                            Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::Chan(_) | Type::Task(_) | Type::Fn(_) => false,
                             Type::Map(_, v) => printable(*v),
                             Type::Optional(t) => printable(*t),
                             t => t.element().map_or(true, printable),
@@ -2193,7 +2273,11 @@ impl<'a> Checker<'a> {
                     }
                     let opaque = |a: &&TExpr| !printable(a.ty);
                     if let Some(a) = args.iter().find(opaque) {
-                        let instead = if matches!(a.ty, Type::Fn(_)) { "call it" } else { "print its fields or '*r'" };
+                        let instead = match a.ty {
+                            Type::Fn(_) => "call it",
+                            Type::Task(_) => "receive its result with '<-'",
+                            _ => "print its fields or '*r'",
+                        };
                         return fail(format!("cannot print a {}: {instead}", a.ty.name()), a.span);
                     }
                     out.push(TStmt::Print(args));
@@ -2218,6 +2302,9 @@ impl<'a> Checker<'a> {
                             },
                             t.span,
                         );
+                    }
+                    if t.ty.is_fallible_task() {
+                        return fail("this gives a task that can fail and is never received: keep it in a variable", t.span);
                     }
                     out.push(TStmt::Expr(t));
                 }
@@ -2569,11 +2656,7 @@ impl<'a> Checker<'a> {
 
     /// The channel and the type of its values.
     fn channel(&mut self, fr: &mut Frame, e: &Expr) -> R<(TExpr, Type)> {
-        let c = self.value(fr, e)?;
-        match c.ty {
-            Type::Chan(t) => Ok((c, *t)),
-            t => fail(format!("expected a channel, got {}", t.name()), e.span),
-        }
+        channel_of(self.value(fr, e)?, e.span)
     }
 
     /// What is sent: never `nil`, which is the sign of a closed channel.
@@ -2595,20 +2678,35 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Binary(BinOp::Mul, Box::new(ms), Box::new(million)), ty: Type::Int, span })
     }
 
-    fn spawn(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
-        let ExprKind::Call(name, args) = &e.kind else {
-            return fail("'fg' launches a function call: fg f(...)", e.span);
+    /// The call of a task. With `kept`, its result goes to a handle; without it, it is discarded.
+    fn spawn(&mut self, fr: &mut Frame, e: &Expr, kept: bool) -> R<TExpr> {
+        let (name, args, written) = match &e.kind {
+            ExprKind::Call(name, args) => (name.as_str(), args, None),
+            ExprKind::CallValue(f, args) if matches!(f.kind, ExprKind::Lambda(_)) => ("this function", args, Some(f)),
+            _ => return fail("'fg' launches a function call: fg f(...)", e.span),
         };
-        if self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
-            let call = self.call(fr, name, args, e.span)?;
+        let received = |ret: Type| {
+            if kept || !matches!(ret, Type::Fallible(_)) && !carries_error(ret) {
+                return Ok(());
+            }
+            let (shown, name) = if written.is_some() { (name.to_string(), "fn") } else { (format!("'{name}'"), name) };
+            let message = format!("the error of {shown} would be lost: receive it, or handle it in the task");
+            Err(Diagnostic::new(message, e.span).with_note(format!("const t = fg {name}(...), and then const v, err = <-t; or 'const _ = fg ...' to discard it")))
+        };
+        if written.is_some() || self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref(), Type::Fn(_))) {
+            let call = match written {
+                Some(f) => {
+                    let f = self.expr(fr, f)?;
+                    self.call_value(fr, name, f, args, e.span)?
+                }
+                None => self.call(fr, name, args, e.span)?,
+            };
             let TKind::CallValue(f, _) = &call.kind else { unreachable!("a value") };
             let Type::Fn(f) = f.ty else { unreachable!("checked: a function") };
             if let Some(t) = f.params.iter().find(|t| matches!(t, Type::Ref(..) | Type::Str | Type::Ptr(..))) {
                 return fail(format!("a task cannot take {}: it would borrow from its creator", t.name()), e.span);
             }
-            if matches!(f.ret, Type::Fallible(_)) || carries_error(f.ret) {
-                return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
-            }
+            received(f.ret)?;
             return Ok(call);
         }
         let Some(idx) = self.prog.functions.iter().position(|f| f.name == *name) else {
@@ -2642,9 +2740,7 @@ impl<'a> Checker<'a> {
             values.push(v);
         }
         let (id, ret) = self.instantiate(idx, types, e.span)?;
-        if matches!(ret, Type::Fallible(_)) || carries_error(ret) {
-            return fail(format!("the error of '{name}' would be lost: handle it in the task and send the result on a channel"), e.span);
-        }
+        received(ret)?;
         Ok(TExpr { kind: TKind::Call(id, values), ty: ret, span: e.span })
     }
 
@@ -2666,15 +2762,34 @@ impl<'a> Checker<'a> {
         for case in cases {
             let span = case.span;
             fr.scopes.push(HashMap::new());
+            let mut received = Vec::new();
             let op = match &case.op {
-                SelectOp::Receive { var, channel } => {
-                    let (c, element) = self.channel(fr, channel)?;
-                    let ty = Type::Optional(intern(element));
-                    let name = var.as_deref().filter(|n| *n != "_").unwrap_or("$received");
-                    fr.locals.push((name.to_string(), ty));
-                    let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None });
-                    TOp::Receive(c, place)
+                SelectOp::Receive { var, error, channel } => {
+                    let source = self.value(fr, channel)?;
+                    if let Type::Task(_) = source.ty {
+                        if !matches!(source.kind, TKind::Load(_)) {
+                            return fail("bind the task to a variable first: if another case is chosen, it is still there", channel.span);
+                        }
+                        // the case that is chosen receives it, as outside a `select`
+                        let init = Expr { kind: ExprKind::Recv(Box::new(channel.clone())), span: channel.span };
+                        let kind = match (var.clone(), error.clone()) {
+                            (Some(value), Some(error)) => StmtKind::LetPair { value, error, mutable: false, init },
+                            (Some(name), None) => StmtKind::Let { name, mutable: false, ty: None, init },
+                            _ => StmtKind::Expr(init),
+                        };
+                        received.push(Stmt { kind, span });
+                        TOp::Task(source)
+                    } else if error.is_some() {
+                        return fail(format!("only a task that can fail gives a value and an error, not {}", source.ty.name()), channel.span);
+                    } else {
+                        let (c, element) = channel_of(source, channel.span)?;
+                        let ty = Type::Optional(intern(element));
+                        let name = var.as_deref().filter(|n| *n != "_").unwrap_or("$received");
+                        fr.locals.push((name.to_string(), ty));
+                        let place = Place::Local(fr.locals.len() - 1);
+                        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None });
+                        TOp::Receive(c, place)
+                    }
                 }
                 SelectOp::Send { channel, value } => {
                     let (c, element) = self.channel(fr, channel)?;
@@ -2682,7 +2797,13 @@ impl<'a> Checker<'a> {
                 }
                 SelectOp::Timeout(d) => TOp::Timeout(self.duration(fr, d)?),
             };
-            let body = self.stmts(fr, &case.body).map(|mut body| {
+            let body = if received.is_empty() {
+                self.stmts(fr, &case.body)
+            } else {
+                received.extend_from_slice(&case.body);
+                self.stmts(fr, &received)
+            };
+            let body = body.map(|mut body| {
                 let places = scoped(fr, fr.scopes.len() - 1);
                 if !places.is_empty() {
                     body.push(TStmt::Drop { places, end: true });
@@ -2742,7 +2863,11 @@ impl<'a> Checker<'a> {
             }
         }
         if t.ty == Type::Unit {
-            return fail("this call returns no value", e.span);
+            let what = if matches!(t.kind, TKind::Recv(_)) { "this task gives" } else { "this call returns" };
+            return fail(format!("{what} no value"), e.span);
+        }
+        if t.ty.keeps_task() {
+            return Err(no_place(format!("{} cannot have the handle of a task", t.ty.name()), e.span));
         }
         not_fallible(&t)?;
         Ok(t)
@@ -2789,7 +2914,7 @@ impl<'a> Checker<'a> {
                 _ => TExpr { kind: TKind::Not(Box::new(some)), ty: Bool, span },
             });
         }
-        if a.ty.is_shared() || b.ty.is_shared() {
+        if [a.ty, b.ty].iter().any(|t| t.is_shared() || matches!(t, Type::Task(_))) {
             return mismatch();
         }
         if matches!(a.ty, Type::Ref(..)) || matches!(b.ty, Type::Ref(..)) {
@@ -3646,6 +3771,7 @@ impl<'a> Checker<'a> {
                     Type::Struct(..)
                     | Type::Array(..)
                     | Type::Chan(_)
+                    | Type::Task(_)
                     | Type::Char
                     | Type::Str
                     | Type::Ref(..)
@@ -3781,6 +3907,9 @@ impl<'a> Checker<'a> {
         match &inner.kind {
             ExprKind::Var(name) => {
                 let var = self.lookup(fr, name, inner.span)?;
+                if let Type::Task(_) = var.ty {
+                    return Err(no_place("cannot take a reference to the handle of a task".into(), span));
+                }
                 if matches!(var.ty, Type::Ref(..) | Type::Str) {
                     let hint = if var.ty == Type::Str { "; declare it as 'String'" } else { "" };
                     return fail(format!("cannot take a reference to a {}{hint}", var.ty.name()), span);
@@ -3932,8 +4061,21 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Recv(channel) => {
-                let (ch, element) = self.channel(fr, channel)?;
+                let source = self.value(fr, channel)?;
+                if let Type::Task(result) = source.ty {
+                    return t(TKind::Recv(Box::new(source)), *result);
+                }
+                let (ch, element) = channel_of(source, channel.span)?;
                 t(TKind::Recv(Box::new(ch)), Type::Optional(intern(element)))
+            }
+            ExprKind::Fg(call) => {
+                let name = match &call.kind {
+                    ExprKind::Call(name, _) => super::modules::demangle(name),
+                    _ => "fn".into(),
+                };
+                let call = self.spawn(fr, call, true)?;
+                let ty = Type::Task(intern(call.ty));
+                t(TKind::Spawn(Box::new(call), name), ty)
             }
             ExprKind::MakeChan(Some(element), capacity) => {
                 let ty = annotation(&(format!("chan<{}>", element.0), element.1), &self.names)?;
@@ -3980,7 +4122,7 @@ impl<'a> Checker<'a> {
                 for p in parts {
                     let v = self.value(fr, p)?;
                     let inner = if let Type::Optional(t) = v.ty { *t } else { v.ty };
-                    let opaque = matches!(inner, Type::Chan(_) | Type::Ref(..) | Type::Ptr(..) | Type::Fn(_));
+                    let opaque = matches!(inner, Type::Chan(_) | Type::Task(_) | Type::Ref(..) | Type::Ptr(..) | Type::Fn(_));
                     if opaque || inner.is_compound() {
                         return fail(format!("a template does not take {}", v.ty.name()), p.span);
                     }
@@ -4113,6 +4255,13 @@ impl<'a> Checker<'a> {
             if args.len() != 1 {
                 return fail(format!("'{name}' takes exactly one argument"), span);
             }
+            if name == "parseInt" || name == "parseFloat" {
+                // a function of the prelude, which gives the number or an error
+                let text = self.value(fr, &args[0])?;
+                let text = coerce(self.follow(text), Type::Str, args[0].span)?;
+                let to = if name == "parseInt" { "int" } else { "float" };
+                return self.prelude(fr, "parse", text, to, &[], span).expect("loaded: the program has 'parseInt('");
+            }
             let arg = &args[0];
             if name == "error" {
                 let message = self.value_as(fr, arg, Type::Str)?;
@@ -4138,8 +4287,8 @@ impl<'a> Checker<'a> {
             if matches!(from, Type::Optional(_)) && name != "typeof" {
                 return fail(format!("'{name}' does not take {}: check for nil or use '??'", from.name()), span);
             }
-            if matches!(from, Type::Chan(_)) && name != "typeof" {
-                if name == "len" {
+            if matches!(from, Type::Chan(_) | Type::Task(_)) && name != "typeof" {
+                if name == "len" && matches!(from, Type::Chan(_)) {
                     return Ok(TExpr { kind: TKind::Len(Box::new(a)), ty: Type::Int, span });
                 }
                 return fail(format!("'{name}' does not take {}", from.name()), span);

@@ -1,0 +1,61 @@
+// Programs that run at the same time, and names: only the task that asked waits.
+import process from "fogu:process"
+import net from "fogu:net"
+import * as time from "fogu:time"
+
+fn run(n: int, out: chan<int>) {
+    const r, err = process.shell(`sleep 0.2; echo ${n}; echo e${n} >&2; exit ${n}`)
+    if err != nil { print(err) } else {
+        if r.code != n || r.stdout != `${n}\n` || r.stderr != `e${n}\n` { print("mixed", n, r.code, r.stdout) }
+        out <- 1
+    }
+}
+
+fn limited(out: chan<int>) {
+    let c = new process.Command("sleep", ["5"])
+    c.timeout = 100
+    const r, err = c.run()
+    if err != nil { print(err) } else { out <- if_true(r.timedOut) }
+}
+
+fn if_true(b: bool): int { return b ? 1 : 0 }
+
+fn ended(out: chan<int>) {
+    const p, err = process.spawn("sleep", ["5"])
+    if err != nil { print(err) } else {
+        fg end_later(p.pid)
+        out <- p.wait()
+    }
+}
+
+fn end_later(pid: int) {
+    time.sleep(100)
+    const _, err = process.run("kill", [str(pid)])
+    if err != nil { print(err) }
+}
+
+fn name(out: chan<int>) {
+    const all, err = net.resolve("localhost")
+    if err != nil { print(err) } else { out <- if_true(all.len() > 0) }
+}
+
+fn main() {
+    const start = time.now()
+    const out = chan<int>()
+    for n in 0..20 { fg run(n, out) }
+    let total = 0
+    for i in 0..20 { total += <-out ?? 0 }
+    // one after the other they would take 4 seconds
+    print(total, time.now() - start < 3000)
+    fg limited(out)
+    print(<-out ?? 0)
+    fg ended(out)
+    print(<-out ?? 0)
+    for i in 0..20 { fg name(out) }
+    total = 0
+    for i in 0..20 { total += <-out ?? 0 }
+    print(total, time.now() - start < 6000)
+    // and without other tasks
+    const alone = process.run("echo", ["a", "b"])?
+    print(alone.stdout.trim(), alone.code)
+}

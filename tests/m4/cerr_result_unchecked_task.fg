@@ -1,0 +1,9 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn h(): (task<int>, error) { return fg g(), nil }
+fn main() {
+    const t, err = h()
+    print(<-t)
+    print(err)
+}

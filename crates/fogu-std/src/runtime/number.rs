@@ -92,8 +92,14 @@ pub fn float(v: f64) -> Digits {
     out
 }
 
+/// `int(text)` and `float(text)` end the program: `parseInt` and `parseFloat` are for text from outside.
 fn cannot_convert(s: &[u8], to: &str) -> ! {
-    die([b"cannot convert '", shown(s, 180), b"' to ", to.as_bytes()].concat())
+    let instead: &[u8] = match to {
+        "int" => b" (parseInt gives an error instead)",
+        "float" => b" (parseFloat gives an error instead)",
+        _ => b"",
+    };
+    die([b"cannot convert '", shown(s, 180), b"' to ", to.as_bytes(), instead].concat())
 }
 
 /// The spaces that C accepts before a number.

@@ -1,0 +1,42 @@
+[con.txt] true
+[CON] true
+[nul] true
+[Aux.tar.gz] true
+[prn] true
+[com1] true
+[COM9.log] true
+[lpt1] true
+[Lpt9] true
+[com0] true
+[com¹] true
+[lpt³.x] true
+[conin$] true
+[CONOUT$] true
+[con .txt] true
+[x/prn/y] true
+[a. ] true
+[a.] true
+[a ] true
+[x/y.] true
+[b./c] true
+[a:b] true
+[C:x] true
+[C:/x] true
+[\\server\share\x] true
+[console.txt] true
+[com10] true
+[comx] true
+[lpt] true
+[a.b] true
+[.profile] true
+[x/./y] true
+[nul-x] true
+[x.con] true
+[con_x] true
+[é] true
+[..] true
+[../x] true
+[a/../../b] true
+[/etc/passwd] true
+[//server/share/x] true
+true
