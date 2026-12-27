@@ -1,0 +1,31 @@
+// Class 2: a top-level `const any` holds a function that changes a global `let`. Calling it from
+// eight tasks at FOGU_CORES=8 must not race: the count is exact (or the program stops with an error).
+let g: any = { n: 0, list: [] }
+fn bump(): int {
+    g.n = g.n + 1
+    g.list.push(g.n)
+    if len(g.list) > 100 { g.list = [] }
+    return 0
+}
+const c: any = { f: bump }
+
+fn work(i: int, out: chan<int>) {
+    for k in 0..100000 { c.f() }
+    out <- 1
+}
+fn work_typed(i: int, out: chan<int>) {
+    let h: fn(): int = c.f
+    for k in 0..100000 { h() }
+    out <- 1
+}
+
+fn main() {
+    const out: chan<int> = chan(64)
+    for i in 0..8 { fg work(i, out) }
+    let total = 0
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total, g.n)
+    for i in 0..8 { fg work_typed(i, out) }
+    for i in 0..8 { total += <-out ?? 0 }
+    print(total, g.n)
+}

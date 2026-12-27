@@ -2,7 +2,7 @@
 
 Summary of the specification proposed on 2026-12-16. It replaces, where there is conflict, `PLAN.md`.
 
-**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector**. It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
+**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector** for typed values: ownership frees them. Only programs that use objects (`any`) also have a small collector, for the cycles between them ([DYNAMIC.md](DYNAMIC.md)). It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
 
 ## Program
 
@@ -18,6 +18,17 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `str` (UTF-8 text view) and `String` (owning); `nil`; `duration` (i64, nanoseconds).
 - No implicit conversions, neither between integer widths nor between integers and floats.
 - Compound: `[T; N]`, `list<T>`, `map<K, V>`, tuples, `struct`, unions, `T?`, `interface`, generics.
+
+## Values of any type
+
+`any` holds a value whose type is known only when the program runs: `nil`, `bool`, `int`, `float`, text, `bytes`, an error, a list, a map, a function, a struct or a channel. [DYNAMIC.md](DYNAMIC.md) says how it works.
+
+- A value is an `any` where the program writes that type, and where a type is missing: `{}`, `[]`, `nil`, `chan()`, and a list or map literal with values of several types, `{ name: "Ana", age: 30 }`. A variable with a type, written or inferred, never becomes one because of another line.
+- It is shared, by number of references: `let b = a` gives the same object a second name. Typed values keep the rules of ownership.
+- `m.name` and `m["name"]` are the same; a missing key is `nil`. A field of `nil` is an error, and `?.` gives `nil`.
+- `int` with `float` gives `float`, `+` joins texts and lists, and `==` compares the contents, and structs by identity or with their `equals`.
+- `const` freezes all that the value holds.
+- Where a type is written, the value is checked when the program runs: `const n: int = m.port` ends it with `type mismatch: expected int, got str` if it is not one.
 
 ## Memory
 
@@ -47,7 +58,7 @@ The modules form a set: they share the contracts for streams, events, channels, 
 | M3 | arrays, `list`, `map`, `struct`, tuples, optionals, errors, closures |
 | M4 | tasks, channels, `select`, scheduler, `fogu:sync` |
 | M5 | modules, I/O, networking, time, math, JSON |
-| M6 | interfaces, generics, unions, `any`, tools, packages |
+| M6 | interfaces, generics, unions, `any` (**done**), tools, packages |
 | M7 | streams, HTTP/1.1 and 2, Protocol Buffers, gRPC |
 
 Outside the first cycle: GC, reflection, macros, adaptive JIT, GPU, Windows.

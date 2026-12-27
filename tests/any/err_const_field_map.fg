@@ -1,0 +1,15 @@
+struct S {
+    named: map<str, any> = {}
+    put(k: String, x) { self.named[k] = x }
+}
+fn make(): any {
+    let s = new S()
+    s.put("k", [1, 2])
+    return s
+}
+const c: any = make()
+fn main() {
+    let m = c.named
+    m["k"].push(3)
+    print(c)
+}

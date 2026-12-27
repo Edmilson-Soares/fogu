@@ -1,0 +1,9 @@
+// a field of an owned type given to a let is a copy: the struct keeps its own
+struct P { name = "x" }
+
+fn main() {
+    let a = new P()
+    let s: String = a.name
+    a.name = "y"
+    print(s, a.name)
+}

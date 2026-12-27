@@ -1,0 +1,16 @@
+// `&` first, then `&mut`
+struct P { tags: list<String> = []
+  fill() { for i in 0..4 { self.tags.push(`tag-${i}-yyyyyyyyyyyyyyyyyyyyyyyyyy`) } } }
+fn both(a: &P, b: &mut P): int {
+    let total = 0
+    for t in a.tags {
+        b.tags = []
+        total += len(t)
+    }
+    return total
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.fill()
+    print(both(m.p, m.p))
+}

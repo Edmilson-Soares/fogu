@@ -1,0 +1,13 @@
+[a, b, c, a!, b!, c!]
+a
+b
+c
+a!
+b!
+c!
+[]
+first item aaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+second item bbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+[other-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv]
+the old name, long enough to be on the heap
+renamed-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww

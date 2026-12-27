@@ -1,0 +1,6 @@
+// a method that maps do not have is an error when the program runs, not when it compiles
+fn main() {
+    let m = { b: 1 }
+    print("before")
+    print(m.size())
+}

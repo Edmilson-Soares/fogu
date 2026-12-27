@@ -1,0 +1,7 @@
+  q.equals(p)
+  q.equals(q)
+true
+  q.equals(p)
+  q.equals(q)
+1
+true 1 false

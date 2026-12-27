@@ -1,0 +1,13 @@
+// `&mut` to a struct, and a method that changes it through the any
+struct P { tags: list<String> = []
+  add(s: String) { self.tags.push(s) } }
+fn h(p: &mut P, whole: any) {
+    for t in p.tags {
+        whole.p.add("more " + t)
+    }
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.add("item " + "one")
+    h(m.p, m)
+}

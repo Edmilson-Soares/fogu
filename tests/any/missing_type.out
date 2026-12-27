@@ -1,0 +1,4 @@
+{name: Ana} [1, two] 3 msg 1
+[1, 2] {name: Ana} list<int> map<str, int> map list
+[1] {k: 2} list<int> map<str, int>
+[1, a]

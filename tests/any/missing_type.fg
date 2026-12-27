@@ -1,0 +1,28 @@
+// where a type is missing, the value is an any; where the program says it, it is that type
+import * as sync from "fogu:sync"
+struct Box { items = [] }
+fn main() {
+    let o = {}
+    o.name = "Ana"
+    let l = []
+    l.push(1)
+    l.push("two")
+    let x = nil
+    x = 3
+    const c = chan(1)
+    c <- "msg"
+    const d = sync.Channel(1)
+    d <- 1
+    print(o, l, x, <-c, <-d)
+    const nums = [1, 2]
+    print(`${nums} ${o}`, typeof(nums), typeof({ a: 1 }), typeof(o), typeof(l))
+    let t: list<int> = []
+    let m: map<str, int> = {}
+    t.push(1)
+    m["k"] = 2
+    print(t, m, typeof(t), typeof(m))
+    let b = new Box()
+    b.items.push(1)
+    b.items.push("a")
+    print(b.items)
+}

@@ -1,0 +1,2 @@
+error: invalid JSON at line 1, column 8: the text is not valid UTF-8
+{a: é} nil

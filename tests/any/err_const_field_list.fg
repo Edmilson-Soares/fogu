@@ -1,0 +1,17 @@
+// what a typed field `list<any>` of a struct in a const has is frozen too
+struct S {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+}
+fn make(): any {
+    let s = new S()
+    s.add({ a: 1 })
+    return s
+}
+const c: any = make()
+fn main() {
+    let l = c.items
+    let x = l[0]
+    x.a = 2
+    print(c)
+}

@@ -1,0 +1,12 @@
+// Class 6: a missing key of an untyped map is nil, as in Fogu 0.8.9.
+fn main() {
+    let m = { a: 1, b: { c: nil } }
+    print(m.zz, m["zz"], m.b.c, m.b.zz, m.has("zz"), m.has("a"))
+    print(m.zz == nil, m.zz ?? "default", m?.zz?.deeper)
+    let key = "dyn" + "amic"
+    print(m[key])
+    m[key] = 5
+    print(m[key], len(m))
+    let e = {}
+    print(e.anything, len(e))
+}

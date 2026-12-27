@@ -1,0 +1,19 @@
+struct In {
+    items: list<any> = []
+    add(x) { self.items.push(x) }
+}
+struct Out {
+    inner: In = new In()
+    add(x) { self.inner.add(x) }
+}
+fn make(): any {
+    let o = new Out()
+    o.add([1])
+    return o
+}
+const c: any = make()
+fn main() {
+    let l = c.inner.items
+    l[0].push(2)
+    print(c)
+}

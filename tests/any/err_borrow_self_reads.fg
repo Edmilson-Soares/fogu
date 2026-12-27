@@ -1,0 +1,11 @@
+// a method that only reads self, with `&mut` to the same struct
+struct P {
+    tags: list<String> = []
+    add(s: String) { self.tags.push(s) }
+    copy_to(o: &mut P) { for t in self.tags { o.tags = [] print(t) } }
+}
+fn main() {
+    let m = { p: new P() }
+    m.p.add("first item " + "a")
+    m.p.copy_to(m.p)
+}

@@ -1,0 +1,7 @@
+// a value of a map given to a let is a deep copy: the map keeps its own
+fn main() {
+    let m: map<str, list<str>> = {a: ["x"]}
+    let v: list<str> = m["a"]
+    v.push("y")
+    print(v, m)
+}

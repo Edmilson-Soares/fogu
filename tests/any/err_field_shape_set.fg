@@ -1,0 +1,7 @@
+// a field that has structs only changes in a method
+struct In { x: int = 0 }
+struct S { list: list<In> = [] }
+fn main() {
+    let s: any = new S()
+    s.list = []
+}

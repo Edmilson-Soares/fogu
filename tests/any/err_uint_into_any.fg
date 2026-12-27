@@ -1,0 +1,6 @@
+// a u64 above the largest i64 does not fit in an any
+fn main() {
+    let x: u64 = 18446744073709551615
+    let a: any = x
+    print(a)
+}

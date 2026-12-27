@@ -1,0 +1,55 @@
+{f: 1.5, name: Ana, none: nil, ok: true, x-y: 1}
+Ana 1 nil nil map 5
+{a: 2, b: 1}
+{10: 3, 9: 4, B: 5, a: 2, b: 1, é: 6}
+{} 0 nil
+{j: two, k: 1}
+text str
+ANA A 3
+{a: {b: {v: 7, w: [1, 2]}}, l: [11, {z: changed}, 3]}
+2 3 3
+7 nil other 7
+1 2
+true true
+9
+true
+100
+[x, y, z] {again: [x, y, z], tags: [x, y, z]}
+4
+w
+{next: {i: 0, next: {i: 1, next: {i: 2}}}}
+Ana nil
+3 {n: 1, next: {n: 2, next: {n: 3, next: nil}}}
+[a, b, c] [1, 2, [3]] [[a, 1], [b, 2], [c, [3]]]
+true false 1 nil 7
+{a: 1, c: [3], d: 4} 2 nil {a: 1, c: [3], d: 4}
+{a: new, c: [3], d: 4, e: 5} {a: 1, c: [3], d: 4}
+{a: 1, c: [3, 4], d: 4} {a: 50, c: [3, 4], d: 4}
+true 1 1
+2 5 5
+3 ab -5 ops
+2 fn
+5 [keys, values] 7
+true false true
+true false true
+true 1
+a 1
+c [3, 4]
+d 4
+has 1
+a
+c
+d
+has
+0 a
+1 {b: 1}
+6.5
+a 1
+c [3, 4]
+d 4
+has 1
+2 1 {a: 1, c: [3, 4], d: 4, has: 1} [1, a]
+7 7 Ana {id: 7, name: Ana}
+9 nobody
+1 2 3 4 5 6
+t [1] {fn: 3, for: 5, match: 3, self: 4, struct: {new: 6, return: [1]}, type: t}

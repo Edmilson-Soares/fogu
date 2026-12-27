@@ -577,6 +577,13 @@ impl Func<'_> {
     }
 
     fn view(&self, e: &TExpr) -> View {
+        match &e.kind {
+            // the names that `typeof` gives
+            TKind::AnyCall("typeof", _) => return View::Static,
+            // what comes out of an `any` is a copy
+            TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => return View::Temporary,
+            _ => {}
+        }
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }
@@ -780,6 +787,19 @@ impl Func<'_> {
                 self.borrowed_mut.remove(local);
             }
             TKind::Nil => {}
+            // a list, map or struct goes inside: it is moved as in any other place
+            TKind::ToAny(a) => {
+                let moves = a.ty.inner().is_compound();
+                self.expr(a, if moves { Mode::Consume } else { Mode::Borrow })?;
+            }
+            TKind::FromAny(a, ..) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
+            TKind::AnyCall(name, args) => {
+                // the others only look at the value
+                let keeps = matches!(*name, "set_field" | "set_index" | "pair");
+                for a in args {
+                    self.expr(a, if keeps && matches!(a.kind, TKind::ToAny(_)) { Mode::Consume } else { Mode::Borrow })?;
+                }
+            }
             TKind::Some(a) => self.expr(a, mode)?,
             // a channel goes on; a task is received once
             TKind::Recv(a) => self.expr(a, if matches!(a.ty, Type::Task(_)) { Mode::Consume } else { Mode::Borrow })?,
@@ -963,6 +983,7 @@ pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
+        TKind::ToAny(a) | TKind::FromAny(a, ..) | TKind::Split(a) => vec![a],
         TKind::Field(a, _) | TKind::FieldAddr(a, _) | TKind::Pop(a) | TKind::TempRef(a) => vec![a],
         TKind::Index(a, b) | TKind::IndexAddr(a, b) | TKind::Push(a, b) | TKind::Contains(a, b) | TKind::Bind(_, a, b) => vec![a, b],
         TKind::ListNew(v) => v.iter().collect(),
@@ -973,7 +994,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::New(v, c) => v.iter().chain(c.iter().flat_map(|c| &c.1)).collect(),
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
-        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) => args.iter().collect(),
+        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
         TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],

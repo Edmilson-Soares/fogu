@@ -1,0 +1,54 @@
+// Class 1: an `any` parameter is another path to the struct (or list) that is being read.
+// Typed fields are changed with methods, as DYNAMIC.md says.
+struct P {
+    tags: list<String> = []
+    items: list<any> = []
+    name: String = "x"
+    add(s: String) { self.tags.push(s) }
+    add_item(x) { self.items.push(x) }
+    wipe() { self.tags = [] self.items = [] }
+    set_name(s: String) { self.name = s }
+}
+fn walk(p: &P, holder: any) {
+    for t in p.tags {
+        holder.p.wipe()
+        holder.p = new P()
+        print(t)
+    }
+}
+fn walk_items(p: &P, holder: any) {
+    for x in p.items {
+        holder.wipe()
+        print(x.n, x.s)
+    }
+}
+fn walk_untyped(l: any, h: any) {
+    for x in l {
+        h.clear()
+        h.push("pushed " + "while walking")
+        print(x)
+    }
+}
+fn view(p: &P, holder: any) {
+    let s: str = p.name
+    holder.p.set_name("another name " + "that replaces the first")
+    holder.p = nil
+    print(s)
+}
+fn main() {
+    let m = { p: new P() }
+    for i in 0..3 { m.p.add("tag number " + str(i)) }
+    walk(m.p, m)
+    print(len(m.p.tags))
+    let q = new P()
+    for i in 0..3 { q.add_item({ n: i, s: "s" + str(i) + "-padding-padding-padding" }) }
+    let h: any = q
+    walk_items(h, h)
+    print(len(h.items))
+    let o = { l: ["one " + "1", "two " + "2", "three " + "3"] }
+    walk_untyped(o.l, o.l)
+    print(o.l)
+    m.p.set_name("a name long enough " + "to be on the heap")
+    view(m.p, m)
+    print(m.p)
+}

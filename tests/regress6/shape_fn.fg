@@ -1,0 +1,16 @@
+// Class 12: a struct whose field is fn(int): int is placed in an `any`: it compiles, prints, and its
+// methods and fields work through the `any`. Expected from the rules of DYNAMIC.md (a struct prints as
+// Name{field: value} with the fields in alphabetical order, as in 0.8).
+fn twice(x: int): int { return x * 2 }
+struct S {
+    f: fn(int): int = twice
+    set(g: fn(int): int) { self.f = g }
+    run(x: int): int { return self.f(x) }
+}
+fn plus1(x: int): int { return x + 1 }
+fn main() {
+    let s: any = new S()
+    print(s, s.run(5), s.f(6))
+    s.set(plus1)
+    print(s.run(5))
+}

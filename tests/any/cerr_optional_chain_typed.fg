@@ -1,0 +1,10 @@
+// '?.' is for an any: on a written optional it is refused with what to write instead
+struct P { name: String = "n" }
+fn find(ok: bool): P? {
+    if ok { return new P() }
+    return nil
+}
+fn main() {
+    const p: P? = find(true)
+    print(p?.name)
+}

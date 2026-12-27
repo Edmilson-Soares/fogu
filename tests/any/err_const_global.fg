@@ -1,0 +1,3 @@
+const t = { l: [1] }
+fn push(l) { l.push(2) }
+fn main() { push(t.l) }

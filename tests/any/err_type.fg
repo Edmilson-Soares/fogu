@@ -1,0 +1,5 @@
+fn main() {
+    const m = { port: "80" }
+    const n: int = m.port
+    print(n)
+}

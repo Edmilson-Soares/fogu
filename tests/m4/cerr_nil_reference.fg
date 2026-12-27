@@ -1,0 +1,5 @@
+struct P { n: int = 0 }
+fn f(p: &P) { print(p.n) }
+fn main() {
+    f(nil)
+}

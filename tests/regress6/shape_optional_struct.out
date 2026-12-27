@@ -1,0 +1,2 @@
+S{maybe: nil} false
+S{maybe: In{x: 5}} true 5

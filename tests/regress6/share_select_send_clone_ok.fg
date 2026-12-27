@@ -1,0 +1,11 @@
+fn main() {
+    let g = [[1], [2]]
+    let c = chan<list<int>>(1)
+    select {
+        case c <- g[0].clone(): print("sent")
+        default: print("no")
+    }
+    let r = <-c ?? []
+    r.push(5)
+    print(g, r)
+}

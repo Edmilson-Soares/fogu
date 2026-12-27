@@ -1,0 +1,10 @@
+// Class 9: nil into a written non-optional type must be refused when it compiles (`fogu check`
+// exits 1); a run-time error is not enough. Here: nil given to the constructor for an int field
+struct P {
+    n: int = 0
+    new(n: int) { self.n = n }
+}
+fn main() {
+    let p = new P(nil)
+    print(p.n)
+}

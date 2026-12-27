@@ -1,0 +1,7 @@
+// an element of an owned type given to a let is a copy: the list keeps its own
+fn main() {
+    let l = ["a" + "b"]
+    let s: String = l[0]
+    l[0] = "c"
+    print(s, l)
+}

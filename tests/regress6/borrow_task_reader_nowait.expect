@@ -1,0 +1,3 @@
+out
+memcheck
+cores 4 3
