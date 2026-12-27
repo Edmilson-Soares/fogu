@@ -153,6 +153,7 @@ pub unsafe extern "C" fn fogu_tasks_end() {
 /// The end of the main program.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_mem_report() {
+    super::worker::finish();
     let check = !libc::getenv(c"FOGU_MEMCHECK".as_ptr()).is_null();
     Stream::end_line();
     let end = task::discard(check);

@@ -50,7 +50,7 @@ struct Inbox {
     closed: Vec<i64>,
     /// It sleeps in `poll`, and not in the condition.
     polling: bool,
-    /// It sleeps without a time and without waiting for the system: only another core can wake it.
+    /// It sleeps without a time and without waiting for the system or for a worker: only another core can wake it.
     forever: bool,
 }
 
@@ -60,9 +60,11 @@ pub struct Core {
     first: *mut Task,
     last: *mut Task,
     finished: *mut Task,
-    timers: *mut Timer,
+    timers: Timers,
     all: *mut Task,
     waits: *mut Wait,
+    /// How many tasks wait for another thread (`runtime::worker`).
+    outside: usize,
     turns: u32,
     /// How many times a task went on without giving its turn, see `overdue`.
     steps: u32,
@@ -123,9 +125,10 @@ fn new_core(number: usize) -> *mut Core {
         first: null_mut(),
         last: null_mut(),
         finished: null_mut(),
-        timers: null_mut(),
+        timers: Timers::EMPTY,
         all: null_mut(),
         waits: null_mut(),
+        outside: 0,
         turns: 0,
         steps: 0,
         polled: Vec::new(),
@@ -184,15 +187,97 @@ impl Op {
     }
 }
 
+/// It is in the stack of its task, or in its `select`, and does not move while it is in `Timers`.
 pub struct Timer {
-    deadline: i64,
     op: *mut Op,
     index: i64,
-    next: *mut Timer,
+    /// Where it is in `Timers`.
+    place: usize,
 }
 
 impl Timer {
-    pub const NONE: Timer = Timer { deadline: 0, op: null_mut(), index: 0, next: null_mut() };
+    const OUT: usize = usize::MAX;
+    pub const NONE: Timer = Timer { op: null_mut(), index: 0, place: Timer::OUT };
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    deadline: i64,
+    /// Those with the same deadline go on in the order in which they were added.
+    order: u64,
+    timer: *mut Timer,
+}
+
+impl Entry {
+    fn before(&self, other: &Entry) -> bool {
+        (self.deadline, self.order) < (other.deadline, other.order)
+    }
+}
+
+/// The timers of a core, in a binary heap: the first one is the next to end. Each timer knows its place, so
+/// one that is cancelled leaves without a search.
+struct Timers {
+    heap: Vec<Entry>,
+    added: u64,
+}
+
+impl Timers {
+    const EMPTY: Timers = Timers { heap: Vec::new(), added: 0 };
+
+    unsafe fn put(&mut self, at: usize, e: Entry) {
+        self.heap[at] = e;
+        (*e.timer).place = at;
+    }
+
+    unsafe fn up(&mut self, mut at: usize) {
+        let e = self.heap[at];
+        while at > 0 {
+            let parent = self.heap[(at - 1) / 2];
+            if !e.before(&parent) {
+                break;
+            }
+            self.put(at, parent);
+            at = (at - 1) / 2;
+        }
+        self.put(at, e);
+    }
+
+    unsafe fn down(&mut self, mut at: usize) {
+        let e = self.heap[at];
+        loop {
+            let mut child = 2 * at + 1;
+            if child + 1 < self.heap.len() && self.heap[child + 1].before(&self.heap[child]) {
+                child += 1;
+            }
+            if child >= self.heap.len() || !self.heap[child].before(&e) {
+                break;
+            }
+            self.put(at, self.heap[child]);
+            at = child;
+        }
+        self.put(at, e);
+    }
+
+    unsafe fn add(&mut self, deadline: i64, timer: *mut Timer) {
+        self.added += 1;
+        self.heap.push(Entry { deadline, order: self.added, timer });
+        self.up(self.heap.len() - 1);
+    }
+
+    /// It may have left already.
+    unsafe fn remove(&mut self, timer: *mut Timer) {
+        let at = std::mem::replace(&mut (*timer).place, Timer::OUT);
+        if at == Timer::OUT {
+            return;
+        }
+        let last = self.heap.pop().expect("a timer with a place");
+        if at < self.heap.len() {
+            // the last one takes its place, and may belong above or below
+            self.heap[at] = last;
+            self.up(at);
+            self.down((*last.timer).place);
+        }
+    }
 }
 
 /// Has any task existed?
@@ -255,47 +340,39 @@ fn ring(c: &Core, leave: impl FnOnce(&mut Inbox)) {
     }
 }
 
-/// The list is in the order of the deadlines: tasks whose time ended together, because another one took
-/// long, go on in the order that they should have.
+/// Tasks whose time ended together, because another one took long, go on in the order that they should have.
 pub unsafe fn add_timer(t: *mut Timer, after: i64, op: *mut Op, index: i64) {
-    let deadline = now().saturating_add(after);
-    let mut place = &raw mut (*core()).timers;
-    while !(*place).is_null() && (**place).deadline <= deadline {
-        place = &raw mut (**place).next;
-    }
-    t.write(Timer { deadline, op, index, next: *place });
-    *place = t;
+    t.write(Timer { op, index, ..Timer::NONE });
+    (*core()).timers.add(now().saturating_add(after), t);
 }
 
 pub unsafe fn remove_timer(t: *mut Timer) {
-    let mut place = &raw mut (*core()).timers;
-    while !(*place).is_null() {
-        if *place == t {
-            *place = (*t).next;
-            return;
-        }
-        place = &raw mut (**place).next;
-    }
+    (*core()).timers.remove(t);
 }
 
 unsafe fn expire_timers() {
+    let c = core();
     let now = now();
-    let mut t = (*core()).timers;
-    while !t.is_null() && (*t).deadline <= now {
-        if Op::claim((*t).op) {
-            wake((*t).op, (*t).index);
+    while let Some(&Entry { deadline, timer, .. }) = (*c).timers.heap.first() {
+        if deadline > now {
+            break;
         }
-        t = (*t).next;
+        // before `wake`: after it the timer may not exist
+        (*c).timers.remove(timer);
+        if Op::claim((*timer).op) {
+            wake((*timer).op, (*timer).index);
+        }
     }
 }
 
+/// The timers of operations that already happened, which their tasks have not removed yet, do not count.
 unsafe fn next_deadline() -> Option<i64> {
-    let mut t = (*core()).timers;
-    while !t.is_null() {
-        if !(*(*t).op).fired.load(Relaxed) {
-            return Some((*t).deadline);
+    let c = core();
+    while let Some(&Entry { deadline, timer, .. }) = (*c).timers.heap.first() {
+        if !(*(*timer).op).fired.load(Relaxed) {
+            return Some(deadline);
         }
-        t = (*t).next;
+        (*c).timers.remove(timer);
     }
     None
 }
@@ -402,6 +479,47 @@ pub unsafe fn wake_system(key: i64) {
             }
         }
     }
+}
+
+/// What wakes a task from a thread that is not of a core. It does not touch the task, which may not exist if the
+/// program has ended.
+pub struct Waker {
+    core: *const Core,
+    task: *mut Task,
+}
+// Safety: only `ring` uses the core, which never ends, and it has locks.
+unsafe impl Send for Waker {}
+
+impl Waker {
+    pub fn wake(self) {
+        ring(unsafe { &*self.core }, |inbox| inbox.woken.push(self.task as usize));
+    }
+}
+
+/// Is there anything else to run while the current task waits?
+pub unsafe fn has_others() -> bool {
+    several() || !(*core()).all.is_null()
+}
+
+/// For the current task to wait for another thread. `None` if nothing else can run while it waits.
+pub unsafe fn outside() -> Option<Waker> {
+    if !has_others() {
+        return None;
+    }
+    let c = core();
+    if (*c).bell.is_none() {
+        (*c).bell = Bell::new();
+    }
+    (*c).bell.as_ref()?;
+    Some(Waker { core: c, task: (*c).current })
+}
+
+/// Until its `Waker` is used, which may have happened already.
+pub unsafe fn wait_outside() {
+    let c = core();
+    (*c).outside += 1;
+    schedule();
+    (*c).outside -= 1;
 }
 
 unsafe fn wake_here(key: i64) {
@@ -532,7 +650,7 @@ pub unsafe fn discard(wait: bool) -> End {
     }
     (*c).first = null_mut();
     (*c).last = null_mut();
-    (*c).timers = null_mut();
+    (*c).timers.heap = Vec::new();
     (*c).waits = null_mut();
     (*c).live = 0;
     end
@@ -551,17 +669,17 @@ pub unsafe fn schedule() {
         start_queued(c);
     }
     loop {
-        if several() {
+        if several() || (*c).outside > 0 {
             read_mail(c);
         }
-        if !(*c).timers.is_null() {
+        if !(*c).timers.heap.is_empty() {
             expire_timers();
         }
         if !(*c).first.is_null() || (several() && start_queued(c)) {
             break;
         }
         let time = next_deadline().map(|d| Duration::from_nanos((d - now()).max(0) as u64));
-        if several() {
+        if several() || (*c).outside > 0 {
             sleep_until(c, time);
         } else if (*c).waits.is_null() {
             let Some(time) = time else { deadlock() };
@@ -585,7 +703,7 @@ pub unsafe fn schedule() {
 }
 
 fn deadlock() -> ! {
-    die("deadlock: all tasks are blocked waiting on channels")
+    die("deadlock: all tasks are blocked waiting on channels or tasks")
 }
 
 /// Where each task starts, in its own stack.
@@ -680,7 +798,10 @@ unsafe fn start_cores() {
     prepare(c);
     for (i, place) in CORES.iter().enumerate().take(wanted()) {
         let core = if i == 0 { c } else { new_core(i) };
-        (*core).bell = Bell::new();
+        // the first one may have it, and another thread may be using it
+        if (*core).bell.is_none() {
+            (*core).bell = Bell::new();
+        }
         if (*core).bell.is_none() {
             die("could not start the cores");
         }
@@ -765,7 +886,7 @@ unsafe fn sleep_until(c: *mut Core, time: Option<Duration>) {
     here.asleep.store(true, SeqCst);
     let polls = !here.waits.is_null();
     inbox.polling = polls;
-    if time.is_none() && !polls {
+    if time.is_none() && !polls && here.outside == 0 {
         inbox.forever = true;
         FOREVER.fetch_add(1, SeqCst);
     }
@@ -798,5 +919,56 @@ unsafe fn sleep_until(c: *mut Core, time: Option<Duration>) {
     inbox.polling = false;
     if std::mem::take(&mut inbox.forever) {
         FOREVER.fetch_sub(1, SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each timer is where it says, and none is before the one above it.
+    unsafe fn check(t: &Timers) {
+        for (i, e) in t.heap.iter().enumerate() {
+            assert_eq!((*e.timer).place, i);
+            assert!(i == 0 || !e.before(&t.heap[(i - 1) / 2]));
+        }
+    }
+
+    /// Against a list in order, with many repeated deadlines and timers that leave from any place.
+    #[test]
+    fn timers() {
+        unsafe {
+            let mut timers = Timers::EMPTY;
+            let mut all: Vec<Timer> = (0..300).map(|_| Timer::NONE).collect();
+            let all = all.as_mut_ptr();
+            let mut model: Vec<(i64, u64, usize)> = Vec::new();
+            let mut seed = 1u64;
+            for step in 0..60_000u64 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let i = (seed >> 33) as usize % 300;
+                let t = all.add(i);
+                if (*t).place == Timer::OUT && (seed >> 20) % 3 > 0 {
+                    let deadline = (seed >> 45) as i64 % 40;
+                    timers.add(deadline, t);
+                    model.push((deadline, step, i));
+                } else if (seed >> 25) % 4 == 0 && !model.is_empty() {
+                    let first = *model.iter().min().unwrap();
+                    assert_eq!(timers.heap[0].timer, all.add(first.2));
+                    timers.remove(all.add(first.2));
+                    model.retain(|m| *m != first);
+                } else {
+                    timers.remove(t); // also when it is not there
+                    model.retain(|m| m.2 != i);
+                }
+                assert_eq!(timers.heap.len(), model.len());
+                check(&timers);
+            }
+            model.sort();
+            for (_, _, i) in model {
+                assert_eq!(timers.heap[0].timer, all.add(i));
+                timers.remove(all.add(i));
+            }
+            assert!(timers.heap.is_empty());
+        }
     }
 }

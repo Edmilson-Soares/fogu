@@ -1,0 +1,7 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn main() {
+    const c = chan<int>(1)
+    select { case v, err = <-c: print(v, err) }
+}

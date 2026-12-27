@@ -1,0 +1,5 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn h(x: int) { if x > 0 { return fg g() } return nil }
+fn main() { h(1) }

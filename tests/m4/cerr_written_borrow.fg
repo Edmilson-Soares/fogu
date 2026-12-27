@@ -1,0 +1,4 @@
+// a task does not borrow
+fn main() {
+    fg fn(s: str) { print(s) }("a")
+}

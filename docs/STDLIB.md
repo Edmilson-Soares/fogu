@@ -29,7 +29,7 @@ Only what a program uses goes into it: with `import std` the executable has the 
 - `src/frontend/stdlib.rs` lists the modules, and `src/frontend/runtime.rs` the native functions for the JIT.
 - The tests are in `tests/std`, for JIT and native, with the check of leaks. Where Fogu 0.8 has the same function, the expected output comes from it.
 
-The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. Nothing may wait there: the module asks again after a `timeout`, and so the other tasks go on. Still missing: closing resources (files, sockets) at the end of a scope.
+The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. What has to wait there gives the turn to the other tasks: for a connection with `task::wait_system`, and for a call that stops a thread with a `Pool` of `runtime/worker.rs`, which makes it in another one. The native function puts the text in the buffer only when its task is back, so two tasks do not mix theirs. Still missing: closing resources (files, sockets) at the end of a scope.
 
 ## Text and lists
 
@@ -184,7 +184,9 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
 | `realpath(path)` `cwd()` `tempDir()` | |
 
-A file with a zero byte, or with bytes that are not UTF-8, is not text: `readText` and `readLines` give an error, and never change what they read, so a file read and written back is the same. `readBytes` takes any file, and `readBytes(path)?.text()` turns what is not UTF-8 into U+FFFD, on purpose. Reading a file stops all the tasks until it finishes.
+A file with a zero byte, or with bytes that are not UTF-8, is not text: `readText` and `readLines` give an error, and never change what they read, so a file read and written back is the same. `readBytes` takes any file, and `readBytes(path)?.text()` turns what is not UTF-8 into U+FFFD, on purpose.
+
+While a task reads or writes a file, lists a folder, searches with `glob`, copies, uses `fsync` or `removeAll`, the other tasks go on. For a task these functions are a wait, as `sleep` is: a global `let` that was read before may have changed after. `stat`, `exists`, `mkdir`, `remove`, `realpath` and a `move` inside one disk answer at once, and do not give the turn. A relative path is looked up when the operation begins, which after a `chdir` may be in the new folder. When the program ends, or calls `exit`, a write that has begun is finished; the task that asked for it does not go on.
 
 ### `io.path`
 

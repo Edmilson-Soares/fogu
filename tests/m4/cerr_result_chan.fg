@@ -1,0 +1,4 @@
+fn f(): (int, error) { return 1, nil }
+fn g(): int { return 1 }
+fn n() {}
+fn main() { const c = chan<task>() print(len(c)) }

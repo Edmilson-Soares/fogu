@@ -1,0 +1,29 @@
+user1 [tag1]
+error: no user -1
+42 text5
+user1 [tag1]
+error: no user -1
+42 text5
+2.5 -3 x true
+positive [i0, i1, i2] {k1: 7} <3 bytes: 61 62 63>
+3 nil some3 nil
+error: only1 nil
+error: bad4
+nil
+said hello!
+said again!
+done
+value 0
+value 1
+value 2
+21
+f11
+8 10
+12
+error: not started
+6 text9
+144
+user1+user2 nil
+4
+loaded x1 nil
+task
