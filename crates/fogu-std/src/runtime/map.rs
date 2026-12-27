@@ -1,4 +1,8 @@
 //! Maps: the entries in the order they were added, and an index by hash on top.
+//!
+//! An entry that is removed leaves a hole in the columns, so that the others do not move each time. The holes go
+//! when they are as many as the entries, or when the columns have to grow. The program does not see them: a
+//! position is always that of an entry, and `Holes` finds it without changing the map, which several cores may read.
 
 use super::memory::{drop_value, raw_free, raw_resize, raw_zeroed, value};
 use super::output::die;
@@ -6,7 +10,52 @@ use super::text::{fogu_str_copy, fogu_str_drop, bytes, shown, Str};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::OnceLock;
 
+/// Which places of the columns have no entry, and how many entries there are up to each one (a Fenwick tree).
+struct Holes {
+    count: usize,
+    dead: Vec<bool>,
+    /// `tree[i]`: the entries in the `i & -i` places that end at `i`, from 1.
+    tree: Vec<u32>,
+}
+
+impl Holes {
+    /// For `capacity` places, of which the first `used` have an entry.
+    fn new(used: usize, capacity: usize) -> Holes {
+        let mut tree: Vec<u32> = (0..=capacity).map(|i| u32::from(i > 0 && i <= used)).collect();
+        for i in 1..=capacity {
+            let above = i + (i & i.wrapping_neg());
+            if above <= capacity {
+                tree[above] += tree[i];
+            }
+        }
+        Holes { count: 0, dead: vec![false; capacity], tree }
+    }
+
+    fn change(&mut self, place: usize, by: i32) {
+        let mut i = place + 1;
+        while i < self.tree.len() {
+            self.tree[i] = self.tree[i].wrapping_add_signed(by);
+            i += i & i.wrapping_neg();
+        }
+    }
+
+    /// The place of the entry that has `n` others before it.
+    fn place(&self, n: usize) -> usize {
+        let (mut at, mut left) = (0, n as u32);
+        let mut step = (self.tree.len() - 1).checked_ilog2().map_or(0, |b| 1 << b);
+        while step > 0 {
+            if at + step < self.tree.len() && self.tree[at + step] <= left {
+                at += step;
+                left -= self.tree[at];
+            }
+            step /= 2;
+        }
+        at
+    }
+}
+
 struct Map {
+    /// The places of the columns that are in use, with the holes.
     length: i64,
     capacity: i64,
     keys: *mut i64,
@@ -18,6 +67,7 @@ struct Map {
     /// The keys are text, copied by the map.
     text: bool,
     removed: i64,
+    holes: Option<Box<Holes>>,
 }
 
 impl Map {
@@ -72,7 +122,7 @@ impl Map {
         *self.index.add(i as usize) = p + 1;
     }
 
-    /// Takes the entry at `p` out of the index; those after it move one place back in the columns.
+    /// Takes the entry at `p` out of the index.
     unsafe fn unlink(&mut self, p: i64) {
         let last = self.slots as u64 - 1;
         let index = std::slice::from_raw_parts_mut(self.index, self.slots as usize);
@@ -95,11 +145,39 @@ impl Map {
             }
         }
         index[free as usize] = 0;
-        if p + 1 == self.length {
-            return; // the last one: no other changes its position
+    }
+
+    fn entries(&self) -> i64 {
+        self.length - self.holes.as_ref().map_or(0, |h| h.count as i64)
+    }
+
+    fn is_dead(&self, p: usize) -> bool {
+        self.holes.as_ref().is_some_and(|h| h.dead[p])
+    }
+
+    /// Closes the holes: the columns have only entries, in the same order. A map that was much larger gives its
+    /// memory back, or each closing would go through all of it again.
+    unsafe fn close(&mut self) {
+        let Some(holes) = self.holes.take() else { return };
+        let mut moved = vec![0i64; self.length as usize + 1];
+        let mut to = 0;
+        for p in 0..self.length as usize {
+            if !holes.dead[p] {
+                *self.keys.add(to) = *self.keys.add(p);
+                *self.values.add(to) = *self.values.add(p);
+                to += 1;
+                moved[p + 1] = to as i64;
+            }
         }
-        for entry in index {
-            *entry -= i64::from(*entry > p + 1);
+        self.length = to as i64;
+        if self.length * 8 < self.capacity && self.capacity > 16 {
+            self.capacity = (self.length * 2).max(4);
+            self.keys = raw_resize(self.keys, self.capacity as usize);
+            self.values = raw_resize(self.values, self.capacity as usize);
+            return self.rebuild(((self.capacity * 2) as u64).next_power_of_two() as i64);
+        }
+        for entry in std::slice::from_raw_parts_mut(self.index, self.slots as usize) {
+            *entry = moved[*entry as usize];
         }
     }
 
@@ -107,7 +185,7 @@ impl Map {
         raw_free(self.index);
         self.index = raw_zeroed(slots as usize * 8).cast();
         self.slots = slots;
-        for p in 0..self.length {
+        for p in (0..self.length).filter(|p| !self.is_dead(*p as usize)).collect::<Vec<_>>() {
             self.link(p);
         }
     }
@@ -121,7 +199,7 @@ unsafe fn map<'a>(h: i64) -> &'a mut Map {
 pub unsafe extern "C" fn fogu_map_new(text: i64) -> i64 {
     let m: *mut Map = value(size_of::<Map>()).cast();
     let none = std::ptr::null_mut();
-    m.write(Map { length: 0, capacity: 0, keys: none, values: none, index: none, slots: 0, text: text != 0, removed: 0 });
+    m.write(Map { length: 0, capacity: 0, keys: none, values: none, index: none, slots: 0, text: text != 0, removed: 0, holes: None });
     m as i64
 }
 
@@ -152,14 +230,21 @@ pub unsafe extern "C" fn fogu_map_put(h: i64, key: i64) -> i64 {
         return m.values.add(p) as i64;
     }
     if m.length == m.capacity {
-        m.capacity = if m.capacity > 0 { m.capacity * 2 } else { 4 };
-        m.keys = raw_resize(m.keys, m.capacity as usize);
-        m.values = raw_resize(m.values, m.capacity as usize);
+        m.close();
+        // with little room after closing the holes, the next one would come too soon
+        if m.length * 4 >= m.capacity * 3 {
+            m.capacity = if m.capacity > 0 { m.capacity * 2 } else { 4 };
+            m.keys = raw_resize(m.keys, m.capacity as usize);
+            m.values = raw_resize(m.values, m.capacity as usize);
+        }
     }
     let p = m.length;
     m.length += 1;
     *m.keys.add(p as usize) = if m.text { fogu_str_copy(key as Str) as i64 } else { key };
     *m.values.add(p as usize) = 0;
+    if let Some(holes) = &mut m.holes {
+        holes.change(p as usize, 1);
+    }
     if m.length * 2 >= m.slots {
         m.rebuild(if m.slots > 0 { m.slots * 2 } else { 8 });
     } else {
@@ -178,25 +263,33 @@ pub unsafe extern "C" fn fogu_map_remove(h: i64, key: i64) -> i64 {
     if m.text {
         fogu_str_drop(*m.keys.add(p) as Str);
     }
-    let after = m.length as usize - p - 1;
-    for column in [m.keys, m.values] {
-        column.add(p).copy_from(column.add(p + 1), after);
+    if p as i64 + 1 == m.length && m.holes.is_none() {
+        m.length -= 1;
+    } else {
+        let (used, capacity) = (m.length as usize, m.capacity as usize);
+        let holes = m.holes.get_or_insert_with(|| Box::new(Holes::new(used, capacity)));
+        holes.dead[p] = true;
+        holes.count += 1;
+        holes.change(p, -1);
+        if holes.count * 2 > used {
+            m.close();
+        }
     }
-    m.length -= 1;
     &raw mut m.removed as i64
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_map_len(h: i64) -> i64 {
-    map(h).length
+    map(h).entries()
 }
 
 unsafe fn entry(h: i64, i: i64) -> (&'static mut Map, usize) {
     let m = map(h);
-    if i < 0 || i >= m.length {
+    if i < 0 || i >= m.entries() {
         die("the map changed during iteration");
     }
-    (m, i as usize)
+    let place = m.holes.as_ref().map_or(i as usize, |holes| holes.place(i as usize));
+    (m, place)
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_map_key_addr(h: i64, i: i64) -> i64 {
@@ -213,10 +306,11 @@ pub unsafe extern "C" fn fogu_map_value_addr(h: i64, i: i64) -> i64 {
 pub unsafe extern "C" fn fogu_map_free(h: i64) {
     let m = map(h);
     if m.text {
-        for p in 0..m.length as usize {
+        for p in (0..m.length as usize).filter(|p| !m.is_dead(*p)) {
             fogu_str_drop(*m.keys.add(p) as Str);
         }
     }
+    drop(m.holes.take());
     raw_free(m.keys);
     raw_free(m.values);
     raw_free(m.index);
@@ -276,8 +370,11 @@ mod tests {
                     }
                 }
                 if step % 37 == 0 {
-                    let m = map(h);
-                    assert_eq!(std::slice::from_raw_parts(m.keys, m.length as usize), kept);
+                    assert_eq!(fogu_map_len(h), kept.len() as i64);
+                    for (i, key) in kept.iter().enumerate() {
+                        assert_eq!(*(fogu_map_key_addr(h, i as i64) as *const i64), *key);
+                        assert_eq!(*(fogu_map_value_addr(h, i as i64) as *const i64), key * 2);
+                    }
                     for key in 0..300 {
                         let found = fogu_map_find(h, key);
                         assert_eq!(found != 0, kept.contains(&key));
@@ -285,6 +382,62 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Emptied from the first, from the last and from both, and used again: with each removal going through the
+    /// others this would take many minutes. The memory follows the size.
+    #[test]
+    fn a_large_map_is_emptied() {
+        const N: i64 = 200_000;
+        unsafe {
+            let h = fogu_map_new(0);
+            for round in 0..3 {
+                for key in 0..N {
+                    *(fogu_map_put(h, key) as *mut i64) = key;
+                }
+                for n in 0..N - 10 {
+                    let key = [n, N - 1 - n, if n % 2 == 0 { n / 2 } else { N - 1 - n / 2 }][round];
+                    assert_eq!(*(fogu_map_remove(h, key) as *const i64), key);
+                }
+                assert_eq!(fogu_map_len(h), 10);
+                // few entries, where there were many: also without going through all the places each time
+                for n in 0..N {
+                    fogu_map_put(h, -1 - n);
+                    fogu_map_remove(h, -1 - n);
+                    fogu_map_put(h, N + n);
+                    assert!(fogu_map_remove(h, N + n - 5) != 0 || n < 5);
+                }
+                while fogu_map_len(h) > 0 {
+                    fogu_map_remove(h, *(fogu_map_key_addr(h, 0) as *const i64));
+                }
+            }
+            assert!(map(h).capacity < 1000 && map(h).slots < 4000, "{} {}", map(h).capacity, map(h).slots);
+            fogu_map_free(h);
+        }
+    }
+
+    /// The keys that are text are freed once each.
+    #[test]
+    fn keys_that_are_text() {
+        unsafe {
+            let live = || (*crate::runtime::task::core()).live;
+            let before = live();
+            let h = fogu_map_new(1);
+            let names: Vec<_> = (0..500).map(|i| std::ffi::CString::new(format!("name {i}")).unwrap()).collect();
+            for n in &names {
+                fogu_map_put(h, n.as_ptr() as i64);
+            }
+            for n in names.iter().step_by(3) {
+                assert!(fogu_map_remove(h, n.as_ptr() as i64) != 0);
+            }
+            let left: Vec<_> = names.iter().enumerate().filter(|(i, _)| i % 3 != 0).map(|(_, n)| n.as_bytes()).collect();
+            assert_eq!(fogu_map_len(h), left.len() as i64);
+            for (i, n) in left.iter().enumerate() {
+                assert_eq!(bytes(*(fogu_map_key_addr(h, i as i64) as *const Str)), *n);
+            }
+            fogu_map_free(h);
+            assert_eq!(live(), before);
         }
     }
 }
