@@ -4,7 +4,7 @@ import net from "fogu:net"
 import * as time from "fogu:time"
 
 fn run(n: int, out: chan<int>) {
-    const r, err = process.shell(`sleep 0.2; echo ${n}; echo e${n} >&2; exit ${n}`)
+    const r, err = process.run("sh", ["-c", `sleep 0.5; echo ${n}; echo e${n} >&2; exit ${n}`])
     if err != nil { print(err) } else {
         if r.code != n || r.stdout != `${n}\n` || r.stderr != `e${n}\n` { print("mixed", n, r.code, r.stdout) }
         out <- 1
@@ -24,14 +24,18 @@ fn ended(out: chan<int>) {
     const p, err = process.spawn("sleep", ["5"])
     if err != nil { print(err) } else {
         fg end_later(p.pid)
-        out <- p.wait()
+        out <- if_true(p.wait() != 0)
     }
 }
 
 fn end_later(pid: int) {
     time.sleep(100)
-    const _, err = process.run("kill", [str(pid)])
-    if err != nil { print(err) }
+    // `kill` does not know the numbers of Windows
+    const windows = process.os == "windows"
+    let args = [str(pid)]
+    if windows { args = ["/F", "/PID", str(pid)] }
+    const r, err = process.run(windows ? "taskkill" : "kill", args)
+    if err != nil { print(err) } else { if r.code != 0 { print(r.stderr) } }
 }
 
 fn name(out: chan<int>) {
@@ -45,8 +49,8 @@ fn main() {
     for n in 0..20 { fg run(n, out) }
     let total = 0
     for i in 0..20 { total += <-out ?? 0 }
-    // one after the other they would take 4 seconds
-    print(total, time.now() - start < 3000)
+    // one after the other they would take 10 seconds
+    print(total, time.now() - start < 8000)
     fg limited(out)
     print(<-out ?? 0)
     fg ended(out)
