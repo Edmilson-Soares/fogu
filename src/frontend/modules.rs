@@ -1077,7 +1077,7 @@ impl Resolver<'_> {
                 self.expr(cond)?;
                 self.block(body, &[])?;
             }
-            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => self.block(body, &[])?,
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) | StmtKind::Defer { body, .. } => self.block(body, &[])?,
             StmtKind::For { var, start, end, body } => {
                 self.expr(start)?;
                 self.expr(end)?;

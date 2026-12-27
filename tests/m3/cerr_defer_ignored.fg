@@ -1,0 +1,2 @@
+fn f(): error { return error("x") }
+fn main() { defer f() }

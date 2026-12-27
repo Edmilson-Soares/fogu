@@ -624,8 +624,12 @@ impl Func<'_> {
         match self.state.moved.get(&l) {
             None => Ok(()),
             Some(&at) => {
-                // moved further down, or right here: only a loop gets back to this point
-                let when = if at.start >= span.start { ", in an earlier iteration" } else { "" };
+                // moved further down, or right here: only a loop and a `defer` get back to this point
+                let when = match at.start >= span.start {
+                    true if self.loops.is_empty() => ", before this 'defer' runs",
+                    true => ", in an earlier iteration",
+                    false => "",
+                };
                 let copy = if self.locals[l].1 == Type::String { "; copy it there with String(...)" } else { "" };
                 Err(Diagnostic::new(format!("use of moved value '{}'", self.name(l)), span)
                     .with_note_at(format!("moved at line {{line}}{when}{copy}"), at))
@@ -825,7 +829,15 @@ impl Func<'_> {
                 self.state.join(&before);
             }
             TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Try(call, _) => self.expr(call, Mode::Borrow)?,
+            TKind::Try(call, deferred, _) => {
+                self.expr(call, Mode::Borrow)?;
+                // the way out: what comes after does not see what it does
+                let here = (self.state.clone(), self.views.clone(), self.refs.clone());
+                let borrowed = (self.borrowed.clone(), self.borrowed_mut.clone());
+                self.stmts(deferred)?;
+                (self.state, self.views, self.refs) = here;
+                (self.borrowed, self.borrowed_mut) = borrowed;
+            }
             TKind::ListNew(items) => {
                 for v in items {
                     let owned = v.ty.is_owned();
@@ -988,7 +1000,7 @@ fn uses(e: &TExpr, l: usize) -> bool {
 
 /// Is there a part of `e` that satisfies `hit`?
 pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
-    if let TKind::Block(body, _) = &e.kind {
+    if let TKind::Block(body, _) | TKind::Try(_, body, _) = &e.kind {
         if within(body, hit) {
             return true;
         }
@@ -1019,7 +1031,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
         TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
-        TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
+        TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, ..) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         // the call is not made here, but by the task

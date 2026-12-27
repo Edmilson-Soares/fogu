@@ -1792,7 +1792,7 @@ impl FnLower<'_> {
     }
 
     /// `f()?`: on error, frees everything that is alive and exits.
-    fn propagate(&mut self, ty: Type, call: &TExpr, places: &[Place]) -> Value {
+    fn propagate(&mut self, ty: Type, call: &TExpr, deferred: &[TStmt], places: &[Place]) -> Value {
         let v = self.expr(call);
         // a call that returns only `error` gives it as its value; a pair leaves it aside
         let only_error = call.ty == Type::Error;
@@ -1819,6 +1819,9 @@ impl FnLower<'_> {
                 }
             }
         }
+        let held = std::mem::take(&mut self.held);
+        self.stmts(deferred);
+        self.held = held;
         self.drop_places(places);
         match self.ret {
             None => {
@@ -1949,7 +1952,7 @@ impl FnLower<'_> {
                 let v = self.expr(a);
                 self.rt("fogu_error_message", &[Ty::Str], Ty::Str, vec![v])
             }
-            TKind::Try(call, places) => self.propagate(e.ty, call, places),
+            TKind::Try(call, deferred, places) => self.propagate(e.ty, call, deferred, places),
             TKind::Int(v) => Value::ConstInt(*v, Ty::I64),
             TKind::Float(v) => self.float(*v),
             TKind::Bool(b) => Value::ConstBool(*b),
@@ -1957,8 +1960,8 @@ impl FnLower<'_> {
             TKind::Load(p) => self.read(*p),
             TKind::Move(p) => {
                 let v = self.read(*p);
-                let none = match e.ty {
-                    t if t.is_compound() || matches!(t, Type::Task(_)) => Value::ConstInt(0, Ty::I64),
+                let none = match ir_ty(e.ty) {
+                    Ty::I64 => Value::ConstInt(0, Ty::I64),
                     _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
                 };
                 self.write(*p, none);

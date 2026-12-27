@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 type R<T> = Result<T, Diagnostic>;
 
 /// Fogu 0.8 reserved words that are not implemented yet.
-const NOT_YET: [&str; 3] = ["interface", "embed", "defer"];
-const KEYWORDS: [&str; 23] =
-    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "match", "true", "false"];
+const NOT_YET: [&str; 2] = ["interface", "embed"];
+const KEYWORDS: [&str; 24] =
+    ["import", "export", "chan", "struct", "new", "self", "extern", "unsafe", "nil", "let", "const", "fn", "if", "else", "while", "for", "in", "break", "continue", "return", "match", "defer", "true", "false"];
 
 pub struct Parser {
     toks: Vec<Token>,
@@ -25,6 +25,8 @@ pub struct Parser {
     /// In a block that gives a value, which `return` cannot leave, nor `break` outside a loop of its own.
     value: bool,
     value_loop: bool,
+    /// How many functions are around this point.
+    functions: usize,
     /// The names that the arms of `match` give to its value. With `None`, a declaration hides the name.
     aliases: Vec<(String, Option<Expr>)>,
     /// In a pattern of `match`, where `|` separates the alternatives.
@@ -95,6 +97,7 @@ impl Parser {
             inner_names: HashSet::new(),
             value: false,
             value_loop: false,
+            functions: 0,
             aliases: Vec::new(),
             pattern: false,
         }
@@ -687,7 +690,9 @@ impl Parser {
     /// The body of a function: what is around it does not say what may leave it.
     fn apart<T>(&mut self, body: impl Fn(&mut Self) -> R<T>) -> R<T> {
         let around = (std::mem::take(&mut self.value), std::mem::take(&mut self.value_loop), std::mem::take(&mut self.pattern));
+        self.functions += 1;
         let r = body(self);
+        self.functions -= 1;
         (self.value, self.value_loop, self.pattern) = around;
         r
     }
@@ -972,6 +977,25 @@ impl Parser {
         body
     }
 
+    fn defer(&mut self) -> R<StmtKind> {
+        if self.functions == 0 {
+            return self.error("'defer' outside a function: it is for when the function ends");
+        }
+        self.bump();
+        if self.is("{") {
+            let around = (std::mem::replace(&mut self.value, true), std::mem::replace(&mut self.value_loop, true));
+            let body = self.block()?;
+            (self.value, self.value_loop) = around;
+            return Ok(StmtKind::Defer { body, call: false });
+        }
+        let call = self.expr()?;
+        let span = call.span;
+        if !matches!(call.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) {
+            return Err(Diagnostic::new("'defer' takes a call or a block: defer f.close(), defer { ... }", span));
+        }
+        Ok(StmtKind::Defer { body: vec![Stmt { kind: StmtKind::Expr(call), span }], call: true })
+    }
+
     fn enter(&mut self) -> R<()> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -1050,6 +1074,8 @@ impl Parser {
             return self.error("nothing leaves this block before its end");
         } else if self.is_word("match") {
             self.match_stmt()?
+        } else if self.is_word("defer") {
+            self.defer()?
         } else if self.eat_word("break") {
             StmtKind::Break
         } else if self.eat_word("continue") {
@@ -1327,7 +1353,7 @@ impl Parser {
                     out.push(match part {
                         Part::Lit(s) => Expr { kind: ExprKind::Str(s), span },
                         Part::Code(toks) => {
-                            let mut p = Parser { depth: self.depth, aliases: self.aliases.clone(), ..Parser::new(toks) };
+                            let mut p = Parser { depth: self.depth, functions: self.functions, aliases: self.aliases.clone(), ..Parser::new(toks) };
                             let e = p.expr()?;
                             if p.peek() != &Tok::Eof {
                                 return p.error("`${...}` takes exactly one expression");

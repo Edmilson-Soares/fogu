@@ -392,7 +392,7 @@ fn errors_in_statements() {
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
         ("let match = 1", "`match` is a reserved word", "match"),
-        ("defer f()", "`defer` is not supported yet", "defer"),
+        ("defer f()", "'defer' outside a function: it is for when the function ends", "defer"),
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
         ("be f()", "a task is launched with `fg f()`", "be"),

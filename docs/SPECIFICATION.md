@@ -55,6 +55,16 @@ const v = if ready { a } else { b }
 - A variable that such a block changes is not known to be other than `nil` until the statement ends, whether or not the block runs.
 - `&`, `|`, `^`, `~`, `<<` and `>>` are for integers, also as `&=`, `|=`, `^=`, `<<=` and `>>=`. `&`, `<<` and `>>` have the precedence of `*`, and `|` and `^` that of `+`: `(bits & 8) != 0` needs no parentheses. A shift of 64 places or more leaves 0, or the sign; a negative number of places ends the program.
 
+## What runs when a function ends
+
+`defer f(x)` or `defer { ... }` runs when the function ends: at its last line, at a `return`, and at a `?` that leaves it. The last one deferred runs first.
+
+- The arguments of the call are evaluated where the `defer` is. A struct, a list or a map is not copied: the call sees it as it is at the end. A block sees everything as it is at the end.
+- The result is evaluated before what was deferred: changing a variable in a `defer` does not change what was returned. What the function returns or moves cannot be used in a `defer`.
+- Inside an `if`, it only runs if the program passed there, and cannot use what that block declares. Inside a loop it is refused.
+- An error that a deferred call returns is not ignored in silence: `defer { const _ = f.close() }`. `return`, `?` and another `defer` cannot be inside one.
+- In `main` it also runs when `?` ends the program with an error. It does not run when the program stops at once: `process.exit`, a division by zero, an index out of range.
+
 ## Errors
 
 `T?` is absence. Success or failure is as in Fogu 0.8: the function returns `v, err` (`return nil, error("x")`), it is received with `const v, err = f()` and `?` propagates. There is no `Result<T, E>`. `?.`, `??` and `match`.

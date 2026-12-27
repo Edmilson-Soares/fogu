@@ -491,7 +491,7 @@ pub enum TKind {
     IsSome(Box<TExpr>),
     ErrorMessage(Box<TExpr>),
     /// `f()?`: the call and the variables to free if the error propagates.
-    Try(Box<TExpr>, Vec<Place>),
+    Try(Box<TExpr>, Vec<TStmt>, Vec<Place>),
     /// Any value as `any`, and back, which is checked when the program runs.
     ToAny(Box<TExpr>),
     /// With the name of the field that it is for, or "".
@@ -655,8 +655,25 @@ struct Frame {
     exits: Vec<HashSet<usize>>,
     /// For each block around this point that gives a value: where it goes, and the type that its place wants.
     gives: Vec<(usize, Option<Type>)>,
+    /// The scope of what the function declares outside any block: that of its parameters, or in `main` its own.
+    base: usize,
+    defers: Vec<Deferred>,
+    /// What was deferred is being checked.
+    leaving: bool,
+    /// What has to run before the body.
+    prologue: Vec<TStmt>,
     /// What the blocks inside the statement being checked assign to.
     loose: Vec<usize>,
+}
+
+/// `defer`: what each way out of the function does after that point.
+#[derive(Clone)]
+struct Deferred {
+    body: Vec<Stmt>,
+    /// The arguments of the call, evaluated when the program passed there.
+    held: Vec<(String, Var)>,
+    /// It is inside a block: says whether the program passed there.
+    passed: Option<usize>,
 }
 
 impl Frame {
@@ -1047,7 +1064,7 @@ impl Writes<'_> {
             StmtKind::Expr(x) | StmtKind::Give(x) => e(x),
             StmtKind::If { cond, then, els } => e(cond) || any(then) || any(els),
             StmtKind::While { cond, body } => e(cond) || any(body),
-            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => any(body),
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) | StmtKind::Defer { body, .. } => any(body),
             StmtKind::For { start, end, body, .. } => e(start) || e(end) || any(body),
             StmtKind::Return(v) => v.as_ref().is_some_and(e),
             StmtKind::ReturnPair(a, b) => e(a) || e(b),
@@ -1167,7 +1184,7 @@ pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<St
                 expr(cond, &bound, out);
                 names_in(body, bound.clone(), out);
             }
-            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => names_in(body, bound.clone(), out),
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) | StmtKind::Defer { body, .. } => names_in(body, bound.clone(), out),
             StmtKind::For { var, start, end, body } => {
                 expr(start, &bound, out);
                 expr(end, &bound, out);
@@ -1365,7 +1382,7 @@ fn assigned(stmts: &[Stmt], out: &mut HashSet<String>) {
             Let { init: e, .. } | LetPair { init: e, .. } | Expr(e) | Return(Some(e)) | Spawn(e) | Give(e) => (vec![e], Vec::new()),
             If { cond, then, els } => (vec![cond], vec![then, els]),
             While { cond, body } => (vec![cond], vec![body]),
-            Loop { body } | Block(body) | Unsafe(body) => (Vec::new(), vec![body]),
+            Loop { body } | Block(body) | Unsafe(body) | Defer { body, .. } => (Vec::new(), vec![body]),
             For { start, end, body, .. } => (vec![start, end], vec![body]),
             ForIn { list, body, .. } => (vec![list], vec![body]),
             AssignThrough { target: a, value: b, .. } | AssignField { object: a, value: b, .. } | ReturnPair(a, b) | Send { channel: a, value: b } => {
@@ -1786,8 +1803,9 @@ fn scoped(fr: &Frame, from: usize) -> Vec<Place> {
 impl<'a> Checker<'a> {
     fn run(&mut self) -> R<TFunction> {
         let prog = self.prog;
-        let mut fr = Frame { scopes: vec![HashMap::new()], ..Frame::default() };
+        let mut fr = Frame { scopes: vec![HashMap::new()], base: 1, ..Frame::default() };
         let mut body = self.stmts(&mut fr, &prog.main)?;
+        body.splice(0..0, std::mem::take(&mut fr.prologue));
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
         // functions with all parameters annotated are checked even without calls
         for (i, f) in prog.functions.iter().enumerate() {
@@ -1874,6 +1892,10 @@ impl<'a> Checker<'a> {
             fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false });
         }
         let mut body = self.stmts(&mut fr, &f.body)?;
+        if !always_exits(&f.body) {
+            self.leave(&mut fr, &mut body)?;
+        }
+        body.splice(0..0, std::mem::take(&mut fr.prologue));
         body.push(TStmt::Drop { places: scoped(&fr, 0), end: true });
         if let Some(at) = fr.pair_try {
             return fail(try_hint(&fr.returns, f.short), at);
@@ -2001,15 +2023,134 @@ impl<'a> Checker<'a> {
 
     fn block(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
         fr.scopes.push(HashMap::new());
-        let r = self.stmts(fr, stmts).map(|mut body| {
+        let r = self.stmts(fr, stmts).and_then(|mut body| {
+            // the end of `main`; the other functions do this where their body ends
+            if fr.scopes.len() - 1 == fr.base && !always_exits(stmts) {
+                self.leave(fr, &mut body)?;
+            }
             let places = scoped(fr, fr.scopes.len() - 1);
             if !places.is_empty() {
                 body.push(TStmt::Drop { places, end: true });
             }
-            body
+            Ok(body)
         });
         fr.scopes.pop();
         r
+    }
+
+    /// `defer`: the arguments are evaluated now, and the call is made in each way out of the function.
+    fn defer(&mut self, fr: &mut Frame, body: &[Stmt], call: bool, span: Span, out: &mut Vec<TStmt>) -> R<()> {
+        if fr.leaving {
+            return fail("'defer' cannot be inside another 'defer'", span);
+        }
+        if !fr.loops.is_empty() {
+            let d = Diagnostic::new("'defer' is not for each turn of a loop: it runs when the function ends", span);
+            return Err(d.with_note("put the body of the loop in a function, which has its own 'defer'"));
+        }
+        let (mut body, mut held) = (body.to_vec(), Vec::new());
+        if let (true, StmtKind::Expr(e)) = (call, &mut body[0].kind) {
+            self.hold_arguments(fr, e, &mut held, out)?;
+        }
+        let mut passed = None;
+        if fr.scopes.len() - 1 > fr.base {
+            let mut used = HashSet::new();
+            names_in(&body, HashSet::new(), &mut used);
+            if let Some(name) = used.iter().find(|n| fr.scopes[fr.base + 1..].iter().any(|s| s.contains_key(*n))) {
+                return fail(format!("'{name}' ends with this block, before the function: declare it outside the block"), span);
+            }
+            let flag = fr.locals.len();
+            fr.locals.push(("$passed".into(), Type::Bool));
+            let set = |b| TStmt::Store(Place::Local(flag), TExpr { kind: TKind::Bool(b), ty: Type::Bool, span });
+            fr.prologue.push(set(false));
+            // what the call keeps has a value from the start, as the compiler wants of every variable
+            fr.prologue.extend(held.iter().map(|(_, v)| {
+                let none = TExpr { kind: TKind::Nil, ty: Type::Optional(intern(v.ty)), span };
+                TStmt::Store(v.place, if v.ty.is_owned() { none } else { zero(v.ty, span) })
+            }));
+            out.push(set(true));
+            passed = Some(flag);
+        }
+        fr.defers.push(Deferred { body, held, passed });
+        Ok(())
+    }
+
+    /// The object and the arguments of a deferred call: what is copied has the value of now.
+    fn hold_arguments(&mut self, fr: &mut Frame, e: &mut Expr, held: &mut Vec<(String, Var)>, out: &mut Vec<TStmt>) -> R<()> {
+        match &mut e.kind {
+            ExprKind::Call(_, args) => args.iter_mut().try_for_each(|a| self.hold(fr, a, held, out)),
+            ExprKind::MethodCall(o, _, args) | ExprKind::CallValue(o, args) => {
+                self.hold(fr, o, held, out)?;
+                args.iter_mut().try_for_each(|a| self.hold(fr, a, held, out))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn hold(&mut self, fr: &mut Frame, e: &mut Expr, held: &mut Vec<(String, Var)>, out: &mut Vec<TStmt>) -> R<()> {
+        let mut used = HashSet::new();
+        names_in_expr(e, &HashSet::new(), &mut used);
+        let function = |n: &String| !fr.scopes.iter().any(|s| s.contains_key(n)) && !self.global_names.contains_key(n);
+        if used.is_empty() || matches!(e.kind, ExprKind::Lambda(_) | ExprKind::Ref(..)) || matches!(&e.kind, ExprKind::Var(n) if function(n)) {
+            return Ok(());
+        }
+        let v = self.value(fr, e)?;
+        // a struct or a list stays where it is: the call sees it as it is then
+        if matches!(v.ty, Type::Ref(..)) || (v.ty.is_compound() && is_place(&v)) {
+            return Ok(());
+        }
+        let v = if v.ty == Type::Str { owned(v) } else { own_value(v) };
+        let (ty, place) = (v.ty, Place::Local(fr.locals.len()));
+        let name = format!("defer@{}", e.span.start);
+        fr.locals.push((name.clone(), ty));
+        out.push(TStmt::Store(place, v));
+        held.push((name.clone(), Var { place, ty, mutable: false, decl: None, constant: false }));
+        e.kind = ExprKind::Var(name);
+        Ok(())
+    }
+
+    /// What was deferred up to this point, the last one first.
+    fn leave(&mut self, fr: &mut Frame, out: &mut Vec<TStmt>) -> R<()> {
+        if fr.defers.is_empty() {
+            return Ok(());
+        }
+        let defers = std::mem::take(&mut fr.defers);
+        let inside = fr.scopes.split_off(fr.base + 1);
+        let loops = std::mem::take(&mut fr.loops);
+        let known = (fr.narrowed.clone(), fr.unchecked.clone());
+        fr.leaving = true;
+        for d in defers.iter().rev() {
+            let before = fr.narrowed.clone();
+            fr.scopes.push(d.held.iter().cloned().collect());
+            let mut body = self.stmts(fr, &d.body)?;
+            body.push(TStmt::Drop { places: scoped(fr, fr.scopes.len() - 1), end: true });
+            fr.scopes.pop();
+            match d.passed {
+                Some(flag) => {
+                    // it may not run
+                    fr.narrowed.retain(|l| before.contains(l));
+                    let flag = TExpr { kind: TKind::Load(Place::Local(flag)), ty: Type::Bool, span: Span::default() };
+                    out.push(TStmt::If(flag, body, Vec::new()));
+                }
+                None => out.extend(body),
+            }
+        }
+        fr.leaving = false;
+        (fr.narrowed, fr.unchecked) = known;
+        fr.scopes.extend(inside);
+        (fr.defers, fr.loops) = (defers, loops);
+        Ok(())
+    }
+
+    /// The result of the function, evaluated before what was deferred.
+    fn result(&mut self, fr: &mut Frame, v: Option<TExpr>, out: &mut Vec<TStmt>) -> Option<TExpr> {
+        let v = v?;
+        if fr.defers.is_empty() || matches!(v.kind, TKind::Nil | TKind::Int(_) | TKind::Bool(_) | TKind::Str(_)) {
+            return Some(v);
+        }
+        let (ty, span, place) = (v.ty, v.span, Place::Local(fr.locals.len()));
+        fr.locals.push(("$result".into(), ty));
+        out.push(TStmt::Store(place, v));
+        Some(TExpr { kind: TKind::Load(place), ty, span })
     }
 
     fn declare(&mut self, fr: &mut Frame, name: &str, ty: Type, mutable: bool, span: Span) -> R<Place> {
@@ -2367,6 +2508,7 @@ impl<'a> Checker<'a> {
                     out.push(frozen(place, s.span));
                 }
             }
+            StmtKind::Defer { body, call } => self.defer(fr, body, *call, s.span, out)?,
             StmtKind::Give(e) => {
                 let &(slot, want) = fr.gives.last().expect("parsed: in a block that gives a value");
                 let v = match want {
@@ -2402,7 +2544,9 @@ impl<'a> Checker<'a> {
                 if !fr.fallible && fr.declared_ret == Some(Type::Any) {
                     let both = [first, second].map(|e| self.value_as(fr, e, Type::Any)).into_iter().collect::<R<Vec<_>>>()?;
                     let pair = any::any_call("pair", both, Type::Any, s.span);
-                    out.push(TStmt::Return(Some(pair), scoped(fr, 0)));
+                    let pair = self.result(fr, Some(pair), out);
+                    self.leave(fr, out)?;
+                    out.push(TStmt::Return(pair, scoped(fr, 0)));
                     return Ok(());
                 }
                 if !fr.fallible {
@@ -2418,6 +2562,9 @@ impl<'a> Checker<'a> {
                 if let Some(v) = &v {
                     fr.returns.push((v.ty, s.span));
                 }
+                let v = self.result(fr, v, out);
+                let err = self.result(fr, Some(err), out).expect("there is one");
+                self.leave(fr, out)?;
                 out.push(TStmt::ReturnPair(v, err, scoped(fr, 0)));
             }
             StmtKind::Assign { name, op, value } => {
@@ -2744,6 +2891,7 @@ impl<'a> Checker<'a> {
                     if let Some(e) = e {
                         return fail("'main' returns no value", e.span);
                     }
+                    self.leave(fr, out)?;
                     out.push(TStmt::Return(None, scoped(fr, 0)));
                     return Ok(());
                 }
@@ -2785,8 +2933,13 @@ impl<'a> Checker<'a> {
                     if t == Type::Unit {
                         return fail(format!("expected a return value of type {}", want.name()), s.span);
                     }
-                    out.push(TStmt::Return(v.map(|v| coerce(v, want, s.span)).transpose()?, scoped(fr, 0)));
+                    let v = v.map(|v| coerce(v, want, s.span)).transpose()?;
+                    let v = self.result(fr, v, out);
+                    self.leave(fr, out)?;
+                    out.push(TStmt::Return(v, scoped(fr, 0)));
                 } else {
+                    let v = self.result(fr, v, out);
+                    self.leave(fr, out)?;
                     out.push(TStmt::Return(v, scoped(fr, 0)));
                 }
                 fr.returns.push((t, s.span));
@@ -4672,7 +4825,12 @@ impl<'a> Checker<'a> {
                         Some(_) => return fail("'?' needs a function that returns (T, error) or error", e.span),
                     }
                 }
-                t(TKind::Try(Box::new(call), scoped(fr, 0)), ty)
+                if fr.leaving {
+                    return fail("'?' cannot leave a 'defer': the function is already ending; check the error there", e.span);
+                }
+                let mut deferred = Vec::new();
+                self.leave(fr, &mut deferred)?;
+                t(TKind::Try(Box::new(call), deferred, scoped(fr, 0)), ty)
             }
             ExprKind::Template(parts) => {
                 let mut acc: Option<TExpr> = None;

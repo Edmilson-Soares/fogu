@@ -1,0 +1,2 @@
+fn f(s: String): str { defer print("bye") const v: str = s return v }
+fn main() { print(f("a" + "b")) }

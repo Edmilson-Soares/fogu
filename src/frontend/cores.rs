@@ -291,7 +291,7 @@ pub fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
 
 fn expression(e: &TExpr, see: &mut dyn FnMut(Part)) {
     see(Part::Expr(e));
-    if let TKind::Block(body, _) = &e.kind {
+    if let TKind::Block(body, _) | TKind::Try(_, body, _) = &e.kind {
         statements(body, see);
     }
     super::own::children(e).into_iter().for_each(|c| expression(c, see));

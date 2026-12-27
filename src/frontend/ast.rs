@@ -128,6 +128,8 @@ pub enum StmtKind {
     /// `for v in start..end`; `v` may be `_`.
     For { var: String, start: Expr, end: Expr, body: Vec<Stmt> },
     Block(Vec<Stmt>),
+    /// `defer f(x)` or `defer { ... }`: for when the function ends.
+    Defer { body: Vec<Stmt>, call: bool },
     /// The value of an `ExprKind::Block`.
     Give(Expr),
     Unsafe(Vec<Stmt>),

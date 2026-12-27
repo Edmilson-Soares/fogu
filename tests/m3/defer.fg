@@ -1,0 +1,131 @@
+// `defer`: each way out of a function runs what was deferred, the last one first
+fn log(x: str) { print("log", x) }
+
+fn fails(x: int): (int, error) {
+    if x == 0 { return 0, error("zero") }
+    return x, nil
+}
+
+struct File {
+    name: String
+    open: bool = true
+    label() { print("label", self.name) }
+    close() { self.open = false print("close", self.name) }
+    shut(): error { print("shut", self.name) return error("lost") }
+}
+
+fn file(name: str): File {
+    let f = new File()
+    f.name = String(name)
+    return f
+}
+
+fn a(n: int): int {
+    defer log("last")
+    defer print("second", n)
+    let f = file("f")
+    defer f.close()
+    let k = 1
+    defer { print("k is", k) }
+    k = 5
+    if n > 1 {
+        defer log(`inside ${n}`)
+        k = 6
+    }
+    if n > 2 { return k * 10 }
+    k = 7
+    return k
+}
+
+fn b(x: int): (String, error) {
+    let text = "t" + "-"
+    // the arguments are those of now
+    defer log(text)
+    text += "u"
+    let f = file("g")
+    defer { const e = f.shut() if e != nil { print("lost:", str(e)) } }
+    const v = fails(x)?
+    return `got ${v} ${text}`, nil
+}
+
+fn c() { defer log("end") print("in c") }
+
+// the result is what it was at the `return`
+fn ret(): String {
+    let s = "value" + "."
+    defer { s = "changed" print(s) }
+    return String(s)
+}
+
+fn shared(): chan<int> {
+    const c: chan<int> = chan(1)
+    defer print("shared")
+    c <- 4
+    return c
+}
+
+fn called(): fn(): int {
+    const n = 2
+    defer print("called")
+    return () => n
+}
+
+fn only(x: int): error {
+    defer print("only", x)
+    if x == 1 { return error("one") }
+    const v = fails(x)?
+    print("v", v)
+    return nil
+}
+
+fn list_of(n: int): list<String> {
+    let l: list<String> = []
+    defer print("list")
+    for i in 0..n {
+        if i == 3 { return l }
+        l.push("item".repeat(i))
+    }
+    return l
+}
+
+fn in_order(l: &mut list<int>) {
+    for i in 0..3 {
+        // for each turn, a function
+        (fn() { defer print("turn", i) print("body", i) })()
+    }
+    defer l.push(9)
+    l.push(1)
+}
+
+fn task(done: chan<int>) {
+    defer close(done)
+    done <- 1
+}
+
+fn main() {
+    defer print("end of main")
+    print(a(1))
+    print(a(2))
+    print(a(3))
+    const t, e = b(1)
+    print(t, e == nil)
+    const t2, e2 = b(0)
+    print(t2, e2 != nil)
+    c()
+    print(ret())
+    print(<-shared(), called()())
+    const o1 = only(0)
+    const o2 = only(1)
+    const o3 = only(2)
+    print(o1 != nil, o2 != nil, o3 == nil)
+    print(list_of(2), list_of(9))
+    let l = [0]
+    in_order(&mut l)
+    print(l)
+    const done: chan<int> = chan(1)
+    fg task(done)
+    print(<-done, <-done == nil)
+    const v = if l.len() > 1 { let q = l.len() q + 1 } else { 0 }
+    if v > 3 { print("leaving") return }
+    print("not here")
+}

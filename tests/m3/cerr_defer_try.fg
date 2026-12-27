@@ -1,0 +1,3 @@
+fn f(): error { return error("x") }
+fn g(): error { defer { f()? } return nil }
+fn main() { const _ = g() }
