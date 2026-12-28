@@ -380,7 +380,21 @@ fn uses_methods(src: &str, base: usize) -> bool {
             Tok::Template(parts) => parts.iter().any(|p| matches!(p, Part::Code(inner) if any(inner))),
             _ => false,
         };
-        tokens.iter().any(template)
+        // `l[1..3]` is a call to `slice`
+        let mut open = Vec::new();
+        let part = tokens.iter().any(|t| match t.tok {
+            Tok::Punct(p @ ("[" | "(" | "{")) => {
+                open.push(p);
+                false
+            }
+            Tok::Punct("]" | ")" | "}") => {
+                open.pop();
+                false
+            }
+            Tok::Punct("..") => open.last() == Some(&"["),
+            _ => false,
+        });
+        part || tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
                 Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&stdlib::method(name)),
                 // `bytes(text, "hex")`, `parseInt(text)`
