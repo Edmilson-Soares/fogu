@@ -652,6 +652,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         standard: sources.0.iter().filter(|s| stdlib::find(&s.path).is_some()).map(|s| Span::new(s.base, s.base + s.src.len())).collect(),
         prelude,
         modules: modules.iter().map(|m| m.path.clone()).collect(),
+        list_braces: HashSet::new(),
         inner_names: HashSet::new(),
         constants: HashSet::new(),
         exported_vars: HashSet::new(),

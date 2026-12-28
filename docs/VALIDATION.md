@@ -54,12 +54,12 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 |---|---|---|---|---|
 | `tests/m1` | 6 | 0 | 16 (11 at run time; 5 are refused at compile time) | 22 |
 | `tests/m2` | 9, and the 6 of `m1` again | 50 | 0 | 59 |
-| `tests/m3` | 64 | 229 | 13 | 306 |
+| `tests/m3` | 65 | 231 | 13 | 309 |
 | `tests/m4` | 34 | 56 | 8 | 98 |
 | `tests/m5` | 12 | 32 | 2 | 46 |
 | `tests/any` | 33 | 12 | 45 | 90 |
 | `tests/std` | 44 | 28 | 35 | 107 |
-| | 202 | 407 | 119 | 728 |
+| | 203 | 409 | 119 | 731 |
 
 `tests/testlib` has the files that `fogu test` runs, and `tests/regress6` has 303 cases of `any` and of its collector; the two are counted apart.
 

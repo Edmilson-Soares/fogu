@@ -4,6 +4,7 @@
 
 use super::lexer::{lex, Tok, Token};
 use super::parser;
+use std::collections::HashSet;
 use crate::diag::{Diagnostic, Span};
 
 /// The columns of one level.
@@ -36,8 +37,8 @@ pub fn format(src: &str) -> Result<String, Diagnostic> {
     let text = src.replace("\r\n", "\n");
     let tokens = lex(&text)?;
     // what does not parse may be half written: it stays as it is
-    parser::parse(tokens.clone())?;
-    let out = lay_out(&text, &tokens);
+    let program = parser::parse(tokens.clone())?;
+    let out = lay_out(&text, &tokens, &program.list_braces);
     let after = lex(&out)?;
     if !same(&tokens, &after) {
         return Err(Diagnostic::new("'fogu fmt' would change this program: the file stays as it was. Please report it", Span::new(0, 0)));
@@ -115,6 +116,8 @@ struct Open {
     level: usize,
     /// Of a `select`: what is between a `case` and the next one has a level more.
     select: bool,
+    /// Of `[]int{1, 2}`.
+    list: bool,
     statement: Statement,
 }
 
@@ -159,7 +162,8 @@ fn apart(a: Kind, b: Kind, had: bool) -> bool {
     }
 }
 
-fn lay_out(text: &str, tokens: &[Token]) -> String {
+/// `list_braces`: the `{` of `[]int{1, 2}`, which has no spaces inside.
+fn lay_out(text: &str, tokens: &[Token], list_braces: &HashSet<usize>) -> String {
     let (head, items) = items(text, tokens);
     let mut out = String::from(if text.starts_with('\u{FEFF}') { "\u{FEFF}" } else { "" });
     out.push_str(head);
@@ -170,6 +174,7 @@ fn lay_out(text: &str, tokens: &[Token]) -> String {
     let mut last_word = "";
     let mut level = 0;
     let mut i = 0;
+    let list_brace = |x: &Item| x.kind == Kind::Punct("{") && list_braces.contains(&(x.text.as_ptr() as usize - text.as_ptr() as usize));
     while i < items.len() {
         let item = &items[i];
         let first = i == 0;
@@ -188,7 +193,9 @@ fn lay_out(text: &str, tokens: &[Token]) -> String {
             out.extend(std::iter::repeat_n(' ', level * INDENT));
         } else {
             let before = items[i - 1].kind;
+            let tight = list_brace(item) || list_brace(&items[i - 1]) || item.kind == Kind::Punct("}") && open.last().is_some_and(|o| o.list);
             match item.kind {
+                Kind::Punct(_) | Kind::Word | Kind::Value if tight && before != Kind::Block => {}
                 // comments at the end of the lines may be aligned
                 Kind::Comment => out.extend(std::iter::repeat_n(' ', item.spaces.max(1))),
                 kind if apart(before, kind, item.spaces > 0) => out.push(' '),
@@ -205,7 +212,7 @@ fn lay_out(text: &str, tokens: &[Token]) -> String {
                 let statement = open.last().map_or(top, |o| o.statement);
                 let block = item.kind == Kind::Punct("{");
                 let own = if block && statement.header { statement.level } else { level };
-                open.push(Open { level: own, select: block && last_word == "select", statement: Statement { level: own + 1, header: false } });
+                open.push(Open { level: own, select: block && last_word == "select", list: list_brace(item), statement: Statement { level: own + 1, header: false } });
             }
             Kind::Punct("}" | ")" | "]") => {
                 open.pop();
@@ -281,6 +288,12 @@ mod tests {
         check("fn  main( ){let a=1;print( a,-a ,[ 1,2 ] )}", "fn main() { let a = 1; print(a, -a, [1, 2]) }\n");
         check("fn f(a:int=2):int{return a%2==0?a:-a}\n", "fn f(a: int = 2): int { return a % 2 == 0?a: -a }\n");
         check("fn main() {\n    let m: map<str, int> = {}\n    m[\"a\"]=1\n}", "fn main() {\n    let m: map<str, int> = {}\n    m[\"a\"] = 1\n}\n");
+    }
+
+    #[test]
+    fn lists_with_their_type() {
+        check("fn f(): []int{return []int { 1,2 }}\nconst A=[][]str{ [ \"a\" ],[]str{ } }", "fn f(): []int { return []int{1, 2} }\nconst A = [][]str{[\"a\"], []str{}}\n");
+        check("const A = []int{\n1,\n2,\n}", "const A = []int{\n    1,\n    2,\n}\n");
     }
 
     #[test]

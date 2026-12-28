@@ -18,6 +18,8 @@ pub struct Parser {
     tries: HashMap<usize, bool>,
     /// The `?.` that were a `?` and a `.`.
     split: HashSet<usize>,
+    /// For `Program::list_braces`.
+    list_braces: HashSet<usize>,
     /// For `Program::inner_names`.
     inner_names: HashSet<String>,
     /// In a block that gives a value, which `return` cannot leave, nor `break` outside a loop of its own.
@@ -63,10 +65,11 @@ const EQUALITY: u8 = 4;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser::new(toks);
-    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), list_braces: HashSet::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
+            prog.list_braces = p.list_braces;
             prog.inner_names = p.inner_names;
             return Ok(prog);
         }
@@ -95,6 +98,11 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
 }
 
 /// Is it written as the types of the standard modules?
+/// The body that `list_with_type` makes?
+fn typed_list(body: &[Stmt]) -> bool {
+    matches!(body.first(), Some(Stmt { kind: StmtKind::Let { name, .. }, .. }) if name == "$list")
+}
+
 fn is_type_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_uppercase())
 }
@@ -107,6 +115,7 @@ impl Parser {
             depth: 0,
             tries: HashMap::new(),
             split: HashSet::new(),
+            list_braces: HashSet::new(),
             inner_names: HashSet::new(),
             value: false,
             value_loop: false,
@@ -376,8 +385,16 @@ impl Parser {
                 return Ok((text, start.to(self.prev_span())));
             }
         }
-        // `[T; N]`, and `[]T`, which is `list<T>`
+        // `[]T`, which is `list<T>`, and `[N]T`, which is `[T; N]`
         if self.eat("[") {
+            if let (Tok::Int(n), Tok::Punct("]")) = (self.peek().clone(), self.peek_at(1)) {
+                self.bump();
+                self.bump();
+                self.enter()?;
+                let (inner, _) = self.type_name()?;
+                self.depth -= 1;
+                return Ok((format!("[{inner};{n}]"), start.to(self.prev_span())));
+            }
             let list = self.eat("]");
             self.enter()?;
             let (inner, _) = self.type_name()?;
@@ -472,10 +489,16 @@ impl Parser {
     /// A type, or `(T, error)`.
     fn return_type(&mut self) -> R<(String, Span)> {
         let start = self.span();
+        let before = self.mark();
         if !self.eat("(") {
             return self.type_name();
         }
         let (value, _) = self.type_name()?;
+        // `([]int)?`
+        if self.is(")") && matches!(self.peek_at(1), Tok::Punct("?")) {
+            self.back(before);
+            return self.type_name();
+        }
         self.expect(",")?;
         let (error, at) = self.type_name()?;
         if error != "error" {
@@ -1142,7 +1165,14 @@ impl Parser {
                 self.expect("=")?;
                 let init = self.expr()?;
                 self.hide(&name);
-                StmtKind::Let { name, mutable, ty, init }
+                // `let a = []int{1}` is `let a: []int = [1]`
+                match init {
+                    Expr { kind: ExprKind::Block(body), .. } if ty.is_none() && typed_list(&body) => {
+                        let Some(StmtKind::Let { ty, init, .. }) = body.into_iter().next().map(|s| s.kind) else { unreachable!() };
+                        StmtKind::Let { name, mutable, ty, init }
+                    }
+                    init => StmtKind::Let { name, mutable, ty, init },
+                }
             }
         } else if self.is_word("if") {
             return self.if_stmt();
@@ -1548,18 +1578,22 @@ impl Parser {
                 e.kind
             }
             Tok::Punct("[") => {
-                self.bump();
-                self.enter()?;
-                let mut items = Vec::new();
-                while !self.is("]") {
-                    items.push(self.expr()?);
-                    if !self.eat(",") {
-                        break;
+                if let Some(list) = self.list_with_type()? {
+                    list.kind
+                } else {
+                    self.bump();
+                    self.enter()?;
+                    let mut items = Vec::new();
+                    while !self.is("]") {
+                        items.push(self.expr()?);
+                        if !self.eat(",") {
+                            break;
+                        }
                     }
+                    self.expect("]")?;
+                    self.depth -= 1;
+                    ExprKind::List(items)
                 }
-                self.expect("]")?;
-                self.depth -= 1;
-                ExprKind::List(items)
             }
             Tok::Punct("{") => {
                 self.bump();
@@ -1629,7 +1663,18 @@ impl Parser {
                 return self.error("expression is too long");
             }
             if self.eat("[") {
-                let index = self.expr()?;
+                // `a[1..3]`, `a[1..]` and `a[..3]` are `a.slice(1, 3)`, `a.slice(1)` and `a.slice(0, 3)`: a copy
+                let at = self.span();
+                let index = if self.is("..") { Expr { kind: ExprKind::Int(0), span: at } } else { self.expr()? };
+                if self.eat("..") {
+                    let mut part = vec![index];
+                    if !self.is("]") {
+                        part.push(self.expr()?);
+                    }
+                    self.expect("]")?;
+                    r = Expr { kind: ExprKind::MethodCall(Box::new(r), "slice".into(), part), span: span.to(self.prev_span()) };
+                    continue;
+                }
                 self.expect("]")?;
                 r = Expr { kind: ExprKind::Index(Box::new(r), Box::new(index)), span: span.to(self.prev_span()) };
                 continue;
@@ -1660,6 +1705,53 @@ impl Parser {
             return;
         }
         (self.pos, self.depth) = (pos, depth);
+    }
+
+    /// `[]int{1, 2}` and `[2]int{1, 2}`: the type and the values, all on the line of the brackets until the `{`.
+    /// `None` if it is an ordinary list, which another statement may follow: `let a = [1] print(a)`.
+    fn list_with_type(&mut self) -> R<Option<Expr>> {
+        let start = self.span();
+        let after = match (self.peek_at(1), self.peek_at(2)) {
+            (Tok::Punct("]"), _) => 2,
+            (Tok::Int(_), Tok::Punct("]")) => 3,
+            _ => return Ok(None),
+        };
+        let typed = match self.peek_at(after) {
+            Tok::Ident(s) => s == "chan" || !KEYWORDS.contains(&s.as_str()) && !["loop", "select", "fg"].contains(&s.as_str()),
+            Tok::Punct("[") => true,
+            _ => false,
+        };
+        if !typed || self.toks[self.pos + after].nl {
+            return Ok(None);
+        }
+        let before = self.mark();
+        let ty = match self.type_name() {
+            Ok(ty) if self.is("{") && !self.nl() => ty,
+            _ => {
+                self.back(before);
+                return Ok(None);
+            }
+        };
+        self.list_braces.insert(self.span().start);
+        self.bump();
+        self.enter()?;
+        let mut items = Vec::new();
+        while !self.is("}") {
+            items.push(self.expr()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect("}")?;
+        self.depth -= 1;
+        let span = start.to(self.prev_span());
+        let name = "$list".to_string();
+        let init = Expr { kind: ExprKind::List(items), span };
+        let body = vec![
+            Stmt { kind: StmtKind::Let { name: name.clone(), mutable: false, ty: Some(ty), init }, span },
+            Stmt { kind: StmtKind::Give(Expr { kind: ExprKind::Var(name), span }), span },
+        ];
+        Ok(Some(Expr { kind: ExprKind::Block(body), span }))
     }
 
     fn arguments(&mut self) -> R<Vec<Expr>> {
