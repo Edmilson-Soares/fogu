@@ -269,7 +269,7 @@ fn default_icon() -> Vec<Vec<u8>> {
 #[test]
 fn windows_executables_have_an_icon() {
     let zig = Command::new("zig").arg("version").output().is_ok_and(|o| o.status.success());
-    let ready = fogu::driver::prebuilt::files("x86_64-pc-windows-gnu").is_ok();
+    let ready = fogu::driver::prebuilt::files("x86_64-pc-windows-gnu", false).is_ok();
     if !cfg!(windows) && !(zig && ready) {
         eprintln!("skipped: no zig, or a compiler without the library for Windows");
         return;

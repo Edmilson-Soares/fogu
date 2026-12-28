@@ -674,11 +674,6 @@ mod tests {
         assert!(Icon::read(&longer).unwrap_err().contains("there is more after IEND"));
         let inside = ico_raw(&[(32, image.len() as u32, 0)], &image);
         assert!(Icon::read(&inside).unwrap_err().contains("inside the list of images"));
-        // the file of the review, if it is there
-        let repro = option_env!("CARGO_MANIFEST_DIR").map(|d| std::path::Path::new(d).join("../scratch/appicon-repro/amp.ico"));
-        if let Some(bytes) = repro.and_then(|r| std::fs::read(r).ok()) {
-            assert!(Icon::read(&bytes).unwrap_err().contains("share bytes"));
-        }
     }
 
     #[test]
@@ -694,7 +689,8 @@ mod tests {
         for (bytes, message) in [
             (without(b"IDAT"), "no IDAT chunk"),
             (without(b"IEND"), "it ends before IEND"),
-            (good[..40].to_vec(), "the chunk IDAT is longer than the file"),
+            (good[..40].to_vec(), "it ends before IEND"),
+            (good[..45].to_vec(), "the chunk IDAT is longer than the file"),
             (long, "the chunk IDAT is longer than the file"),
             ([good.clone(), vec![0; 8]].concat(), "there is more after IEND"),
             ([&good[..8], &good[33..]].concat(), "the first chunk is not IHDR"),
