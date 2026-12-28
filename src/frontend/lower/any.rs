@@ -284,7 +284,7 @@ impl FnLower<'_> {
 
     /// A new list with each element as `body` gives it.
     fn elements(&mut self, from: Value, item: Type, to: Type, body: impl FnOnce(&mut FnLower, Value) -> Value) -> Value {
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
         let new = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
         let list = new.clone();
         self.each(from, |l, _, addr| {

@@ -120,6 +120,7 @@ impl Builder {
         let f = Func {
             name: name.into(),
             external: false,
+            fallible: false,
             params: params.to_vec(),
             ret: Ty::I32,
             slots: Vec::new(),
@@ -365,6 +366,7 @@ fn random_module(seed: u64) -> (Module, Vec<Result<i64, TrapKind>>) {
     m.funcs.push(Func {
         name: "main".into(),
         external: false,
+        fallible: false,
         params: vec![],
         ret: Ty::I32,
         slots: vec![],
@@ -422,6 +424,7 @@ fn diamond() -> Module {
     let f = Func {
         name: "f".into(),
         external: false,
+        fallible: false,
         params: vec![Ty::Bool, Ty::I32],
         ret: Ty::I32,
         slots: vec![],

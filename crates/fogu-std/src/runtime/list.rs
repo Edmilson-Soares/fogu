@@ -4,6 +4,8 @@ use super::memory::{drop_value, raw_free, raw_resize, value};
 use super::output::die;
 use std::ptr::null_mut;
 
+/// The generated code reads the three fields: see `__fogu_list_at` in `src/codegen/helpers.rs`.
+#[repr(C)]
 struct List {
     length: i64,
     capacity: i64,

@@ -9,11 +9,11 @@ case "$(uname -s)" in
   Darwin)
     leaks() {
       stacks=$(nm "$1" | sed -n 's/.* _\(.*watch_stacks\)$/\1/p')
-      command leaks ${stacks:+"--exclude=$stacks"} --atExit -- "$1"
+      FOGU_MALLOC=system command leaks ${stacks:+"--exclude=$stacks"} --atExit -- "$1"
     } ;;
   Linux)
     command -v valgrind >/dev/null || { echo "leaks: valgrind is not installed"; exit 2; }
-    leaks() { valgrind -q --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 "$1"; } ;;
+    leaks() { FOGU_MALLOC=system valgrind -q --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 "$1"; } ;;
   *) echo "leaks: only on macOS and Linux"; exit 2 ;;
 esac
 [ $# -gt 0 ] || set -- "$here"/tests/m[1-4]/*.fg "$here"/tests/m5/*/main.fg "$here"/tests/any/*.fg "$here"/tests/std/*.fg

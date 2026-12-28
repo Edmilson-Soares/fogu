@@ -11,7 +11,7 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
-use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType};
+use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType};
 use inkwell::values::{
     BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, PhiValue, PointerValue,
 };
@@ -19,6 +19,9 @@ use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+
+/// Functions of the runtime after which `fogu_err_take` gives an error.
+const LEAVES_AN_ERROR: [&str; 2] = ["fogu_task_wait", "fogu_any_split"];
 
 pub(super) fn failed(e: BuilderError) -> String {
     format!("LLVM builder error: {e}")
@@ -61,9 +64,21 @@ impl<'ctx> LlvmBackend<'ctx> {
         }
     }
 
+    /// What a function that returns `(T, error)` gives: the value, if there is one, and the error, in registers.
+    fn with_error(&self, value: Ty) -> StructType<'ctx> {
+        let error = self.basic_ty(Ty::Str);
+        match value {
+            Ty::Unit => self.context.struct_type(&[error], false),
+            t => self.context.struct_type(&[self.basic_ty(t), error], false),
+        }
+    }
+
     fn fn_type(&self, f: &ir::Func) -> FunctionType<'ctx> {
         let params: Vec<BasicMetadataTypeEnum> =
             f.params.iter().map(|t| self.basic_ty(*t).into()).collect();
+        if f.fallible {
+            return self.with_error(f.ret).fn_type(&params, false);
+        }
         match f.ret {
             Ty::Unit => self.context.void_type().fn_type(&params, false),
             t => self.basic_ty(t).fn_type(&params, false),
@@ -154,7 +169,7 @@ impl<'ctx> LlvmBackend<'ctx> {
             if f.external && f.name.starts_with("__fogu_") {
                 self.define_helper(f, *fv)?;
             } else if !f.external {
-                self.lower_func(f, *fv, &fns)?;
+                self.lower_func(f, *fv, m, &fns)?;
             }
         }
         self.module
@@ -188,6 +203,7 @@ impl<'ctx> LlvmBackend<'ctx> {
         &self,
         f: &ir::Func,
         fv: FunctionValue<'ctx>,
+        m: &ir::Module,
         fns: &[FunctionValue<'ctx>],
     ) -> Result<(), String> {
         let b = &self.builder;
@@ -200,6 +216,21 @@ impl<'ctx> LlvmBackend<'ctx> {
             let name = format!("{}.{i}", f.slot_names[i]);
             slots.push(b.build_alloca(self.basic_ty(*ty), &name).map_err(failed)?);
         }
+        // The error that a call left, until it is taken, or the one that this function gives. LLVM makes it a register.
+        let no_error = self.context.ptr_type(Default::default()).const_null();
+        let uses = |names: &[&str]| {
+            f.blocks.iter().flat_map(|k| &k.insts).any(|i| match i {
+                ir::Inst::Call { callee, .. } => m.funcs[*callee].fallible || names.contains(&m.funcs[*callee].name.as_str()),
+                _ => false,
+            })
+        };
+        let pending = if f.fallible || uses(&["fogu_err_set", "fogu_err_take"]) {
+            let p = b.build_alloca(no_error.get_type(), "error").map_err(failed)?;
+            b.build_store(p, no_error).map_err(failed)?;
+            Some(p)
+        } else {
+            None
+        };
         let blocks: Vec<BasicBlock<'ctx>> = (0..f.blocks.len())
             .map(|i| self.context.append_basic_block(fv, &format!("bb{i}")))
             .collect();
@@ -288,16 +319,65 @@ impl<'ctx> LlvmBackend<'ctx> {
                         b.build_store(slots[*slot], v).map_err(failed)?;
                     }
                     ir::Inst::Call { dst, callee, args, .. } => {
+                        let target = &m.funcs[*callee];
+                        match (target.name.as_str(), pending) {
+                            ("fogu_str_none", _) => {
+                                // nothing of the program may use it any more
+                                if let Some(d) = dst {
+                                    temps[*d] = Some(no_error.into());
+                                }
+                                continue;
+                            }
+                            ("fogu_err_set", Some(p)) => {
+                                b.build_store(p, self.value(&args[0], &temps, fv)).map_err(failed)?;
+                                continue;
+                            }
+                            ("fogu_err_take", Some(p)) => {
+                                let e = b.build_load(no_error.get_type(), p, "error").map_err(failed)?;
+                                b.build_store(p, no_error).map_err(failed)?;
+                                if let Some(d) = dst {
+                                    temps[*d] = Some(e);
+                                }
+                                continue;
+                            }
+                            _ => {}
+                        }
                         let a: Vec<BasicMetadataValueEnum> =
                             args.iter().map(|a| self.value(a, &temps, fv).into()).collect();
                         let call = b.build_call(fns[*callee], &a, "call").map_err(failed)?;
+                        let mut value = call.try_as_basic_value().basic();
+                        if target.fallible {
+                            let both = value.expect("a value and an error").into_struct_value();
+                            let last = both.get_type().count_fields() - 1;
+                            let error = b.build_extract_value(both, last, "error").map_err(failed)?;
+                            b.build_store(pending.expect("it calls one that fails"), error).map_err(failed)?;
+                            value = if last == 1 { Some(b.build_extract_value(both, 0, "value").map_err(failed)?) } else { None };
+                        } else if let (true, Some(p)) = (LEAVES_AN_ERROR.contains(&target.name.as_str()), pending) {
+                            let take = self.module.get_function("fogu_err_take").unwrap_or_else(|| {
+                                self.module.add_function("fogu_err_take", no_error.get_type().fn_type(&[], false), None)
+                            });
+                            let error = b.build_call(take, &[], "error").map_err(failed)?.try_as_basic_value().unwrap_basic();
+                            b.build_store(p, error).map_err(failed)?;
+                        }
                         if let Some(d) = dst {
-                            temps[*d] = Some(call.try_as_basic_value().unwrap_basic());
+                            temps[*d] = Some(value.expect("the callee returns a value"));
                         }
                     }
                 }
             }
             match blk.term.as_ref().expect("block without terminator") {
+                ir::Term::Ret(v) if f.fallible => {
+                    let error = b.build_load(no_error.get_type(), pending.expect("it can fail"), "error").map_err(failed)?;
+                    let mut both = self.with_error(f.ret).get_undef();
+                    let mut last = 0;
+                    if let Some(v) = v {
+                        let v = self.value(v, &temps, fv);
+                        both = b.build_insert_value(both, v, 0, "both").map_err(failed)?.into_struct_value();
+                        last = 1;
+                    }
+                    let both = b.build_insert_value(both, error, last, "both").map_err(failed)?;
+                    b.build_return(Some(&both)).map_err(failed)?;
+                }
                 ir::Term::Ret(Some(v)) => {
                     let v = self.value(v, &temps, fv);
                     b.build_return(Some(&v)).map_err(failed)?;

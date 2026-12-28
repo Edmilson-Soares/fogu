@@ -81,6 +81,8 @@ struct Module_ {
     externs: HashMap<String, usize>,
     strings: Vec<String>,
     globals: Vec<Ty>,
+    /// What `known` found.
+    known: HashMap<usize, TExpr>,
     owned_globals: HashSet<usize>,
     /// Functions generated per list type: free and print.
     list_drops: HashMap<Type, usize>,
@@ -170,6 +172,7 @@ impl Module_ {
         self.funcs.push(Func {
             name: name.to_string(),
             external: true,
+            fallible: false,
             params: params.to_vec(),
             ret,
             slots: Vec::new(),
@@ -224,6 +227,44 @@ impl Module_ {
     }
 }
 
+/// The `const` numbers, `bool` and texts of the top level whose value is written there: each use is the value.
+fn known(p: &TProgram) -> HashMap<usize, TExpr> {
+    fn value(e: &TExpr, known: &HashMap<usize, TExpr>) -> Option<TKind> {
+        Some(match &e.kind {
+            k @ (TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_)) => k.clone(),
+            TKind::Load(Place::Global(g)) => known.get(g)?.kind.clone(),
+            TKind::Neg(a) => match value(a, known)? {
+                TKind::Int(n) => TKind::Int(n.checked_neg()?),
+                TKind::Float(n) => TKind::Float(-n),
+                _ => return None,
+            },
+            // what does not fit is left for the program to say
+            TKind::Binary(op, a, b) if e.ty == Type::Int => match (value(a, known)?, value(b, known)?) {
+                (TKind::Int(a), TKind::Int(b)) => TKind::Int(match op {
+                    BinOp::Add => a.checked_add(b)?,
+                    BinOp::Sub => a.checked_sub(b)?,
+                    BinOp::Mul => a.checked_mul(b)?,
+                    _ => return None,
+                }),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    let mut known = HashMap::new();
+    for s in &p.main.body {
+        if let TStmt::Store(Place::Global(g), e) = s {
+            let ty = p.globals[*g];
+            if p.fixed.contains(g) && ty == e.ty && matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str) {
+                if let Some(kind) = value(e, &known) {
+                    known.insert(*g, TExpr { kind, ty, span: e.span });
+                }
+            }
+        }
+    }
+    known
+}
+
 /// `place` gives the file and the line of a part of the program, for the messages of its tasks.
 pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
     let mut m = Module_ {
@@ -231,6 +272,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         externs: HashMap::new(),
         strings: Vec::new(),
         globals: p.globals.iter().map(|t| ir_ty(*t)).collect(),
+        known: known(p),
         owned_globals: (0..p.globals.len()).filter(|&g| p.globals[g].is_owned()).collect(),
         list_drops: HashMap::new(),
         list_prints: HashMap::new(),
@@ -268,6 +310,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         m.funcs.push(Func {
             name: name.clone(),
             external: false,
+            fallible: matches!(f.ret, Type::Fallible(_)),
             params: f.params.iter().map(|t| ir_ty(*t)).collect(),
             ret: if name == "main" { Ty::I32 } else { ir_ty(f.ret) },
             slots: (0..f.locals.len())
@@ -283,6 +326,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             m.funcs.push(Func {
                 name: format!("$drop${i}"),
                 external: false,
+                fallible: false,
                 params: vec![Ty::I64],
                 ret: Ty::Unit,
                 slots: Vec::new(),
@@ -561,7 +605,7 @@ impl FnLower<'_> {
                     let h = self.expr(obj);
                     let i = self.expr(index);
                     let v = self.operand(value);
-                    (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
+                    (self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
                 if more.is_some() {
@@ -802,6 +846,9 @@ impl FnLower<'_> {
             }
             Place::Local(s) => self.load(s),
             Place::Global(g) => {
+                if let Some(value) = self.m.known.get(&g).cloned() {
+                    return self.expr(&value);
+                }
                 let ty = self.m.globals[g];
                 self.rt(&format!("__fogu_gload.{g}"), &[], ty, vec![])
             }
@@ -953,7 +1000,7 @@ impl FnLower<'_> {
                     new
                 }
                 Type::List(elem) | Type::Array(elem, _) => {
-                    let n = l.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+                    let n = l.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
                     let new = l.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
                     let list = new.clone();
                     l.each(from.clone(), |l, _, addr| {
@@ -1020,6 +1067,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1102,6 +1150,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.to_string(),
             external: false,
+            fallible: false,
             params,
             ret,
             slots: Vec::new(),
@@ -1263,6 +1312,7 @@ impl FnLower<'_> {
             l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
             l.terminate(Term::Unreachable);
         });
+        self.m.funcs[id].fallible = matches!(signature.ret, Type::Fallible(_));
         (id, name)
     }
 
@@ -1482,6 +1532,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1665,12 +1716,12 @@ impl FnLower<'_> {
         self.terminate(Term::Br(head));
         self.cur = head;
         let i = self.load(counter);
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
         let more = self.cmp(CmpKind::Lt, Ty::I64, i, n);
         self.terminate(Term::CondBr { cond: more, then_bb: inside, else_bb: exit });
         self.cur = inside;
         let i = self.load(counter);
-        let addr = self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
+        let addr = self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
         body(self, i, addr);
         let i = self.load(counter);
         let next = self.rt("__fogu_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
@@ -1898,7 +1949,7 @@ impl FnLower<'_> {
     fn element(&mut self, list: &TExpr, index: &TExpr) -> Value {
         let h = self.expr(list);
         let i = self.expr(index);
-        self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
+        self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
     }
 
     fn field_addr(&mut self, object: Value, index: usize) -> Value {
@@ -2602,7 +2653,7 @@ impl FnLower<'_> {
                 } else if a.ty == Type::Bytes {
                     self.rt("fogu_bytes_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if a.ty.element().is_some() {
-                    self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else {
                     self.rt("fogu_str_len", &[Ty::Str], Ty::I64, vec![v.clone()])
                 };

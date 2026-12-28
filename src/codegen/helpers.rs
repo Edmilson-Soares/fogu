@@ -172,6 +172,31 @@ impl<'ctx> LlvmBackend<'ctx> {
                 ret(&b.build_float_compare(p, flt(0), flt(1), "c").map_err(failed)?)
             }
             "i2f" => ret(&b.build_signed_int_to_float(int(0), ctx.f64_type(), "f").map_err(failed)?),
+            // as `struct List` of crates/fogu-std/src/runtime/list.rs: length, capacity, items
+            "list_len" => ret(&b.build_load(i64t, self.address(int(0))?, "length").map_err(failed)?),
+            "list_at" => {
+                let (list, i) = (int(0), int(1));
+                let length = b.build_load(i64t, self.address(list)?, "length").map_err(failed)?.into_int_value();
+                let negative = b.build_int_compare(IntPredicate::SLT, i, i64t.const_zero(), "neg").map_err(failed)?;
+                let from_end = b.build_int_add(i, length, "end").map_err(failed)?;
+                let k = b.build_select(negative, from_end, i, "k").map_err(failed)?.into_int_value();
+                let out = b.build_int_compare(IntPredicate::UGE, k, length, "out").map_err(failed)?;
+                let (fail, ok) = (ctx.append_basic_block(fv, "fail"), ctx.append_basic_block(fv, "ok"));
+                b.build_conditional_branch(out, fail, ok).map_err(failed)?;
+                b.position_at_end(fail);
+                // the runtime looks again, and ends the program with its message
+                let ends = self.module.get_function("fogu_list_at").unwrap_or_else(|| {
+                    self.module.add_function("fogu_list_at", i64t.fn_type(&[i64t.into(), i64t.into()], false), None)
+                });
+                b.build_call(ends, &[list.into(), i.into()], "").map_err(failed)?;
+                b.build_unreachable().map_err(failed)?;
+                b.position_at_end(ok);
+                let field = b.build_int_add(list, i64t.const_int(16, false), "field").map_err(failed)?;
+                let items = b.build_load(ctx.ptr_type(Default::default()), self.address(field)?, "items").map_err(failed)?;
+                let items = b.build_ptr_to_int(items.into_pointer_value(), i64t, "items").map_err(failed)?;
+                let place = b.build_int_mul(k, i64t.const_int(8, false), "bytes").map_err(failed)?;
+                ret(&b.build_int_add(items, place, "addr").map_err(failed)?)
+            }
             "b2i" => ret(&b.build_int_z_extend(int(0), i64t, "z").map_err(failed)?),
             other => Err(format!("unknown helper __fogu_{other}")),
         }
