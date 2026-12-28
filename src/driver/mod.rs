@@ -11,6 +11,7 @@ pub mod native;
 pub mod prebuilt;
 pub(crate) mod target;
 mod env;
+mod fmt;
 mod service;
 mod watch;
 pub mod toolchain;

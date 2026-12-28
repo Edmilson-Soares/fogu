@@ -59,8 +59,8 @@ fn duration(text: &str) -> Option<Duration> {
     }
 }
 
-/// The test files of a folder, in order. Another project inside it has its own tests.
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+/// The files of a folder whose names end in `suffix`, in order. Another project inside it has its own tests.
+pub fn collect(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let show = |e: std::io::Error| format!("{}: {e}", dir.display());
     let mut entries = std::fs::read_dir(dir).map_err(show)?.collect::<Result<Vec<_>, _>>().map_err(show)?;
     entries.sort_by_key(|e| e.file_name());
@@ -72,9 +72,9 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         if kind.is_dir() {
             let skip = name.starts_with('.') || ["build", "dist", packages::MODULES, "node_modules"].contains(&&*name) || path.join(project::MANIFEST).exists();
             if !skip {
-                collect(&path, out)?;
+                collect(&path, suffix, out)?;
             }
-        } else if name.ends_with(SUFFIX) && !name.starts_with('.') {
+        } else if name.ends_with(suffix) && !name.starts_with('.') {
             out.push(path);
         }
     }
@@ -177,7 +177,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut files = Vec::new();
     for path in &options.paths {
         if path.is_dir() {
-            collect(path, &mut files)?;
+            collect(path, SUFFIX, &mut files)?;
         } else if path.is_file() && path.to_string_lossy().ends_with(SUFFIX) {
             files.push(path.clone());
         } else if path.is_file() {

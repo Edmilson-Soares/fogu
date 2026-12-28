@@ -155,7 +155,7 @@ test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler 
   const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'interface', 'import', 'importstd'])
   const before = 'const list = [1]\n  const value = 1\n  const condition = true\n  const channel = chan<int>(1)\n'
   for (const { prefix, body } of Object.values(snippets)) {
-    if (prefix === 'import' || prefix === 'test' || prefix === 'testfile') continue
+    if (prefix === 'import' || prefix === 'test' || prefix === 'it' || prefix === 'testfile') continue
     const rest = prefix === 'fn' || prefix === 'fnv' ? 'return n' : ''
     // ${1|a,b|} is its first choice, and $1 after it the same
     const text = body.join('\n').replace(/\$\{\d+\|([^,|]*)[^}]*\}/g, '$1').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\{1\}/g, 'fs').replace('$0', rest).replace(/\$\d+/g, '')

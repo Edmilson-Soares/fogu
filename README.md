@@ -148,6 +148,7 @@ To build the compiler itself on Windows, in Git Bash, with Rust, the C++ tools o
     fogu new hello && cd hello
     fogu run                          # no file: the project says where it starts
     fogu test                         # the tests of the files *.test.fg
+    fogu fmt                          # the usual layout: indentation, spaces, blank lines (--check: only say)
     fogu add user/repo@^1.2.0         # a library from GitHub; also any git URL, an archive or ./folder
     fogu --compile                    # dist/hello: the executable to distribute
 
