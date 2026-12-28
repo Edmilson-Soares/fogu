@@ -47,6 +47,7 @@ impl Keepers {
             Type::Fn(_) => self.functions.contains(&t),
             Type::Struct(i, _) => seen.insert(t) && self.structs[i as usize].iter().any(|t| self.lead(*t, seen)),
             Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => self.lead(*t, seen),
+            Type::Union(members) => members.iter().any(|t| self.lead(*t, seen)),
             _ => false,
         }
     }
@@ -57,6 +58,7 @@ impl Keepers {
             Type::Chan(item) => self.kept(*item),
             Type::Struct(i, _) => seen.insert(t) && self.structs[i as usize].iter().any(|t| self.carries(*t, seen)),
             Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => self.carries(*t, seen),
+            Type::Union(members) => members.iter().any(|t| self.carries(*t, seen)),
             _ => false,
         }
     }
@@ -135,6 +137,7 @@ fn has_function(t: Type) -> bool {
     match t {
         Type::Fn(_) => true,
         Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) => has_function(*t),
+        Type::Union(members) => members.iter().any(|t| has_function(*t)),
         _ => false,
     }
 }

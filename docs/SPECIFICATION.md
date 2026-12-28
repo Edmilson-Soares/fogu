@@ -18,7 +18,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `bool`; `char` (Unicode scalar value); `u8` is the byte.
 - `str` (UTF-8 text view) and `String` (owning); `nil`; `duration` (i64, nanoseconds).
 - No implicit conversions, neither between integer widths nor between integers and floats.
-- Compound: `[T; N]`, `list<T>`, `map<K, V>`, tuples, `struct`, unions, `T?`, `interface`, generics.
+- Compound: `[T; N]`, `list<T>`, `map<K, V>`, tuples, `struct`, unions (**done**), `T?`, `interface`, generics.
 
 ## Values of any type
 
@@ -30,6 +30,26 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `int` with `float` gives `float`, `+` joins texts and lists, and `==` compares the contents, and structs by identity or with their `equals`.
 - `const` freezes all that the value holds.
 - Where a type is written, the value is checked when the program runs: `const n: int = m.port` ends it with `type mismatch: expected int, got str` if it is not one.
+
+## Unions
+
+*Since 0.9.2.* `int|str` is one of the two, and the compiler makes the program ask which before it uses it as one.
+
+```fogu
+fn describe(x: int|str|nil): String {
+    if x == nil { return "nothing" }
+    if x is int { return `int ${x + 1}` }   // here x is an int
+    return `text of ${x.len()}`             // and here a str
+}
+```
+
+- `A|B`, or `A||B`, between any types that are values; not references, pointers, `error` nor the handle of a task. The order does not matter, and `int|str|nil` is `(int|str)?`. With `any` it is `any`. `[]int|str` is a list or a text, and `[](int|str)` a list of either. A function in a union goes between parentheses: `(fn(int): int)|str`.
+- `x is T`, with a member, `nil` or a smaller union, and `typeof(x) == "int"`, say which it is. In `if`, `else`, `?:`, `&&`, `||`, `while` and after a branch that leaves, a local variable or parameter has the type that is left. A field is not: `const v = p.v` first. A test whose answer is always the same is an error.
+- A value of `A` goes into `A|B`, and one of `A|B` into `A|B|C`, also inside a list or map, but not through `&mut`. A `list<int>` is not a `list<int|str>`.
+- Without a test: `print`, templates, `==` when the members have it, `typeof`, and to pass or keep it.
+- Nothing is a union unless the program writes it: `[1, "a"]` without a type is a list of `any`.
+- A union goes into an `any` as the member that it is. An `any` goes into a union as the member of its kind, or stops the program: `type mismatch: expected int|str, got bool`. A struct does not come out of an `any` this way.
+- One owner, as a list. Each value takes 16 bytes more than the member.
 
 ## Memory
 
@@ -147,7 +167,7 @@ The modules form a set: they share the contracts for streams, events, channels, 
 | M3 | arrays, `list`, `map`, `struct`, tuples, optionals, errors, closures |
 | M4 | tasks, channels, `select`, scheduler, `fogu:sync` |
 | M5 | modules, I/O, networking, time, math, JSON |
-| M6 | interfaces, generics, unions, `any` (**done**), tools, packages |
+| M6 | interfaces (**done**), generics, unions (**done**), `any` (**done**), tools, packages |
 | M7 | streams, HTTP/1.1 and 2, Protocol Buffers, gRPC |
 
 Outside the first cycle: GC, reflection, macros, adaptive JIT, GPU, Windows.

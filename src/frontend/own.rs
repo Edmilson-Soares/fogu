@@ -249,6 +249,10 @@ impl Func<'_> {
 
     /// Read of a field or element of `obj`.
     fn part(&mut self, obj: &TExpr, ty: Type, consume: bool, span: Span) -> R<()> {
+        if consume && obj.ty.members().is_some() {
+            return Err(Diagnostic::new("cannot move a value out of a union", span)
+                .with_note("copy text with String(...), or give the whole union"));
+        }
         if consume {
             return Err(Diagnostic::new("cannot move a value out of a field or element", span)
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
@@ -579,7 +583,7 @@ impl Func<'_> {
     fn view(&self, e: &TExpr) -> View {
         match &e.kind {
             // the names that `typeof` gives
-            TKind::AnyCall("typeof", _) => return View::Static,
+            TKind::AnyCall("typeof", _) | TKind::TypeName(_) => return View::Static,
             // what comes out of an `any` is a copy
             TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => return View::Temporary,
             _ => {}
@@ -966,10 +970,16 @@ impl Func<'_> {
                     (self.borrowed, self.borrowed_mut) = before;
                 }
             }
-            TKind::Binary(_, a, b) => {
+            TKind::Binary(_, a, b) | TKind::CaseEq(a, b) => {
                 self.expr(a, Mode::Borrow)?;
                 self.expr(b, Mode::Borrow)?;
             }
+            // the cell owns the member
+            TKind::Wrap(a) => {
+                let owned = a.ty.is_owned();
+                self.expr(a, if owned { Mode::Consume } else { Mode::Borrow })?
+            }
+            TKind::IsCase(a, ..) | TKind::TypeName(a) => self.expr(a, Mode::Borrow)?,
             TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) => self.expr(a, Mode::Borrow)?,
             TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => {}
         }
@@ -1051,6 +1061,8 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         // the call is not made here, but by the task
         TKind::Spawn(call, _) => children(call),
+        TKind::Wrap(a) | TKind::IsCase(a, ..) | TKind::TypeName(a) => vec![a],
+        TKind::CaseEq(a, b) => vec![a, b],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
     }

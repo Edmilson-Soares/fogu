@@ -1,0 +1,94 @@
+// Tests of the member, with `is`, `typeof` and `nil`, and what they say to the code after them.
+fn describe(x: int|str|nil): String {
+    if x == nil {
+        return "nothing"
+    }
+    if x is int {
+        return `int ${x + 1}`
+    }
+    return `text of ${len(x)}`
+}
+
+fn kind(v: int|float|str|bool): String {
+    if typeof(v) == "int" {
+        return `int ${v * 2}`
+    } else if typeof(v) == "float" {
+        return `float ${v / 2.0}`
+    } else if v is bool {
+        return v ? "yes" : "no"
+    } else {
+        return `str ${v.upper()}`
+    }
+}
+
+fn main() {
+    print(describe(nil), describe(41), describe("hello"))
+    print(kind(4), kind(3.0), kind(true), kind("abc"))
+    let xs: list<int|str> = [1, "two", 3]
+    let n = 0
+    for x in xs {
+        if !(x is str) {
+            n = n + x
+        }
+    }
+    print(n)
+    let y: int|str = 10
+    let z: int|str = y
+    if z is int && z > 5 {
+        print("big", z)
+    }
+    if z is str || z > 100 {
+        print("no")
+    } else {
+        print("small", z)
+    }
+    let label = z is int ? `int ${z}` : `text ${z}`
+    print(label)
+    let w: int|str = 0
+    while w is int && w < 3 {
+        w = w + 1
+    }
+    print(w)
+    for x in xs {
+        if x is int {
+            continue
+        }
+        print("only text:", x)
+    }
+    let v: int|str = "start"
+    v = 5
+    print(v + 1)
+    let q: int|str = z
+    if typeof(q) != "int" {
+        print("not int")
+    } else {
+        print("int", q - 1)
+    }
+    let many: int|float|str = "a"
+    let other: int|float|str = many
+    if other is int {
+        print("int")
+    } else if other is float {
+        print("float")
+    } else {
+        print("the rest is", other, len(other))
+    }
+    let half: int|float|str = 2.5
+    let h: int|float|str = half
+    if h is int|float {
+        print("a number", h)
+        if h is float {
+            print("float", h * 2.0)
+        }
+    }
+    let opt: int|str|nil = nil
+    let o: int|str|nil = opt
+    print(o is nil, o is int)
+    if o != nil {
+        print("never")
+    }
+    o = "now"
+    if o is str {
+        print(o, "is text")
+    }
+}

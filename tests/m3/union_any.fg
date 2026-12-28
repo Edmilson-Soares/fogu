@@ -1,0 +1,32 @@
+import json from "fogu:json"
+
+struct Item {
+    id: int|str = 0
+}
+
+fn show(v: int|str|nil) {
+    if v == nil {
+        print("nothing")
+        return
+    }
+    if v is int { print("int", v + 1) } else { print("text", v.len()) }
+}
+
+fn main() {
+    let xs: list<int|str> = [1, "two"]
+    let a: any = xs
+    print(a, typeof(a[0]), typeof(a[1]))
+    let back: list<int|str> = a
+    print(back)
+    const o = json.parseAny(`{"id": 7, "name": "Ana", "none": null}`)?
+    show(o.id)
+    show(o.name)
+    show(o.none)
+    let d: float|bool = o.id
+    print(typeof(d), d)
+    let items: any = [1, [2, 3]]
+    let deep: list<int|list<int>> = items
+    print(deep)
+    const it: any = new Item()
+    print(it.id)
+}

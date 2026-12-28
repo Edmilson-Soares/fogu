@@ -1413,6 +1413,10 @@ impl Resolver<'_> {
                     self.expr(v)?;
                 }
             }
+            ExprKind::Is(a, t) => {
+                self.expr(a)?;
+                self.ty(t)?;
+            }
         }
         Ok(())
     }

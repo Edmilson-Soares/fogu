@@ -1,0 +1,38 @@
+// Unions of numbers, bool, char and text: assignment, print, templates, typeof and ==.
+fn show(x: int|str): String {
+    return `<${x}>`
+}
+
+fn main() {
+    let a: int|str = 1
+    print(a)
+    a = "two"
+    print(a)
+    let b: int||str = 3
+    print(b, typeof(b))
+    let c: float|bool|char = true
+    print(c, typeof(c))
+    c = 2.5
+    print(c)
+    c = "x"
+    print(c, typeof(c))
+    print(show(5), show("five"))
+    let s: string = "alias"
+    print(s, typeof(s))
+    let t: int|string = "text"
+    print(t == "text", t == 3, t != "x", typeof(t))
+    let u: int|str = 3
+    print(u == t, u == 3, u != 3)
+    let w: int|str = u
+    print(w)
+    print(`${t} and ${w}`)
+    print(str(w))
+    let small: u8|str = 7
+    print(small, typeof(small), small == 7)
+    let f: float32|i8 = 1.5
+    print(f, typeof(f))
+    let one: str|int|str = "same type"
+    print(one)
+    const k: int|str = "constant"
+    print(k)
+}

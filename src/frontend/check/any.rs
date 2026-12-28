@@ -8,6 +8,7 @@ pub(super) fn convertible(t: Type) -> bool {
     match t {
         Type::Ref(..) | Type::Ptr(..) | Type::Fallible(_) | Type::Unit => false,
         Type::Optional(t) | Type::List(t) | Type::Array(t, _) => convertible(*t),
+        Type::Union(members) => members.iter().all(|t| convertible(*t)),
         Type::Map(k, v) => *k == Type::String && convertible(*v),
         Type::Fn(f) => {
             let ret = match f.ret {
@@ -26,6 +27,7 @@ pub(super) fn extractable(t: Type) -> bool {
         Type::Ref(_, t) => matches!(*t, Type::Struct(..)),
         Type::Struct(..) | Type::Ptr(..) | Type::Fallible(_) | Type::Unit | Type::Unknown => false,
         Type::Optional(t) | Type::List(t) | Type::Array(t, _) => !matches!(*t, Type::Ref(..)) && extractable(*t),
+        Type::Union(members) => members.iter().all(|t| extractable(*t)),
         Type::Map(k, v) => *k == Type::String && extractable(*v),
         Type::Fn(f) => {
             let ret = match f.ret {
@@ -43,6 +45,7 @@ fn has_any(t: Type) -> bool {
     match t {
         Type::Any => true,
         Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) => has_any(*t),
+        Type::Union(members) => members.iter().any(|t| has_any(*t)),
         Type::Fn(f) => has_any(f.ret) || f.params.iter().any(|t| has_any(*t)),
         _ => false,
     }
@@ -352,6 +355,7 @@ impl Checker<'_> {
                     all[i as usize].fields.iter().for_each(|f| structs(f.1, all, found));
                 }
                 Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) => structs(*t, all, found),
+                Type::Union(members) => members.iter().for_each(|t| structs(*t, all, found)),
                 Type::Fn(f) => {
                     let ret = if let Type::Fallible(t) = f.ret { *t } else { f.ret };
                     structs(ret, all, found);

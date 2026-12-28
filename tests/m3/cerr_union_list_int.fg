@@ -1,0 +1,5 @@
+fn main() {
+    let a: list<int> = [1, 2]
+    let b: list<int|str> = a
+    print(b)
+}

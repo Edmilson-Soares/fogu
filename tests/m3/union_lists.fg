@@ -1,0 +1,47 @@
+// Unions as the elements of lists and maps, and lists of them inside other values.
+fn total(xs: &list<int|str>): int {
+    let n = 0
+    for x in xs {
+        if x is int {
+            n = n + x
+        }
+    }
+    return n
+}
+
+fn main() {
+    let xs: list<int|string> = [1, "a", 2, "b"]
+    print(xs, len(xs))
+    xs.push(3)
+    xs.push("c")
+    print(xs)
+    print(xs[1], typeof(xs[0]), typeof(xs[1]))
+    xs[0] = "zero"
+    print(xs)
+    for x in xs {
+        print(x)
+    }
+    print(total(&xs))
+    let last = xs.pop()
+    print(last, len(xs))
+    let ys = xs.clone()
+    ys.push(99)
+    print(xs, ys)
+    let m: map<str, int|bool> = {a: 1, b: true}
+    m["c"] = 3
+    m["a"] = false
+    print(m, m["c"], m.has("b"))
+    m.remove("b")
+    print(m)
+    let grid: list<list<int|str>> = [[1, "x"], ["y", 2]]
+    grid[1].push(3)
+    print(grid)
+    let maybe: list<int|str|nil> = [1, nil, "z"]
+    maybe.push(nil)
+    print(maybe)
+    let byname: map<int, list<int|str>> = {[1]: [1, "one"]}
+    print(byname)
+    let flags: [bool|int; 3] = [true, 2, false]
+    print(flags)
+    print(xs.contains("a"), xs.contains(2), xs.contains(42))
+}

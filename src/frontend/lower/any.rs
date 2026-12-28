@@ -30,6 +30,7 @@ fn comes_out(t: Type) -> bool {
     match t {
         Type::Struct(..) | Type::Ref(..) | Type::Ptr(..) | Type::Unit | Type::Unknown => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => comes_out(*t),
+        Type::Union(members) => members.iter().all(|t| comes_out(*t)),
         // a function that comes out of an `any` turns its result into the type, and its arguments into `any`
         Type::Fn(f) => {
             f.params.iter().all(|p| goes_in(*p))
@@ -54,9 +55,32 @@ fn argument_comes_out(t: Type) -> bool {
 fn goes_in(t: Type) -> bool {
     match t {
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => goes_in(*t),
+        Type::Union(members) => members.iter().all(|t| goes_in(*t)),
         Type::Fn(f) => f.params.iter().all(|p| argument_comes_out(*p)) && goes_in(match f.ret { Type::Fallible(t) => *t, t => t }),
         _ => true,
     }
+}
+
+/// Which member takes each kind of value, by the names of `typeof`. An `int` may be a `float`, if the union has
+/// no whole number.
+fn by_kind(members: &[Type]) -> Vec<(&'static [&'static str], Type)> {
+    let first = |f: &dyn Fn(Type) -> bool| members.iter().copied().find(|t| f(*t));
+    let int = first(&|t| t == Type::Int).or(first(&|t| t.is_int()));
+    let float = first(&|t| t == Type::Float).or(first(&|t| t == Type::F32));
+    let kinds: [(&'static [&'static str], Option<Type>); 11] = [
+        (&["int"], int.or(float)),
+        (&["float"], float),
+        (&["bool"], first(&|t| t == Type::Bool)),
+        (&["str"], first(&|t| t == Type::String).or(first(&|t| t == Type::Char))),
+        (&["duration"], first(&|t| t == Type::Duration)),
+        (&["buffer"], first(&|t| t == Type::Bytes)),
+        (&["error"], first(&|t| t == Type::Error)),
+        (&["list"], first(&|t| matches!(t, Type::List(_) | Type::Array(..)))),
+        (&["map"], first(&|t| matches!(t, Type::Map(..)))),
+        (&["fn"], first(&|t| matches!(t, Type::Fn(_)))),
+        (&["chan"], first(&|t| matches!(t, Type::Chan(_)))),
+    ];
+    kinds.into_iter().filter_map(|(names, t)| Some((names, t?))).collect()
 }
 
 impl FnLower<'_> {
@@ -148,6 +172,20 @@ impl FnLower<'_> {
                     |_| Value::ConstInt(NIL, Ty::I64),
                 )
             }
+            Type::Union(members) => {
+                let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
+                    let slot = l.slot(Ty::I64, "$any");
+                    let tag = l.peek(Type::Int, Value::Param(0));
+                    l.switch(tag, members, |l, m| {
+                        let at = l.field_addr(Value::Param(0), 1);
+                        let v = l.peek(m, at);
+                        let val = l.to_any(m, v);
+                        l.emit(Inst::Store { slot, val });
+                    });
+                    l.load(slot)
+                });
+                self.call_conversion(callee, v)
+            }
             Type::Str => {
                 let s = self.copy(Type::String, v);
                 self.wrap(Type::String, s)
@@ -231,6 +269,15 @@ impl FnLower<'_> {
         self.rt(name, &[ir_ty(t)], Ty::I64, vec![v])
     }
 
+    /// The `any` as this member of the union `whole`, in its cell.
+    fn member_from(&mut self, whole: Type, member: Type, asked: &str, v: Value, slot: SlotId) {
+        self.m.asked = asked.to_string();
+        self.m.union = Some(whole.name());
+        let v = self.from_any(member, v);
+        let val = self.make_cell(member, v);
+        self.emit(Inst::Store { slot, val });
+    }
+
     fn address(&mut self, function: &str) -> Value {
         self.rt(&format!("__fogu_fnaddr.{function}"), &[], Ty::I64, vec![])
     }
@@ -267,7 +314,8 @@ impl FnLower<'_> {
         let asked = std::mem::take(&mut self.m.asked);
         // the text of a list or map is `str` where it was written so; it is kept as `String`
         let inside = asked.starts_with(" for an element") || asked.starts_with(" for a value");
-        let name = if (std::mem::take(&mut self.m.written_str) || inside) && t == Type::String { "str".to_string() } else { t.name() };
+        let whole = self.m.union.take();
+        let name = if let Some(whole) = whole { whole } else if (std::mem::take(&mut self.m.written_str) || inside) && t == Type::String { "str".to_string() } else { t.name() };
         let wanted = self.m.string(&format!("{name}{asked}"));
         let one = [Ty::I64, Ty::Str];
         match t {
@@ -317,6 +365,28 @@ impl FnLower<'_> {
                         cell
                     },
                 )
+            }
+            // the member of the kind that the value has; if there is none, the first one says what was expected
+            Type::Union(members) => {
+                let kind = self.rt("fogu_any_typeof", &[Ty::I64], Ty::Str, vec![v.clone()]);
+                let slot = self.slot(Ty::I64, "$member");
+                let end = self.new_block();
+                for (names, member) in by_kind(members) {
+                    for name in names {
+                        let name = self.m.string(name);
+                        let same = self.binary(BinOp::Eq, Type::Str, kind.clone(), name);
+                        let (yes, next) = (self.new_block(), self.new_block());
+                        self.terminate(Term::CondBr { cond: same, then_bb: yes, else_bb: next });
+                        self.cur = yes;
+                        self.member_from(t, member, &asked, v.clone(), slot);
+                        self.terminate(Term::Br(end));
+                        self.cur = next;
+                    }
+                }
+                self.member_from(t, members[0], &asked, v, slot);
+                self.terminate(Term::Br(end));
+                self.cur = end;
+                self.load(slot)
             }
             Type::Fn(signature) => {
                 let count = Value::ConstInt(signature.params.len() as i64, Ty::I64);
@@ -648,6 +718,16 @@ impl FnLower<'_> {
                 nonzero(self, cell, &mut |l, cell| l.show_inside(*inner, cell));
             }
             Type::Optional(inner) => self.show_inside(*inner, at),
+            Type::Union(members) => {
+                let cell = self.peek(Type::Int, at);
+                nonzero(self, cell, &mut |l, cell| {
+                    let tag = l.peek(Type::Int, cell.clone());
+                    l.switch(tag, members, |l, m| {
+                        let at = l.field_addr(cell.clone(), 1);
+                        l.show_inside(m, at);
+                    })
+                });
+            }
             Type::List(item) | Type::Array(item, _) => {
                 let list = self.peek(Type::Int, at);
                 nonzero(self, list, &mut |l, list| l.each(list, |l, _, addr| l.show_inside(*item, addr)));

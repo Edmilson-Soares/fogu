@@ -1,0 +1,7 @@
+fn main() {
+    let a: int|str = "abc"
+    let b: int|str = a
+    if b is bool {
+        print("no")
+    }
+}

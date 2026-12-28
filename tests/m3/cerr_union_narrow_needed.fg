@@ -1,0 +1,6 @@
+fn main() {
+    let x: int|str = 1
+    let y: int|str = x
+    let n: int = y
+    print(n)
+}

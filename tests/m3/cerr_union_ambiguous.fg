@@ -1,0 +1,4 @@
+fn main() {
+    let x: i8|u8 = 5
+    print(x)
+}

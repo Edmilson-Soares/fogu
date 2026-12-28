@@ -359,9 +359,34 @@ impl Parser {
         Ok(())
     }
 
+    /// A type: `A|B` (or `A||B`, as in Fogu 0.8) joins the members of a union.
     fn type_name(&mut self) -> R<(String, Span)> {
-        let (mut name, mut span) = self.base_type()?;
-        if self.eat("?") {
+        self.union_type(true, true)
+    }
+
+    /// `||` is also a union where it cannot be the operator; the `?` of a member is not read after `is`.
+    fn union_type(&mut self, double: bool, optional: bool) -> R<(String, Span)> {
+        let (mut name, mut span) = self.member_type(optional)?;
+        let mut more = 0;
+        while self.is("|") || (double && self.is("||")) {
+            self.bump();
+            self.enter()?;
+            more += 1;
+            let (member, at) = self.member_type(optional)?;
+            name = format!("{name}|{member}");
+            span = span.to(at);
+        }
+        self.depth -= more;
+        Ok((name, span))
+    }
+
+    fn member_type(&mut self, optional: bool) -> R<(String, Span)> {
+        if self.is_word("nil") {
+            let span = self.bump().span;
+            return Ok(("nil".to_string(), span));
+        }
+        let (mut name, mut span) = self.base_type(optional)?;
+        if optional && self.eat("?") {
             name.push('?');
             span = span.to(self.prev_span());
         }
@@ -370,14 +395,15 @@ impl Parser {
         }
         Ok((name, span))
     }
-    fn base_type(&mut self) -> R<(String, Span)> {
+    fn base_type(&mut self, optional: bool) -> R<(String, Span)> {
         let start = self.span();
         // prefixes `&`, `&mut`, `*`, `*mut`
         for (punct, times) in [("&", 1), ("*", 1), ("**", 2)] {
             if self.eat(punct) {
                 let mutable = self.eat_word("mut");
                 self.enter()?;
-                let (inner, _) = self.type_name()?;
+                // `&int|str` is `(&int)|str`: write `&(int|str)` for a reference to a union
+                let (inner, _) = self.member_type(true)?;
                 self.depth -= 1;
                 let c = &punct[..1];
                 let m = if mutable { "mut " } else { "" };
@@ -391,13 +417,14 @@ impl Parser {
                 self.bump();
                 self.bump();
                 self.enter()?;
-                let (inner, _) = self.type_name()?;
+                let (inner, _) = self.member_type(optional)?;
                 self.depth -= 1;
                 return Ok((format!("[{inner};{n}]"), start.to(self.prev_span())));
             }
             let list = self.eat("]");
             self.enter()?;
-            let (inner, _) = self.type_name()?;
+            // `[]int|str` is a list or a text, and `[](int|str)` a list of either
+            let (inner, _) = if list { self.member_type(optional)? } else { self.type_name()? };
             self.depth -= 1;
             if list {
                 return Ok((format!("list<{inner}>"), start.to(self.prev_span())));
@@ -429,7 +456,14 @@ impl Parser {
                 }
             }
             self.expect(")")?;
-            let ret = if self.eat(":") { format!(":{}", self.return_type()?.0) } else { String::new() };
+            let ret = match self.eat(":") {
+                // the text of the type says that the union is the result
+                true => match self.return_type()?.0 {
+                    r if outer_bar(&r) => format!(":({r})"),
+                    r => format!(":{r}"),
+                },
+                false => String::new(),
+            };
             self.depth -= 1;
             return Ok((format!("fn({}){ret}", params.join(",")), start.to(self.prev_span())));
         }
@@ -480,8 +514,8 @@ impl Parser {
             self.close_angle()?;
             t = (format!("{}<{inner}>", t.0), start.to(self.prev_span()));
         }
-        if self.is("<") || self.is("|") {
-            return self.error("generic and union types are not supported yet");
+        if self.is("<") {
+            return self.error("generic types are not supported yet");
         }
         Ok(t)
     }
@@ -1382,7 +1416,18 @@ impl Parser {
     fn binary(&mut self, min: u8) -> R<Expr> {
         let mut lhs = self.power()?;
         let mut count = 0;
-        while let Some((op, prec)) = self.operator() {
+        loop {
+            // `x is int`, with the precedence of `==`; `is` is a word only here
+            if self.is_word("is") && !self.nl() && min < 4 {
+                self.bump();
+                self.enter()?;
+                let t = self.union_type(false, false)?;
+                self.depth -= 1;
+                let span = lhs.span.to(t.1);
+                lhs = Expr { kind: ExprKind::Is(Box::new(lhs), t), span };
+                continue;
+            }
+            let Some((op, prec)) = self.operator() else { break };
             if prec <= min {
                 break;
             }
@@ -1766,4 +1811,13 @@ impl Parser {
         self.expect(")")?;
         Ok(args)
     }
+}
+
+/// Is there a `|` outside every `<>`, `()` and `[]` of the text of a type?
+fn outer_bar(t: &str) -> bool {
+    let mut depth = 0;
+    t.chars().any(|c| {
+        depth += i32::from("<([".contains(c)) - i32::from(">)]".contains(c));
+        c == '|' && depth == 0
+    })
 }

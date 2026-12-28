@@ -108,6 +108,8 @@ pub enum ExprKind {
     CallValue(Box<Expr>, Vec<Expr>),
     /// `fn(x: int): int { ... }`, a function as a value.
     Lambda(Box<Function>),
+    /// `x is T`: the member of a union, or `nil`, that the value is.
+    Is(Box<Expr>, (String, Span)),
 }
 
 #[derive(Debug, Clone)]

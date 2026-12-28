@@ -1,0 +1,4 @@
+fn main() {
+    let x: int|error = 5
+    print(x)
+}
