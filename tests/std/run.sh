@@ -23,7 +23,7 @@ for f in "$dir"/*.fg; do
   echo "done $name"
 done
 # the network with several cores, some times: what could go wrong depends on the moment
-for name in net http http_serve tls https signal json bytes binary toml regex events crypto password jwt log csv sync; do
+for name in net http http_serve tls https signal json bytes binary toml regex events crypto password jwt log csv sync sync_worker http2 sse websocket protobuf grpc; do
   $fogu build "$dir/$name.fg" -o "$tmp/$name" >/dev/null || fail=1
   for n in 2 4 4 4 16; do
     FOGU_CORES=$n FOGU_MEMCHECK=1 "$tmp/$name" </dev/null >"$tmp/out" 2>"$tmp/err"; got=$?
