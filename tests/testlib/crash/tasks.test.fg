@@ -1,0 +1,20 @@
+// A task (fg) that fails after its test has ended: the test that started it fails, and the test that was
+// running then runs again.
+import { test, expect } from "fogu:test"
+import { sleep } from "fogu:time"
+
+fn failLater() {
+    sleep(50)
+    expect(1).toBe(42)
+}
+fn failNow(n: int) { expect(n).toBe(99) }
+
+test("a task that fails while the test waits", () => {
+    fg failNow(1)
+    sleep(20)
+})
+test("a task that fails after the test", () => {
+    fg failLater()
+})
+test("the next one", () => sleep(200))
+test("last", () => {})

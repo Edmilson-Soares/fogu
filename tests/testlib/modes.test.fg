@@ -1,0 +1,39 @@
+// skip, todo, only-if, and one test (or group) per row; the same file runs in Fogu 0.8.9.
+import { test, it, describe, expect, skip } from "fogu:test"
+import * as t from "fogu:test"
+
+test.skip("skipped", () => expect(1).toBe(2))
+skip("skipped by skip", () => expect(1).toBe(2))
+it.skip("skipped by it.skip", () => expect(1).toBe(2))
+test.todo("to write")
+test.skipIf(true)("skipped if", () => expect(1).toBe(2))
+test.skipIf(false)("not skipped if", () => {})
+test.if(false)("run if not", () => expect(1).toBe(2))
+test.if(true)("run if", () => {})
+
+test.each([[1, 2, 3], [2, 3, 5]])("add(%d, %d) = %d", (a, b, c) => expect(a + b).toBe(c))
+test.each([{ input: "123", expected: 123 }, { input: "0", expected: 0 }])("int($input)", (row) => expect(int(row.input)).toBe(row.expected))
+test.each(["a", "b"])("%# is %s", (x) => expect(x).toHaveLength(1))
+test.each([[1.7, "x", [1, "y"]]])("%d %s %j %%", (n, s, l) => expect(l).toHaveLength(2))
+
+describe.each([[1], [2]])("group %d", (n) => {
+    test("positive", () => expect(n).toBeGreaterThan(0))
+    describe("nested", () => {
+        it("knows n", () => expect(n).toBeLessThan(3))
+    })
+})
+describe.skip("skipped group", () => {
+    test("inside", () => expect(1).toBe(2))
+})
+
+// the same through the name of the module
+t.test.skip("t.test.skip", () => expect(1).toBe(2))
+t.it.todo("t.it.todo")
+t.test.if(true)("t.test.if", () => t.expect(1).not.not.toBe(1))
+t.test.each([[1, 1]])("t.test.each %d", (a, b) => t.expect(a).toBe(b))
+t.describe.each([["x"]])("t.describe.each %s", (s) => {
+    t.test("inside", () => t.expect(s).toBe("x"))
+})
+t.describe.skip("t.describe.skip", () => {
+    t.test("inside", () => t.expect(1).toBe(2))
+})

@@ -1,0 +1,19 @@
+// With an `only` in the file, only those tests (and the tests of `only` groups) run; the same file runs
+// in Fogu 0.8.9.
+import { test, describe, expect } from "fogu:test"
+
+test("not chosen", () => expect(1).toBe(2))
+test.only("chosen", () => {})
+describe.only("chosen group", () => {
+    test("inside", () => {})
+    describe("nested", () => {
+        test("deeper", () => {})
+    })
+})
+describe("other", () => {
+    test.only("chosen inside other", () => {})
+    test("not chosen inside other", () => expect(1).toBe(2))
+})
+describe.skip("skipped", () => {
+    test.only("chosen but skipped", () => expect(1).toBe(2))
+})
