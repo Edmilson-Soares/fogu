@@ -322,7 +322,10 @@ impl<'ctx> LlvmBackend<'ctx> {
                         let target = &m.funcs[*callee];
                         match (target.name.as_str(), pending) {
                             ("fogu_str_none", _) => {
-                                temps[dst.expect("a value")] = Some(no_error.into());
+                                // nothing of the program may use it any more
+                                if let Some(d) = dst {
+                                    temps[*d] = Some(no_error.into());
+                                }
                                 continue;
                             }
                             ("fogu_err_set", Some(p)) => {
@@ -332,7 +335,9 @@ impl<'ctx> LlvmBackend<'ctx> {
                             ("fogu_err_take", Some(p)) => {
                                 let e = b.build_load(no_error.get_type(), p, "error").map_err(failed)?;
                                 b.build_store(p, no_error).map_err(failed)?;
-                                temps[dst.expect("a value")] = Some(e);
+                                if let Some(d) = dst {
+                                    temps[*d] = Some(e);
+                                }
                                 continue;
                             }
                             _ => {}

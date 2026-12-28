@@ -162,6 +162,7 @@ mod tests {
         Func {
             name: "t".into(),
             external: false,
+            fallible: false,
             params: vec![],
             ret: Ty::I32,
             slots: vec![],
