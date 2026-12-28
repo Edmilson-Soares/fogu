@@ -85,7 +85,8 @@ fn main() {
     fg fn() {
         while cancel.sleep(1) { ticks.add(1) }
     }()
-    print(s.call(1)?)
+    const long = sync.Worker(slower)
+    print(long.call(1)?)
     cancel.cancel()
     print(ticks.get() > 2)
 
