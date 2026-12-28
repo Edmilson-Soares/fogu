@@ -150,6 +150,9 @@ fn trees(cases: &[(&str, &str)]) {
 #[test]
 fn precedence_and_associativity() {
     trees(&[
+        ("x = a | b ^ c & d << 1 + 2", "(= x (+ (^ (| a b) (<< (& c d) 1)) 2))"),
+        ("x = ~a & b", "(= x (& (~ a) b))"),
+        ("defer f(a)", "(defer {(call f a)})"),
         ("x = 1 + 2 * 3 - 4 / 5 % 6", "(= x (- (+ 1 (* 2 3)) (% (/ 4 5) 6)))"),
         ("x = a - b - c", "(= x (- (- a b) c))"),
         ("x = (a + b) * c", "(= x (* (+ a b) c))"),
@@ -381,15 +384,19 @@ fn positions_cover_the_whole_construction() {
 
 // ------------------------------------------------------------------- errors
 
-/// The message, and the text it points at.
-fn error(src: &str) -> (String, String) {
-    let Err(d) = parse(src) else { panic!("should be rejected: {src}") };
-    (d.message, src[d.span.start..d.span.end].to_string())
+/// Each source is refused with its message, at its text. Shows all the differences, not only the first one.
+fn refused(cases: &[(String, &str, &str)]) {
+    let wrong = |(src, message, at): &(String, &str, &str)| {
+        let got = parse(src).map(|_| ()).map_err(|d| (d.message, src[d.span.start..d.span.end].to_string()));
+        (got != Err((message.to_string(), at.to_string()))).then(|| format!("{src}\n    got {got:?}\n    not {:?}", (message, at)))
+    };
+    let wrong: Vec<String> = cases.iter().filter_map(wrong).collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 #[test]
 fn errors_in_statements() {
-    for (text, message, at) in [
+    let cases = [
         ("let = 1", "expected a name", "="),
         ("let x", "expected `=`", "}"),
         ("let x: = 1", "expected a name", "="),
@@ -398,7 +405,6 @@ fn errors_in_statements() {
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
         ("let match = 1", "`match` is a reserved word", "match"),
-        ("defer f()", "'defer' outside a function: it is for when the function ends", "defer"),
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
         ("be f()", "a task is launched with `fg f()`", "be"),
@@ -417,7 +423,7 @@ fn errors_in_statements() {
         ("x = a ? b", "expected `:`", "}"),
         ("x = a.", "expected a name", "}"),
         ("x = * 2 +", "expected an expression", "}"),
-        ("x = a ^ b", "expected an expression", "^"),
+        ("x = a ^^ b", "expected an expression", "^"),
         ("x = {1: 2}", "expected a key: name, \"text\" or [expr]", "1"),
         ("x = `${a b}`", "`${...}` takes exactly one expression", "b"),
         ("x = `${}`", "expected an expression", ""),
@@ -439,16 +445,16 @@ fn errors_in_statements() {
         ("let a: int | str = b", "generic and union types are not supported yet", "|"),
         ("let a: [int; n] = b", "expected the array length", "n"),
         ("let a: int[] = b", "the brackets go before the type: []int, the same as list<int>", "["),
-    ] {
-        assert_eq!(error(&format!("fn f() {{ {text} }}")), (message.to_string(), at.to_string()), "{text}");
-    }
+    ];
+    refused(&cases.map(|(text, message, at)| (format!("fn f() {{ {text} }}"), message, at)));
 }
 
 #[test]
 fn errors_at_the_top_level() {
-    for (src, message, at) in [
+    let cases = [
         ("return", "'return' outside a function", "return"),
         ("if true { return }", "'return' outside a function", "return"),
+        ("defer f()", "'defer' outside a function: it is for when the function ends", "defer"),
         ("}", "expected an expression", "}"),
         ("fn (a) { }", "expected a name", "("),
         ("fn f { }", "expected `(`", "{"),
@@ -456,7 +462,7 @@ fn errors_at_the_top_level() {
         ("fn f(a b) { }", "expected `)`", "b"),
         ("fn f(a: int = 1, b: int) { }", "'b' needs a value too: 'a', before it, has one", "b"),
         ("fn f(...a) { }", "what is the type of each one? write it: ...a: int", "a"),
-        ("fn f(...a: int, b: int) { }", "'...' is only for the last parameter, which has no value of its own", ","),
+        ("fn f(...a: int, b: int) { }", "'...' is only for the last parameter, which has no value of its own", "a"),
         ("fn f() -> int { }", "expected `{`", "->"),
         ("fn f(): (int, str) { }", "the second result of a function is always 'error'", "str"),
         ("fn f() { let a = 1", "expected `}`", ""),
@@ -477,7 +483,6 @@ fn errors_at_the_top_level() {
         ("import \"m\"", "expected a name, `{` or `*` after `import`", "\"m\""),
         ("export x", "expected `fn`, `struct`, `let`, `const`, `extern` or `{` after `export`", "x"),
         ("export default const a = 1", "'export default' takes a function, a struct or a name", "export"),
-    ] {
-        assert_eq!(error(src), (message.to_string(), at.to_string()), "{src}");
-    }
+    ];
+    refused(&cases.map(|(src, message, at)| (src.to_string(), message, at)));
 }
