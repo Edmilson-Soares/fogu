@@ -42,8 +42,16 @@ test('declarations: the top level and the members of structs', () => {
   assert.ok(text.slice(main.start, main.stop).endsWith('}`)\n}'))
 })
 
+test('declarations: interfaces, and embed', () => {
+  const text = 'interface Shape {\n    area(): float\n}\nstruct Base { id: int = 0 }\nstruct Square {\n    embed Base\n    side: float = 1.0\n    area(): float { return self.side }\n}\n'
+  const found = core.declarations(text).map((d) => `${d.parent ?? ''}.${d.name}:${d.kind}`)
+  assert.deepEqual(found, ['.Shape:struct', 'Shape.area:method', '.Base:struct', 'Base.id:field', '.Square:struct', 'Square.side:field', 'Square.area:method'])
+})
+
 test('main and imports', () => {
   assert.ok(core.hasMain('fn main() { }'))
+  assert.ok(core.isProgram('const a = 1\nprint(a)\n') && core.isProgram('fn main() { }') && core.isProgram('for i in 0..2 {\n  print(i)\n}'))
+  assert.ok(!core.isProgram('import { a } from "./m"\nexport const b = [\n  a(1),\n]\nfn f() {\n  print(b)\n}\nstruct S { a: int = 1 }\nextern fn g(\n  a: int,\n)\n// print(1)\nconst t = `\nprint(1)\n`'))
   assert.ok(!core.hasMain('// fn main()\nfn mainly() { }\nconst a = "\\nfn main()"'))
   const [a, b, c] = core.imports('import { x, y as z } from "./m"\nimport * as m from "../n"\nimport k from "pkg"')
   assert.deepEqual([...a!.names], [['x', 'x'], ['z', 'y']])
@@ -144,15 +152,15 @@ test('warnings are not errors', { skip: !existsSync(fogu) && 'build the compiler
 
 test('every snippet compiles', { skip: !existsSync(fogu) && 'build the compiler first: scripts/install.sh' }, () => {
   const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(readFileSync(join(here, '../snippets/fogu.json'), 'utf8'))
-  const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'import', 'importstd'])
-  const before = 'const list = [1]\n  const condition = true\n  const channel = chan<int>(1)\n'
+  const top = new Set(['main', 'fn', 'fne', 'struct', 'structm', 'interface', 'import', 'importstd'])
+  const before = 'const list = [1]\n  const value = 1\n  const condition = true\n  const channel = chan<int>(1)\n'
   for (const { prefix, body } of Object.values(snippets)) {
     if (prefix === 'import' || prefix === 'test' || prefix === 'testfile') continue
     const rest = prefix === 'fn' || prefix === 'fnv' ? 'return n' : ''
     // ${1|a,b|} is its first choice, and $1 after it the same
     const text = body.join('\n').replace(/\$\{\d+\|([^,|]*)[^}]*\}/g, '$1').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\{1\}/g, 'fs').replace('$0', rest).replace(/\$\d+/g, '')
     const helper = 'fn call(): (int, error) { return 1, nil }\n'
-    const file = prefix === 'main' ? text : top.has(prefix) ? `${text}\nfn main() { }` : `${helper}fn main() {\n  ${before}${text}\n}`
+    const file = prefix === 'main' ? text : top.has(prefix) ? `${text}\nfn main() { }` : `${helper}fn main() {\n  ${before}  {\n${text}\n}\n}`
     const r = spawnSync(fogu, ['check', '--json', '--stdin', 'new.fg'], { input: file, encoding: 'utf8' })
     assert.equal(r.stdout, '', `${prefix}:\n${file}`)
   }

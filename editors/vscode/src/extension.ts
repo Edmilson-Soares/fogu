@@ -438,13 +438,13 @@ async function runTests(uri?: vscode.Uri, name?: string): Promise<void> {
   if (root) await terminal('test', ['test', ...(uri ? [uri.fsPath] : []), ...(name ? ['-t', name] : [])], root)
 }
 
-/** The project when the file is its entry or one of its modules; a file with its own main runs alone. */
+/** The project when the file is its entry or one of its modules; a file that is a program itself runs alone. */
 async function program(command: 'run' | 'build' | 'build run', uri?: vscode.Uri): Promise<void> {
   const file = (uri ?? vscode.window.activeTextEditor?.document.uri)?.fsPath
   if (!file) return
   await vscode.workspace.saveAll(false)
   const root = core.projectOf(file)
-  const alone = !root || (core.entryOf(root) !== file && core.hasMain(readFileSync(file, 'utf8')))
+  const alone = !root || (core.entryOf(root) !== file && core.isProgram(readFileSync(file, 'utf8')))
   await terminal(command, [...command.split(' '), ...(alone ? [file] : [])], alone ? dirname(file) : root)
 }
 
