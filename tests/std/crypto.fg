@@ -109,7 +109,8 @@ fn files() {
     const path = fs.tempDir() + `/fogu-crypto-${process.pid}`
     const box = path + ".box"
     fs.writeBytes(path, [0, 1, 2, 255])?
-    print(crypto.hashFile("sha256", path)?, crypto.encryptFile(path, box, KEY)?, fs.readBytes(box)?.contains([1, 2]))
+    // the four bytes together: two of them are in one of 1400 boxes by chance
+    print(crypto.hashFile("sha256", path)?, crypto.encryptFile(path, box, KEY)?, fs.readBytes(box)?.contains([0, 1, 2, 255]))
     const _, wrong = crypto.decryptFile(box, path + ".out", "cd".repeat(32))
     print(wrong, fs.exists(path + ".out"))
     print(crypto.decryptFile(box, path, KEY)?, fs.readBytes(path)?)

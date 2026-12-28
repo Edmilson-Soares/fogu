@@ -770,6 +770,35 @@ The probability of such a difference by chance is 0.5% (Fisher, one side). Befor
 
 The network for hours was not run again: the runtime differs from that of 0.9.0 only in what is compiled for the detector of races.
 
+## 16. The release 0.9.2
+
+**What was tested.** The compiler of commit `5cb4f87`, sha256 of the executable `89adfc53640c125e83d77ff86d7cdaab565c74b015f6cdedf72e33456c7bea28`, on the machine of section 12, on 28 December 2026. The commit of the release, `6369262`, is its merge into `main`, with the same files; this section was written after it. CI: run [52323787881](https://github.com/Edmilson-Soares/fogu/actions/runs/52323787881).
+
+| Check | Result |
+|---|---|
+| suites `m1` to `m5`, `any`, `testlib`, `std` and `regress6` | 0 failures |
+| `scripts/guard.sh` | 215 programs with guarded memory, 0 failures |
+| `scripts/leaks.sh` | 203 programs, 0 failures |
+| `scripts/same.py` | same: 348 programs, differences=0 |
+| `scripts/err-modes.sh` | err-modes: 119 programs x 8 runs: ok=117 known=2 diff=0 (exit code or stderr: 0, stdout only: 0) wrong=0 timeout=0 |
+| `scripts/repeat.sh --times 5` | shared: 80 of 80 passed, 0 failed, 0 over 60s |
+| `scripts/fuzz.py --seed 3 --count 100` | fuzz: seeds 3 to 102: 63 ran (14 ended with an error of the program), 37 refused, failures=0 |
+| `scripts/arith.py --seed 5 --count 200` | arith: seed 5: 200 operations, bad=0 |
+| `cargo test --release --lib --test compiler` | 78 and 139 tests, 0 failures |
+
+**Races.** `scripts/tsan.sh 10`: the race made on purpose was reported in 10 runs of 10; in `locked`, `turns`, `handles`, `channels` and `sync` none was, in 10 runs of each.
+
+**The network, for 40 minutes, two programs at the same time.**
+
+| | Right | Wrong | Failed | Cut by the client | Memory |
+|---|---|---|---|---|---|
+| `bench/live.py --tls --seconds 2400 --counts 16` | 11,775,120 | 0 | 0 | 294,842 | what the program holds: 1197 to 1199 blocks, 424 to 425 KB; the allocator: 840 to 992 KB, the same in the last 5 counts |
+| `bench/soak.py --minutes 40` | 7,693,200 of the client in Fogu, and 1,548,194 of the others | 0 | 0 | 251,089 | the server: from 12.4 to 10.2 MB |
+
+Both are with HTTP/1.1. HTTP/2, `http.sse`, `fogu:websocket` and `fogu:grpc` were tried against other programs (Go `x/net`, `curl`, Node and `@grpc/grpc-js`), also with invalid frames and floods, by hand and not in the repository. None of them ran for hours.
+
+**The files of the release were made in several attempts of one run** ([52354252060](https://github.com/Edmilson-Soares/fogu/actions/runs/52354252060)), all of the same commit. In the first, on Windows, `tests/std/crypto.fg` failed once with 16 cores: it asked that a file of 49 encrypted bytes does not have the bytes 1 and 2 together, which happens by chance about once in 1400 files (187 times in 300,000 here, and all of them were decrypted right). The test now looks for the whole data. The other attempts waited for a macOS ARM machine, which GitHub did not have for some hours; the jobs that had already passed were not made again.
+
 ## Evidence
 
 | What | Compiler | System | Result |
