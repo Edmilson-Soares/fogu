@@ -31,7 +31,9 @@ fn routes(app: &http.Server, left: chan<String>) {
         return http.sse(fn(s) {
             let n = 0
             while s.isOpen() {
-                s.send(`${n}`)?
+                // the client can leave after `isOpen` looked
+                const _, gone = s.send(`${n}`)
+                if gone { break }
                 n += 1
                 time.sleep(5)
             }

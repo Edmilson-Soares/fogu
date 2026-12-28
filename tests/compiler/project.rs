@@ -282,6 +282,7 @@ fn windows_executables_have_an_icon() {
     std::fs::write(dir.path("icon.png"), &png).unwrap();
     let mut bitmap = 40u32.to_le_bytes().to_vec();
     bitmap.extend([32, 0, 0, 0, 64, 0, 0, 0, 1, 0, 32, 0]);
+    bitmap.resize(40, 0);
     bitmap.resize(40 + 32 * 32 * 4 + 32 * 4, 0x7f);
     let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
     ico.extend((bitmap.len() as u32).to_le_bytes());
