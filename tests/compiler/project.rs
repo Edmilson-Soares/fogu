@@ -234,3 +234,21 @@ fn compile() {
     dir.write("fogu.json", "{ \"entry\": \"lib.fg\" }");
     fails(&["--compile"], "is a library");
 }
+
+/// The place of an error is the same from any folder, and does not have those of who compiled the program.
+#[test]
+fn the_place_of_an_error_does_not_depend_on_the_folder() {
+    let dir = Scratch::new("place_of_error");
+    for folder in ["src", "lib", "alone"] {
+        std::fs::create_dir(dir.path(folder)).unwrap();
+    }
+    dir.write("fogu.json", r#"{ "name": "places", "version": "0.1.0", "entry": "src/main.fg" }"#);
+    dir.write("src/main.fg", "import { f } from \"../lib/f\"\nfn main() {\n    f()?\n}\n");
+    dir.write("lib/f.fg", "\nexport fn f(): (int, error) { return nil, error(\"x\") }\n");
+    let run = |folder: &str, args: &[&str]| stderr(&at(&dir.path(folder), args)).replace('\r', "");
+    let full = dir.path("src/main.fg");
+    let full = full.to_str().unwrap();
+    for (folder, args) in [("", &["run"][..]), ("", &["run", "src/main.fg"]), ("src", &["run", "main.fg"]), ("lib", &["run", full]), ("alone", &["build", "run", "-O2", full])] {
+        assert_eq!(run(folder, args), "error: x\n  at lib/f.fg:2\n", "{args:?} from '{folder}'");
+    }
+}

@@ -28,7 +28,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 |---|---|---|
 | Everything, with Bazel (Linux, macOS) | `scripts/bazel.sh test //...` | 10 targets: the six suites of programs, the tests of the compiler, the unit tests of the compiler and of the runtime, and `handles` (the results of tasks between cores, without the compiler). Add `--nocache_test_results` to be sure that every one runs |
 | Everything, with Cargo | `cargo test` | the unit tests of the compiler, `tests/m1.rs` to `tests/m5.rs` (each calls its `run.sh`) and `tests/compiler`. **Not** `tests/std`, and not the unit tests of `crates/` |
-| One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `std` |
+| One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `any` `std` `testlib` |
 | Unit tests of the compiler | `scripts/bazel.sh test //:unit_tests`, or `cargo test --lib` | 58 `#[test]` in `src/` |
 | Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in each of `handles.rs` and `channels.rs` of `crates/fogu-std/tests` |
 | Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 133 tests in the 12 files of `tests/compiler`: 113 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 131: two are only for Unix |
@@ -53,14 +53,17 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 | Suite | Programs that run | Refused by the compiler (`cerr_*`) | End with an error (`err_*`) | Total |
 |---|---|---|---|---|
 | `tests/m1` | 6 | 0 | 16 (11 at run time; 5 are refused at compile time) | 22 |
-| `tests/m2` | 9, and the 6 of `m1` again | 51 | 0 | 60 |
-| `tests/m3` | 45 | 132 | 11 | 188 |
-| `tests/m4` | 33 | 48 | 8 | 89 |
-| `tests/m5` | 10 | 29 | 1 | 40 |
-| `tests/std` | 28 | 18 | 15 | 61 |
-| | 131 | 278 | 51 | 460 |
+| `tests/m2` | 9, and the 6 of `m1` again | 50 | 0 | 59 |
+| `tests/m3` | 63 | 229 | 13 | 305 |
+| `tests/m4` | 34 | 56 | 8 | 98 |
+| `tests/m5` | 12 | 32 | 2 | 46 |
+| `tests/any` | 33 | 12 | 45 | 90 |
+| `tests/std` | 43 | 28 | 35 | 106 |
+| | 200 | 407 | 119 | 726 |
 
-- A program that runs is run 6 times: `jit -O0`, `jit -O2`, `build run -O0`, `build run -O2`, `build run --gvn --sccp -O2` and `build run --no-opt -O0`. Each time the exit code must be 0 and the output equal to its `.out`; from `m2` on, `FOGU_MEMCHECK=1` must also report `fogu: 0 strings live`.
+`tests/testlib` has the files that `fogu test` runs, and `tests/regress6` has 303 cases of `any` and of its collector; the two are counted apart.
+
+- A program that runs is run 6 times (4 in `tests/any`, and then its tasks with 2, 4 and 16 cores): `jit -O0`, `jit -O2`, `build run -O0`, `build run -O2`, `build run --gvn --sccp -O2` and `build run --no-opt -O0`. Each time the exit code must be 0 and the output equal to its `.out`; from `m2` on, `FOGU_MEMCHECK=1` must also report `fogu: 0 strings live`.
 - A `cerr_*` program is compiled once (`jit`; in `std`, `check`): the exit code must be 1 and the text of its `.msg` must be in the errors. The line of the error is not compared. In `m3` and `m5` each line of the `.msg` must be there, and a `.msg` that is missing or empty is a failure.
 - What is checked for `err_*` is different in each suite: the table is in section 3.
 

@@ -89,24 +89,35 @@ impl Sources {
 
     /// `file:line`.
     pub fn place(&self, span: Span) -> String {
-        let s = self.0.iter().rev().find(|s| s.base <= span.start).unwrap_or(&self.0[0]);
-        let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
-        format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
+        self.place_in(span, |i| &self.0[i].path)
     }
 
-    /// The place that goes into the program. It travels with the executable, so it does not have the folders
-    /// of who compiled it: from the current folder, or else only the name of the file.
-    pub fn public_place(&self, span: Span) -> String {
-        let place = self.place(span);
-        if !std::path::Path::new(&place).is_absolute() {
-            return place;
-        }
-        let here = std::env::current_dir().ok();
-        let inside = here.as_deref().and_then(|d| std::path::Path::new(&place).strip_prefix(d).ok());
-        match inside {
-            Some(p) => p.display().to_string(),
-            None => place.rsplit(['/', '\\']).next().unwrap_or_default().to_string(),
-        }
+    /// The same, with the name that `name` gives to each file.
+    pub fn place_in<'a>(&'a self, span: Span, name: impl Fn(usize) -> &'a str) -> String {
+        let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
+        let s = &self.0[i];
+        let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
+        format!("{}:{}", name(i), before.iter().filter(|b| **b == b'\n').count() + 1)
+    }
+
+    /// The names of the files that go into the program, for the place of an error. They travel with the
+    /// executable, so they do not have the folders of who compiled it, and are the same from any folder:
+    /// from that of the project or, without one, of the first file. Of a file out of it, only its name.
+    pub fn public_names(&self) -> Vec<String> {
+        let real = |path: &str| std::fs::canonicalize(path).ok();
+        let first = self.0.first().and_then(|s| real(&s.path));
+        let folder = first.as_deref().and_then(|f| f.parent());
+        let project = folder.and_then(|f| f.ancestors().find(|a| a.join(crate::driver::project::MANIFEST).is_file()));
+        let base = project.or(folder);
+        let name = |s: &Source| {
+            // a module of the library, or a text that is not in a file
+            let Some(file) = real(&s.path) else { return s.path.clone() };
+            match base.and_then(|b| file.strip_prefix(b).ok()) {
+                Some(inside) => inside.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/"),
+                None => file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            }
+        };
+        self.0.iter().map(name).collect()
     }
 
     /// The types of the names in the first file, for editors: where each one is, and its type.

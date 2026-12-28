@@ -41,7 +41,8 @@ pub fn compile_file(src: &str, file: &str, start: Start) -> Result<(ir::Module, 
 fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
     let mut sources = modules::Sources::default();
     let (typed, functions) = analyse(src, file, start, &mut sources, &mut Seen::default()).map_err(|d| sources.render(&d))?;
-    let module = lower::lower(&typed, &|span| sources.public_place(span));
+    let names = sources.public_names();
+    let module = lower::lower(&typed, &|span| sources.place_in(span, |i| &names[i]));
     crate::driver::check_ir(&module, "lowering")?;
     Ok((module, functions))
 }
