@@ -24,6 +24,9 @@ fn expr(e: &Expr) -> String {
         ExprKind::Template(parts) => list("template", parts),
         ExprKind::Neg(a) => format!("(neg {})", expr(a)),
         ExprKind::Not(a) => format!("(not {})", expr(a)),
+        ExprKind::Flip(a) => format!("(~ {})", expr(a)),
+        ExprKind::Look(a) => format!("(look {})", expr(a)),
+        ExprKind::Block(body) => format!("(value {})", block(body)),
         ExprKind::Binary(op, a, b) => format!("({} {} {})", op.symbol(), expr(a), expr(b)),
         ExprKind::Ternary(c, a, b) => format!("(?: {} {} {})", expr(c), expr(a), expr(b)),
         ExprKind::Call(f, args) => list(&format!("call {f}"), args),
@@ -89,6 +92,9 @@ fn stmt(s: &Stmt) -> String {
             format!("(for {index}{var} {} {})", expr(list), block(body))
         }
         StmtKind::Block(body) => block(body),
+        StmtKind::Defer { body, .. } => format!("(defer {})", block(body)),
+        StmtKind::Give(e) => format!("(give {})", expr(e)),
+        StmtKind::Fn(f) => format!("({} {})", function(f), block(&f.body)),
         StmtKind::Unsafe(body) => format!("(unsafe {})", block(body)),
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),

@@ -52,7 +52,7 @@ programs() {
     [ -f "$f" ] && echo "$f"
   done
 }
-[ $# -gt 0 ] || set -- m1 m2 m3 m4 m5 std
+[ $# -gt 0 ] || set -- m1 m2 m3 m4 m5 any std
 list=$(mktemp)
 for a in "$@"; do
   case $a in

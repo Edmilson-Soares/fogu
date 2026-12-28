@@ -81,6 +81,7 @@ fn every_failure_says_why_and_where() {
         error: a.test.fg:25: on purpose
   FAIL  test_question
         error: no file
+          at a.test.fg:4
   FAIL  test_runtime
         error: index 5 out of bounds (length 1)
 
