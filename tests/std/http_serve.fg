@@ -1,0 +1,108 @@
+import * as http from "fogu:http"
+
+// `http.serve`: the routes in the options, those of every method, and the ones that are added after.
+
+fn say(method: str, url: str) {
+    const r, err = http.send(http.request(method, url))
+    if err {
+        print(method, "failed")
+        return
+    }
+    print(method, r.status, r.body, r.headers.get("allow", "-"))
+}
+
+fn free(host: str): http.Options {
+    let o = new http.Options()
+    o.host = String(host)
+    o.port = 0
+    return o
+}
+
+fn main() {
+    const app = http.serve({
+        port: 0,
+        maxBody: 10,
+        routes: {
+            "/": (req) => { return http.text("home " + req.method), nil },
+            "/users/:id": (req) => { return http.text("user " + req.params["id"]), nil },
+            "GET /users/me": (req) => { return http.text("me"), nil },
+            "POST /users": (req) => { return http.text("made " + req.body), nil },
+            "/both": (req) => { return http.text("every"), nil },
+            "PUT /both": (req) => { return http.text("put"), nil },
+            "/files/*": (req) => { return http.text("file " + req.params["*"]), nil },
+            "/bad": (req) => { return nil, http.problem(409, "taken") },
+        },
+    })?
+    const base = "http://" + app.addr()
+
+    // every method
+    say("GET", base + "/")
+    say("DELETE", base + "/")
+    say("OPTIONS", base + "/")
+    say("HEAD", base + "/")
+    // the path is before the method, and a method that is said is before every one
+    say("GET", base + "/users/me")
+    say("DELETE", base + "/users/me")
+    say("GET", base + "/users/7")
+    say("PUT", base + "/both")
+    say("GET", base + "/both")
+    say("GET", base + "/files/a/b.txt")
+    say("GET", base + "/bad")
+    // only one method
+    say("GET", base + "/users")
+    say("OPTIONS", base + "/users")
+    say("GET", base + "/none")
+
+    let small = http.request("POST", base + "/users")
+    small.body = "ana"
+    print(http.send(small)?.body)
+    let big = http.request("POST", base + "/users")
+    big.body = "more than ten bytes"
+    print(http.send(big)?.status)
+
+    // routes that come after
+    app.get("/later", (req) => { return http.text("later"), nil })
+    app.all("/any", (req) => { return http.text("any " + req.method), nil })
+    say("GET", base + "/later")
+    say("PATCH", base + "/any")
+
+    // the address is taken; and again, after it is closed
+    let same = new http.Options()
+    same.port = parseInt(base.slice(base.last_index_of(":") + 1))?
+    const _, err = http.serve(same.clone())
+    print(err != nil, err.code)
+    app.close()
+    const again = http.serve(same)?
+    say("GET", "http://" + again.addr() + "/")
+    again.close()
+
+    // the options without listening
+    const quiet = http.server(free("127.0.0.1"))
+    quiet.get("/", (req) => { return http.text("quiet"), nil })
+    quiet.listen()?
+    say("GET", "http://" + quiet.addr() + "/")
+    const _, twice = quiet.listen()
+    print(twice.message)
+    quiet.close()
+
+    // as before
+    const old = http.server()
+    old.get("/", (req) => { return http.text("old"), nil })
+    old.listen("127.0.0.1:0")?
+    say("GET", "http://" + old.addr() + "/")
+    say("POST", "http://" + old.addr() + "/")
+    // the port is free as soon as it is closed, and the same server opens again, there or in another one
+    let failed = 0
+    for i in 0..20 {
+        const at = old.addr()
+        old.close()
+        const _, busy = old.listen(i % 2 == 0 ? at : "127.0.0.1:0")
+        if busy {
+            failed += 1
+            old.listen("127.0.0.1:0")?
+        }
+    }
+    say("GET", "http://" + old.addr() + "/")
+    old.close()
+    print("failed", failed)
+}

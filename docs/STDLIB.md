@@ -193,7 +193,7 @@ fn main() {
 - `exp`, `nbf` and `aud` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
 - A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
 
-Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and the middleware of `fogu:web`. Differences from Fogu 0.8: `jwt.verify(token, secret)` is an error, and needs a `Verifier` with `algorithm = "HS256"` (there a secret accepts HS256, HS384 and HS512 alike); a token with `aud` is an error without `audience` or `ignoreAudience`.
+Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and a filter made for `app.use` of `fogu:http`. Differences from Fogu 0.8: `jwt.verify(token, secret)` is an error, and needs a `Verifier` with `algorithm = "HS256"` (there a secret accepts HS256, HS384 and HS512 alike); a token with `aud` is an error without `audience` or `ignoreAudience`.
 
 ## `fogu:log`
 
@@ -451,13 +451,31 @@ fn main() {
 }
 ```
 
+With the routes in one place, `http.serve` makes the server and starts it:
+
+```
+const app = http.serve({
+    port: 8080,
+    routes: {
+        "/": (req) => { return http.html("<h1>Hello</h1>"), nil },
+        "GET /users/:id": (req) => { return http.text("user " + req.params["id"]), nil },
+    },
+})?
+signal.wait()
+app.close()
+```
+
 `examples/http_api.fg` is an API with JSON.
 
 ### Server
 
 | | |
 |---|---|
+| `http.serve({ port: 8080, routes: { "/": f } })` | `(http.Server, error)`: a server that already answers. `"/users"` is a route of every method, and `"POST /users"` of that one |
+| `http.Options` | `host` (`"127.0.0.1"`: only this machine; `"0.0.0.0"` for the others too), `port` (8080), `routes`, `maxBody` (bytes), `timeout` (ms) |
+| `http.server()` `http.server(options)` | the same without starting: `app.listen()` uses the host and the port of the options |
 | `app.get(path, f)` `post` `put` `patch` `delete` `app.on(method, path, f)` | `f` receives a `&http.Request` and returns `(http.Response, error)` |
+| `app.all(path, f)` | every method. Of two routes with the same path, the one that says its method answers |
 | `app.use(f)` | called before every route, in order: `nil, nil` lets the request go on, and an answer or an error ends it |
 | `app.listen(address)` | starts to answer and goes on; with port 0, `app.addr()` says which one it took |
 | `app.listenTls(address, &options)` | the same with https: `&new tls.ServerOptions("cert.pem", "key.pem")`, of [`fogu:tls`](#fogutls) |
@@ -549,7 +567,22 @@ An answer with 4xx or 5xx is not an error; not having an answer is.
 
 ### Differences from Fogu 0.8
 
-The routes are methods (`app.get`) and not a map, a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
+The routes are in the options of `http.serve` or are methods (`app.get`), a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
+
+### From `fogu:web` of Fogu 0.8
+
+There is no `fogu:web`: a web application is an `http.server()`.
+
+| `fogu:web` | `fogu:http` |
+|---|---|
+| `web.app()` | `http.server()`, or `http.serve({ port, routes })` |
+| `app.get(path, handler)` and the others | the same methods; the handler returns a `Response` |
+| `app.use(fn)` | `app.use(fn)`: `nil, nil` lets the request go on, an answer or an error ends it |
+| `ctx.params` `ctx.query` `ctx.headers` | `req.params` `req.query` `req.headers` |
+| `web.json` `web.text` `web.html` `web.redirect` | `http.json` `http.text` `http.html` `http.redirect` |
+| `app.listen(address)` | `app.listen(address)`, and `app.listenTls` for HTTPS |
+
+Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, events from the server, and WebSocket.
 
 ## `fogu:cli`
 

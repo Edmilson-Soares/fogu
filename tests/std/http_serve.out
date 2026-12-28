@@ -1,0 +1,26 @@
+GET 200 home GET -
+DELETE 200 home DELETE -
+OPTIONS 200 home OPTIONS -
+HEAD 200  -
+GET 200 me -
+DELETE 200 user me -
+GET 200 user 7 -
+PUT 200 put -
+GET 200 every -
+GET 200 file a/b.txt -
+GET 409 {"error":"taken"} -
+GET 405 {"error":"method not allowed"} POST
+OPTIONS 204  POST
+GET 404 {"error":"not found"} -
+made ana
+413
+GET 200 later -
+PATCH 200 any PATCH -
+true ADDRESS_IN_USE
+GET 404 {"error":"not found"} -
+GET 200 quiet -
+the server is already listening
+GET 200 old -
+POST 405 {"error":"method not allowed"} GET, HEAD
+GET 200 old -
+failed 0

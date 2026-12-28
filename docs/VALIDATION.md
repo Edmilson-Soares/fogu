@@ -58,8 +58,8 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 | `tests/m4` | 34 | 56 | 8 | 98 |
 | `tests/m5` | 12 | 32 | 2 | 46 |
 | `tests/any` | 33 | 12 | 45 | 90 |
-| `tests/std` | 43 | 28 | 35 | 106 |
-| | 200 | 407 | 119 | 726 |
+| `tests/std` | 44 | 28 | 35 | 107 |
+| | 201 | 407 | 119 | 727 |
 
 `tests/testlib` has the files that `fogu test` runs, and `tests/regress6` has 303 cases of `any` and of its collector; the two are counted apart.
 

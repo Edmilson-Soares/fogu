@@ -220,7 +220,7 @@ fn failure(message: str): Response {
 }
 
 struct Route {
-    method: String = ""
+    method: String = ""                     // "*" is every one
     parts: list<String> = []
     call: fn(&Request): (Response, error) = fn(req) { return nil, error("") }
 }
@@ -238,6 +238,7 @@ struct App {
     listener: int = 0
     maxBody: int = MOST_BODY
     timeout: int = LIMIT
+    address: String = ""                    // of the options, for a `listen()` that does not say one
 }
 
 // Only for who makes the servers: the connections, which may be on any core, do not see it.
@@ -280,16 +281,18 @@ fn paramsOf(route: &list<String>, path: &list<String>): map<String, String> {
     return all
 }
 
-// The route for the method, or -1; and in `allowed` the methods that the path has.
-fn choose(routes: &list<Route>, method: str, path: &list<String>, allowed: &mut list<String>): int {
+// The route for the method, or -1; and in `allowed` the methods that the path has. With `every`, also the routes of
+// every method: of two with the same path, the one that says the method is before.
+fn choose(routes: &list<Route>, method: str, every: bool, path: &list<String>, allowed: &mut list<String>): int {
     let best = -1
     let order = ""
     for i in 0..routes.len() {
-        const found = rank(&routes[i].parts, path)
-        if found == nil { continue }
+        const parts = rank(&routes[i].parts, path)
+        if parts == nil { continue }
         const own = String(routes[i].method)
-        if !allowed.contains(own) { allowed.push(String(own)) }
-        if own != method { continue }
+        if own != "*" && !allowed.contains(own) { allowed.push(String(own)) }
+        if own != method && !(every && own == "*") { continue }
+        const found = parts + (own == "*" ? "2" : "1")
         if best < 0 || found < order {
             best = i
             order = String(found)
@@ -306,8 +309,9 @@ fn answer(site: &Site, req: &mut Request): (Response, error) {
     }
     const path = partsOf(req.path)
     let allowed: list<String> = []
-    let at = choose(&site.routes, req.method, &path, &mut allowed)
-    if at < 0 && req.method == "HEAD" { at = choose(&site.routes, "GET", &path, &mut allowed) }
+    const head = req.method == "HEAD"
+    let at = choose(&site.routes, req.method, !head, &path, &mut allowed)
+    if at < 0 && head { at = choose(&site.routes, "GET", true, &path, &mut allowed) }
     if at < 0 {
         if allowed.len() == 0 { return explained(404, "not found"), nil }
         if allowed.contains("GET") && !allowed.contains("HEAD") { allowed.push("HEAD") }
@@ -354,7 +358,7 @@ fn respond(id: int, r: &Response, head: bool, close: int): bool {
     }
 }
 
-fn serve(app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
+fn converse(app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
     conn.setTimeout(limit)
     const peer = conn.peer()
     while !isClosed(app) {
@@ -428,12 +432,14 @@ fn next(app: int, server: &tcp.Server): tcp.Stream? {
     return nil
 }
 
+// It counts as work of the server until it lets go of the port: after `close()` the port is free.
 fn accept(app: int, server: tcp.Server) {
     while true {
         const conn = next(app, &server)
-        if conn == nil { return }
-        fg serve(app, conn, apps[app].timeout, apps[app].maxBody, answersOf(app))
+        if conn == nil { break }
+        fg converse(app, conn, apps[app].timeout, apps[app].maxBody, answersOf(app))
     }
+    busy(app, -1)
 }
 
 fn acceptTls(app: int, server: tcp.Server, limit: int) {
@@ -443,12 +449,13 @@ fn acceptTls(app: int, server: tcp.Server, limit: int) {
         fg serveTls(server.id, limit, app, conn, apps[app].timeout, apps[app].maxBody, answersOf(app))
     }
     tls.forget(server.id)
+    busy(app, -1)
 }
 
 fn serveTls(server: int, start: int, app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
     const s, err = tls.welcome(conn, server, start)
     if err { return }
-    serve(app, s.stream(), limit, most, answers)
+    converse(app, s.stream(), limit, most, answers)
 }
 
 // Every copy of it (`share`) is the same server.
@@ -458,13 +465,10 @@ export struct Server {
     // Answers the method in the path. `/users/:id` gives `req.params["id"]`, and `/files/*`, at the end, the rest.
     // The most exact route is the one that answers, in whatever order they are.
     on(method: str, path: str, call: fn(&Request): (Response, error)) {
-        let route = new Route()
-        route.method = String(method)
-        route.parts = partsOf(path)
-        route.call = call
-        apps[self.id].site.routes.push(route)
-        apps[self.id].answers = nil
+        add(self.id, method, path, call)
     }
+    // Of every method; a route of the same path that says its method is before it.
+    all(path: str, call: fn(&Request): (Response, error)) { add(self.id, "*", path, call) }
     get(path: str, call: fn(&Request): (Response, error)) { self.on("GET", path, call) }
     post(path: str, call: fn(&Request): (Response, error)) { self.on("POST", path, call) }
     put(path: str, call: fn(&Request): (Response, error)) { self.on("PUT", path, call) }
@@ -483,9 +487,10 @@ export struct Server {
     setTimeout(ms: int) { apps[self.id].timeout = ms }
 
     // Starts to answer, each connection in a task, and goes on: what holds the program is `signal.wait()`.
-    // Port 0 is any free one, which `addr()` says.
-    listen(address: str) {
-        const server = opened(self.id, address)?
+    // Port 0 is any free one, which `addr()` says. Without an address, it is the host and the port of the options.
+    listen(address: str = "") {
+        const server = opened(self.id, address == "" ? String(apps[self.id].address) : String(address))?
+        busy(self.id, 1)
         fg accept(self.id, server)
         return nil, nil
     }
@@ -497,12 +502,13 @@ export struct Server {
             self.close()
             return nil, err
         }
+        busy(self.id, 1)
         fg acceptTls(self.id, server, options.timeout)
         return nil, nil
     }
     addr(): String { return listener(self.id).addr() }
 
-    // No more connections, and waits for the answers that are being made, up to 10 s.
+    // No more connections, and waits for the answers that are being made, up to 10 s. Then the port is free.
     close() {
         if apps[self.id].listener == 0 { return }
         unsafe { fogu_http_close(self.id, 1) }
@@ -536,9 +542,46 @@ fn serverOf(id: int): Server {
     return s
 }
 
-export fn server(): Server {
-    apps.push(new App())
-    unsafe { return serverOf(fogu_http_server()) }
+fn add(app: int, method: str, path: str, call: fn(&Request): (Response, error)) {
+    let route = new Route()
+    route.method = String(method)
+    route.parts = partsOf(path)
+    route.call = call
+    apps[app].site.routes.push(route)
+    apps[app].answers = nil
+}
+
+// What `server` and `serve` take. In `routes`, `"/users"` answers every method, and `"POST /users"` only that one.
+export struct Options {
+    host: String = "127.0.0.1"
+    port: int = 8080
+    routes: map<String, fn(&Request): (Response, error)> = {}
+    maxBody: int = MOST_BODY
+    timeout: int = LIMIT                    // ms
+}
+
+// More routes can come after those of the options.
+export fn server(options: Options = new Options()): Server {
+    let app = new App()
+    app.maxBody = options.maxBody
+    app.timeout = options.timeout
+    const host = options.host.contains(":") && !options.host.starts_with("[") ? "[" + options.host + "]" : String(options.host)
+    app.address = host + ":" + String(options.port)
+    apps.push(app)
+    let id = 0
+    unsafe { id = fogu_http_server() }
+    for key, call in options.routes {
+        const space = key.index_of(" ")
+        if space > 0 { add(id, key.slice(0, space), key.slice(space + 1).trim(), call) } else { add(id, "*", key, call) }
+    }
+    return serverOf(id)
+}
+
+// A server that already answers: `const app = http.serve({ port: 8080, routes: { "/": home } })?`.
+export fn serve(options: Options): (Server, error) {
+    const app = server(options)
+    app.listen()?
+    return app, nil
 }
 
 // ---- client ----
