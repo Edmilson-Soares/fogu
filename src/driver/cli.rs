@@ -44,6 +44,8 @@ USAGE:
                                             of `fogu run`, `fogu check` and `fogu test`
     fogu test [path]... [-t text] [--timeout 30s]
                                             run the functions test_* of the files *.test.fg
+    fogu fmt [path]... [--check]              give the files the usual layout: indentation, spaces and blank
+                                            lines (--check: only say which would change)
     fogu --version                            print the version
 
 Inside a project (a folder with fogu.json) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
@@ -393,7 +395,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             args[0] = "<code>".into();
         }
         // `fogu app.fg a -b` is `fogu run app.fg -- a -b`
-        let folder = !COMMANDS.contains(&first.as_str()) && Path::new(&first).is_dir() && (is_path(&first) || !matches!(script(&args), Ok(Some(_))));
+        let folder = !COMMANDS.contains(&first.as_str()) && first != "fmt" && Path::new(&first).is_dir() && (is_path(&first) || !matches!(script(&args), Ok(Some(_))));
         if let Some((project, name, rest)) = start_script(&first, &args[1..]).filter(|_| folder && !watched) {
             return finish(run_script(&project, &name, &rest));
         }
@@ -435,6 +437,16 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
     if args[0] == "test" {
         return match tests::run(&args[1..]) {
             Ok(passed) => ExitCode::from(u8::from(!passed)),
+            Err(e) => {
+                eprintln!("fogu: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    // a script with this name, from before the command existed, goes first
+    if args[0] == "fmt" && !matches!(script(&args), Ok(Some(_))) {
+        return match fmt::run(&args[1..]) {
+            Ok(fine) => ExitCode::from(u8::from(!fine)),
             Err(e) => {
                 eprintln!("fogu: {e}");
                 ExitCode::from(2)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2
+
+- *Format Document* gives a file the layout of `fogu fmt`. A file with an error stays as it is.
+- The new forms of Fôgu 0.9.2 are coloured and completed: `match`, `defer`, `interface`, `embed`, `any`, durations and the operators of bits. A parameter with an interface shows only what the interface has, and a struct with `embed` shows also what it receives.
+- A file that is a program without `main` runs alone, as one with `main`.
+- Snippets: `match`, `defer`, `interface`.
+
 ## 0.9.1
 
 - The extension has the same version as the Fôgu it is published with. There are no versions of the extension alone: a correction of it comes in the next version of Fôgu. It works with every `fogu` from 0.9 on.

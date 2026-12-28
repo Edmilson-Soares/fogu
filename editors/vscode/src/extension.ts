@@ -298,6 +298,23 @@ function executable(): string | undefined {
   return fogu
 }
 
+/** `fogu fmt`, for "Format Document". A file with an error stays as it is: the error is already shown. */
+async function layOut(doc: vscode.TextDocument): Promise<vscode.TextEdit[]> {
+  const fogu = compiler?.ok ? compiler.path : undefined
+  if (!fogu || !vscode.workspace.isTrusted) return []
+  const text = doc.getText()
+  const { version } = doc
+  try {
+    const r = await run(fogu, ['fmt', '--stdin', doc.uri.fsPath], dirname(doc.uri.fsPath), text, () => {})
+    if (r.status !== 0) log(`fogu fmt: ${r.stderr}`)
+    if (r.status !== 0 || doc.version !== version || r.stdout === text) return []
+    return [vscode.TextEdit.replace(new vscode.Range(doc.positionAt(0), doc.positionAt(text.length)), r.stdout)]
+  } catch (e) {
+    log(`fogu fmt: ${e}`)
+    return []
+  }
+}
+
 /** Shows the first error of each file, also before it is saved, and its warnings. */
 class Checker implements vscode.Disposable {
   private errors = vscode.languages.createDiagnosticCollection(LANGUAGE)
@@ -679,6 +696,7 @@ export function activate(context: vscode.ExtensionContext): Api {
       if (root) await terminal('install', ['install'], root)
     }),
     vscode.languages.registerDocumentSymbolProvider(inFiles, { provideDocumentSymbols: outline }),
+    vscode.languages.registerDocumentFormattingEditProvider(inFiles, { provideDocumentFormattingEdits: layOut }),
     vscode.languages.registerDefinitionProvider(inFiles, {
       provideDefinition: async (doc, at) => (await find(doc, at)).map((f) => new vscode.Location(f.doc.uri, f.doc.positionAt(f.declaration.start))),
     }),

@@ -12,6 +12,7 @@ Support for `.fg` files, built on the compiler: what it shows comes from `fogu c
 - Signature help for functions, methods, constructors (`new Task(`) and closures, with the parameter being written.
 - Go to definition into other files, packages (found as the compiler finds them: `fogu_modules/`, `fogu.lock`, `libs/`, the global packages) and the standard modules.
 - **Run** above `fn main`, in the title of the editor and in the command palette; **Run Test** above each `test_` function of a `*.test.fg` file; also *Run All Tests*, *Build Executable*, *Build Executable and Run*, *New Project*, *Add Package*, *Install Packages* and *Show Output*.
+- *Format Document*, with `fogu fmt` (Fôgu 0.9.2 or later).
 - Outline, and snippets: `main`, `fn`, `fnv` (closure), `fne` (with an error), `struct`, `structm` (with a method), `for`, `fori`, `while`, `if`, `ife`, `err`, `import`, `importstd`, `test`, `testfile`, `select`.
 - When an imported file changes, in the editor or on disk, the open files that import it are checked again; when `fogu.json` or `fogu.lock` change, packages are resolved again.
 - Icons, all with the fg mark: `.fg`; `*.test.fg`, with a ✓ badge; `fogu.json`, with a square `{}` badge; `fogu.lock`, with a padlock badge.
