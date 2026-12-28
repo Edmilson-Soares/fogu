@@ -361,7 +361,6 @@ fn named_type(n: &str, structs: &[TypeName]) -> Option<Type> {
         "isize" => Type::Sized(Isize),
         "float" | "float64" => Type::Float,
         "float32" => Type::F32,
-        "duration" => Type::Duration,
         "char" => Type::Char,
         "bool" => Type::Bool,
         "str" => Type::Str,
@@ -378,6 +377,8 @@ fn named_type(n: &str, structs: &[TypeName]) -> Option<Type> {
             }
             // the name that Fogu 0.8 gives it
             None if n == "buffer" => Type::Bytes,
+            // new in 0.9.2: a program may already have a struct with that name
+            None if n == "duration" => Type::Duration,
             None if n == "task" => Type::Task(&Type::Unit),
             None if is_any(n) => Type::Any,
             None => return None,
@@ -803,7 +804,7 @@ const HANDLE: Type = Type::Sized(IntKind::U64);
 
 /// Builtin functions: `print`, `len`, `typeof`, `error`, `parseInt`, `parseFloat` and one conversion per type name.
 pub fn is_builtin(name: &str) -> bool {
-    BUILTINS.contains(&name) || (name != "bool" && name != "buffer" && name != "task" && !is_any(name) && type_from_name(name).is_some())
+    BUILTINS.contains(&name) || (name != "bool" && name != "buffer" && name != "task" && name != "duration" && !is_any(name) && type_from_name(name).is_some())
 }
 
 /// Copies to each struct the fields and methods of those that it embeds, except the ones that it has.
