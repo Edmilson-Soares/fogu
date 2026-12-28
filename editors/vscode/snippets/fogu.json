@@ -16,7 +16,7 @@
   "test": { "prefix": "test", "body": ["fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "Test for fogu test (in a .test.fg file), with equal from fogu:test" },
   "test file": { "prefix": "testfile", "body": ["import { equal, isTrue } from \"fogu:test\"", "", "fn test_${1:name}() {", "\tequal(${2:1 + 1}, ${0:2})", "}"], "description": "A .test.fg file: fogu test runs its functions test_*" },
   "match": { "prefix": "match", "body": ["match ${1:value} {", "\t${2:1 | 2} => ${3:print(\"few\")}", "\t_ => ${0:print(\"other\")}", "}"], "description": "Choose by the value" },
-  "defer": { "prefix": "defer", "body": ["defer ${0:close()}"], "description": "Runs when the function ends" },
+  "defer": { "prefix": "defer", "body": ["defer ${0:close(channel)}"], "description": "Runs when the function ends" },
   "interface": { "prefix": "interface", "body": ["interface ${1:Name} {", "\t${0:method}(): ${2:int}", "}"], "description": "What a struct must have" },
   "select": { "prefix": "select", "body": ["select {", "\tcase ${1:value} = <-${2:channel}:", "\t\t$0", "\tcase <-timeout(${3:1s}):", "}"], "description": "Wait on several channels" }
 }
