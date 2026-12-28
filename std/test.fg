@@ -84,7 +84,7 @@ export struct Negated {
     toHaveLength(n: int) { judge("toHaveLength", self.value, n, nil, true, self.at) }
     toBeGreaterThan(n: any) { judge("toBeGreaterThan", self.value, n, nil, true, self.at) }
     toBeLessThan(n: any) { judge("toBeLessThan", self.value, n, nil, true, self.at) }
-    toBeCloseTo(x: any, tolerance) { judge("toBeCloseTo", self.value, x, tolerance, true, self.at) }
+    toBeCloseTo(x: any, tolerance: any = nil) { judge("toBeCloseTo", self.value, x, tolerance, true, self.at) }
 }
 
 // The matchers.
@@ -110,7 +110,7 @@ export struct Expectation {
     toHaveLength(n: int) { judge("toHaveLength", self.value, n, nil, false, self.at) }
     toBeGreaterThan(n: any) { judge("toBeGreaterThan", self.value, n, nil, false, self.at) }
     toBeLessThan(n: any) { judge("toBeLessThan", self.value, n, nil, false, self.at) }
-    toBeCloseTo(x: any, tolerance) { judge("toBeCloseTo", self.value, x, tolerance, false, self.at) }
+    toBeCloseTo(x: any, tolerance: any = nil) { judge("toBeCloseTo", self.value, x, tolerance, false, self.at) }
 }
 
 // A value in a message: text in quotes, with `\t`, `\n`, `\u{1}`... as 0.8 shows it.
@@ -256,7 +256,7 @@ export fn afterEach(f: any) { groups[current].afterEach.push(f) }
 // `test.skip`, `test.only`... and `describe.skip`...: the compiler turns them into these.
 fn testSkip(name: str, f: any) { addTest(name, f, [], "skip") }
 fn testOnly(name: str, f: any) { addTest(name, f, [], "only") }
-fn testTodo(name: str, f) { addTest(name, f, [], "todo") }
+fn testTodo(name: str, f: any = nil) { addTest(name, f, [], "todo") }
 fn testSkipIf(condition: bool): any { return (name, f) => addTest(name, f, [], condition ? "skip" : "run") }
 fn testIf(condition: bool): any { return (name, f) => addTest(name, f, [], condition ? "run" : "skip") }
 fn testEach(rows: any): any {
