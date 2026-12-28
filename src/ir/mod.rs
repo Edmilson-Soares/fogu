@@ -107,6 +107,8 @@ pub struct Func {
     pub name: String,
     /// `extern fn`: no blocks.
     pub external: bool,
+    /// It returns `(T, error)`: the generated function gives the error beside its value.
+    pub fallible: bool,
     pub params: Vec<Ty>,
     pub ret: Ty,
     pub slots: Vec<Ty>,

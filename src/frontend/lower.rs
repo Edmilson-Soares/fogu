@@ -170,6 +170,7 @@ impl Module_ {
         self.funcs.push(Func {
             name: name.to_string(),
             external: true,
+            fallible: false,
             params: params.to_vec(),
             ret,
             slots: Vec::new(),
@@ -268,6 +269,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         m.funcs.push(Func {
             name: name.clone(),
             external: false,
+            fallible: matches!(f.ret, Type::Fallible(_)),
             params: f.params.iter().map(|t| ir_ty(*t)).collect(),
             ret: if name == "main" { Ty::I32 } else { ir_ty(f.ret) },
             slots: (0..f.locals.len())
@@ -283,6 +285,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             m.funcs.push(Func {
                 name: format!("$drop${i}"),
                 external: false,
+                fallible: false,
                 params: vec![Ty::I64],
                 ret: Ty::Unit,
                 slots: Vec::new(),
@@ -561,7 +564,7 @@ impl FnLower<'_> {
                     let h = self.expr(obj);
                     let i = self.expr(index);
                     let v = self.operand(value);
-                    (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
+                    (self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
                 if more.is_some() {
@@ -953,7 +956,7 @@ impl FnLower<'_> {
                     new
                 }
                 Type::List(elem) | Type::Array(elem, _) => {
-                    let n = l.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+                    let n = l.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
                     let new = l.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
                     let list = new.clone();
                     l.each(from.clone(), |l, _, addr| {
@@ -1020,6 +1023,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1102,6 +1106,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.to_string(),
             external: false,
+            fallible: false,
             params,
             ret,
             slots: Vec::new(),
@@ -1263,6 +1268,7 @@ impl FnLower<'_> {
             l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
             l.terminate(Term::Unreachable);
         });
+        self.m.funcs[id].fallible = matches!(signature.ret, Type::Fallible(_));
         (id, name)
     }
 
@@ -1482,6 +1488,7 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1665,12 +1672,12 @@ impl FnLower<'_> {
         self.terminate(Term::Br(head));
         self.cur = head;
         let i = self.load(counter);
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
         let more = self.cmp(CmpKind::Lt, Ty::I64, i, n);
         self.terminate(Term::CondBr { cond: more, then_bb: inside, else_bb: exit });
         self.cur = inside;
         let i = self.load(counter);
-        let addr = self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
+        let addr = self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
         body(self, i, addr);
         let i = self.load(counter);
         let next = self.rt("__fogu_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
@@ -1898,7 +1905,7 @@ impl FnLower<'_> {
     fn element(&mut self, list: &TExpr, index: &TExpr) -> Value {
         let h = self.expr(list);
         let i = self.expr(index);
-        self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
+        self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
     }
 
     fn field_addr(&mut self, object: Value, index: usize) -> Value {
@@ -2602,7 +2609,7 @@ impl FnLower<'_> {
                 } else if a.ty == Type::Bytes {
                     self.rt("fogu_bytes_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if a.ty.element().is_some() {
-                    self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else {
                     self.rt("fogu_str_len", &[Ty::Str], Ty::I64, vec![v.clone()])
                 };
