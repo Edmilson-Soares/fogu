@@ -360,7 +360,6 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
-| Minor | After `if c != nil`, with `c` a `T?`, comparing a field of `c` with `nil` is refused: `c.name == nil` gives `this value may be nil: check it with 'if x != nil' first`. `c.name ?? "x"` works. Found while 0.9.1 was checked; 0.9.0 has it too | open, for 0.9.2 |
 | Minor | `cargo test --test compiler` without `--release` ends with a stack overflow on macOS x86_64, in `robust::long_expressions_inside_parentheses_fit_in_the_stack`: code without optimization uses more of the stack. The sources of 0.9.0 do the same. With `--release`, as the compiler is published, the 133 tests pass | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
@@ -375,7 +374,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 
 - How the server knows: `http.problem` puts a seal in the text, an HMAC of the status and the message with a key that is new in each process and is never shown. An error that only looks like one (`error("404: users_secret")`, or a seal copied with another message) is internal. `tests/std/http_forge` tries them.
 - What it does not protect: a program that writes something secret in `http.problem`, or answers with `err.message` itself.
-- What is left for 0.9.2: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
+- 0.9.2 gives errors a code, and `fogu:http` does not use it yet: the seal stays as it is, and a code never becomes a status by itself.
 
 ### Limits
 

@@ -94,6 +94,21 @@ impl Sources {
         format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
     }
 
+    /// The place that goes into the program. It travels with the executable, so it does not have the folders
+    /// of who compiled it: from the current folder, or else only the name of the file.
+    pub fn public_place(&self, span: Span) -> String {
+        let place = self.place(span);
+        if !std::path::Path::new(&place).is_absolute() {
+            return place;
+        }
+        let here = std::env::current_dir().ok();
+        let inside = here.as_deref().and_then(|d| std::path::Path::new(&place).strip_prefix(d).ok());
+        match inside {
+            Some(p) => p.display().to_string(),
+            None => place.rsplit(['/', '\\']).next().unwrap_or_default().to_string(),
+        }
+    }
+
     /// The types of the names in the first file, for editors: where each one is, and its type.
     pub fn types(&self, seen: &[(String, Span, String)], modules: &[String]) -> String {
         let own = &self.0[0];
