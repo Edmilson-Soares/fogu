@@ -376,7 +376,7 @@ export const builtins: Record<string, string> = {
   fg: 'fg f(args) — starts a cooperative task.',
 }
 export const keywords = ['fn', 'let', 'const', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
-  'fg', 'select', 'case', 'default', 'match', 'defer', 'interface', 'embed', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
+  'fg', 'select', 'case', 'default', 'match', 'defer', 'interface', 'embed', 'is', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
 // the names of named_type in the compiler's check.rs, but those that are also built-in functions (int, float, str, String, char, error)
 export const types = ['any', 'duration', 'bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'int8', 'int16', 'int32', 'int64', 'u8', 'u16', 'u32', 'u64',
   'uint8', 'uint16', 'uint32', 'uint64', 'byte', 'usize', 'isize', 'float64', 'float32', 'bytes']

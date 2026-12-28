@@ -68,6 +68,15 @@ impl Queue {
         }
     }
 
+    pub unsafe fn len(&self) -> i64 {
+        let (mut n, mut w) = (0, self.first);
+        while !w.is_null() {
+            n += 1;
+            w = (*w).next;
+        }
+        n
+    }
+
     /// The first one that still waits; the caller has to wake it.
     pub unsafe fn take(&mut self) -> Option<*mut Waiter> {
         while !self.first.is_null() {

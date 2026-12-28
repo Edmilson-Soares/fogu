@@ -1,0 +1,90 @@
+// fogu:protobuf - messages of Protocol Buffers, from a schema in the language of `.proto`, without generating code.
+// A message is an object: `{ id: 1, customerName: "Ana", items: [] }`. It is in Rust (`base/protobuf.rs`).
+
+extern fn fogu_pb_schema(text: str, file: int): int
+extern fn fogu_pb_text(): *u8
+extern fn fogu_pb_names(id: int, what: int): *u8
+extern fn fogu_pb_encode(id: int, name: str, value: u64): int
+extern fn fogu_pb_data(): u64
+extern fn fogu_pb_decode(id: int, name: str, data: u64): u64
+extern fn fogu_pb_method(id: int, name: str): int
+
+fn problem(): error { unsafe { return error(String(fogu_pb_text())) } }
+
+// What a method of a service receives and gives.
+export struct Method {
+    name: String = ""                   // "demo.Greeter/SayHello"
+    input: String = ""
+    output: String = ""
+    clientStreams: bool = false
+    serverStreams: bool = false
+}
+
+// The name of a message is whole, "shop.Order", or only its last part if no other one has it.
+export struct Schema {
+    id: int = 0
+
+    // The fields have the names of the schema or those of JSON (`customer_name` or `customerName`). An enum is the
+    // name of its value; a field that is `nil`, or that is not there, is not written.
+    encode(name: str, value: &any): (bytes, error) {
+        unsafe {
+            if fogu_pb_encode(self.id, name, fogu_handle(value)) == 0 { return nil, problem() }
+            return fogu_own(fogu_pb_data()), nil
+        }
+    }
+    // The names are those of JSON. A field that did not come has its zero, unless it is a message, `optional` or of a
+    // `oneof`: that one is not there, and reads as `nil`.
+    decode(name: str, data: &bytes): (any, error) {
+        unsafe {
+            const value = fogu_pb_decode(self.id, name, fogu_handle(data))
+            if value == 0 { return nil, problem() }
+            return fogu_own_any(value), nil
+        }
+    }
+
+    messages(): list<String> { return names(self.id, 0) }
+    enums(): list<String> { return names(self.id, 1) }
+    methods(): list<String> { return names(self.id, 2) }
+    // "demo.Greeter/SayHello", or only its last parts if no other one has them.
+    method(name: str): (Method, error) {
+        unsafe { if fogu_pb_method(self.id, name) == 0 { return nil, problem() } }
+        let text = ""
+        unsafe { text = String(fogu_pb_text()) }
+        const parts = text.split("\n")
+        let m = new Method()
+        m.name = String(parts[0])
+        m.input = String(parts[1])
+        m.output = String(parts[2])
+        m.clientStreams = parts[3] == "1"
+        m.serverStreams = parts[4] == "1"
+        return m, nil
+    }
+    // The same schema, for another task.
+    share(): Schema { return made(self.id) }
+}
+
+fn names(id: int, what: int): list<String> {
+    let text = ""
+    unsafe { text = String(fogu_pb_names(id, what)) }
+    let all: list<String> = []
+    for name in text.split("\n") { if name != "" { all.push(String(name)) } }
+    return all
+}
+
+fn made(id: int): Schema {
+    let s = new Schema()
+    s.id = id
+    return s
+}
+
+fn read(text: str, file: int): (Schema, error) {
+    let id = 0
+    unsafe { id = fogu_pb_schema(text, file) }
+    if id == 0 { return nil, problem() }
+    return made(id), nil
+}
+
+// The text of a schema, which stays until the program ends. It can import only the files of `google/protobuf`.
+export fn parse(text: str): (Schema, error) { return read(text, 0)?, nil }
+// A file, and those that it imports, which are found from its folder.
+export fn load(path: str): (Schema, error) { return read(path, 1)?, nil }

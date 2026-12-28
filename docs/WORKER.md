@@ -1,62 +1,41 @@
-# `sync.Worker`: the design
+# `sync.Worker`
 
-**Not available yet.** The runtime has its part (`crates/fogu-std/src/runtime/worker.rs`, not tested), and the compiler has nothing of it. This is what was decided, so that it can be written.
+A function that runs beside the program, one call at a time, on another core if there is one.
 
+```fg
+import * as sync from "fogu:sync"
+
+fn work(n: int): int { return n * n }
+
+fn main() {
+    const w = sync.Worker(work)
+    print(w.call(10)?)          // 100
+    w.close()
+}
 ```
-const w = sync.Worker(work)?                            // a function
-const p = sync.Worker("./primes.fg", { queue: 8 })?     // a file, compiled into the program
-print(w.call(10)?, p.call("count", 1000)?)
-w.close()
-```
 
-A worker is a thread with a core of its own. Calls run one at a time and in order, and who calls waits without stopping the other tasks. The tasks that a worker starts stay in it, and go on between the calls.
+- `w.call(...)` takes the arguments of the function and waits for the result. The other tasks go on meanwhile.
+- Calls run one at a time, in the order in which they came, whatever task makes them. For several at once, make several workers, or start tasks with `fg`.
+- The result is `(T, error)`: an error that the function returns is the error of the call, with its code. A function that returns nothing, or only an error, gives an `error`.
+- `w.close()` lets the call that runs end. Those that wait, and the next ones, get an error with the code `CLOSED`.
+- `w.closed` says if it is closed, and `w.queued` how many calls wait.
+
+The compiler checks each call: the number and the types of the arguments are those of the function. A worker can be sent to other tasks, as a channel.
 
 ## What can be a worker
 
-- A function of the program, or one written in the call. It cannot capture local variables.
-- A file whose path is a literal, relative to the file with the call. It is compiled into the program.
-- Code in a text, or a path only known at run time, is a compile error: the program has no compiler.
+A function of the program, or one written in the call: `sync.Worker((a, b) => a * b)`. It runs on another core, so it cannot capture local variables, nor reach what only one core may change: a global `let` that changes or has an owner, a file, a process. A global `const` can be read. The compiler refuses the others and says why.
 
-## Separate variables
+The arguments and the result are copied or moved, as in a channel. Channels and the other types of `fogu:sync` can be arguments, and are shared.
 
-Each worker of a file has its own top-level variables:
-
-- `modules.rs` loads the file and what it imports again, as other modules. Modules without top-level variables, and which import only such modules, are shared with the program, so their structs are the same type on both sides.
-- The variables live in a block of the worker (`fogu_sync_variables`) and not in globals of the executable. A function generated for each file gives them their values at the start and frees them at the end.
-- The top level of a worker file is checked before that of the program, because `call` needs its variables to be known.
-
-`cores.rs` then refuses what would share memory. It follows calls, tasks and the functions created inside what a side reaches:
-
-- a worker made of a function may read the `const` of the program, but no variable that changes, nor a `const` with functions, nor `fogu:signal`;
-- the program does not reach the variables of a worker file, nor a worker file those of the program.
-
-## The type and `call`
-
-`Worker` is a `shared struct` (`docs/M4.md`). Its type also says which function or file it is, so `call` is resolved by the compiler:
-
-- the function is instantiated with the types of the arguments of each call. For a file, the first argument is the name, as a literal;
-- the result is `(T, error)`. An error that the function returns is the error of the call;
-- arguments and results are copies; what is new moves. Channels are shared. Functions, references and pointers are refused, also inside other values;
-- a pack has the place of the result, whether the arguments were taken, and the arguments. A function generated for each call (`Run` in `worker.rs`) runs with it.
-
-Members as in Fogu 0.8: `close()`, `closed`, `source`, `core`, `queue` (1024 if not given), `queued`, and `done`, a channel that gives `{reason, message, code}` once. `reason` is `closed`, `failed` or `exited`.
-
-## Errors
-
-- A run-time error, or a deadlock, in a call is the error of that call, and the worker goes on.
-- In another task of the worker it ends the worker (`failed`), and so does `process.exit` anywhere in it (`exited`). The calls that wait, and the next ones, get an error that says so.
+With one core (`FOGU_CORES` not set) it works in the same way, without anything running at the same time.
 
 ## Differences from Fogu 0.8
 
-- A run-time error in a background task ends the worker.
-- A call that waits for ever is only reported when all the cores wait.
-- What a failed call held stays in memory until the program ends, and so do the sockets that a worker left open.
-- A stack overflow ends the program.
+- Only functions: not files, nor code in a text. So there are no separate variables for each worker.
+- A mistake that stops a program (an index out of the list, a division by zero) stops all of it, also inside a worker: in 0.8 it was the error of the call.
+- There is no `queue`, `done`, `source` or `core`.
 
-## Before it can be used
+## How it is made
 
-- `fs` and `process` keep state for the first core only (`crates/fogu-std/src/system`): it has to be per thread, or have a lock.
-- Tests: 1, 2, 4 and 16 cores many times, leaks, errors inside calls, many workers, and the programs of Fogu 0.8 (`tests/spec/sync_worker*.fg`, `worker_*.fg`).
-- A measurement, on a quiet machine, that workers that compute use several cores.
-
-With `any`, options can come in a variable, and a call can use a name only known at run time, with results of several types.
+`Worker` is a `shared struct` of `std/sync.fg`: a channel with a lock, whose permit is the turn. The compiler writes, for each `call`, a hidden function that takes the turn, runs the function and gives the turn back, and starts it as a task that prefers a core without work (`fogu_spawn_worker`). The result comes as that of any task.

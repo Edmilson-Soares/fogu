@@ -10,6 +10,7 @@ use crate::runtime::text::{bytes, Str};
 use crate::runtime::worker::{Effect, NAMES};
 use crate::system::{code, reason};
 use socket2::{Domain, Protocol, Socket, Type};
+use std::any::Any;
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read};
 use std::mem::MaybeUninit;
@@ -171,6 +172,8 @@ pub(super) struct Open {
     id: i64,
     socket: Socket,
     layer: OnceLock<Arc<dyn Layer>>,
+    /// Of the protocol that is spoken over it, if that keeps something: HTTP/2.
+    upper: OnceLock<Arc<dyn Any + Send + Sync>>,
     state: Mutex<State>,
     /// How many tasks wait for it.
     waiting: AtomicUsize,
@@ -220,7 +223,7 @@ fn keep(socket: Socket) -> i64 {
     entry.generation += 1;
     let id = entry.generation << 32 | (i as i64 + 1);
     let state = Mutex::new(State { timeout: -1, ended: false, buffer: Vec::new() });
-    entry.open = Some(Arc::new(Open { id, socket, layer: OnceLock::new(), state, waiting: AtomicUsize::new(0), closed: AtomicBool::new(false) }));
+    entry.open = Some(Arc::new(Open { id, socket, layer: OnceLock::new(), upper: OnceLock::new(), state, waiting: AtomicUsize::new(0), closed: AtomicBool::new(false) }));
     id
 }
 /// Those of closed sockets. The lock of `ENTRIES` comes first.
@@ -504,29 +507,56 @@ pub extern "C" fn fogu_net_finish(id: i64) {
 
 /// More bytes to the buffer, or the end.
 fn receive_more(id: i64) -> Done {
+    until_done(id, false, "read", receive_once)
+}
+fn receive_once(o: &Open) -> io::Result<()> {
     per_thread! { static BYTES: Vec<u8> = Vec::new(); }
-    until_done(id, false, "read", |o| {
-        if let Some(layer) = o.layer.get() {
-            let mut new = Vec::new();
-            let more = layer.read(&o.socket, &mut new)?;
-            let mut state = o.state();
-            state.buffer.append(&mut new);
-            state.ended = !more;
-            return Ok(());
-        }
-        let room = unsafe { BYTES.get() };
-        room.resize(65536, 0);
-        let n = (&o.socket).read(room)?;
+    if let Some(layer) = o.layer.get() {
+        let mut new = Vec::new();
+        let more = layer.read(&o.socket, &mut new)?;
         let mut state = o.state();
-        state.buffer.extend(&room[..n]);
-        state.ended = n == 0;
-        Ok(())
-    })
+        state.buffer.append(&mut new);
+        state.ended = !more;
+        return Ok(());
+    }
+    let room = unsafe { BYTES.get() };
+    room.resize(65536, 0);
+    let n = (&o.socket).read(room)?;
+    let mut state = o.state();
+    state.buffer.extend(&room[..n]);
+    state.ended = n == 0;
+    Ok(())
 }
 
 /// For `fogu:http`: does `f` with what was received and nobody took.
 pub(super) fn with_held<T>(id: i64, f: impl FnOnce(&mut Vec<u8>) -> T) -> Done<T> {
     open(id).map(|o| f(&mut o.state().buffer))
+}
+
+/// What `put_upper` left there, if it is a `T`.
+pub(super) fn upper<T: Send + Sync + 'static>(id: i64) -> Option<Arc<T>> {
+    find(id)?.upper.get()?.clone().downcast().ok()
+}
+pub(super) fn put_upper<T: Send + Sync + 'static>(id: i64, what: Arc<T>) {
+    if let Some(o) = find(id) {
+        let _ = o.upper.set(what);
+    }
+}
+
+/// More to `with_held` without waiting: `None` if nothing arrived, and false at the end.
+pub(super) fn receive_now(id: i64) -> Done<Option<bool>> {
+    let o = open(id)?;
+    if o.state().ended {
+        return Ok(Some(false));
+    }
+    loop {
+        match receive_once(&o) {
+            Ok(()) => return Ok(Some(!o.state().ended)),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
+            Err(e) => return Err(problem("read", &e)),
+        }
+    }
 }
 
 /// Can it be used for another message? Not if the other side has closed it, or wrote what nobody asked for.

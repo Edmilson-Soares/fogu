@@ -14,6 +14,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:crypto", source: include_str!("../../std/crypto.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:io", source: include_str!("../../std/io.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:fs", source: include_str!("../../std/fs.fg"), prefix: "fogu_io_" },
+    Module { name: "fogu:grpc", source: include_str!("../../std/grpc.fg"), prefix: "fogu_grpc_" },
     Module { name: "fogu:path", source: include_str!("../../std/path.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:process", source: include_str!("../../std/process.fg"), prefix: "fogu_io_" },
     Module { name: "fogu:process/io", source: include_str!("../../std/process/io.fg"), prefix: "fogu_io_" },
@@ -25,6 +26,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:regex", source: include_str!("../../std/regex.fg"), prefix: "fogu_regex_" },
     Module { name: "fogu:crypto/job", source: include_str!("../../std/crypto/job.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:password", source: include_str!("../../std/password.fg"), prefix: "fogu_crypto_" },
+    Module { name: "fogu:protobuf", source: include_str!("../../std/protobuf.fg"), prefix: "fogu_pb_" },
     Module { name: "fogu:json", source: include_str!("../../std/json.fg"), prefix: "fogu_json_" },
     Module { name: "fogu:jwt", source: include_str!("../../std/jwt.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:log", source: include_str!("../../std/log.fg"), prefix: "fogu_log_" },
@@ -40,6 +42,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:std", source: include_str!("../../std/std.fg"), prefix: "fogu_std_" },
     Module { name: "fogu:time", source: include_str!("../../std/time.fg"), prefix: "fogu_time_" },
     Module { name: "fogu:toml", source: include_str!("../../std/toml.fg"), prefix: "fogu_toml_" },
+    Module { name: "fogu:websocket", source: include_str!("../../std/websocket.fg"), prefix: "fogu_ws_" },
     Module { name: PRELUDE, source: include_str!("../../std/prelude.fg"), prefix: "fogu_text_" },
     Module { name: TEST, source: include_str!("../../std/test.fg"), prefix: "fogu_test_" },
 ];

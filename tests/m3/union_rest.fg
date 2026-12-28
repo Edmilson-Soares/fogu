@@ -2,7 +2,7 @@
 fn text(v: str|nil|int): String {
     if v is int { return "int" }
     print(v, v == nil, typeof(v))
-    return v == nil ? "none" : v
+    return v == nil ? "none" : String(v)
 }
 
 fn number(v: int|nil|str): int {

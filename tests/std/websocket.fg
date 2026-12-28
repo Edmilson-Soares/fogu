@@ -1,0 +1,153 @@
+import * as certs from "./tls/certs"
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as sync from "fogu:sync"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+import * as websocket from "fogu:websocket"
+
+fn echo(ws: &mut websocket.Socket): error {
+    while true {
+        const m = ws.next()?
+        if m == nil { return nil }
+        if m.binary { ws.sendBytes(&m.data)? } else { ws.send("echo:" + m.text)? }
+    }
+    return nil
+}
+
+fn routes(app: &http.Server) {
+    app.get("/echo", fn(req) { return websocket.upgrade(req, echo)?, nil })
+    app.get("/room/:id", fn(req) {
+        const room = String(req.params["id"])
+        const talk = fn(ws: &mut websocket.Socket): error {
+            ws.send(room)?
+            ws.close(3001, "bye " + room)
+            return nil
+        }
+        return websocket.upgrade(req, talk, { protocols: ["v2", "v1"] })?, nil
+    })
+    app.get("/open", fn(req) { return websocket.upgrade(req, echo, { origins: ["https://example.com"] })?, nil })
+    app.get("/small", fn(req) { return websocket.upgrade(req, echo, { maxMessage: 10 })?, nil })
+    app.get("/plain", fn(req) { return http.text("still http"), nil })
+}
+
+fn many(base: String, n: int, ch: chan<int>) {
+    let good = 0
+    const c, err = websocket.connect(base + "/echo")
+    if !err {
+        let ws = c
+        for i in 0..50 {
+            const _, bad = ws.send(`${n}-${i}`)
+            if bad { break }
+            const m, e = ws.next()
+            if e { break }
+            if m != nil && m.text == `echo:${n}-${i}` { good += 1 }
+        }
+        ws.close()
+    }
+    ch <- good
+}
+
+fn write(ws: websocket.Socket, n: int, group: sync.WaitGroup) {
+    for i in 0..100 {
+        const _, bad = ws.send(`${n}`.repeat(500))
+        if bad { print(bad.message) }
+    }
+    group.done()
+}
+
+fn said(ws: &mut websocket.Socket): (String, error) {
+    const m = ws.next()?
+    if m == nil { return String("the end"), nil }
+    return String(m.text), nil
+}
+
+fn main() {
+    let app = http.server()
+    routes(&app)
+    app.listen("127.0.0.1:0")?
+    const base = "ws://" + app.addr()
+
+    let ws = websocket.connect(base + "/echo?x=1")?
+    ws.send("olá")?
+    print(said(&mut ws)?)
+    ws.sendBytes(&bytes([0, 1, 255]))?
+    const b = ws.next()?
+    if b != nil { print(b.binary, b.data) }
+    ws.sendBytes(&bytes("ab".repeat(100000)))?
+    const big = ws.next()?
+    if big != nil { print(len(big.data)) }
+    let value = json.object()
+    value.setInt("a", 1)
+    ws.sendJson(&value)?
+    print(said(&mut ws)?)
+    ws.ping()?
+    ws.timeout = 50
+    const _, late = ws.next()
+    print(late.message, late.code, ws.isOpen())
+    ws.timeout = 0
+    ws.send("after")?
+    print(said(&mut ws)?)
+    ws.close()
+    print(ws.isOpen(), ws.closeCode)
+    const _, gone = ws.send("x")
+    print(gone.code)
+
+    // the end, with its code; and the protocol that both have
+    let room = websocket.connect(base + "/room/blue", { protocols: ["v1", "other"] })?
+    print(room.protocol)
+    print(said(&mut room)?)
+    print(room.next()? == nil, room.closeCode, room.closeReason)
+
+    // a message that is too long ends it
+    let small = websocket.connect(base + "/small")?
+    small.send("0123456789ab")?
+    print(small.next()? == nil, small.closeCode)
+
+    // who does not ask for it, and pages of other places
+    print(http.get("http://" + app.addr() + "/echo")?.status, http.get("http://" + app.addr() + "/plain")?.body)
+    const _, e1 = websocket.connect(base + "/plain")
+    print(e1.message.replace(app.addr(), "server"))
+    const _, e2 = websocket.connect(base + "/echo", { headers: { Origin: "https://evil.example" } })
+    print(e2.message.replace(app.addr(), "server"))
+    let same = websocket.connect(base + "/echo", { headers: { Origin: "http://" + app.addr() } })?
+    same.close()
+    let known = websocket.connect(base + "/open", { headers: { Origin: "https://example.com" } })?
+    known.close()
+    const _, e3 = websocket.connect("http://x/")
+    print(e3.message)
+
+    // many at the same time
+    const ch = chan<int>(20)
+    for n in 0..20 { fg many(String(base), n, ch) }
+    let good = 0
+    for n in 0..20 { good += <-ch ?? 0 }
+    print(good)
+
+    // several tasks that write to the same one: every message arrives whole
+    let one = websocket.connect(base + "/echo")?
+    const group = sync.WaitGroup()
+    for n in 0..4 {
+        group.add(1)
+        fg write(one.share(), n, group)
+    }
+    let whole = 0
+    for i in 0..400 {
+        const m = one.next()?
+        if m != nil && m.text.len() == 505 && m.text.ends_with(m.text.slice(5, 6).repeat(500)) { whole += 1 }
+    }
+    group.wait()
+    print(whole)
+    one.close()
+
+    // with TLS, on a server that also has HTTP/2
+    let safe = http.server()
+    routes(&safe)
+    safe.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    let s = websocket.connect("wss://" + safe.addr() + "/echo", { ca: String(certs.root) })?
+    s.send("tls")?
+    print(said(&mut s)?)
+    s.close()
+    safe.close()
+    app.close()
+}

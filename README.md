@@ -24,7 +24,7 @@ The language is in development. What exists today is described by milestone:
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
 | `docs/DYNAMIC.md` | `any`: objects, and lists and maps with mixed values |
-| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:cli`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:toml`, `fogu:regex`, `fogu:events`, `fogu:password`, `fogu:jwt`, `fogu:log`, `fogu:csv`, `fogu:sync`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
+| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:cli`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:toml`, `fogu:regex`, `fogu:events`, `fogu:password`, `fogu:jwt`, `fogu:log`, `fogu:csv`, `fogu:sync`, `fogu:http`, `fogu:websocket`, `fogu:protobuf`, `fogu:grpc`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.

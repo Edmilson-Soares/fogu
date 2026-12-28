@@ -1,0 +1,280 @@
+// fogu:websocket - messages in both directions, over a connection that began as HTTP. A server gets one from a route:
+// `app.get("/chat", fn(req) { return websocket.upgrade(req, talk)?, nil })`. The frames are in Rust (`network/websocket.rs`).
+
+import * as http from "fogu:http"
+import * as data from "fogu:json"
+import * as tcp from "fogu:net/tcp"
+import * as tls from "fogu:tls"
+
+extern fn fogu_ws_start(id: int, client: int)
+extern fn fogu_ws_send(id: int, kind: int, data: u64): int
+extern fn fogu_ws_close(id: int, code: int, reason: str)
+extern fn fogu_ws_next(id: int, most: int, ms: int): int
+extern fn fogu_ws_text(): *u8
+extern fn fogu_ws_data(): u64
+extern fn fogu_ws_code(): int
+extern fn fogu_ws_accept(key: str): *u8
+extern fn fogu_ws_ask(id: int, ms: int): int
+extern fn fogu_http_start(line: str): int
+extern fn fogu_http_header(name: str, value: str): int
+extern fn fogu_http_url(url: str): int
+extern fn fogu_http_item(i: int): *u8
+extern fn fogu_http_item_count(): int
+extern fn fogu_http_problem(): *u8
+
+const TEXT = 1
+const BINARY = 2
+const PING = 9
+// Of `fogu_ws_next`.
+const PROBLEM = 0
+const END = 3
+const TAKEN = 4
+
+const MOST = 16777216
+const CLOSING = 2000                    // ms, for the other side to answer that it closes too
+
+fn words(): String { unsafe { return String(fogu_ws_text()) } }
+fn item(i: int): String { unsafe { return String(fogu_http_item(i)) } }
+
+export struct Message {
+    text: String = ""
+    data: bytes                         // of one that is not text
+    binary: bool = false
+
+    json(): (data.Json, error) { return data.parse(self.text)?, nil }
+}
+
+// One side of a connection. Any task can send; only one at a time can wait for `next`.
+export struct Socket {
+    conn: tcp.Stream = new tcp.Stream()
+    protocol: String = ""               // the one that both sides chose, of those that the client offered
+    maxMessage: int = MOST              // bytes; a longer one ends the connection
+    timeout: int = 0                    // ms, for each `next`; 0, no limit
+    // After the end: 1000 is a normal one, 1005 one that says nothing, and 1006 a connection that was lost.
+    closeCode: int = 0
+    closeReason: String = ""
+
+    // Waits for a message; nil at the end. After "timed out" the connection goes on; after another error it is closed.
+    next(): (Message?, error) {
+        let kind = 0
+        unsafe { kind = fogu_ws_next(self.conn.id, self.maxMessage, self.timeout) }
+        if kind == PROBLEM {
+            const why = words()
+            if why == "timed out" { return nil, error(why, "TIMED_OUT") }
+            unsafe { self.closeCode = fogu_ws_code() }
+            self.conn.close()
+            return nil, error(why, "CLOSED")
+        }
+        if kind == TAKEN { return nil, error("another task is waiting for the messages of this connection") }
+        if kind == END {
+            unsafe { self.closeCode = fogu_ws_code() }
+            self.closeReason = words()
+            self.conn.close()
+            return nil, nil
+        }
+        let m = new Message()
+        m.binary = kind == BINARY
+        if m.binary { unsafe { m.data = fogu_own(fogu_ws_data()) } } else { m.text = words() }
+        return m, nil
+    }
+
+    send(text: str) {
+        sendAs(self.conn.id, TEXT, &bytes(text))?
+        return nil, nil
+    }
+    sendBytes(data: &bytes) {
+        sendAs(self.conn.id, BINARY, data)?
+        return nil, nil
+    }
+    sendJson(value: &data.Json) {
+        sendAs(self.conn.id, TEXT, &bytes(value.stringify()))?
+        return nil, nil
+    }
+    // The other side answers by itself: it only shows that the connection is there.
+    ping() {
+        sendAs(self.conn.id, PING, &bytes(""))?
+        return nil, nil
+    }
+
+    isOpen(): bool { return self.conn.isOpen() }
+    peer(): String { return self.conn.peer() }
+
+    // Tells the other side, and waits a little for it to agree. The codes of a program are from 3000 to 4999.
+    close(code: int = 1000, reason: str = "") {
+        if !self.conn.isOpen() { return }
+        unsafe {
+            fogu_ws_close(self.conn.id, code, reason)
+            while true {
+                const kind = fogu_ws_next(self.conn.id, self.maxMessage, CLOSING)
+                // who is waiting for the messages is the one that sees the end
+                if kind == TAKEN { return }
+                if kind == PROBLEM || kind == END { break }
+            }
+        }
+        if self.closeCode == 0 { self.closeCode = code }
+        self.conn.close()
+    }
+
+    // The same connection, for another task.
+    share(): Socket {
+        let s = new Socket()
+        s.conn = self.conn.share()
+        s.protocol = String(self.protocol)
+        s.maxMessage = self.maxMessage
+        s.timeout = self.timeout
+        return s
+    }
+}
+
+fn sendAs(id: int, kind: int, data: &bytes) {
+    unsafe { if fogu_ws_send(id, kind, fogu_handle(data)) == 0 { return nil, error(words(), "CLOSED") } }
+    return nil, nil
+}
+
+fn started(conn: tcp.Stream, client: bool, most: int): Socket {
+    unsafe { fogu_ws_start(conn.id, client ? 1 : 0) }
+    conn.setTimeout(0)
+    let s = new Socket()
+    s.conn = conn
+    s.maxMessage = most
+    return s
+}
+
+// ---- server ----
+
+export struct ServerOptions {
+    protocols: list<String> = []        // of those that the client offers, the first one that is here
+    // The pages that can connect, such as "https://example.com"; "*" is any. Without one, only those of this same
+    // host: a browser sends the cookies of its user from any page.
+    origins: list<String> = []
+    maxMessage: int = MOST
+}
+
+// The answer to a request that asks for it: `call` runs after it is sent, and the connection closes when it ends. With
+// an error the other side only receives the code 1011.
+export fn upgrade(req: &http.Request, call: fn(&mut Socket): error, options: ServerOptions = new ServerOptions()): (http.Response, error) {
+    if req.method != "GET" || !has(req, "upgrade", "websocket") || !has(req, "connection", "upgrade") {
+        let r = http.text("this address is for WebSocket")
+        r.status = 426
+        r.headers["upgrade"] = "websocket"
+        return r, nil
+    }
+    if req.version != "HTTP/1.1" { return nil, http.problem(400, "WebSocket begins with HTTP/1.1") }
+    if (req.header("sec-websocket-version") ?? "") != "13" {
+        let r = http.text("only version 13 is supported")
+        r.status = 426
+        r.headers["sec-websocket-version"] = "13"
+        return r, nil
+    }
+    const key = req.header("sec-websocket-key") ?? ""
+    if key.len() != 24 { return nil, http.problem(400, "Sec-WebSocket-Key is not valid") }
+    const origin = req.header("origin")
+    if origin != nil && !allows(&options.origins, origin, req.header("host") ?? "") {
+        return nil, http.problem(403, "the origin is not allowed")
+    }
+    let r = http.empty(101)
+    r.headers["upgrade"] = "websocket"
+    unsafe { r.headers["sec-websocket-accept"] = String(fogu_ws_accept(key)) }
+    let chosen = ""
+    for name in (req.header("sec-websocket-protocol") ?? "").split(",") {
+        const one = name.trim()
+        if chosen == "" && options.protocols.contains(one) { chosen = String(one) }
+    }
+    if chosen != "" { r.headers["sec-websocket-protocol"] = String(chosen) }
+    const most = options.maxMessage
+    r.takes = fn(conn: tcp.Stream) {
+        let s = started(conn, false, most)
+        s.protocol = String(chosen)
+        const failed = call(&mut s)
+        if failed { s.close(1011) } else { s.close() }
+    }
+    return r, nil
+}
+
+fn has(req: &http.Request, name: str, word: str): bool {
+    for part in (req.header(name) ?? "").split(",") { if part.trim().lower() == word { return true } }
+    return false
+}
+
+fn allows(origins: &list<String>, origin: str, host: str): bool {
+    if origins.contains("*") { return true }
+    if origins.len() > 0 { return origins.contains(origin) }
+    const at = origin.index_of("://")
+    return at > 0 && origin.slice(at + 3).lower() == host.lower()
+}
+
+// ---- client ----
+
+export struct Options {
+    headers: map<String, String> = {}
+    protocols: list<String> = []        // to offer
+    timeout: int = 30000                // ms, to connect and to be answered
+    maxMessage: int = MOST
+    // For wss, as in `tls.Options`; `ca` is besides the authorities of the system.
+    ca: String = ""
+    cert: String = ""
+    key: String = ""
+    insecure: bool = false
+}
+
+// "ws://host:port/path", or wss with TLS.
+export fn connect(url: str, options: Options = new Options()): (Socket, error) {
+    if !url.starts_with("ws://") && !url.starts_with("wss://") { return nil, error(`${url}: it does not start with ws:// or wss://`) }
+    unsafe {
+        if fogu_http_url("http" + url.slice(2)) == 0 { return nil, error(String(fogu_http_problem())) }
+    }
+    const host = item(0)
+    const address = item(1)
+    const target = item(2)
+    const secure = item(3) != ""
+    let conn = tcp.connectWithin(address, options.timeout)?
+    if secure {
+        let o = new tls.Options()
+        o.ca = String(options.ca)
+        o.cert = String(options.cert)
+        o.key = String(options.key)
+        o.insecure = options.insecure
+        o.timeout = options.timeout
+        o.alpn.push("http/1.1")
+        const s, err = tls.start(conn, address, &o, true)
+        if err { return nil, error(`wss://${host}: ${err.message}`) }
+        conn = s.stream()
+    }
+    conn.setTimeout(options.timeout)
+    const s, err = ask(conn.share(), host, target, &options)
+    if err {
+        conn.close()
+        return nil, error(`${url.slice(0, url.index_of("://"))}://${host}: ${err.message}`)
+    }
+    return s, nil
+}
+
+fn ask(conn: tcp.Stream, host: str, target: str, options: &Options): (Socket, error) {
+    unsafe {
+        const key = String(fogu_ws_accept(""))
+        let ready = fogu_http_start(`GET ${target} HTTP/1.1`) != 0
+        for name, value in options.headers { ready = ready && fogu_http_header(name, value) != 0 }
+        if !options.headers.has("host") && !options.headers.has("Host") { fogu_http_header("host", host) }
+        fogu_http_header("sec-websocket-key", key)
+        if options.protocols.len() > 0 { ready = ready && fogu_http_header("sec-websocket-protocol", options.protocols.join(", ")) != 0 }
+        if !ready { return nil, error("a header is not valid") }
+        const status = fogu_ws_ask(conn.id, options.timeout)
+        if status == 0 { return nil, error(String(fogu_http_problem())) }
+        if status != 101 { return nil, error(`the server does not accept a WebSocket: it answered ${status}`) }
+        let accepted = false
+        let protocol = ""
+        let i = 4
+        while i < fogu_http_item_count() {
+            const name = item(i)
+            const value = item(i + 1)
+            if name == "sec-websocket-accept" { accepted = value == String(fogu_ws_accept(key)) }
+            if name == "sec-websocket-protocol" { protocol = value }
+            i += 2
+        }
+        if !accepted { return nil, error("the answer is not one of a WebSocket") }
+        if protocol != "" && !options.protocols.contains(protocol) { return nil, error("the server chose a protocol that was not offered") }
+        let s = started(conn, true, options.maxMessage)
+        s.protocol = protocol
+        return s, nil
+    }
+}

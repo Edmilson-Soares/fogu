@@ -1,0 +1,117 @@
+import * as certs from "./tls/certs"
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+fn routes(app: &http.Server) {
+    app.get("/v", fn(req) { return http.text(req.version + " " + (req.header("host") ?? "").slice(0, 9)), nil })
+    app.get("/users/:id", fn(req) { return http.text(req.params["id"] + " " + req.query.get("q", "")), nil })
+    app.post("/echo", fn(req) { return http.binary("application/octet-stream", &req.bytes()), nil })
+    app.post("/json", fn(req) {
+        const value = req.json()?
+        return http.json(&value), nil
+    })
+    app.get("/big", fn(req) { return http.text("0123456789".repeat(300000)), nil })
+    app.get("/slow", fn(req) {
+        time.sleep(200)
+        return http.text("slow"), nil
+    })
+    app.get("/headers", fn(req) {
+        let r = http.text(req.headers.get("x-a", "") + "|" + req.headers.get("cookie", ""))
+        r.status = 201
+        r.headers["X-Fogu"] = "yes"
+        r.cookies.push("a=1")
+        r.cookies.push("b=2")
+        return r, nil
+    })
+    app.get("/empty", fn(req) { return http.empty(204), nil })
+    app.get("/there", fn(req) { return http.redirect("/v"), nil })
+    app.get("/problem", fn(req) { return nil, http.problem(418, "teapot") })
+}
+
+fn ask(base: String, path: String, ch: chan<String>) {
+    let c = http.client(base)
+    c.ca = String(certs.root)
+    const r, err = c.get(path)
+    c.close()
+    if err { ch <- "error: " + err.message } else { ch <- r.version + " " + r.body }
+}
+
+fn main() {
+    let app = http.server()
+    app.setMaxBody(5000000)
+    routes(&app)
+    app.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    const base = "https://" + app.addr()
+    let c = http.client(base)
+    c.ca = String(certs.root)
+
+    // nobody asks for it: both sides offer it when TLS starts
+    const v = c.get("/v")?
+    print(v.status, v.version, v.body)
+    print(c.get("/users/42?q=a%20b")?.body)
+    print(c.get("/big")?.body.len())
+    print(c.get("/there")?.body, c.get("/nope")?.status, c.get("/empty")?.status)
+    const p = c.get("/problem")?
+    print(p.status, p.body)
+
+    // bodies of any bytes, longer than what may be sent at once
+    let call = http.request("POST", "/echo")
+    let long: list<int> = []
+    for i in 0..3000000 { long.push(i % 251) }
+    call.data = bytes(long)
+    const same = c.send(call)?
+    print(len(same.data), same.data == bytes(long))
+    let value = json.object()
+    value.setInt("n", 7)
+    print(c.post("/json", &value)?.body)
+
+    let h = http.request("GET", "/headers")
+    h.headers["X-A"] = "ção"
+    h.headers["Cookie"] = "k=v"
+    const r = c.send(h)?
+    print(r.status, r.body, r.headers["x-fogu"], r.cookies, r.header("X-FOGU") ?? "")
+    const head = c.head("/big")?
+    print(head.status, head.body.len(), head.headers["content-length"])
+
+    // one that is too long is answered, and the connection goes on
+    let more = http.request("POST", "/echo")
+    more.body = "x".repeat(5000001)
+    const refused = c.send(more)?
+    print(refused.status, refused.body)
+    print(c.get("/v")?.status, c.idle.len())
+    c.maxBody = 1000
+    const _, err = c.get("/big")
+    print(err.message)
+    c.maxBody = 10000000
+
+    // a limit of the client
+    c.timeout = 50
+    const _, late = c.get("/slow")
+    print(late.message)
+    c.close()
+
+    // who does not want it has HTTP/1.1, and so has a server that does not offer it
+    let old = http.client(base, { ca: String(certs.root), http2: false })
+    print(old.get("/v")?.body)
+    old.close()
+    let one = http.server()
+    routes(&one)
+    let options = new tls.ServerOptions(certs.server, certs.key)
+    options.alpn.push("http/1.1")
+    one.listenTls("127.0.0.1:0", &options)?
+    const first = chan<String>(1)
+    ask("https://" + one.addr(), String("/v"), first)
+    print(<-first)
+    one.close()
+
+    // closing waits for what is being answered
+    const ch = chan<String>(8)
+    for i in 0..8 { fg ask(String(base), String("/slow"), ch) }
+    time.sleep(100)
+    app.close()
+    let good = 0
+    for i in 0..8 { if (<-ch ?? "") == "HTTP/2 slow" { good += 1 } }
+    print("answered", good)
+}

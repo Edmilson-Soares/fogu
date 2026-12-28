@@ -19,7 +19,7 @@ symbols!(
     fogu_float_to_int, fogu_ipow, fogu_fpow, fogu_fmod, fogu_print_uint, fogu_print_char, fogu_char_to_str, fogu_print_duration, fogu_duration_to_str,
     fogu_int_to_char, fogu_uint_to_str, fogu_str_to_uint, fogu_float_to_uint, fogu_upow,
     fogu_str_copy, fogu_str_none, fogu_str_drop, fogu_mem_report,
-    fogu_opt_copy, fogu_str_maybe_copy, fogu_spawn, fogu_spawn_free, fogu_count, fogu_tasks_end, fogu_chan_new, fogu_chan_retain, fogu_chan_release, fogu_chan_drain,
+    fogu_opt_copy, fogu_str_maybe_copy, fogu_spawn, fogu_spawn_free, fogu_spawn_worker, fogu_count, fogu_tasks_end, fogu_chan_new, fogu_chan_retain, fogu_chan_release, fogu_chan_drain,
     fogu_chan_free, fogu_chan_send, fogu_chan_receive, fogu_chan_close, fogu_chan_len, fogu_select_new,
     fogu_select_receive, fogu_select_send, fogu_select_timeout, fogu_select_wait, fogu_select_received, fogu_select_free,
     fogu_select_task, fogu_task_new, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
@@ -94,6 +94,13 @@ symbols!(
     fogu_net_read_line, fogu_net_receive, fogu_net_resolve, fogu_net_send, fogu_net_sender, fogu_net_set_timeout,
     fogu_net_read_some, fogu_net_data, fogu_net_text, fogu_net_udp_connect, fogu_net_write,
     // fogu:http
+    // fogu:websocket and fogu:protobuf
+    fogu_ws_start, fogu_ws_send, fogu_ws_close, fogu_ws_next, fogu_ws_text, fogu_ws_data, fogu_ws_code, fogu_ws_accept, fogu_ws_ask,
+    fogu_pb_text, fogu_pb_schema, fogu_pb_names, fogu_pb_encode, fogu_pb_data, fogu_pb_decode, fogu_pb_method,
+    fogu_grpc_start, fogu_grpc_until, fogu_grpc_open, fogu_grpc_send, fogu_grpc_finish, fogu_grpc_leave, fogu_grpc_next, fogu_grpc_text,
+    fogu_grpc_data, fogu_grpc_code, fogu_grpc_accept, fogu_grpc_answer, fogu_grpc_end,
+    fogu_http_events_start, fogu_http_events_send, fogu_http_events_open, fogu_http_events_end,
+    fogu_http_switch, fogu_http_h2_answer, fogu_http_h2_ask, fogu_http_h2_end, fogu_http_h2_is_quiet, fogu_http_h2_next, fogu_http_h2_start,
     fogu_http_busy, fogu_http_seal, fogu_http_verifies, fogu_http_logged, fogu_http_close, fogu_http_is_closed, fogu_http_server, fogu_http_encode, fogu_http_form, fogu_http_header, fogu_http_is_quiet, fogu_http_item, fogu_http_item_count, fogu_http_join, fogu_http_persistent,
     fogu_http_problem, fogu_http_read, fogu_http_body, fogu_http_send, fogu_http_start, fogu_http_status, fogu_http_target, fogu_http_url,
     // fogu:tls
@@ -103,6 +110,7 @@ symbols!(
     fogu_signal_name, fogu_signal_next, fogu_signal_watch,
     // fogu:sync
     fogu_sync_add, fogu_sync_change, fogu_sync_count, fogu_sync_fail, fogu_sync_give, fogu_sync_size, fogu_sync_start, fogu_sync_take, fogu_sync_wait,
+    fogu_sync_worker_begin, fogu_sync_worker_close, fogu_sync_worker_waiting,
     // the methods of text
     fogu_text_out, fogu_text_item, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_lines,
     fogu_text_chars, fogu_text_find, fogu_text_find_last, fogu_text_starts, fogu_text_ends, fogu_text_replace,

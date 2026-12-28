@@ -405,6 +405,18 @@ pub unsafe fn change(v: Any) {
     }
 }
 
+/// The fields of a struct, each one a new reference.
+pub unsafe fn struct_fields<'a>(v: Any) -> Vec<(&'a [u8], Any)> {
+    let Value::Struct(o) = read(v) else { return Vec::new() };
+    let field = |name: &'a [u8]| {
+        let own = text::string([name]);
+        let found = fogu_any_field(v, own);
+        fogu_str_drop(own);
+        (name, found)
+    };
+    (*o).fields().map(field).collect()
+}
+
 /// What a map has, in the order of its keys.
 pub unsafe fn sorted(m: i64) -> Vec<(Str, *mut Any)> {
     let mut all: Vec<_> = map::entries(m).collect();

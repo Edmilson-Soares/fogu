@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `csv` `events` `http` `io` `json` `jwt` `log` `math` `net` `password` `regex` `signal` `sync` `time` `tls` `toml` |
+| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -35,7 +35,8 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
-| `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors get a code besides the message |
+| `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
+| `fogu:http` | its HTTP/2 and its events (SSE) are new. Any other answer or body sent in parts as it is made | errors get a code besides the message |
 | `fogu:json` | reading a text in parts; changing a text into a struct | errors get a code besides the message |
 | `fogu:math` | numbers of any size, matrices | — |
 | `fogu:net` | sockets of a file (Unix) | functions are added |
@@ -486,7 +487,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 
 | Request | |
 |---|---|
-| `method` `path` `params` `query` `headers` `body` `peer` | `path` is decoded, with no `..` and no empty parts; the names of the headers are in lower case |
+| `method` `path` `params` `query` `headers` `body` `peer` `version` | `path` is decoded, with no `..` and no empty parts; the names of the headers are in lower case |
 | `req.header(name)` | `String?` |
 | `req.json()` | `(json.Json, error)`; that error is answered with 400 |
 | `req.form()` `req.cookies()` | `map<String, String>` |
@@ -495,6 +496,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 |---|---|
 | `http.text(s)` `http.html(s)` `http.json(&value)` | with status 200 |
 | `http.empty(status)` `http.redirect(to)` `http.reply(status, contentType, body)` | |
+| `http.sse(call)` | sends events as they happen: [below](#events-as-they-happen-sse) |
 | `r.status` `r.headers` `r.cookies` `r.body` | to change before it is returned; each of `cookies` is a `Set-Cookie` |
 
 `return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. The status is one of an error, 400 to 599: with any other (`http.problem(200, "x")`, `http.problem(5, "x")`) the error is not sealed and the client receives a 500, and the server only takes a status of exactly three ASCII digits followed by `": "`. Any other error is a 500 `{"error": "internal error"}`, and its message goes to `stderr`: what the text says does not matter, so `error("404: table users_secret")`, from the program or from the client of another service, never reaches the client. What makes an error public is a seal at the start of its text: `http.problem(status, message)` makes the text `"\x01http:" + MAC + "\x01" + "<status>: <message>"`, where the MAC is an HMAC-SHA256 of `"<status>: <message>"` with a key that the runtime makes from 32 random bytes of the system, once in each run, the first time it needs it. The server answers with the status and message only if the seal verifies over the rest of the text; no text from outside (a query, a form, a JSON body, another service) can make a seal that does. A seal that leaks, in a body or in a log, is harmless: it only fits that same status and message, which the client already saw, and any change makes the error a 500. So `error(err.message)` of a problem is still that problem, and `error("ctx: " + err.message)` is a new text, a 500. To answer with a problem of your own, give `http.problem` the text that you want the client to see, not `err.message` of another problem: that one carries its seal, and `http.problem(502, "upstream: " + err.message)` would put that seal, JSON-escaped (`\u0001http:…`), into the answer.
@@ -527,7 +529,7 @@ An error that ends a program (an index out of the list, for example) ends the se
 | `http.get(url)` `head` `delete` | `(http.Response, error)` |
 | `http.post(url, &value)` `put` `patch` | with a JSON body |
 | `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, or `call.data` with bytes, for the others |
-| `http.client(base)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests |
+| `http.client(base, options)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests. The options can be left out: `{ timeout: 5000, headers: {...} }`, with the names of the fields |
 | `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects ([what goes with them](#https)) |
 | `r.ok()` `r.status` `r.body` `r.bytes()` `r.json()` `r.header(name)` `r.cookies` | |
 | `http.encode(text)` | for one part of a path or of a query |
@@ -558,9 +560,70 @@ A program with `http.client`, `http.get` and the others has the code of TLS, als
 
 An answer with 4xx or 5xx is not an error; not having an answer is.
 
+### Events as they happen (SSE)
+
+`http.sse(call)` answers with a stream of events (Server-Sent Events), from the server to a page. `call` runs after the headers are sent, and the connection closes when it returns.
+
+```fg
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as time from "fogu:time"
+
+fn main() {
+    let app = http.server()
+    app.get("/clock", fn(req) {
+        return http.sse(fn(s) {
+            for i in 0..3 {
+                s.send(`tick ${i}`)?
+                time.sleep(100)
+            }
+            let total = json.object()
+            total.setInt("n", 3)
+            s.sendJson(&total, "total")?
+            return nil
+        }), nil
+    })
+    app.listen("127.0.0.1:8080")?
+    print(http.get("http://127.0.0.1:8080/clock")?.body)
+    app.close()
+}
+```
+
+The page needs no library:
+
+```js
+const news = new EventSource("/clock")
+news.onmessage = (e) => console.log(e.data)
+news.addEventListener("total", (e) => console.log(JSON.parse(e.data)))
+```
+
+| | |
+|---|---|
+| `s.send(text, event, id)` | the text may have several lines; the name and the id can be left out. It waits while the client does not read, up to the time of the server |
+| `s.sendJson(&value, event, id)` | |
+| `s.comment(text)` | what the page does not see: one now and then keeps the connection through a proxy that closes the quiet ones |
+| `s.retry(ms)` | how long the page waits before it connects again |
+| `s.isOpen()` | `false` after the client left or the server closed |
+
+- When the client is gone `send` gives an error with the code `CLOSED`, or `TIMED_OUT` if it did not read, and `?` ends the function. Any other error goes to the log, and the client only sees the end.
+- The page connects again by itself, with the last `id` that it received in `req.header("last-event-id")`.
+- Only the function of the answer sends. Other tasks give it what to send in a channel.
+- It works with HTTP/1.1 and HTTP/2. A browser opens up to 6 connections to a host with HTTP/1.1, and each `EventSource` takes one: use HTTPS, where HTTP/2 has them all in one.
+- A proxy may keep the answer until it ends: for nginx, `r.headers["x-accel-buffering"] = "no"`.
+- `app.close()` does not wait for them. `http.client` has no reader of events: it waits for the end of the answer.
+
+### HTTP/2
+
+With https, both sides offer HTTP/2 while TLS starts, and speak it if the other one has it: the program is the same. `req.version` and `r.version` say which one it was: `HTTP/1.1` or `HTTP/2`.
+
+- A server answers the requests of a connection at the same time, up to 100. `http.serve` and `listen`, without TLS, have only HTTP/1.1.
+- To leave it out: `c.http2 = false` in a client, and `options.alpn.push("http/1.1")` in the `tls.ServerOptions` of a server.
+- There are no pushes, and no priorities.
+- Any other answer than that of `http.sse` is sent when it is complete.
+- One connection of a client makes one request at a time.
+
 ### Limits
 
-- There is no HTTP/2 or WebSocket.
 - A body with a zero byte, as an image, is not text: `body` is empty, `json()` is an error 415, and `bytes()` gives it.
 - The headers of a message have up to 64 KB and 100 names.
 - What two servers could read in two ways (a repeated `Content-Length`, or one next to `Transfer-Encoding`) is refused.
@@ -582,7 +645,126 @@ There is no `fogu:web`: a web application is an `http.server()`.
 | `web.json` `web.text` `web.html` `web.redirect` | `http.json` `http.text` `http.html` `http.redirect` |
 | `app.listen(address)` | `app.listen(address)`, and `app.listenTls` for HTTPS |
 
-Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, events from the server, and WebSocket.
+Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, and events from the server. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
+
+## `fogu:websocket`
+
+Messages in both directions over one connection, `ws://` or `wss://` (RFC 6455).
+
+```fg
+import * as http from "fogu:http"
+import * as websocket from "fogu:websocket"
+
+fn talk(ws: &mut websocket.Socket): error {
+    while true {
+        const m = ws.next()?
+        if m == nil { return nil }          // the other side closed it
+        ws.send("you said " + m.text)?
+    }
+    return nil
+}
+
+fn main() {
+    let app = http.server()
+    app.get("/chat", fn(req) { return websocket.upgrade(req, talk)?, nil })
+    app.listen("127.0.0.1:8080")?
+
+    let ws = websocket.connect("ws://127.0.0.1:8080/chat")?
+    ws.send("hello")?
+    const m = ws.next()?
+    if m != nil { print(m.text) }
+    ws.close()
+    app.close()
+}
+```
+
+| | |
+|---|---|
+| `websocket.connect(url, options)` | a client. The options can be left out: `headers` `protocols` `timeout` `maxMessage`, and `ca` `cert` `key` `insecure` for `wss` |
+| `websocket.upgrade(req, call, options)` | the answer of a route: `call` has the connection, which closes when it ends, and returns `nil` or an error, which closes it with the code 1011. The options: `protocols` `origins` `maxMessage` |
+| `ws.next()` | `(Message?, error)`: waits for a message, and gives `nil` at the end |
+| `m.text` `m.data` `m.binary` `m.json()` | |
+| `ws.send(text)` `ws.sendBytes(&data)` `ws.sendJson(&value)` `ws.ping()` | any task can send, each one with its `ws.share()`; every message arrives whole |
+| `ws.close(code, reason)` | 1000 if nothing is said |
+| `ws.closeCode` `ws.closeReason` `ws.protocol` `ws.timeout` `ws.maxMessage` | 16 MB for a message, and no limit of time |
+
+**Pages of other places are refused.** A browser sends the cookies of its user from any page, so a request with an `Origin` that is not of the same host is answered with 403. `origins: ["https://example.com"]` says which ones may, and `"*"` is any.
+
+`app.close()` does not wait for the connections that changed to WebSocket. There is no compression, and no WebSocket over HTTP/2: browsers use HTTP/1.1 for it by themselves. There are no rooms: keep the `share()` of each connection.
+
+## `fogu:protobuf`
+
+Messages of Protocol Buffers (proto2 and proto3) from the text of a `.proto`, without generating code. A message is an object of [`any`](DYNAMIC.md).
+
+```fg
+import * as protobuf from "fogu:protobuf"
+
+fn main() {
+    const s = protobuf.parse(`syntax = "proto3"; message Item { string sku = 1; int32 qty = 2; }`)?
+    const data = s.encode("Item", { sku: "tea", qty: 2 })?
+    const back = s.decode("Item", &data)?
+    print(back.sku, back.qty)
+}
+```
+
+| | |
+|---|---|
+| `protobuf.parse(text)` `protobuf.load(path)` | `(Schema, error)`. A file can import others, found from its folder; those of `google/protobuf` are inside |
+| `s.encode(name, value)` | `(bytes, error)`: the error says the field, `items[1].qty: expects an int, and it is text` |
+| `s.decode(name, &data)` | `(any, error)` |
+| `s.messages()` `s.enums()` `s.methods()` `s.method(name)` | what the schema has |
+
+- The names are those of JSON (`customerName`); to write, `customer_name` is also good. A field that the schema does not have is an error, and one that is read and is not known is left out.
+- A field that did not come has its zero (`0`, `""`, `false`, `[]`, `{}`). One that is a message, `optional` or of a `oneof` is not there, and reads as `nil`.
+- An enum is the name of its value, or its number if it has no name. A `uint64` that does not fit in an `int` is a text with its digits.
+- There are no groups, extensions or editions, and `default` of proto2 is not used. `Timestamp`, `Any` and the others are ordinary messages.
+
+## `fogu:grpc`
+
+Calls to functions of other programs, over HTTP/2, with the messages of `fogu:protobuf`.
+
+```fg
+import * as grpc from "fogu:grpc"
+import * as protobuf from "fogu:protobuf"
+
+const SCHEMA = `syntax = "proto3"; package demo;
+message Hello { string name = 1; }
+message Reply { string message = 1; }
+service Greeter { rpc Say (Hello) returns (Reply); }`
+
+fn main() {
+    const schema = protobuf.parse(SCHEMA)?
+    let srv = grpc.server(&schema)
+    srv.handle("Say", fn(req, call) {
+        if req.name == "" { return nil, grpc.status("INVALID_ARGUMENT", "a name is needed") }
+        return { message: "Hello, " + req.name }, nil
+    })?
+    srv.listen("127.0.0.1:0")?
+
+    let c = grpc.connect(srv.addr(), &schema)?
+    print(c.call("Say", { name: "Ana" })?.message)
+    c.close()
+    srv.close()
+}
+```
+
+| Server | |
+|---|---|
+| `srv.handle(method, fn(req, call))` | what answers it: `(any, error)`. If the client sends several messages, `req` is `nil`, and `call.next()` gives each one, and `nil` at the end; to give several, `call.send(value)`, and return `nil` |
+| `call.metadata` `call.method` `call.peer` | |
+| `srv.use(fn(call))` | before every call: an error ends it |
+| `srv.listen(address)` `srv.listenTls(address, &options)` `srv.addr()` `srv.close()` `srv.setMaxMessage(bytes)` | what is handled is said before `listen` |
+| `grpc.status(code, message)` | an error for the client. Of any other error the client only knows that it was `INTERNAL`, and the message goes to `stderr` |
+
+| Client | |
+|---|---|
+| `grpc.connect(address, &schema, options)` | **without TLS**: for this machine, or a network that is safe |
+| `grpc.connectTls(address, &schema, options)` | the options: `metadata` `timeout` `connectTimeout` `maxMessage` `ca` `cert` `key` `insecure` |
+| `c.call(method, value, { timeout, metadata })` | one message and one answer. `err.code` is the status: `NOT_FOUND`, `DEADLINE_EXCEEDED`, `UNAVAILABLE` |
+| `c.stream(method, options)` | `s.send(value)` `s.finish()` `s.next()` `s.close()`, for the others |
+| `c.share()` | the same connection for another task; the calls of all of them go at the same time |
+
+A message has up to 4 MB. What one side sends waits when the other one does not read. Not there yet: a new connection by itself after one that was lost, compression, metadata in the answers, `grpc.health.v1` and server reflection.
 
 ## `fogu:cli`
 
@@ -1163,6 +1345,7 @@ fn main() {
 | `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
 | `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
 | `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
+| `Worker(f)` | runs `f` beside the program, one call at a time: `call(...)` waits for `(T, error)`; `close()` `closed` `queued` (`docs/WORKER.md`) |
 | `Channel<T>(n)` | the same as `chan<T>(n)` |
 | `Cancel()` | asks tasks to stop: `cancel()`, `cancelAfter(ms)`; in the task, `cancelled`, `sleep(ms)`, which is `false` if it was cancelled first, `wait()`, and `done`, a channel for `select` |
 

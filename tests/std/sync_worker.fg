@@ -1,0 +1,135 @@
+// sync.Worker: a function that runs beside the program, one call at a time and in order.
+import sync from "fogu:sync"
+import time from "fogu:time"
+
+const LIMIT = 50
+
+struct Job {
+    n: int = 0
+    tags: list<String>
+}
+
+fn square(x) { return x * x }
+
+fn work(n) {
+    let total = 0
+    for i in 0..n { total += square(i) % LIMIT }
+    return total
+}
+
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error(`odd: ${n}`, "ODD") }
+    return n / 2, nil
+}
+
+fn check(n: int): error {
+    if n < 0 { return error("negative") }
+    return nil
+}
+
+fn describe(j: Job): String { return `${j.n} ${j.tags.join("+")}` }
+
+fn tasks(n) {
+    const ch = chan<int>(n)
+    for i in 0..n { fg fn(i: int) { ch <- i * 2 }(i) }
+    let sum = 0
+    for i in 0..n { sum += (<-ch) ?? 0 }
+    return sum
+}
+
+fn slow(n: int): int {
+    time.sleep(20ms)
+    return n
+}
+
+fn slower(n: int): int {
+    time.sleep(400ms)
+    return n
+}
+
+fn main() {
+    const w = sync.Worker(work)
+    print(w.call(10)?, w.call(100)?, w.closed, w.queued)
+
+    // written in the call, with several arguments, and with text
+    const mul = sync.Worker((a, b) => a * b + LIMIT)
+    print(mul.call(6, 7)?)
+    const upper = sync.Worker((s: String) => s.upper())
+    print(upper.call("text")?)
+
+    // errors, with their code
+    const h = sync.Worker(half)
+    print(h.call(8)?)
+    const _, odd = h.call(7)
+    if odd != nil { print(odd.message, odd.code) }
+    const c = sync.Worker(check)
+    const good = c.call(1)
+    const bad = c.call(-1)
+    print(good == nil, bad)
+
+    // what it takes is a copy, or is given away
+    const d = sync.Worker(describe)
+    let j = new Job()
+    j.n = 3
+    j.tags = ["a", "b"]
+    print(d.call(j)?)
+
+    // its own tasks
+    const t = sync.Worker(tasks)
+    print(t.call(100)?)
+
+    // the other tasks go on while one waits
+    const s = sync.Worker(slow)
+    const ticks = sync.Atomic(0)
+    const cancel = sync.Cancel()
+    fg fn() {
+        while cancel.sleep(1) { ticks.add(1) }
+    }()
+    print(s.call(1)?)
+    cancel.cancel()
+    print(ticks.get() > 2)
+
+    // eight tasks and one worker: with several cores any of them can be the first to come
+    const answers = chan<int>(8)
+    const group = sync.WaitGroup()
+    for i in 0..8 {
+        group.add(1)
+        fg fn(i: int) {
+            const v, err = s.call(i)
+            if err == nil { answers <- v }
+            group.done()
+        }(i)
+    }
+    group.wait()
+    close(answers)
+    let all8: list<int> = []
+    for a in answers { all8.push(a) }
+    for a in all8.sort() { print(a) }
+
+    // closed: the call that runs ends, those that wait and the next ones get an error
+    const z = sync.Worker(slower)
+    const first = fg fn() {
+        const v, err = z.call(41)
+        if err { return -1 }
+        return v
+    }()
+    time.sleep(50ms)
+    const second = fg fn() {
+        const _, err = z.call(42)
+        if err { return String(err.code) }
+        return String("")
+    }()
+    time.sleep(50ms)
+    print(z.queued)
+    z.close()
+    z.close()
+    print(<-first, <-second, z.closed)
+    const _, late = z.call(1)
+    print(late)
+
+    // several workers in a list
+    const all = [sync.Worker(work), sync.Worker(work), sync.Worker(work)]
+    let sum = 0
+    for each in all { sum += each.call(1000)? }
+    print(sum)
+}

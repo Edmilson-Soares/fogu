@@ -584,7 +584,7 @@ async function test() {
   // what compiler 0.9.0-beta.1 does not have, so there is nothing to show
   for (const what of [
     'enum variants: there are no enums in beta.1',
-    'generics: "generic and union types are not supported yet" in beta.1',
+    'generics: the ones of a program are not supported',
     'match: "`match` is not supported yet" in beta.1',
     'auto-import: beta.1 has no index of the names a project could import',
     'references, rename: beta.1 gives no uses of a name across files',

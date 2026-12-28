@@ -1,0 +1,7 @@
+import sync from "fogu:sync"
+
+fn main() {
+    const by = 3
+    const w = sync.Worker((n) => n * by)
+    print(w.call(2)?)
+}

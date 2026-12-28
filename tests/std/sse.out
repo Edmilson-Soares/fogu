@@ -1,0 +1,36 @@
+the name and the id of an event have one line INVALID_ARGUMENT
+200 text/event-stream no-cache yes HTTP/1.1
+retry: 500
+
+data: one
+
+event: news
+id: 7
+data: two
+data: lines
+data: and three
+
+: quiet
+
+event: json
+data: {"n":3}
+
+data: 
+
+data: last: none
+
+
+a text
+the name and the id of an event have one line INVALID_ARGUMENT
+true
+0
+data: before
+true
+left after some
+the name and the id of an event have one line INVALID_ARGUMENT
+HTTP/2 text/event-stream true
+200 a text
+timed out
+left after some
+left after some true
+true

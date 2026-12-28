@@ -654,7 +654,7 @@ impl FnLower<'_> {
                 self.declare(*error, err);
             }
             TStmt::Spawn(call) => {
-                self.spawn(call, None);
+                self.spawn(call, None, false);
             }
             TStmt::Discard(task) => {
                 let h = self.expr(task);
@@ -684,7 +684,7 @@ impl FnLower<'_> {
     }
 
     /// Launches the task of a call. With the name of the function, its result goes to a handle, which this gives.
-    fn spawn(&mut self, call: &TExpr, kept: Option<&str>) -> Value {
+    fn spawn(&mut self, call: &TExpr, kept: Option<&str>, work: bool) -> Value {
         let values;
         let (exprs, entry) = match &call.kind {
             TKind::Call(target, exprs) => (exprs, self.task_function(*target, kept.is_some())),
@@ -713,7 +713,7 @@ impl FnLower<'_> {
             h
         });
         let address = self.address_of(&entry);
-        let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
+        let name = if work { "fogu_spawn_worker" } else if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
         self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
         handle.unwrap_or(Value::Unit)
     }
@@ -2147,7 +2147,7 @@ impl FnLower<'_> {
                 self.release(channel, h);
                 v
             }
-            TKind::Spawn(call, name) => self.spawn(call, Some(name)),
+            TKind::Spawn(call, name, work) => self.spawn(call, Some(name), *work),
             TKind::Close(channel) => {
                 let h = self.expr(channel);
                 self.rt("fogu_chan_close", &[Ty::I64], Ty::Unit, vec![h.clone()]);

@@ -618,7 +618,8 @@ pub enum TKind {
     Recv(Box<TExpr>),
     Close(Box<TExpr>),
     /// `fg f()` as a value: the call, and the name of the function for messages.
-    Spawn(Box<TExpr>, String),
+    /// The last one: it is a call of a `sync.Worker`, which runs beside the first core.
+    Spawn(Box<TExpr>, String, bool),
     /// A `T` as `T?`.
     Some(Box<TExpr>),
     /// The value of a copyable `T?` known not to be `nil`.
@@ -947,6 +948,8 @@ struct Checker<'a> {
     externs: Vec<TExtern>,
     structs: Vec<StructInfo>,
     names: Vec<TypeName>,
+    /// The functions that are a `sync.Worker`: the name of its type, and what it calls.
+    workers: Vec<(&'static str, Expr)>,
 }
 
 #[derive(Clone)]
@@ -1138,6 +1141,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             externs: externs.clone(),
             structs: structs.clone(),
             names: names.clone(),
+            workers: Vec::new(),
         };
         let main = match c.run() {
             Ok(m) => m,
@@ -1157,7 +1161,8 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
             let field_names = c.structs.iter().map(|s| s.fields.iter().map(|f| f.0.clone()).collect()).collect();
-            return Ok(TProgram {
+            let workers = !c.workers.is_empty();
+            let done = TProgram {
                 closures: c.closures.into_values().collect(),
                 classes,
                 functions: c.functions,
@@ -1168,7 +1173,11 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 externs: c.externs,
                 structs,
                 field_names,
-            });
+            };
+            if workers {
+                shared::alone(&done)?;
+            }
+            return Ok(done);
         }
         hints = next;
         (promoted, changed) = (c.promoted, c.changed);
@@ -1359,7 +1368,7 @@ impl Writes<'_> {
             ExprKind::MethodCall(o, name, args) => (rooted_at_self(o) && self.method(o, name)) || self.expr(o) || self.args(name, args),
             ExprKind::Ref(true, a) => rooted_at_self(a),
             ExprKind::Block(body) => self.any(body),
-            ExprKind::Look(a) | ExprKind::Try(a) | ExprKind::Fg(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Is(a, _) => self.expr(a),
+            ExprKind::Look(a) | ExprKind::Try(a) | ExprKind::Fg(a) | ExprKind::Work(a) | ExprKind::Ref(false, a) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Is(a, _) => self.expr(a),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.expr(a) || self.expr(b),
             ExprKind::Ternary(a, b, c) => self.expr(a) || self.expr(b) || self.expr(c),
             ExprKind::Call(name, v) => self.args(name, v),
@@ -1436,6 +1445,7 @@ fn names_in_expr(e: &Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
         }
         ExprKind::Recv(a)
         | ExprKind::Fg(a)
+        | ExprKind::Work(a)
         | ExprKind::Try(a)
         | ExprKind::Neg(a)
         | ExprKind::Not(a)
@@ -1686,7 +1696,7 @@ fn parts(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         Int(_) | Float(_) | Str(_) | Bool(_) | Var(_) | Nil | Duration(_) | Lambda(_) | Block(_) => Vec::new(),
         Template(v) | Call(_, v) | New(_, v) | List(v) => v.iter().collect(),
-        Neg(a) | Not(a) | Flip(a) | Look(a) | Ref(_, a) | Deref(a) | Field(a, _) | Try(a) | Recv(a) | Fg(a) | Is(a, _) => vec![a],
+        Neg(a) | Not(a) | Flip(a) | Look(a) | Ref(_, a) | Deref(a) | Field(a, _) | Try(a) | Recv(a) | Fg(a) | Work(a) | Is(a, _) => vec![a],
         Binary(_, a, b) | Index(a, b) => vec![a, b],
         Ternary(a, b, c) => vec![a, b, c],
         MethodCall(a, _, v) | CallValue(a, v) => std::iter::once(&**a).chain(v).collect(),
@@ -4196,6 +4206,39 @@ impl<'a> Checker<'a> {
         Ok(TExpr { kind: TKind::Binary(BinOp::Mul, Box::new(ms), Box::new(million)), ty: Type::Int, span })
     }
 
+    /// What a task takes, with the type of each parameter.
+    fn task_arguments(&mut self, fr: &mut Frame, name: &str, f: &Function, args: &[Expr], span: Span) -> R<(Vec<TExpr>, Vec<Type>)> {
+        let given = complete(name, &f.params, args, span)?;
+        // a task does not borrow: it receives copies or becomes the owner of the values
+        let mut values = Vec::new();
+        let mut types = Vec::new();
+        for (p, a) in f.params.iter().zip(&given) {
+            let Some(a) = a else {
+                types.push(ABSENT);
+                continue;
+            };
+            let v = match &p.ty {
+                Some(t) => {
+                    let want = annotation(t, &self.names)?;
+                    if matches!(want, Type::Ref(..) | Type::Str | Type::Ptr(..)) {
+                        return fail(format!("a task cannot take {}: it would borrow from its creator", want.name()), a.span);
+                    }
+                    self.value_as(fr, a, want)?
+                }
+                None => {
+                    let v = self.value(fr, a)?;
+                    if v.ty == Type::Str { owned(v) } else { v }
+                }
+            };
+            if matches!(v.ty, Type::Ref(..) | Type::Ptr(..)) {
+                return fail(format!("a task cannot take {}: it would borrow from its creator", v.ty.name()), a.span);
+            }
+            types.push(v.ty);
+            values.push(v);
+        }
+        Ok((values, types))
+    }
+
     /// The call of a task. With `kept`, its result goes to a handle; without it, it is discarded.
     fn spawn(&mut self, fr: &mut Frame, e: &Expr, kept: bool) -> R<TExpr> {
         let (name, args, written) = match &e.kind {
@@ -4242,34 +4285,7 @@ impl<'a> Checker<'a> {
             return fail(format!("'fg' needs a function of the program, not '{name}'"), e.span);
         };
         let f = self.prog.functions[idx].clone();
-        let given = complete(name, &f.params, args, e.span)?;
-        // a task does not borrow: it receives copies or becomes the owner of the values
-        let mut values = Vec::new();
-        let mut types = Vec::new();
-        for (p, a) in f.params.iter().zip(&given) {
-            let Some(a) = a else {
-                types.push(ABSENT);
-                continue;
-            };
-            let v = match &p.ty {
-                Some(t) => {
-                    let want = annotation(t, &self.names)?;
-                    if matches!(want, Type::Ref(..) | Type::Str | Type::Ptr(..)) {
-                        return fail(format!("a task cannot take {}: it would borrow from its creator", want.name()), a.span);
-                    }
-                    self.value_as(fr, a, want)?
-                }
-                None => {
-                    let v = self.value(fr, a)?;
-                    if v.ty == Type::Str { owned(v) } else { v }
-                }
-            };
-            if matches!(v.ty, Type::Ref(..) | Type::Ptr(..)) {
-                return fail(format!("a task cannot take {}: it would borrow from its creator", v.ty.name()), a.span);
-            }
-            types.push(v.ty);
-            values.push(v);
-        }
+        let (values, types) = self.task_arguments(fr, name, &f, args, e.span)?;
         let (id, ret) = self.instantiate(idx, types, e.span)?;
         received(ret)?;
         Ok(TExpr { kind: TKind::Call(id, values), ty: ret, span: e.span })
@@ -5814,14 +5830,15 @@ impl<'a> Checker<'a> {
                 let (ch, element) = channel_of(source, channel.span)?;
                 t(TKind::Recv(Box::new(ch)), any::optional(element))
             }
-            ExprKind::Fg(call) => {
+            ExprKind::Fg(call) | ExprKind::Work(call) => {
+                let work = matches!(e.kind, ExprKind::Work(_));
                 let name = match &call.kind {
                     ExprKind::Call(name, _) => super::modules::demangle(name),
                     _ => "fn".into(),
                 };
-                let call = self.spawn(fr, call, true)?;
+                let call = if work { self.work(fr, call)? } else { self.spawn(fr, call, true)? };
                 let ty = Type::Task(intern(call.ty));
-                t(TKind::Spawn(Box::new(call), name), ty)
+                t(TKind::Spawn(Box::new(call), name, work), ty)
             }
             ExprKind::MakeChan(Some(element), capacity) => {
                 let ty = annotation(&(format!("chan<{}>", element.0), element.1), &self.names)?;

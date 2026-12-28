@@ -823,7 +823,7 @@ impl Func<'_> {
             TKind::Some(a) => self.expr(a, mode)?,
             // a channel goes on; a task is received once
             TKind::Recv(a) => self.expr(a, if matches!(a.ty, Type::Task(_)) { Mode::Consume } else { Mode::Borrow })?,
-            TKind::Spawn(call, _) => self.expr(call, Mode::Borrow)?,
+            TKind::Spawn(call, ..) => self.expr(call, Mode::Borrow)?,
             TKind::MakeChan(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
             TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
             TKind::Coalesce(a, b) => {
@@ -1060,7 +1060,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         // the call is not made here, but by the task
-        TKind::Spawn(call, _) => children(call),
+        TKind::Spawn(call, ..) => children(call),
         TKind::Wrap(a) | TKind::IsCase(a, ..) | TKind::TypeName(a) => vec![a],
         TKind::CaseEq(a, b) => vec![a, b],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),

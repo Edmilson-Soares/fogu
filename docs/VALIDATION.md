@@ -404,7 +404,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | Pointers in `unsafe` are not checked | `docs/M2.md` |
 | Limit | A reference does not leave the function where it is made: there are no lifetime annotations | `docs/M2.md` |
 | Limit | The compiler reports one error at a time | `tests/compiler/check.rs`, `the_first_error_is_the_one_reported` |
-| Limit | `fogu:http` has no HTTP/2 and no WebSocket; the headers of a message have up to 64 KB and 100 names. `fogu:tls` does not look at the `keyUsage` of a server certificate | `docs/STDLIB.md` |
+| Limit | `fogu:http` has HTTP/2 only with TLS; the only answer that it sends in parts is `http.sse`; the headers of a message have up to 64 KB and 100 names. `fogu:tls` does not look at the `keyUsage` of a server certificate | `docs/STDLIB.md` |
 | Limit | On 32-bit ARM, dates of files after January 2038 are wrong | `README.md` |
 | Limit | The executables of a release are not signed: macOS blocks one that a browser downloaded | `README.md` |
 

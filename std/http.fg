@@ -1,5 +1,5 @@
-// fogu:http - a server and a client of HTTP/1.1, also with TLS (fogu:tls). Bodies are text.
-// Reading and writing the messages is in Rust (`network/http.rs`), over the connections of fogu:net/tcp.
+// fogu:http - a server and a client of HTTP/1.1, and of HTTP/2 when there is TLS (fogu:tls). Bodies are text.
+// Reading and writing the messages is in Rust (`network/http.rs` and `network/http2.rs`), over the connections of fogu:net/tcp.
 
 import * as data from "fogu:json"
 import * as stderr from "fogu:process/stderr"
@@ -30,6 +30,17 @@ extern fn fogu_http_busy(server: int, by: int): int
 extern fn fogu_http_seal(text: str): *u8
 extern fn fogu_http_verifies(message: str): int
 extern fn fogu_http_logged(message: str): *u8
+extern fn fogu_http_switch(id: int): int
+extern fn fogu_http_h2_start(id: int, server: int, most: int)
+extern fn fogu_http_h2_next(id: int, ms: int): int
+extern fn fogu_http_events_start(id: int, stream: int)
+extern fn fogu_http_events_send(id: int, stream: int, text: str, ms: int): int
+extern fn fogu_http_events_open(id: int, stream: int): int
+extern fn fogu_http_events_end(id: int, stream: int)
+extern fn fogu_http_h2_answer(id: int, stream: int, body: str, data: u64, what: int)
+extern fn fogu_http_h2_end(id: int, ms: int)
+extern fn fogu_http_h2_is_quiet(id: int): int
+extern fn fogu_http_h2_ask(id: int, host: str, body: str, data: u64, what: int, head: int, most: int, ms: int): int
 extern fn fogu_tls_warm()
 
 // For `fogu_http_read`.
@@ -103,6 +114,7 @@ export struct Request {
     body: String = ""                       // empty if it has a zero byte: that one is in `data`
     data: bytes
     peer: String = ""
+    version: String = ""                    // "HTTP/1.1", "HTTP/1.0" or "HTTP/2"
 
     header(name: str): String? { return found(&self.headers, name) }
     // The body, whatever it is.
@@ -143,6 +155,12 @@ export struct Response {
     cookies: list<String> = []              // each one as in `Set-Cookie`
     body: String = ""                       // empty if it has a zero byte: that one is in `data`
     data: bytes                             // sent instead of `body`, if it has something
+    version: String = ""                    // of one that a client received: "HTTP/1.1" or "HTTP/2"
+    // Of a 101, as the one of fogu:websocket: what has the connection after it is sent, until this ends.
+    takes: (fn(tcp.Stream))? = nil
+
+    // Of `http.sse`: what sends the events, after the headers, until it returns.
+    events: (fn(&mut Events): error)? = nil
 
     // The body, whatever it is.
     bytes(): bytes { return whole(self.body, &self.data) }
@@ -174,6 +192,94 @@ export fn redirect(to: str): Response {
     let r = empty(302)
     r.headers["location"] = String(to)
     return r
+}
+
+// Events that are sent as they happen (Server-Sent Events), which a page reads with `new EventSource("/news")`:
+//
+//     app.get("/news", fn(req) {
+//         return http.sse(fn(s) {
+//             while s.isOpen() {
+//                 s.send("tick")?
+//                 time.sleep(1s)
+//             }
+//             return nil
+//         }), nil
+//     })
+//
+// The connection closes when `call` returns, and the page asks again; an error, which is not of a client that left,
+// also goes to the log.
+export fn sse(call: fn(&mut Events): error): Response {
+    let r = reply(200, "text/event-stream", "")
+    r.headers["cache-control"] = "no-cache"
+    r.events = call
+    return r
+}
+
+// Only the task of the handler sends: the others give it what to send in a channel.
+export struct Events {
+    app: int = 0
+    conn: int = 0
+    stream: int = 0                         // of HTTP/2, or 0
+    limit: int = 0
+
+    // The text may have several lines. The page receives `message` if the event has no name, and gives back the last
+    // `id` when it connects again, in the header `last-event-id`. It waits while the client does not read, up to the time of the server.
+    send(text: str, event: str = "", id: str = "") {
+        if hasLine(event) || hasLine(id) { return nil, error("the name and the id of an event have one line", "INVALID_ARGUMENT") }
+        let out = ""
+        if event != "" { out += "event: " + event + "\n" }
+        if id != "" { out += "id: " + id + "\n" }
+        push(self, out + lines("data: ", text) + "\n")?
+        return nil, nil
+    }
+    sendJson(value: &data.Json, event: str = "", id: str = "") {
+        self.send(value.stringify(), event, id)?
+        return nil, nil
+    }
+    // What the page does not see. One now and then keeps the connection through proxies that close those that are quiet.
+    comment(text: str) {
+        push(self, lines(": ", text) + "\n")?
+        return nil, nil
+    }
+    // How long the page waits before it connects again.
+    retry(ms: int) {
+        push(self, `retry: ${ms}\n\n`)?
+        return nil, nil
+    }
+    // false after the client left or the server closed.
+    isOpen(): bool {
+        if isClosed(self.app) { return false }
+        unsafe { return fogu_http_events_open(self.conn, self.stream) != 0 }
+    }
+}
+
+fn hasLine(text: str): bool { return text.contains("\n") || text.contains("\r") }
+fn lines(start: str, text: str): String {
+    let out = ""
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") { out += start + line + "\n" }
+    return out
+}
+fn push(s: &Events, text: str) {
+    if isClosed(s.app) { return nil, error("the server is closed", "CLOSED") }
+    unsafe {
+        if fogu_http_events_send(s.conn, s.stream, text, s.limit) == 0 {
+            const text = why()
+            return nil, error(text, text == "timed out" ? "TIMED_OUT" : "CLOSED")
+        }
+    }
+    return nil, nil
+}
+
+fn sendEvents(app: int, conn: int, stream: int, limit: int, call: fn(&mut Events): error) {
+    let s = new Events()
+    s.app = app
+    s.conn = conn
+    s.stream = stream
+    s.limit = limit
+    const err = call(&mut s)
+    if err {
+        if err.code != "CLOSED" && err.code != "TIMED_OUT" { unsafe { stderr.writeLine("http: " + String(fogu_http_logged(err.message))) } }
+    }
 }
 
 // An error for a handler to return: the client receives that status, and `{"error": message}`. Only these
@@ -381,31 +487,113 @@ fn converse(app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut 
             }
             break
         }
-        let req = new Request()
         let close = item(2) == "HTTP/1.0" ? 2 : 0
         unsafe { if fogu_http_persistent() == 0 { close = 1 } }
-        req.method = item(0)
         const target = item(1)
-        unsafe { req.data = fogu_own(fogu_http_body()) }
-        if len(req.data) == 0 { req.body = item(3) }
-        req.peer = String(peer)
-        let none: list<String> = []
-        req.headers = readHeaders(&mut none)
-        let r = new Response()
-        let valid = 0
-        unsafe { valid = fogu_http_target(target) }
+        let req = received(peer)
         busy(app, 1)
-        if valid == 0 { r = explained(400, why()) } else {
-            req.path = item(0)
-            req.query = readPairs(1)
-            const given, err = answers(&mut req)
-            if err { r = failure(err.message) } else { r = given }
+        const r = made(&mut req, target, answers)
+        const takes = r.takes
+        if takes != nil && r.status == 101 {
+            let sent = 0
+            if begin("HTTP/1.1 101 Switching Protocols", &r.headers, &r.cookies) { unsafe { sent = fogu_http_switch(conn.id) } }
+            // `close` of the server does not wait for it
+            busy(app, -1)
+            if sent != 0 { takes(conn.share()) }
+            break
+        }
+        const events = r.events
+        if events != nil && begin(`HTTP/1.1 ${r.status} OK`, &r.headers, &r.cookies) {
+            let sent = 0
+            unsafe { sent = fogu_http_send(conn.id, "", 0, 0, 1) }
+            // `close` of the server does not wait for it either
+            busy(app, -1)
+            if sent != 0 && req.method != "HEAD" { sendEvents(app, conn.id, 0, limit, events) }
+            break
         }
         const goes = respond(conn.id, &r, req.method == "HEAD", isClosed(app) ? 1 : close)
         busy(app, -1)
         if !goes { break }
     }
     conn.close()
+}
+
+// The request that was read, without what comes in its address.
+fn received(peer: str): Request {
+    let req = new Request()
+    req.method = item(0)
+    req.version = item(2)
+    unsafe { req.data = fogu_own(fogu_http_body()) }
+    if len(req.data) == 0 { req.body = item(3) }
+    req.peer = String(peer)
+    let none: list<String> = []
+    req.headers = readHeaders(&mut none)
+    return req
+}
+
+fn made(req: &mut Request, target: str, answers: fn(&mut Request): (Response, error)): Response {
+    let valid = 0
+    unsafe { valid = fogu_http_target(target) }
+    if valid == 0 { return explained(400, why()) }
+    req.path = item(0)
+    req.query = readPairs(1)
+    const r, err = answers(req)
+    if err { return failure(err.message) }
+    return r
+}
+
+// HTTP/2: the requests of a connection come together, and each one is answered in its own task.
+fn converse2(app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
+    conn.setTimeout(limit)
+    const peer = conn.peer()
+    unsafe { fogu_http_h2_start(conn.id, 1, most) }
+    while !isClosed(app) {
+        let stream = 0
+        let refused = 0
+        unsafe {
+            stream = fogu_http_h2_next(conn.id, limit)
+            if stream == 0 { break }
+            refused = fogu_http_status()
+        }
+        busy(app, 1)
+        if refused != 0 {
+            respond2(conn.id, stream, &explained(refused, why()), false)
+            busy(app, -1)
+            continue
+        }
+        const target = item(1)
+        fg answer2(app, conn.id, stream, received(peer), target, limit, answers)
+    }
+    unsafe { fogu_http_h2_end(conn.id, limit) }
+    conn.close()
+}
+
+fn answer2(app: int, id: int, stream: int, given: Request, target: String, limit: int, answers: fn(&mut Request): (Response, error)) {
+    let req = given
+    const r = made(&mut req, target, answers)
+    const events = r.events
+    if events != nil && req.method != "HEAD" && begin(`HTTP/1.1 ${r.status}`, &r.headers, &r.cookies) {
+        unsafe { fogu_http_events_start(id, stream) }
+        busy(app, -1)
+        sendEvents(app, id, stream, limit, events)
+        unsafe { fogu_http_events_end(id, stream) }
+        return
+    }
+    respond2(id, stream, &r, req.method == "HEAD")
+    busy(app, -1)
+}
+
+fn respond2(id: int, stream: int, r: &Response, head: bool) {
+    const what = r.status == 204 || r.status == 304 ? 0 : (head ? 1 : 2)
+    unsafe {
+        if r.status >= 200 && r.status <= 999 && begin(`HTTP/1.1 ${r.status}`, &r.headers, &r.cookies) {
+            fogu_http_h2_answer(id, stream, r.body, fogu_handle(r.data), what)
+            return
+        }
+        stderr.writeLine("http: the answer has a status or a header that is not valid")
+        fogu_http_start("HTTP/1.1 500")
+        fogu_http_h2_answer(id, stream, "", 0, 1)
+    }
 }
 
 fn answersOf(app: int): fn(&mut Request): (Response, error) {
@@ -455,7 +643,7 @@ fn acceptTls(app: int, server: tcp.Server, limit: int) {
 fn serveTls(server: int, start: int, app: int, conn: tcp.Stream, limit: int, most: int, answers: fn(&mut Request): (Response, error)) {
     const s, err = tls.welcome(conn, server, start)
     if err { return }
-    converse(app, s.stream(), limit, most, answers)
+    if (s.alpn ?? "") == "h2" { converse2(app, s.stream(), limit, most, answers) } else { converse(app, s.stream(), limit, most, answers) }
 }
 
 // Every copy of it (`share`) is the same server.
@@ -494,10 +682,10 @@ export struct Server {
         fg accept(self.id, server)
         return nil, nil
     }
-    // The same with https: `app.listenTls("0.0.0.0:443", &new tls.ServerOptions("cert.pem", "key.pem"))`.
+    // The same with https, and with HTTP/2 for who asks for it, unless `alpn` has other protocols: `app.listenTls("0.0.0.0:443", &new tls.ServerOptions("cert.pem", "key.pem"))`.
     listenTls(address: str, options: &tls.ServerOptions) {
         const server = opened(self.id, address)?
-        const _, err = tls.prepare(&server, options)
+        const _, err = tls.prepare(&server, &offered(options))
         if err {
             self.close()
             return nil, err
@@ -520,6 +708,20 @@ export struct Server {
         }
     }
     share(): Server { return serverOf(self.id) }
+}
+
+// HTTP/2 comes first, if nothing else is said.
+fn offered(o: &tls.ServerOptions): tls.ServerOptions {
+    let all = new tls.ServerOptions(o.cert, o.key)
+    all.ca = String(o.ca)
+    all.optionalClient = o.optionalClient
+    all.timeout = o.timeout
+    for name in o.alpn { all.alpn.push(String(name)) }
+    if all.alpn.len() == 0 {
+        all.alpn.push("h2")
+        all.alpn.push("http/1.1")
+    }
+    return all
 }
 
 fn opened(app: int, address: str): (tcp.Server, error) {
@@ -611,6 +813,18 @@ export fn request(method: str, url: str): Call {
 struct Idle {
     address: String = ""                    // and what it trusts
     stream: tcp.Stream = new tcp.Stream()
+    second: bool = false                    // it speaks HTTP/2
+}
+
+// What goes in a request with HTTP/2, besides what `begin` wrote.
+struct Asked {
+    host: String = ""
+    body: String = ""
+    data: bytes
+    what: int = 0
+    head: bool = false
+    most: int = MOST_BODY
+    limit: int = 0                          // -1: only says if the connection is still good
 }
 
 // Keeps its connections open for the next requests. An answer with 4xx or 5xx is not an error.
@@ -631,6 +845,11 @@ export struct Client {
     secure: (fn(tcp.Stream, str, &tls.Options): (tcp.Stream, error))? = nil
     // Starts to read the authorities of the system, while the connection is made.
     warm: (fn())? = nil
+    // Asks for HTTP/2 when there is TLS; the server chooses.
+    http2: bool = true
+    // Does a request with HTTP/2, or, without a request, says if the connection is still good. It is a value for the
+    // same reason as `secure`.
+    second: (fn(int, &Asked): int)? = nil
 
     get(url: str): (Response, error) { return self.send(request("GET", url))?, nil }
     head(url: str): (Response, error) { return self.send(request("HEAD", url))?, nil }
@@ -728,6 +947,7 @@ fn optionsOf(c: &Client, call: &Call): tls.Options {
 fn placeOptions(c: &Client): tls.Options {
     let o = new tls.Options()
     o.ca = String(c.ca)
+    if c.http2 { o.alpn.push("h2") }
     o.alpn.push("http/1.1")
     o.timeout = c.timeout
     return o
@@ -736,7 +956,16 @@ fn placeOptions(c: &Client): tls.Options {
 fn warmTls() { unsafe { fogu_tls_warm() } }
 
 fn startTls(conn: tcp.Stream, address: str, options: &tls.Options): (tcp.Stream, error) {
-    return tls.start(conn, address, options, true)?.stream(), nil
+    const s = tls.start(conn, address, options, true)?
+    if (s.alpn ?? "") == "h2" { unsafe { fogu_http_h2_start(s.conn.id, 0, MOST_BODY) } }
+    return s.stream(), nil
+}
+
+fn ask2(id: int, asked: &Asked): int {
+    unsafe {
+        if asked.limit < 0 { return fogu_http_h2_is_quiet(id) }
+        return fogu_http_h2_ask(id, asked.host, asked.body, fogu_handle(asked.data), asked.what, asked.head ? 1 : 0, asked.most, asked.limit)
+    }
 }
 
 // Open, and with TLS if it is https.
@@ -751,6 +980,15 @@ fn connect(c: &Client, host: str, address: str, withTls: bool, options: &tls.Opt
     return conn, nil
 }
 
+// Does the connection speak HTTP/2, and can it be used?
+fn isGood2(c: &Client, id: int): bool {
+    const second = c.second
+    if second == nil { return false }
+    let asked = new Asked()
+    asked.limit = -1
+    return second(id, &asked) != 0
+}
+
 // One that is kept for this address, or 0.
 fn kept(c: &mut Client, address: str): int {
     let id = 0
@@ -758,7 +996,7 @@ fn kept(c: &mut Client, address: str): int {
     while c.idle.len() > 0 {
         const one = c.idle.pop()
         let quiet = false
-        unsafe { quiet = fogu_http_is_quiet(one.stream.id) != 0 }
+        if one.second { quiet = isGood2(c, one.stream.id) } else { unsafe { quiet = fogu_http_is_quiet(one.stream.id) != 0 } }
         if !quiet {
             one.stream.close()
             continue
@@ -783,6 +1021,7 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
         if reused { conn.id = id } else { conn = connect(c, host, address, withTls, options)? }
         id = 0
         conn.setTimeout(c.timeout)
+        const two = withTls && isGood2(c, conn.id)
         let none: list<String> = []
         let ready = begin(`${method} ${target} HTTP/1.1`, headers, &none)
         let status = 0
@@ -794,10 +1033,31 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
                 return nil, error("the method or a header is not valid")
             }
             const length = body != "" || len(data) > 0 || method == "POST" || method == "PUT" || method == "PATCH"
-            const sent = fogu_http_send(conn.id, body, fogu_handle(data), length ? 2 : 0, 0)
-            const unsent = sent == 0 ? why() : ""
-            // a server can refuse a body before it has all of it: the answer is there
-            status = fogu_http_read(conn.id, method == "HEAD" ? RESPONSE_TO_HEAD : RESPONSE, c.maxBody, c.timeout)
+            let sent = 1
+            let unsent = ""
+            const second = c.second
+            if two && second != nil {
+                let asked = new Asked()
+                asked.host = headers.get("host", host)
+                asked.body = String(body)
+                asked.data = data.clone()
+                asked.what = length ? 2 : 0
+                asked.head = method == "HEAD"
+                asked.most = c.maxBody
+                asked.limit = c.timeout
+                status = second(conn.id, &asked)
+                // the server says that it did not begin to do it
+                if status == 3 && reused {
+                    conn.close()
+                    continue
+                }
+                if status == 3 { status = 0 }
+            } else {
+                sent = fogu_http_send(conn.id, body, fogu_handle(data), length ? 2 : 0, 0)
+                if sent == 0 { unsent = why() }
+                // a server can refuse a body before it has all of it: the answer is there
+                status = fogu_http_read(conn.id, method == "HEAD" ? RESPONSE_TO_HEAD : RESPONSE, c.maxBody, c.timeout)
+            }
             if status != 1 {
                 const problem = sent == 0 ? unsent : (status == 2 ? "the connection ended before the answer" : why())
                 const timedOut = status == 0 && fogu_http_status() == 408
@@ -807,6 +1067,7 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
             }
             let r = new Response()
             r.status = fogu_http_status()
+            r.version = item(2)
             r.data = fogu_own(fogu_http_body())
             if len(r.data) == 0 { r.body = item(3) }
             r.headers = readHeaders(&mut r.cookies)
@@ -814,6 +1075,7 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
                 let idle = new Idle()
                 idle.address = String(place)
                 idle.stream = conn
+                idle.second = two
                 c.idle.push(idle)
             } else { conn.close() }
             return r, nil
@@ -821,11 +1083,34 @@ fn exchange(c: &mut Client, method: str, host: str, address: str, target: str, h
     }
 }
 
-// The requests that begin with `/` go to `base`: `http.client("http://127.0.0.1:8080")`.
-export fn client(base: str): Client {
+// What a client starts with; each one is also a field of it.
+export struct ClientOptions {
+    headers: map<String, String> = {}
+    timeout: int = LIMIT                    // ms
+    maxBody: int = MOST_BODY
+    redirects: int = MOST_REDIRECTS
+    allowDowngrade: bool = false
+    ca: String = ""
+    cert: String = ""
+    key: String = ""
+    http2: bool = true
+}
+
+// The requests that begin with `/` go to `base`: `http.client("http://127.0.0.1:8080", { timeout: 5000 })`.
+export fn client(base: str, options: ClientOptions = new ClientOptions()): Client {
     let c = plain(base)
+    c.headers = options.headers.clone()
+    c.timeout = options.timeout
+    c.maxBody = options.maxBody
+    c.redirects = options.redirects
+    c.allowDowngrade = options.allowDowngrade
+    c.ca = String(options.ca)
+    c.cert = String(options.cert)
+    c.key = String(options.key)
+    c.http2 = options.http2
     c.secure = startTls
     c.warm = warmTls
+    c.second = ask2
     return c
 }
 // A client that refuses https. A program with no other one does not have the code of TLS, which is most of its size.

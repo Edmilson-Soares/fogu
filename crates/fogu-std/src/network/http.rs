@@ -96,19 +96,19 @@ enum Kind {
     Head,
 }
 
-fn is_token(b: &[u8]) -> bool {
+pub(super) fn is_token(b: &[u8]) -> bool {
     !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(c))
 }
-fn is_value(b: &[u8]) -> bool {
+pub(super) fn is_value(b: &[u8]) -> bool {
     b.iter().all(|c| *c == b'\t' || (*c >= b' ' && *c != 0x7F))
 }
-fn trim(b: &[u8]) -> &[u8] {
+pub(super) fn trim(b: &[u8]) -> &[u8] {
     let blank = |c: &u8| *c == b' ' || *c == b'\t';
     let from = b.iter().position(|c| !blank(c)).unwrap_or(b.len());
     let to = b.iter().rposition(|c| !blank(c)).map_or(from, |n| n + 1);
     &b[from..to]
 }
-fn number(b: &[u8]) -> Option<u64> {
+pub(super) fn number(b: &[u8]) -> Option<u64> {
     if b.is_empty() || !b.iter().all(u8::is_ascii_digit) {
         return None;
     }
@@ -433,19 +433,60 @@ pub extern "C" fn fogu_http_read(id: i64, kind: i64, most: i64, ms: i64) -> i64 
         match result {
             Ok(None) => 2,
             Ok(Some(m)) => {
-                let items = ITEMS.get();
-                items.clear();
-                items.extend(m.line.into_iter().chain([m.body]).map(Buffer));
-                items.extend(m.headers.into_iter().flat_map(|(name, value)| [Buffer(name), Buffer(value)]));
+                give_message(m.line, m.body, m.headers);
                 *PERSISTENT.get() = m.persistent;
                 if kind != Kind::Request {
-                    *STATUS.get() = items[0].0.iter().fold(0, |n, c| n * 10 + i64::from(c - b'0'));
+                    *STATUS.get() = ITEMS.get()[0].0.iter().fold(0, |n, c| n * 10 + i64::from(c - b'0'));
                 }
                 1
             }
             Err(e) => problem(e),
         }
     }
+}
+
+/// What the module copies after a message was read.
+pub(super) fn give_message(line: [Vec<u8>; 3], body: Vec<u8>, headers: Vec<(Vec<u8>, Vec<u8>)>) {
+    unsafe {
+        let items = ITEMS.get();
+        items.clear();
+        items.extend(line.into_iter().chain([body]).map(Buffer));
+        items.extend(headers.into_iter().flat_map(|(name, value)| [Buffer(name), Buffer(value)]));
+        *PERSISTENT.get() = true;
+    }
+}
+/// The status and the problem, for HTTP/2; it gives 0.
+pub(super) fn tell(status: i64, why: &str) -> i64 {
+    problem(Fail { status, why: why.into() })
+}
+/// What `fogu_http_start` and `fogu_http_header` wrote.
+pub(super) fn take_out() -> Vec<u8> {
+    std::mem::take(unsafe { OUT.get() })
+}
+
+/// The answer to a request to change the protocol, without a body: its status, or 0 and a problem.
+pub(super) fn read_upgrade(id: i64, ms: i64) -> i64 {
+    let deadline = (ms > 0).then(|| Instant::now() + Duration::from_millis(ms as u64));
+    let read = |c: &mut Connection| {
+        let head = read_head(c, Kind::Response)?.ok_or(Fail { status: 0, why: "the connection ended before the answer".into() })?;
+        parse_head(&head, Kind::Response)
+    };
+    match Connection::new(id, deadline).and_then(|mut c| read(&mut c)) {
+        Ok(m) => {
+            let status = number(&m.line[0]).unwrap_or(0) as i64;
+            give_message(m.line, Vec::new(), m.headers);
+            status
+        }
+        Err(e) => problem(e),
+    }
+}
+
+/// Sends what was begun as the last message of HTTP: after it the connection speaks another protocol.
+#[no_mangle]
+pub extern "C" fn fogu_http_switch(id: i64) -> i64 {
+    let mut out = take_out();
+    out.extend_from_slice(b"connection: Upgrade\r\n\r\n");
+    net::write(id, &out).unwrap_or_else(|p| problem(Fail { status: 0, why: p.text }))
 }
 
 fn problem(e: Fail) -> i64 {
@@ -630,7 +671,7 @@ pub unsafe extern "C" fn fogu_http_verifies(message: Str) -> i64 {
 
 /// Without what looks like a seal: a courtesy, so that a body made from `err.message` is not cluttered with it.
 /// It is not what keeps errors private, which the MAC does.
-fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+pub(super) fn without_seal(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let looks = |at: &[u8]| {
         at.len() >= SEAL && at.starts_with(SEAL_START) && at[SEAL - 1] == SEAL_END
             && at[SEAL_START.len()..SEAL - 1].iter().all(|c| c.is_ascii_hexdigit())

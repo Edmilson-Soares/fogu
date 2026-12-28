@@ -49,6 +49,8 @@ fn expr(e: &Expr) -> String {
         ExprKind::Try(a) => format!("(try {})", expr(a)),
         ExprKind::Recv(a) => format!("(recv {})", expr(a)),
         ExprKind::Fg(a) => format!("(fg {})", expr(a)),
+        ExprKind::Work(a) => format!("(work {})", expr(a)),
+        ExprKind::Is(a, ty) => format!("(is {} {})", expr(a), ty.0),
         ExprKind::MakeChan(ty, size) => {
             let size = size.as_ref().map_or(String::new(), |s| format!(" {}", expr(s)));
             format!("(chan {}{size})", ty_or(ty))
@@ -442,7 +444,6 @@ fn errors_in_statements() {
         ("select { case c: }", "expected `<-`", ":"),
         ("select { default: default: }", "a select has a single default", ":"),
         ("select { case <-timeout(): }", "'timeout' takes one duration", ":"),
-        ("let a: int | str = b", "generic and union types are not supported yet", "|"),
         ("let a: [int; n] = b", "expected the array length", "n"),
         ("let a: int[] = b", "the brackets go before the type: []int, the same as list<int>", "["),
     ];

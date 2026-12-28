@@ -9,6 +9,9 @@ extern fn fogu_sync_take(handle: u64, waits: int): int
 extern fn fogu_sync_give(handle: u64): int
 extern fn fogu_sync_add(handle: u64, by: int): int
 extern fn fogu_sync_wait(handle: u64)
+extern fn fogu_sync_worker_begin(handle: u64): int
+extern fn fogu_sync_worker_close(handle: u64)
+extern fn fogu_sync_worker_waiting(handle: u64): int
 extern fn fogu_sync_change(handle: u64, by: int): int
 
 fn permits(n: int): chan<int> {
@@ -61,6 +64,20 @@ export shared struct Semaphore {
     }
     fn get_available(): int { unsafe { return fogu_sync_count(fogu_handle(self)) } }
     fn get_size(): int { unsafe { return fogu_sync_size(fogu_handle(self)) } }
+}
+
+// A function that runs beside the program, on another core: `w.call(...)` gives it the arguments, and waits for the
+// result while the other tasks go on. One call at a time, in the order in which they came. The compiler makes
+// `call`, which is between `enter` and `leave`, with the types of the function.
+export shared struct Worker {
+    new() { return permits(1) }
+
+    fn enter(): bool { unsafe { return fogu_sync_worker_begin(fogu_handle(self)) == 1 } }
+    fn leave() { unsafe { fogu_sync_give(fogu_handle(self)) } }
+    // The call that runs ends; those that wait, and the next ones, get an error.
+    fn close() { unsafe { fogu_sync_worker_close(fogu_handle(self)) } }
+    fn get_closed(): bool { unsafe { return fogu_sync_size(fogu_handle(self)) == 0 } }
+    fn get_queued(): int { unsafe { return fogu_sync_worker_waiting(fogu_handle(self)) } }
 }
 
 // Calls a function the first time only. The others do not wait for it to end.

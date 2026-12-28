@@ -6,6 +6,7 @@ pub mod csv;
 pub mod json;
 pub mod json_any;
 pub mod math;
+pub mod protobuf;
 pub mod regex;
 pub mod test;
 pub mod time;

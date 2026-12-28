@@ -77,6 +77,46 @@ pub unsafe extern "C" fn fogu_sync_give(h: i64) -> i64 {
     done.into()
 }
 
+// A `sync.Worker` is a lock too: who calls it has it until the answer is there. When it is closed, `most` is 0.
+
+/// The turn of a call, in the order in which they came; 0 if the worker is closed, also while this one waits.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_sync_worker_begin(h: i64) -> i64 {
+    let c = channel(h);
+    c.lock();
+    if c.most > 0 && c.number > 0 {
+        c.number -= 1;
+    } else if c.most > 0 {
+        wait_here(h);
+        c.lock();
+    }
+    let open = c.most > 0;
+    c.unlock();
+    open.into()
+}
+
+/// The call that runs ends as if nothing had happened; those that wait, and the next ones, get 0.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_sync_worker_close(h: i64) {
+    let c = channel(h);
+    c.lock();
+    c.most = 0;
+    while let Some(w) = c.receivers.take() {
+        wake((*w).op, 0);
+    }
+    c.unlock();
+}
+
+/// How many calls wait for their turn.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_sync_worker_waiting(h: i64) -> i64 {
+    let c = channel(h);
+    c.lock();
+    let n = c.receivers.len();
+    c.unlock();
+    n
+}
+
 /// Changes the number, which is never negative: then it gives 0. At zero, those that wait go on.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_sync_add(h: i64, by: i64) -> i64 {
