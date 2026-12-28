@@ -54,12 +54,12 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 |---|---|---|---|---|
 | `tests/m1` | 6 | 0 | 16 (11 at run time; 5 are refused at compile time) | 22 |
 | `tests/m2` | 9, and the 6 of `m1` again | 50 | 0 | 59 |
-| `tests/m3` | 63 | 229 | 13 | 305 |
+| `tests/m3` | 64 | 229 | 13 | 306 |
 | `tests/m4` | 34 | 56 | 8 | 98 |
 | `tests/m5` | 12 | 32 | 2 | 46 |
 | `tests/any` | 33 | 12 | 45 | 90 |
 | `tests/std` | 44 | 28 | 35 | 107 |
-| | 201 | 407 | 119 | 727 |
+| | 202 | 407 | 119 | 728 |
 
 `tests/testlib` has the files that `fogu test` runs, and `tests/regress6` has 303 cases of `any` and of its collector; the two are counted apart.
 
@@ -343,6 +343,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
+| Serious | `make().err.message`, with the error inside a struct that no variable has, read memory that was already freed: 0.9.1 prints an empty text. `f().message` and `f().code` gave the right text and never freed the error, so a program that does it many times grows | the text of an error is inside it, and the compiler did not keep the error until the text was used | in 0.9.2 | `tests/m3/error_temporary` |
+| Minor | `app.close()` of `fogu:http` came back before the port was free: to listen again at once in the same place could fail | the task that accepts connections still had it | in 0.9.2 | `tests/std/http_serve` |
 | Minor | The test of a stack overflow inside `print` could pass without the error being seen: `main` did not wait for the task | the test | 290e29e | `tests/m4/err_stack_print` |
 | Minor | A library of `link` brought TLS into every program on macOS and Windows (about 1.4 MB on macOS) | the question "does the program use TLS" was skipped | a15bddf | `links_c_without_tls_that_is_not_used` (`tests/compiler/packages.rs`) |
 | Minor | `math.round` gave another result on Windows | the C library of the system | 21a8514 | unit test `round_is_exact` (`crates/fogu-std/src/base/math.rs`) |
@@ -367,6 +369,7 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
+| Minor | A function with many variables that are given a second name (`let b = a`, of a list) is slow to check: 0.1 s with 100, 0.7 s with 200 and 6 s with 400, about 8 times for twice as many. 0.9.1 takes the same | open |
 | Minor | `fogu:tls`: when the first connection of a client has to read the authorities of the system slowly, and the server gives less time than that to start TLS, the error is `the other side closed the connection before TLS started`, which does not say why. The client opens the connection first and reads the authorities after. The next connection is right, since they are kept. This is what `tests/std/tls` shows with guarded memory (section 10); no memory is misused | open |
 | Minor | A stack overflow in `main` (not in a task) is not an error of Fôgu, and the two ways of running differ. `fogu run`: exit code 134 with a message of the Rust runtime (`thread 'main' has overflowed its stack`), and what was printed before is kept. `fogu build run`: `program terminated by the system: signal: 11 (SIGSEGV)`, exit code 1, and what was printed and still in the buffer is lost; the executable started by itself ends with 139 and no message. In a task the same overflow is an error of Fôgu with exit code 1. The program: `fn f(n: int): int { const l = [n] return f(n + 1) + l[0] }` | open |
 | Minor | A program that the system ends is reported in two ways: `fogu run` ends with the code of the signal (139) and no message, because the program runs inside the compiler; `fogu build run` writes `program terminated by the system: signal: 11 (SIGSEGV)` and ends with 1 | open |
@@ -390,7 +393,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | A server with TLS under load: the pages that the allocator of the system keeps grew by about 14 KB for each million answers, with no end seen after 14 million, while what the program holds stayed the same (section 12). Only measured on macOS | here |
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
-| Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
+| Limit | A task cannot be ended from outside: `sync.Cancel` asks, and the task has to look | `docs/STDLIB.md` |
 | Limit | Some errors that are not read are still accepted: one that enters a name by assignment, is replaced inside an `if` or a loop, is copied, or is kept in a field. The 12 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
 | Limit | `g += x` on a global text copies it all when `x` calls a function or waits, since `g` is read first and the call may change it. `slice` at random places of a long text that is not only ASCII walks from the nearest of the start, the end and the last place | here |
 | Limit | At most 1000 functions that call one another in a row: `more than 1000 functions call each other in a row` | here |

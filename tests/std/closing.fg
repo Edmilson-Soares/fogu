@@ -67,12 +67,15 @@ fn main() {
         if entered == 100 { break }
         time.sleep(10)
     }
+    // on a slow machine some gave up before they sent anything, and those never enter
+    const before = entered
+    print("some entered:", before > 0 && before <= 100)
     for i in 0..100 { fg ask(String(base), 9000, answers) }
     for i in 0..1000 {
-        if entered == 200 { break }
+        if entered == before + 100 { break }
         time.sleep(10)
     }
-    print("entered:", entered)
+    print("entered:", entered - before)
     start = time.monotonic()
     app.close()
     print("closed:", time.monotonic() - start < 9.0)

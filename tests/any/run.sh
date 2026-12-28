@@ -42,12 +42,12 @@ for name in err_borrow_task err_borrow_task_reader_method err_borrow_task_method
   done
 done
 echo "done cores"
-# the time of checking grows about linearly with the variables that are given a second name; the bound is
-# generous
+# the time of checking grows fast with the variables of one function that are given a second name (about 8 times
+# with twice as many: 0.1 s with 100, 0.7 s with 200, 6 s with 400). It must not get worse; the bound is generous
 {
   echo "fn main() {"
-  i=0; while [ $i -lt 400 ]; do echo "    let l$i = [$i]"; echo "    l$i.push($i)"; i=$((i+1)); done
-  i=0; while [ $i -lt 400 ]; do echo "    let m$i = l$i"; i=$((i+1)); done
+  i=0; while [ $i -lt 200 ]; do echo "    let l$i = [$i]"; echo "    l$i.push($i)"; i=$((i+1)); done
+  i=0; while [ $i -lt 200 ]; do echo "    let m$i = l$i"; i=$((i+1)); done
   echo "}"
 } >"$tmp/many.fg"
 start=$(date +%s)

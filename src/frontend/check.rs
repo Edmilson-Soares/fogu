@@ -4190,7 +4190,7 @@ impl<'a> Checker<'a> {
             ExprKind::Index(object, index) => self.index_of(fr, object, index, e.span, binds)?,
             _ => self.value(fr, e)?,
         };
-        let holds = matches!(v.ty, Type::Struct(..) | Type::Map(..)) || v.ty.element().is_some();
+        let holds = matches!(v.ty, Type::Struct(..) | Type::Map(..) | Type::Error) || v.ty.element().is_some();
         if !holds || is_place(&v) {
             return Ok(v);
         }
@@ -4207,7 +4207,8 @@ impl<'a> Checker<'a> {
         }
         let span = v.span;
         let mut v = v;
-        if is_place(&v) {
+        // the text of an error is inside it
+        if is_place(&v) || matches!(v.kind, TKind::ErrorMessage(_) | TKind::ErrorCode(_)) {
             // the part ends with the whole: what is left is a copy
             v = match v.ty {
                 t if t.is_text() => owned(v),
