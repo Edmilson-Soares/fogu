@@ -75,6 +75,41 @@ export shared struct Once {
     fn get_done(): bool { unsafe { return fogu_sync_count(fogu_handle(self)) == 0 } }
 }
 
+// Asks tasks to stop. Nothing is ended by force: each task sees it where it looks, and returns by itself.
+export shared struct Cancel {
+    new() { return permits(1) }
+
+    // Also when it was already asked.
+    fn cancel() {
+        let first = false
+        unsafe { first = fogu_sync_take(fogu_handle(self), 0) == 1 }
+        if first { close(self) }
+    }
+    fn cancelAfter(ms: int) { fg cancelLater(self, ms) }
+    fn get_cancelled(): bool { unsafe { return fogu_sync_count(fogu_handle(self)) == 0 } }
+    // For `select`: nothing comes from it, and it is closed when it is cancelled.
+    fn get_done(): chan<int> { return self }
+    // Waits until it is cancelled.
+    fn wait() { <-self }
+    // false if it was cancelled before the time passed.
+    fn sleep(ms: int): bool {
+        select {
+            case <-self: return false
+            case <-timeout(ms): return true
+        }
+    }
+}
+
+fn cancelLater(c: chan<int>, ms: int) {
+    select {
+        case <-c: return
+        case <-timeout(ms):
+    }
+    let first = false
+    unsafe { first = fogu_sync_take(fogu_handle(c), 0) == 1 }
+    if first { close(c) }
+}
+
 // The value is in the channel, except for who is using it.
 fn taken(cell) {
     while true {
