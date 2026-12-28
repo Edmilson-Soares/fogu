@@ -9,6 +9,7 @@ pub mod map;
 pub mod memory;
 pub mod number;
 pub mod output;
+pub mod small;
 pub mod sync;
 pub mod system;
 pub mod task;
