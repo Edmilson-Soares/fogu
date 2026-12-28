@@ -57,6 +57,20 @@ pub const METHODS: &[&str] = &[
     "write_u8", "write_i8", "write_u16", "write_i16", "write_u32", "write_i32", "write_i64", "write_f32", "write_f64",
 ];
 
+/// The methods with two words are written in either way: `startsWith` is `starts_with`.
+pub fn method(name: &str) -> &str {
+    let same = |m: &&&str| {
+        let mut upper = false;
+        let camel = m.chars().filter_map(|c| {
+            let c = if std::mem::take(&mut upper) { c.to_ascii_uppercase() } else { c };
+            upper = c == '_';
+            (!upper).then_some(c)
+        });
+        m.contains('_') && camel.eq(name.chars())
+    };
+    METHODS.iter().find(same).copied().unwrap_or(name)
+}
+
 /// The last parameter of its functions is the place of the call, which `modules` adds.
 pub const TEST: &str = "fogu:test";
 

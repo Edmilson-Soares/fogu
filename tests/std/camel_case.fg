@@ -1,0 +1,26 @@
+// the methods that have two words are written in either way
+struct Text {
+    startsWith(a: int): int { return a + 1 }
+    starts_with(a: int): int { return a + 2 }
+}
+struct Log {
+    data: bytes = bytes(4)
+    put() { self.data.writeU8(0, 7) }
+}
+fn main() {
+    print("abc".startsWith("a"), "abc".starts_with("a"), "ab".padStart(4, "-"), "abcb".lastIndexOf("b"), "a ".trimEnd() + "|")
+    print([1, 2].findIndex((x) => x == 2), [1, 2].indexOf(2))
+    let b = bytes(4)
+    b.writeU16(0, 513)
+    print(b.toList(), b.to_list(), b.readU16(0))
+    const t = new Text()
+    print(t.startsWith(1), t.starts_with(1))
+    let l = new Log()
+    l.put()
+    print(l.data)
+    const a: any = "abc"
+    print(a.startsWith("a"), a.starts_with("b"))
+    const c: chan<int> = chan(buffer: 2)
+    c <- 4
+    print(<-c ?? 0)
+}

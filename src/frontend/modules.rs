@@ -346,7 +346,7 @@ fn uses_methods(src: &str, base: usize) -> bool {
         };
         tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
-                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&name.as_str()),
+                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&stdlib::method(name)),
                 // `bytes(text, "hex")`, `parseInt(text)`
                 Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if matches!(name.as_str(), "bytes" | "parseInt" | "parseFloat")),
                 _ => false,
@@ -1041,6 +1041,7 @@ impl Resolver<'_> {
             }
             self.declare(&mut p.name);
         }
+        self.inner_functions(&mut f.body);
         for s in &mut f.body {
             self.stmt(s)?;
         }
@@ -1048,9 +1049,19 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// The functions of a block can be called in all of it, also before where they are.
+    fn inner_functions(&mut self, stmts: &mut [Stmt]) {
+        for s in stmts {
+            if let StmtKind::Fn(f) = &mut s.kind {
+                self.declare(&mut f.name);
+            }
+        }
+    }
+
     /// A block: a new scope, with the variables that it introduces itself.
     fn block(&mut self, stmts: &mut [Stmt], bound: &[&str]) -> R<()> {
         self.scopes.push(bound.iter().map(|s| s.to_string()).collect());
+        self.inner_functions(stmts);
         for s in stmts {
             self.stmt(s)?;
         }
@@ -1068,6 +1079,10 @@ impl Resolver<'_> {
     fn stmt(&mut self, s: &mut Stmt) -> R<()> {
         let span = s.span;
         match &mut s.kind {
+            StmtKind::Fn(f) => {
+                self.function(f, false)?;
+                check::names_of(f, &HashSet::new(), &mut self.inner_names.borrow_mut());
+            }
             StmtKind::Let { name, ty, init, .. } => {
                 self.expr(init)?;
                 if let Some(t) = ty {

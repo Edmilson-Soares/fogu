@@ -1,0 +1,11 @@
+fn grow(l: &mut list<int>): int {
+    l.push(1)
+    return len(l)
+}
+
+fn two(l: &list<int>, n: int): int { return len(l) + n }
+
+fn main() {
+    let l = [1]
+    print(two(&l, grow(&mut l)))
+}

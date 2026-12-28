@@ -1,0 +1,35 @@
+// what the arguments of a call borrow ends with the call: another one of the same statement may borrow it
+fn note(seen: &mut int, x: int): String {
+    *seen += x
+    return `${x}`
+}
+
+fn size(l: &list<int>): int { return len(l) }
+
+fn take(n: int, l: list<int>): int { return n + len(l) }
+
+fn grow(l: &mut list<int>): int {
+    l.push(1)
+    return len(l)
+}
+
+struct Box {
+    parts: bytes = bytes(2)
+    raw = bytes(1)
+    set() {
+        self.parts.write_u8(0, 7)
+        self.raw.fill(3)
+    }
+}
+
+fn main() {
+    let seen = 0
+    print(note(&mut seen, 1), note(&mut seen, 2))
+    print(seen)
+    let l = [1, 2]
+    print(grow(&mut l), size(&l), grow(&mut l) + grow(&mut l))
+    print(take(size(&l), l))
+    let b = new Box()
+    b.set()
+    print(b.parts, b.raw)
+}
