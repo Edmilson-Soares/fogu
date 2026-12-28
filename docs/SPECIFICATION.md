@@ -8,7 +8,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 
 - A program starts in the `fn main() { ... }` of the entry file, with no parameters and no return value. It cannot be called. A bare `return` ends the program; an error that reaches `main` through `?` is printed and the program exits with 1.
 - Without a `main`, the statements at the top level of the entry file are the program ([M5.md](M5.md)).
-- The top level of any other file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`.
+- The top level of any other file only has declarations: `import`, `export`, `struct`, `extern`, `fn`, `let`, `const`. A test file (`*.test.fg`) is the exception: its statements run in order and register its tests, `test("name", fn)` (`fogu:test` in `STDLIB.md`).
 - Top-level variables are initialized before `main` starts: those of the imported modules first, in import order, each module once.
 
 ## Types

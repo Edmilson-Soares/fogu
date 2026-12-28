@@ -1,0 +1,15 @@
+matchers.test.fg
+  ok    equality > toBe
+  ok    equality > toEqual
+  ok    truth and nil > toBeTruthy
+  ok    truth and nil > toBeFalsy
+  ok    truth and nil > toBeNil
+  ok    truth and nil > toBeError
+  ok    kinds and sizes > toBeType
+  ok    kinds and sizes > toContain
+  ok    kinds and sizes > toHaveLength
+  ok    numbers > toBeGreaterThan and toBeLessThan
+  ok    numbers > toBeCloseTo
+  ok    numbers > not not
+
+12 passed, 0 failed

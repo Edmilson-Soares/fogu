@@ -28,12 +28,12 @@ rust_test(
     size = "large",
     srcs = ["scripts/suite.sh"],
     args = [suite],
-    data = [":fogu"] + glob(["tests/m*/**", "tests/any/**", "tests/std/**"]),
+    data = [":fogu"] + glob(["tests/m*/**", "tests/any/**", "tests/std/**", "tests/testlib/**"]),
     env = {"FOGU": "$(rootpath :fogu)", "FOGU_MEMCHECK": "1"},
     timeout = "eternal", # std runs for minutes, and longer where other builds run too
     # `std` measures how late a program wakes: next to m4, which fills every core, it would measure m4
     tags = ["exclusive"] if suite == "std" else [],
-) for suite in ["m1", "m2", "m3", "m4", "m5", "any", "std"]]
+) for suite in ["m1", "m2", "m3", "m4", "m5", "any", "std", "testlib"]]
 
 # these tests read the examples, the bench programs and the programs of m1 to m5 relative to the root (runfiles)
 rust_test(

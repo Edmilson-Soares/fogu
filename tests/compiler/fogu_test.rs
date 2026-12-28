@@ -152,7 +152,7 @@ fn mistakes_are_reported() {
     dir.write("a.fg", "fn main() { }\n");
     fails(&["test", "a.fg"], 2, "ends in .test.fg");
     for (text, message) in [
-        ("fn helper() { }\n", "they are functions called test_"),
+        ("fn helper() { }\n", "write test(\"name\", fn), or functions called test_"),
         ("fn test_a(x: int) { }\n", "'test_a' takes no parameters"),
         ("fn test_a(): int { return 1 }\n", "'test_a' returns no value"),
         ("fn test_a() { }\nfn test_a() { }\n", "'test_a' is already declared"),

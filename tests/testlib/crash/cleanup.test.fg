@@ -1,0 +1,46 @@
+// The cleanup after a test or a hook that ends the process. The next process first runs what the one
+// that ended owes: the rest of the afterEach of its test, and the afterAll of every group that it had
+// entered, inner groups first; then it goes on, with the beforeAll of the groups that still have tests.
+// Each beforeAll that runs has its afterAll. run.sh compares the log with cleanup.log.
+import { test, describe, expect, beforeAll, afterAll, afterEach } from "fogu:test"
+import { fs, process } from "fogu:io"
+
+fn log(s: str) {
+    const path = process.env("FOGU_TESTLIB_LOG") ?? ""
+    if path != "" { const _, _ = fs.append(path, s + "\n") }
+}
+
+beforeAll(() => log("file beforeAll"))
+afterAll(() => log("file afterAll"))
+afterEach(() => log("file afterEach"))
+describe("g", () => {
+    beforeAll(() => log("g beforeAll"))
+    afterAll(() => log("g afterAll"))
+    afterEach(() => log("g afterEach"))
+    test("dies", () => {
+        log("dies")
+        expect(1).toBe(2)
+    })
+    test("after", () => log("after"))
+})
+describe("hooks die", () => {
+    afterEach(() => {
+        log("afterEach dies")
+        expect(3).toBe(4)
+    })
+    afterAll(() => {
+        log("afterAll dies")
+        expect(5).toBe(6)
+    })
+    afterAll(() => log("second afterAll"))
+    test("t", () => log("t"))
+})
+describe("setup", () => {
+    beforeAll(() => {
+        log("beforeAll dies")
+        expect(7).toBe(8)
+    })
+    afterAll(() => log("setup afterAll"))
+    test("u", () => log("u"))
+})
+test("last", () => log("last"))

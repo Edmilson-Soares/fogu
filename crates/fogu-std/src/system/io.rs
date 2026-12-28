@@ -748,6 +748,7 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 pub extern "C" fn fogu_io_exit(code: i64) {
     worker::finish();
     fogu_flush();
+    crate::base::test::exiting(code);
     unsafe { libc::exit((code & 255) as c_int) }
 }
 

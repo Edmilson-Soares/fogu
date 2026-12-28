@@ -1,0 +1,12 @@
+// A test that starts a program which goes on after it, with the same output: the run ends when the process
+// of the tests ends, and not when that program closes the output. run.sh also runs it with
+// FOGU_TEST_NO_FORK, where each run is a new `fogu jit`.
+import { test, expect } from "fogu:test"
+import { process } from "fogu:io"
+
+test("starts a program that goes on", () => {
+    const _, err = process.spawn("sleep", ["3"])
+    expect(err).toBeNil()
+})
+test("then ends the process", () => expect(1).toBe(2))
+test("after them", () => {})

@@ -71,6 +71,11 @@ pub fn function_names(src: &str) -> Vec<String> {
     })
 }
 
+/// Does the top level of this test file register tests, `test("name", fn)`?
+pub fn registers_tests(src: &str) -> bool {
+    on_large_stack(|| lexer::lex(src).and_then(parser::parse).is_ok_and(|p| p.script.is_some()))
+}
+
 /// Everything that can refuse a program; also returns the number of functions.
 fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, seen: &mut Seen) -> Result<(check::TProgram, usize), crate::diag::Diagnostic> {
     let dir = std::path::Path::new(file).parent().unwrap_or(std::path::Path::new(""));
