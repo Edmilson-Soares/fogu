@@ -19,11 +19,16 @@ fn load(name: str): (String, error) {
 
 fn made(kind: str): (int, error) {
     // the code may be made while the program runs
-    return nil, error("made of " + kind, kind.toUpper() + "_" + str(len(kind)))
+    return nil, error("made of " + kind, kind.upper() + "_" + str(len(kind)))
 }
 
 fn through(kind: str): (int, error) {
     const n = made(kind)?
+    return n, nil
+}
+
+fn work(): (int, error) {
+    const n = through("task")?
     return n, nil
 }
 
@@ -37,10 +42,12 @@ fn main() {
     if funds != nil {
         print(funds.message, funds.code, funds.code == "NO_FUNDS")
         print(funds)
-        // a copy keeps it
-        a.last = funds
     }
-    if a.last != nil { print(a.last.code) }
+    a.last = a.take(100)
+    // a copy keeps it
+    const b = a.clone()
+    a.last = nil
+    if b.last != nil { print(b.last.code, b.last.message) }
 
     const _, err = through("disk")
     if err != nil { print(err.message, err.code) }
@@ -69,8 +76,8 @@ fn main() {
     const l: list<any> = [error("a", "A"), error("b")]
     for x in l { print(x.message, x.code == "") }
 
-    const t = fg through("task")
-    const _, late = t.wait()
+    const t = fg work()
+    const _, late = <-t
     if late != nil { print(late.code) }
 
     match funds != nil ? funds.code : "" {

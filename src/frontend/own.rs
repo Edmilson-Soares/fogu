@@ -589,7 +589,7 @@ impl Func<'_> {
         }
         let of = |owners: R<HashSet<usize>>| owners.map_or(View::Temporary, View::Of);
         match &e.kind {
-            TKind::ErrorMessage(o) if is_place(o) => of(self.roots(o)),
+            TKind::ErrorMessage(o) | TKind::ErrorCode(o) if is_place(o) => of(self.roots(o)),
             // view of the text behind a reference: borrows the reference and its targets
             TKind::Deref(r) => of(self.targets(r)),
             // inside a global, the text may be freed by a function

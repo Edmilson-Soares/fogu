@@ -53,6 +53,25 @@ In every 0.9.x the functions of this page keep their name, their types and their
 
 The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. What has to wait there gives the turn to the other tasks: for a connection with `task::wait_system`, and for a call that stops a thread with a `Pool` of `runtime/worker.rs`, which makes it in another one. The native function puts the text in the buffer only when its task is back, so two tasks do not mix theirs. Still missing: closing resources (files, sockets) at the end of a scope.
 
+## The codes of errors
+
+What the system refuses has a `code`, the same on every platform. It is of `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:net`, and of what is written with them.
+
+```
+const text, err = fs.readText("app.json")
+if err != nil {
+    if err.code != "NOT_FOUND" { return err }
+    print("using the defaults")
+}
+```
+
+| | |
+|---|---|
+| files | `NOT_FOUND` `PERMISSION_DENIED` `ALREADY_EXISTS` `IS_A_FOLDER` `NOT_A_FOLDER` `NOT_EMPTY` `NO_SPACE` `READ_ONLY` `OTHER_DEVICE` |
+| network | `CONNECTION_REFUSED` `CONNECTION_RESET` `CONNECTION_ABORTED` `BROKEN_PIPE` `CLOSED` `ADDRESS_IN_USE` `ADDRESS_NOT_AVAILABLE` `UNREACHABLE` `NAME_NOT_RESOLVED` `TIMED_OUT` |
+
+Any other error of the library has the code `""`: only its message says what happened.
+
 ## Text and lists
 
 Methods, with the names of Fogu 0.8; no import. Positions are of characters, and in `slice` a negative one counts from the end.
