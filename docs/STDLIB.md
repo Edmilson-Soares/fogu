@@ -24,9 +24,9 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 ## How stable each module is
 
-In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: 0.9.2 may change the language, and brings what the third column says without breaking the promise above. The notes will say how to go from one to the other.
+In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
 
-| Module | What it does not have | What may change in 0.9.2 |
+| Module | What it does not have | What may change in a later 0.9.x |
 |---|---|---|
 | text, lists, bytes | a position in a text is of a character, and at a random place of a long text that is not ASCII it is not found at once | — |
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
@@ -35,12 +35,12 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
-| `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors: a code besides the message |
-| `fogu:json` | reading a text in parts; changing a text into a struct | errors: a code besides the message |
+| `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors get a code besides the message |
+| `fogu:json` | reading a text in parts; changing a text into a struct | errors get a code besides the message |
 | `fogu:math` | numbers of any size, matrices | — |
-| `fogu:net` | sockets of a file (Unix) | errors: a code besides the message |
+| `fogu:net` | sockets of a file (Unix) | functions are added |
 | `fogu:signal` | on Windows, all but Ctrl+C, Ctrl+Break and the end of the session | — |
-| `fogu:test` | `describe`, `it`, `expect` | those are added, and what there is stays |
+| `fogu:test` | `expect` for durations, mocks, coverage | matchers are added |
 | `fogu:time` | named zones (`America/Sao_Paulo`) | — |
 | `fogu:tls` | the newest one: its functions had less use than the others. It does not look at the `keyUsage` of a server certificate | the options |
 
@@ -1050,7 +1050,7 @@ fn main() {
 | `listeners(name)` `hasListeners(name)` | how many listeners the event has, and whether it has any |
 | `eventNames()` | the events that have listeners, sorted |
 
-- The data is text, because there is no type yet for "any value". More than text goes as JSON: `bus.emit("user", d.stringify())` and, in the listener, `json.parse(data)`. A listener that keeps the data copies it: `String(data)`.
+- The data is text. More than text goes as JSON: `bus.emit("user", d.stringify())` and, in the listener, `json.parse(data)`. A listener that keeps the data copies it: `String(data)`.
 - Any text is a name, also `""`. An event with no listeners is not an error: `emit` gives 0.
 - A function has no identity in Fogu 0.9, so one listener is taken out by its number: `const id = bus.on(...)`, `bus.remove(id)`.
 
@@ -1089,7 +1089,7 @@ The first error ends the `emit`, which returns it with the number of listeners c
 ### Limits
 
 - `emit`, `off`, `remove` and the others look at every listener of every emitter of the program: it is made for hundreds of listeners, not for one per connection of a busy server.
-- An emitter does not take its listeners with it at the end of its scope (nothing in Fogu 0.9 closes at the end of a scope yet): `removeAll()` frees them and what they keep. At the end of the program everything is freed.
+- An emitter does not take its listeners with it at the end of its scope (nothing closes at the end of a scope yet): `removeAll()` frees them and what they keep. At the end of the program everything is freed.
 - A listener that never returns holds the place of the listeners that were taken out after its `emit` started, until the program ends.
 
 ### Differences from Fogu 0.8

@@ -96,7 +96,7 @@ impl Checker<'_> {
             let v = match (&p.ty, item) {
                 (Some(t), _) => {
                     let want = annotation(t, &self.names)?;
-                    self.value_as(fr, a, want)?
+                    if want == Type::Int && p.name == "ms" { self.milliseconds(fr, a)? } else { self.value_as(fr, a, want)? }
                 }
                 (None, Some(t)) => self.value_as(fr, a, t)?,
                 (None, None) => self.value(fr, a)?,

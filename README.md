@@ -4,7 +4,7 @@ Fogu is a statically typed language with inference and ownership, compiled to na
 
     source text -> tokens -> AST -> types and ownership -> Fogu IR (SSA, GVN, SCCP) -> LLVM IR -> object -> executable
 
-A program starts in `fn main()`; the top level of a file only has declarations:
+A program starts in `fn main()`, and the top level of the file then only has declarations. A short one may leave `main` out, and its statements run in order:
 
 ```
 const name = "Fogu"
@@ -23,6 +23,7 @@ The language is in development. What exists today is described by milestone:
 | `docs/M3.md` | structs, lists, maps, errors, optionals, functions as values |
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
+| `docs/DYNAMIC.md` | `any`: objects, and lists and maps with mixed values |
 | `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:cli`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:toml`, `fogu:regex`, `fogu:events`, `fogu:password`, `fogu:jwt`, `fogu:log`, `fogu:csv`, `fogu:sync`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
@@ -38,7 +39,7 @@ Windows:
 
     powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
 
-It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.1` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
+It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.2` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
 
 The rest of this page is for building the compiler from its source.
 

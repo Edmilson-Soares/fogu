@@ -604,6 +604,8 @@ impl Func<'_> {
             TKind::Ternary(_, a, b) => self.view(a).join(self.view(b)),
             // a global `str` is static, and so is the `str` that a function returns (`result`)
             TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
+            // checked where the block gives it: only text written in the program stays a `str`
+            TKind::Block(..) if e.ty == Type::Str => View::Static,
             TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
             // what a task returned
             TKind::Recv(_) => View::Static,

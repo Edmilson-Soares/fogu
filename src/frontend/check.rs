@@ -397,6 +397,16 @@ fn is_any(name: &str) -> bool {
     matches!(name, "any" | "list" | "map" | "fn")
 }
 
+/// Is every text that `v` may be written in the program? A block of type `str` only has such a value.
+fn is_program_text(v: &TExpr) -> bool {
+    match &v.kind {
+        TKind::Str(_) => true,
+        TKind::Ternary(_, a, b) => is_program_text(a) && is_program_text(b),
+        TKind::Block(..) => v.ty == Type::Str,
+        _ => false,
+    }
+}
+
 fn intern(t: Type) -> &'static Type {
     Box::leak(Box::new(t))
 }
@@ -3060,7 +3070,12 @@ impl<'a> Checker<'a> {
                 if matches!(v.ty, Type::Ref(..)) {
                     return fail("a reference cannot leave the block: give a copy", e.span);
                 }
-                let v = if v.ty == Type::Str { owned(v) } else { own_value(v) };
+                let v = match v.ty {
+                    // the text of the program itself is nobody's: it may leave the block as it is
+                    Type::Str if want == Some(Type::Str) && is_program_text(&v) => v,
+                    Type::Str => owned(v),
+                    _ => own_value(v),
+                };
                 fr.locals[slot].1 = v.ty;
                 out.push(TStmt::Store(Place::Local(slot), v));
             }
@@ -4576,6 +4591,12 @@ impl<'a> Checker<'a> {
         unknown_method("bytes have", name, span)
     }
 
+    /// `sleep(5s)`: the time that the standard library takes, in a parameter `ms`, is in milliseconds.
+    fn milliseconds(&mut self, fr: &mut Frame, e: &Expr) -> R<TExpr> {
+        let v = self.value(fr, e)?;
+        if v.ty == Type::Duration { duration_field(v, "ms", e.span) } else { coerce(v, Type::Int, e.span) }
+    }
+
     fn is_standard(&self, at: Span) -> bool {
         self.prog.standard.iter().any(|s| s.start <= at.start && at.start <= s.end)
     }
@@ -5227,11 +5248,7 @@ impl<'a> Checker<'a> {
                 let standard = self.is_standard(f.span);
                 vals.push(match want {
                     Type::Ref(false, Type::Bytes) if standard => self.bytes_argument(fr, a)?,
-                    // `sleep(5s)`: the time that the standard library takes is in milliseconds
-                    Type::Int if standard && p.name == "ms" => {
-                        let v = self.value(fr, a)?;
-                        if v.ty == Type::Duration { duration_field(v, "ms", a.span)? } else { coerce(v, want, a.span)? }
-                    }
+                    Type::Int if standard && p.name == "ms" => self.milliseconds(fr, a)?,
                     _ => self.value_as(fr, a, want)?,
                 });
                 types.push(want);
