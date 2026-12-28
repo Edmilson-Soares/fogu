@@ -99,6 +99,8 @@ pub enum ExprKind {
     Try(Box<Expr>),
     /// `fg f()` as a value: the handle of the task.
     Fg(Box<Expr>),
+    /// The same for a call of a `sync.Worker`; only the checker writes it.
+    Work(Box<Expr>),
     /// `<-ch`, or `<-t` of a task.
     Recv(Box<Expr>),
     /// `chan<T>(n)` or `chan(n)`.
