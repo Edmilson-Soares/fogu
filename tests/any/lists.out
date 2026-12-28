@@ -1,0 +1,31 @@
+[1, a, true, 2.5, nil, [1], {a: 1}] 7 list
+int 1
+str a
+bool true
+float 2.5
+nil nil
+list [1]
+map {a: 1}
+first 8 true
+more first 2
+[1, 2] {a: 1, b: 2}
+more first 9
+[0, in, a, true, 2.5, nil, [1, 2], {a: 1, b: 2}]
+in [0, a, true, 2.5, nil, [1, 2], {a: 1, b: 2}]
+true true 3 -1
+[1, x, 3] [1, b, 2, c] [b, 2] [1, b]
+1-b-nil 1b
+1 5
+2 y
+[[1, 5], [2, y]]
+[Bo, Ana, Cy] [{age: 31, name: Ana}, {age: 25, name: Cy}]
+[{age: 22, name: Bo}, {age: 25, name: Cy}, {age: 31, name: Ana}]
+[Ana, Bo, Cy]
+{age: 25, name: Cy} true false
+78
+23 {age: 32, name: Ana}
+[{i: 0}, {i: 1}, {i: 2}, end] [map, map, map, str]
+[[0, 0, 0], [0, 1, z]]
+true false true
+[1, a, b, 2]
+[1, c, [...]] 3 true

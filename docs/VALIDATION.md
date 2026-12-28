@@ -28,7 +28,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 |---|---|---|
 | Everything, with Bazel (Linux, macOS) | `scripts/bazel.sh test //...` | 10 targets: the six suites of programs, the tests of the compiler, the unit tests of the compiler and of the runtime, and `handles` (the results of tasks between cores, without the compiler). Add `--nocache_test_results` to be sure that every one runs |
 | Everything, with Cargo | `cargo test` | the unit tests of the compiler, `tests/m1.rs` to `tests/m5.rs` (each calls its `run.sh`) and `tests/compiler`. **Not** `tests/std`, and not the unit tests of `crates/` |
-| One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `std` |
+| One suite of programs | `FOGU=bin/fogu sh tests/m3/run.sh` | `m1` `m2` `m3` `m4` `m5` `any` `std` `testlib` |
 | Unit tests of the compiler | `scripts/bazel.sh test //:unit_tests`, or `cargo test --lib` | 58 `#[test]` in `src/` |
 | Unit tests of the runtime | `scripts/bazel.sh test //crates/fogu-std:unit_tests`, or `cargo test -p fogu-std` | 26 `#[test]` in `crates/fogu-std/src`, 3 of them only for some systems (`network/roots.rs`), and 1 in each of `handles.rs` and `channels.rs` of `crates/fogu-std/tests` |
 | Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 133 tests in the 12 files of `tests/compiler`: 113 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 131: two are only for Unix |
@@ -53,14 +53,17 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 | Suite | Programs that run | Refused by the compiler (`cerr_*`) | End with an error (`err_*`) | Total |
 |---|---|---|---|---|
 | `tests/m1` | 6 | 0 | 16 (11 at run time; 5 are refused at compile time) | 22 |
-| `tests/m2` | 9, and the 6 of `m1` again | 51 | 0 | 60 |
-| `tests/m3` | 45 | 132 | 11 | 188 |
-| `tests/m4` | 33 | 48 | 8 | 89 |
-| `tests/m5` | 10 | 29 | 1 | 40 |
-| `tests/std` | 28 | 18 | 15 | 61 |
-| | 131 | 278 | 51 | 460 |
+| `tests/m2` | 9, and the 6 of `m1` again | 50 | 0 | 59 |
+| `tests/m3` | 73 | 245 | 13 | 331 |
+| `tests/m4` | 34 | 56 | 8 | 98 |
+| `tests/m5` | 12 | 32 | 2 | 46 |
+| `tests/any` | 33 | 12 | 45 | 90 |
+| `tests/std` | 50 | 32 | 35 | 117 |
+| | 217 | 427 | 119 | 763 |
 
-- A program that runs is run 6 times: `jit -O0`, `jit -O2`, `build run -O0`, `build run -O2`, `build run --gvn --sccp -O2` and `build run --no-opt -O0`. Each time the exit code must be 0 and the output equal to its `.out`; from `m2` on, `FOGU_MEMCHECK=1` must also report `fogu: 0 strings live`.
+`tests/testlib` has the files that `fogu test` runs, and `tests/regress6` has 303 cases of `any` and of its collector; the two are counted apart.
+
+- A program that runs is run 6 times (4 in `tests/any`, and then its tasks with 2, 4 and 16 cores): `jit -O0`, `jit -O2`, `build run -O0`, `build run -O2`, `build run --gvn --sccp -O2` and `build run --no-opt -O0`. Each time the exit code must be 0 and the output equal to its `.out`; from `m2` on, `FOGU_MEMCHECK=1` must also report `fogu: 0 strings live`.
 - A `cerr_*` program is compiled once (`jit`; in `std`, `check`): the exit code must be 1 and the text of its `.msg` must be in the errors. The line of the error is not compared. In `m3` and `m5` each line of the `.msg` must be there, and a `.msg` that is missing or empty is a failure.
 - What is checked for `err_*` is different in each suite: the table is in section 3.
 
@@ -340,6 +343,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
 | Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
+| Serious | `make().err.message`, with the error inside a struct that no variable has, read memory that was already freed: 0.9.1 prints an empty text. `f().message` and `f().code` gave the right text and never freed the error, so a program that does it many times grows | the text of an error is inside it, and the compiler did not keep the error until the text was used | in 0.9.2 | `tests/m3/error_temporary` |
+| Minor | `app.close()` of `fogu:http` came back before the port was free: to listen again at once in the same place could fail | the task that accepts connections still had it | in 0.9.2 | `tests/std/http_serve` |
 | Minor | The test of a stack overflow inside `print` could pass without the error being seen: `main` did not wait for the task | the test | 290e29e | `tests/m4/err_stack_print` |
 | Minor | A library of `link` brought TLS into every program on macOS and Windows (about 1.4 MB on macOS) | the question "does the program use TLS" was skipped | a15bddf | `links_c_without_tls_that_is_not_used` (`tests/compiler/packages.rs`) |
 | Minor | `math.round` gave another result on Windows | the C library of the system | 21a8514 | unit test `round_is_exact` (`crates/fogu-std/src/base/math.rs`) |
@@ -360,11 +365,11 @@ Each one was reproduced on 2026-12-27 with the compiler of section 10. None is s
 | | Defect | State |
 |---|---|---|
 | Minor | `*o = v` with `o: &mut T?` is refused: `'*' needs a reference or a pointer, got String?`. Because of it `scripts/flow.py` cannot run: every program that it makes is refused | corrected only on the branch `v09-validation` (e12e55d **with** 1090ec0: the first alone let a function write `nil` through the reference while its caller still believed the check, which is critical; it was found in review and never released) |
-| Minor | After `if c != nil`, with `c` a `T?`, comparing a field of `c` with `nil` is refused: `c.name == nil` gives `this value may be nil: check it with 'if x != nil' first`. `c.name ?? "x"` works. Found while 0.9.1 was checked; 0.9.0 has it too | open, for 0.9.2 |
 | Minor | `cargo test --test compiler` without `--release` ends with a stack overflow on macOS x86_64, in `robust::long_expressions_inside_parentheses_fit_in_the_stack`: code without optimization uses more of the stack. The sources of 0.9.0 do the same. With `--release`, as the compiler is published, the 133 tests pass | open |
 | Minor | In a loop over a map whose keys are `u8`, `i8` or `char`, an index that is calculated is refused: in `for v in m[1 + 1]`, write `m[u8(1 + 1)]` | open |
 | Minor | A source file that is not UTF-8 is an error without a line: `stream did not contain valid UTF-8` | open |
 | Minor | A function with very many variables is slow to compile: 20,000 in 2.2 s | open |
+| Minor | A function with many variables that are given a second name (`let b = a`, of a list) is slow to check: 0.1 s with 100, 0.7 s with 200 and 6 s with 400, about 8 times for twice as many. 0.9.1 takes the same | open |
 | Minor | `fogu:tls`: when the first connection of a client has to read the authorities of the system slowly, and the server gives less time than that to start TLS, the error is `the other side closed the connection before TLS started`, which does not say why. The client opens the connection first and reads the authorities after. The next connection is right, since they are kept. This is what `tests/std/tls` shows with guarded memory (section 10); no memory is misused | open |
 | Minor | A stack overflow in `main` (not in a task) is not an error of Fôgu, and the two ways of running differ. `fogu run`: exit code 134 with a message of the Rust runtime (`thread 'main' has overflowed its stack`), and what was printed before is kept. `fogu build run`: `program terminated by the system: signal: 11 (SIGSEGV)`, exit code 1, and what was printed and still in the buffer is lost; the executable started by itself ends with 139 and no message. In a task the same overflow is an error of Fôgu with exit code 1. The program: `fn f(n: int): int { const l = [n] return f(n + 1) + l[0] }` | open |
 | Minor | A program that the system ends is reported in two ways: `fogu run` ends with the code of the signal (139) and no message, because the program runs inside the compiler; `fogu build run` writes `program terminated by the system: signal: 11 (SIGSEGV)` and ends with 1 | open |
@@ -375,7 +380,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 
 - How the server knows: `http.problem` puts a seal in the text, an HMAC of the status and the message with a key that is new in each process and is never shown. An error that only looks like one (`error("404: users_secret")`, or a seal copied with another message) is internal. `tests/std/http_forge` tries them.
 - What it does not protect: a program that writes something secret in `http.problem`, or answers with `err.message` itself.
-- What is left for 0.9.2: errors with a code and a type, so that this does not travel inside a text. It changes how errors are written, so it does not enter 0.9.0.
+- 0.9.2 gives errors a code, and `fogu:http` does not use it yet: the seal stays as it is, and a code never becomes a status by itself.
 
 ### Limits
 
@@ -388,7 +393,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | A server with TLS under load: the pages that the allocator of the system keeps grew by about 14 KB for each million answers, with no end seen after 14 million, while what the program holds stayed the same (section 12). Only measured on macOS | here |
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
-| Limit | A task cannot be cancelled; there is no `WaitGroup` or `Mutex` | `docs/M4.md` |
+| Limit | A task cannot be ended from outside: `sync.Cancel` asks, and the task has to look | `docs/STDLIB.md` |
 | Limit | Some errors that are not read are still accepted: one that enters a name by assignment, is replaced inside an `if` or a loop, is copied, or is kept in a field. The 12 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
 | Limit | `g += x` on a global text copies it all when `x` calls a function or waits, since `g` is read first and the call may change it. `slice` at random places of a long text that is not only ASCII walks from the nearest of the start, the end and the last place | here |
 | Limit | At most 1000 functions that call one another in a row: `more than 1000 functions call each other in a row` | here |
@@ -399,7 +404,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | Pointers in `unsafe` are not checked | `docs/M2.md` |
 | Limit | A reference does not leave the function where it is made: there are no lifetime annotations | `docs/M2.md` |
 | Limit | The compiler reports one error at a time | `tests/compiler/check.rs`, `the_first_error_is_the_one_reported` |
-| Limit | `fogu:http` has no HTTP/2 and no WebSocket; the headers of a message have up to 64 KB and 100 names. `fogu:tls` does not look at the `keyUsage` of a server certificate | `docs/STDLIB.md` |
+| Limit | `fogu:http` has HTTP/2 only with TLS; the only answer that it sends in parts is `http.sse`; the headers of a message have up to 64 KB and 100 names. `fogu:tls` does not look at the `keyUsage` of a server certificate | `docs/STDLIB.md` |
 | Limit | On 32-bit ARM, dates of files after January 2038 are wrong | `README.md` |
 | Limit | The executables of a release are not signed: macOS blocks one that a browser downloaded | `README.md` |
 

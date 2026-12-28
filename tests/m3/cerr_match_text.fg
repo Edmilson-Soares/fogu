@@ -1,0 +1,13 @@
+// the text of a parameter or of a variable is not the function's to give
+fn pick(n: int, name: str): str {
+    const own = `item ${n}`
+    return match n {
+        0 => "nothing"
+        1 => own
+        _ => name
+    }
+}
+
+fn main() {
+    print(pick(1, "x"))
+}

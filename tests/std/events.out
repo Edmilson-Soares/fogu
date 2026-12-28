@@ -1,0 +1,58 @@
+0 0 false []
+3 true false [a, b]
+3 2 1 0
+order: first:1 once:1 third:1 first:2 third:2 b:3
+2
+true false false false false
+1
+removed: first:5
+2 0 0 [b]
+[b, y, z] 3 0 [] 0
+1 1 1 1
+names: [] [empty name] FÔGU
+100000 [, A, a, ação ✓]
+3 4 1
+2 1 2 2 1
+shared: one same two one same
+false true 1 1 1
+0 0
+1
+global: hello again
+1
+1 2 3 4
+add: adds adds added:2 adds added:3 added:3
+3 2 2
+remove: first removes truetrue last removes falsefalse last
+2 1 1
+itself: stays leaves:true stays
+1 0 1
+1 0 0 []
+off: off:2 clear:4
+2 1
+again: once:outer on:inner 1true on:outer
+1
+deep:  + ++ +++ ++++ +++++
+2
+3
+2 error: nothing to parse nothing to parse
+fails: before parsed:3 after before
+0 error: nothing to parse 30
+forward: before before parsed:4 after
+4 error: only once 3 3
+once: before parsed:1 after before parsed:1 after
+1 error: nothing to parse
+nested: outer before
+4
+2000 2000 2000
+1800 200 200 200 1 1000200
+2 5 0 8
+many: end1 end2 new2 new2 new2
+2000 0 8 1
+800 319600
+2870
+true true 3
+2
+waiting: waits goes on last
+4
+done
+1 0

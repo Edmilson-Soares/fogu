@@ -1,0 +1,9 @@
+fn add(xs: &mut list<int|str|bool>) {
+    xs.push(true)
+}
+
+fn main() {
+    let a: list<int|str> = [1, "a"]
+    add(&mut a)
+    print(a)
+}

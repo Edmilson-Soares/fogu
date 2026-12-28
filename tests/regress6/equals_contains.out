@@ -1,0 +1,19 @@
+contains a
+  a.equals(a)
+true
+contains c
+  c.equals(a)
+  c.equals(b)
+  c.equals(c)
+true
+contains z
+  z.equals(a)
+  z.equals(b)
+  z.equals(c)
+false
+contains in an empty list
+false
+contains with a duplicate
+  b.equals(x)
+  b.equals(b)
+true

@@ -1,0 +1,5 @@
+import * as sync from "fogu:sync"
+fn main() {
+    const name = sync.Atomic("a")
+    name.add(1)
+}

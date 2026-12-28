@@ -1,0 +1,31 @@
+struct Animal {
+    name: String = "?"
+    legs: int = 4
+    who(): String { return `${self.name} ${self.sound()} ${self.legs}` }
+    sound(): String { return "..." }
+    rename(n: str) { self.name = String(n) }
+    each(l: list<int>): list<int> { return l.map((x) => x * self.legs) }
+}
+struct Tail {
+    long: bool = true
+    wag(): str { return self.long ? "wag" : "-" }
+}
+struct Dog {
+    embed Animal
+    embed Tail
+    age: int = 3
+    sound(): String { return "woof" }
+}
+struct Puppy {
+    embed Dog
+    legs: int = 3
+    new(name: str) { self.name = String(name) }
+}
+fn main() {
+    let d = new Dog()
+    d.rename("Rex")
+    print(d.who(), d.age, d.wag())
+    print(new Animal().who())
+    const p = new Puppy("Bit")
+    print(p.who(), p.wag(), p.each([1, 2]), d.each([1, 2]))
+}

@@ -1,0 +1,260 @@
+---- flags, options and arguments
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 2 [] | true 1 true false | 8080 0.5 localhost [] true s
+prod 2 [] | true 1 true true | 8080 0.5 localhost [] true s
+prod 2 [] | true 5 false false | 8080 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 9000 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 9001 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 9002 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 9003 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 9004 0.5 localhost [] true s
+prod 2 [] | true 1 true false | 9005 0.5 localhost [] true s
+prod 2 [] | true 1 true false | 9006 0.5 localhost [] true s
+prod 2 [] | false 0 false false | -1 -2.5 localhost [] true s
+prod 2 [] | false 0 false false | 7 1000.0 localhost [] true s
+prod 2 [] | false 0 false false | 8080 3.0 localhost [] true s
+prod 2 [] | false 0 false false | 8080 0.25 localhost [] true s
+prod 2 [] | false 0 false false | 8080 0.5 example.org [] true a=b
+prod 2 [] | false 0 false false | 8080 0.5  [] true 
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] true --port
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] false s
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] false s
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 8080 0.5 localhost [a, b, c, d] true s
+prod 2 [] | false 0 false false | 2 0.5 localhost [] true s
+prod 5 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 5 [a.txt, b.txt, c.txt] | true 1 false false | 8080 0.5 localhost [] true s
+prod -3 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 3 [-, , ação] | false 0 false false | 8080 0.5 localhost [] true s
+---- after '--' nothing is an option
+prod 3 [-v, --port, --, --help] | false 0 false false | 8080 0.5 localhost [] true s
+prod 3 [] | false 0 false false | 8080 0.5 localhost [] true s
+--prod 2 [] | false 0 false false | 8080 0.5 localhost [] true s
+prod 2 [] | false 0 false false | 8080 0.5 localhost [] true s
+---- the errors
+error: the option '--token' is required
+error: the option '--token' is required
+error: the argument <env> is missing
+error: the option '--token' needs a value
+error: the option '--port' needs a value
+error: the option '-p' needs a value
+error: the option '-p' needs a value
+error: unknown option '--prot'
+error: unknown option '--prot'
+error: unknown option '-x'
+error: unknown option '-x' in '-vxf'
+error: the option '--verbose' takes no value
+error: invalid value 'abc' for '--port': not a whole number
+error: invalid value '8080.0' for '--port': not a whole number
+error: invalid value '' for '--port': not a whole number
+error: invalid value '0x10' for '--port': not a whole number
+error: invalid value ' 80' for '--port': not a whole number
+prod 2 [] | false 0 false false | 9223372036854775807 0.5 localhost [] true s
+error: invalid value '9223372036854775808' for '-p': too large for an int
+prod 2 [] | false 0 false false | -9223372036854775808 0.5 localhost [] true s
+error: invalid value '-9223372036854775809' for '-p': too large for an int
+error: invalid value '12x' for '-p': not a whole number
+error: invalid value 'fast' for '--ratio': not a number
+error: invalid value 'nan' for '--ratio': not a number
+error: invalid value 'inf' for '--ratio': not a number
+error: invalid value '1e999' for '--ratio': too large for a float
+error: invalid value '1,5' for '-r': not a number
+error: invalid value 'maybe' for '--color': not true or false
+error: invalid value 'two' for <replicas>: not a whole number
+prod -5 [] | false 0 false false | 8080 0.5 localhost [] true s
+error: unknown option '--'
+error: unknown option '---'
+error: unknown option '-é'
+---- help and version
+(help) Deploys the app
+
+Usage: deploy [options] <env> [replicas] [files...]
+
+Arguments:
+  <env>       Where to deploy
+  [replicas]  How many copies [default: 2]
+  [files...]  What to send
+
+Options:
+  -v, --verbose        Say more
+  -f, --force          Skip the checks
+  -a, --all
+  -p, --port <int>     The port to listen on [default: 8080]
+  -r, --ratio <float>  How much of it [default: 0.5]
+      --host <text>    The name of the machine [default: localhost]
+  -t, --tag <text>     A tag; it may be repeated
+      --color <bool>   With colours [default: true]
+      --token <text>   The secret (required)
+  -h, --help           Show this help
+  -V, --version        Show the version
+(help) Deploys the app
+
+Usage: deploy [options] <env> [replicas] [files...]
+
+Arguments:
+  <env>       Where to deploy
+  [replicas]  How many copies [default: 2]
+  [files...]  What to send
+
+Options:
+  -v, --verbose        Say more
+  -f, --force          Skip the checks
+  -a, --all
+  -p, --port <int>     The port to listen on [default: 8080]
+  -r, --ratio <float>  How much of it [default: 0.5]
+      --host <text>    The name of the machine [default: localhost]
+  -t, --tag <text>     A tag; it may be repeated
+      --color <bool>   With colours [default: true]
+      --token <text>   The secret (required)
+  -h, --help           Show this help
+  -V, --version        Show the version
+(help) Deploys the app
+
+Usage: deploy [options] <env> [replicas] [files...]
+
+Arguments:
+  <env>       Where to deploy
+  [replicas]  How many copies [default: 2]
+  [files...]  What to send
+
+Options:
+  -v, --verbose        Say more
+  -f, --force          Skip the checks
+  -a, --all
+  -p, --port <int>     The port to listen on [default: 8080]
+  -r, --ratio <float>  How much of it [default: 0.5]
+      --host <text>    The name of the machine [default: localhost]
+  -t, --tag <text>     A tag; it may be repeated
+      --color <bool>   With colours [default: true]
+      --token <text>   The secret (required)
+  -h, --help           Show this help
+  -V, --version        Show the version
+error: unknown option '--nothing'
+(version) deploy 1.2.0
+(version) deploy 1.2.0
+error: unknown option '--help'
+Usage: deploy [options] <env> [replicas] [files...]
+true
+---- commands
+command '': false
+command '': true
+logs: false 10 false '' false
+logs: true 5 true 'web' true
+logs: false 7 false '-web' true
+remote add: false origin -0.5
+command 'remote': false
+remote add: true origin 2.0
+error: unknown option '-q'
+error: unknown command 'log'
+error: unknown command 'remove'
+error: the argument <weight> is missing
+error: invalid value 'heavy' for <weight>: not a number
+error: unexpected argument '2'
+logs: false 10 false '' false
+(help) Usage: tool [options] [command]
+
+Options:
+  -q, --quiet    No output
+  -h, --help     Show this help
+  -V, --version  Show the version
+
+Commands:
+  logs    Shows the logs
+  remote  Manages the remotes
+(help) Shows the logs
+
+Usage: tool logs [options] [service]
+
+Arguments:
+  [service]  Only of this one
+
+Options:
+  -n, --lines <int>  How many lines [default: 10]
+  -f, --follow       Wait for more
+  -h, --help         Show this help
+(help) Manages the remotes
+
+Usage: tool remote [options] [command]
+
+Options:
+  -h, --help  Show this help
+
+Commands:
+  add  Adds one
+(help) Adds one
+
+Usage: tool remote add [options] <name> <weight>
+
+Arguments:
+  <name>    Its name
+  <weight>  Its weight
+
+Options:
+  -h, --help  Show this help
+(version) tool 0.3
+error: unknown option '--version'
+error: unknown option '-V'
+---- names of its own for -h and -V, and no version
+x true true true
+With its own letters
+
+Usage: own [options]
+
+Options:
+  -h, --host <text>  The machine
+  -V, --version      Which one
+      --help         Show this help
+error: the option '--version' takes no value
+Usage: bare [options]
+
+Options:
+  -h, --help  Show this help
+error: unknown option '--version'
+error: unknown option '-V'
+'' ''
+---- numbers by position
+-1.5 true [3, -4, 5] [3.0, -4.0, 5.0] [3, -4, 5] 3
+-0.5 [-0.5] -.5 false [] false
+error: invalid value 'x' for <numbers>: not a whole number
+error: invalid value '2' for <exact>: not true or false
+error: unknown option '-x'
+Adds numbers
+
+Usage: sum [options] <scale> <exact> [numbers...]
+
+Arguments:
+  <scale>       Times this
+  <exact>       No rounding
+  [numbers...]  What to add
+
+Options:
+  -h, --help  Show this help
+true -2
+error: unknown option '-.' in '-1.5'
+false -1
+---- mistakes in the declaration
+error: cli: 'verbose' is declared twice
+error: cli: the short name '-v' is declared twice
+error: cli: the short name of 'verbose' is one character, not 'vv'
+error: cli: the short name of 'verbose' is one character, not '-'
+error: cli: '' is not a name for an option or argument
+error: cli: '--verbose' is not a name for an option or argument
+error: cli: 'a b' is not a name for an option or argument
+error: cli: 'a=b' is not a name for an option or argument
+error: cli: '' is not a name for a command
+error: cli: 'my app' is not a name for a command
+error: cli: the argument 'b' comes after one that may be left out or repeated
+error: cli: the argument 'b' comes after one that may be left out or repeated
+error: cli: the argument 'b' comes after one that may be left out or repeated
+error: cli: the kind of 'a' is cli.TEXT, cli.INT, cli.FLOAT or cli.BOOL
+error: cli: the default of 'a', 'many', is not a whole number
+error: cli: the default of 'a', 'NaN', is not a number
+error: cli: only an option with a value can be required, and 'verbose' is not one
+error: cli: only an option with a value can be required, and 'token' is not one
+error: cli: 'app' has commands, so it has no arguments by position: 'file'
+error: cli: the command 'run' is declared twice
+error: cli: 'verbose' is declared twice
+error: cli: '-run' is not a name for a command
+---- many
+20000 19999 5000

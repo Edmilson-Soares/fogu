@@ -1,0 +1,2 @@
+fn f(a: int, b: int = 1): int { return a + b }
+fn main() { print(f(1, 2, 3)) }

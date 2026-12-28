@@ -8,6 +8,7 @@ true true
 true true
 new text [a, b.txt, safe.txt]
 true true true
+y
 3 olá.txt
 1 0
 true false true

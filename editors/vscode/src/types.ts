@@ -277,10 +277,14 @@ function struct(w: World, name: string, module: string): { name: string; module:
   let found = importedNames(w, module).get(parts[0]!)
   for (const part of parts.slice(1)) found = found?.target ? exportsOf(w, found.target).find((e) => e.name === part) : undefined
   if (found?.kind !== 'struct') return undefined
-  return { name: /struct\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name, module: found.module }
+  return { name: /(?:struct|interface)\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name, module: found.module }
 }
 
-const bare = (type: string) => type.replace(/^[&*]+(mut\s+)?/, '').replace(/\?$/, '').trim()
+/** Without the reference and the `?`. `[]T` is `list<T>`, and in `[]T?` what may be nil is the element. */
+const bare = (type: string): string => {
+  const t = type.replace(/^[&*]+(mut\s+)?/, '').trim()
+  return t.startsWith('[]') ? `list<${t.slice(2).trim()}>` : t.replace(/\?$/, '').trim()
+}
 
 /** What can come after `ref.` */
 export function membersOf(w: World, ref: Ref): Member[] {
@@ -294,8 +298,24 @@ export function membersOf(w: World, ref: Ref): Member[] {
   if (type === 'error') return [{ ...builtin(['message', 'message: str', '']), kind: 'field', type: 'str' }]
   const s = struct(w, type, ref.module)
   if (!s) return []
+  return structMembers(w, s, [])
+}
+
+/** The members of a struct or interface, then those that it has from `embed Other`: its own stay, and of two `embed`, the last. */
+function structMembers(w: World, s: { name: string; module: string }, seen: string[]): Member[] {
   const text = source(w, s.module) ?? ''
-  return declarations(text).filter((d) => d.parent === s.name && d.name !== 'new').map((d) => member(text, s.module, d))
+  const all = declarations(text)
+  const out = all.filter((d) => d.parent === s.name && d.name !== 'new').map((d) => member(text, s.module, d))
+  const d = all.find((d) => d.kind === 'struct' && d.name === s.name)
+  const key = `${s.module}:${s.name}`
+  if (!d || seen.includes(key)) return out
+  const embeds = [...code(text).slice(d.end, d.stop).matchAll(/(?<=[{,;\n]\s*)embed\s+([\p{L}_][\p{L}\p{N}_.]*)/gu)].reverse()
+  for (const [, name] of embeds) {
+    const other = struct(w, name!, s.module)
+    if (!other) continue
+    for (const m of structMembers(w, other, [...seen, key])) if (!out.some((o) => o.name === m.name)) out.push(m)
+  }
+  return out
 }
 
 type Step = { name: string; call: boolean; index: boolean; tries: boolean }
@@ -597,6 +617,28 @@ function forOf(w: World, name: string, at: number, depth: number): Ref | undefin
   return element && !/^map</.test(bare(ref.type)) ? { kind: 'value', type: element, module: ref.module } : undefined
 }
 
+/**
+ * A parameter with an interface, or an element of a list of them: the compiler gives the struct of one call, and
+ * the function may use only what the interface has.
+ */
+function asInterface(w: World, name: string, at: number, depth: number): Ref | undefined {
+  const inside = enclosing(w.text, at)
+  const params = (inside && signature(inside.detail)?.params) || []
+  const isInterface = (type: string): boolean => {
+    const s = struct(w, bare(type).replace(/^list<(.*)>$/, '$1'), w.file)
+    return !!s && declarations(source(w, s.module) ?? '').some((d) => d.name === s.name && /\binterface\s/.test(d.detail))
+  }
+  const typed = params.map((p) => ({ name: bound(p.replace(/^(?:&|mut\s)+/, '')), type: p.slice(p.indexOf(':') + 1).trim(), written: p.includes(':') })).filter((p) => p.written && isInterface(p.type))
+  if (!typed.length) return undefined
+  const param = typed.find((p) => p.name === name)
+  if (param) {
+    const again = bindingsBefore(w.text, at).found.some((b) => b.names.some((n) => bound(n) === name))
+    return again ? undefined : { kind: 'value', type: param.type, module: w.file }
+  }
+  const element = forOf(w, name, at, depth)
+  return element?.kind === 'value' && isInterface(element.type) ? element : undefined
+}
+
 /** The type of a name used at `at`: what the compiler said, or else what is written above it. */
 function refOfName(w: World, name: string, at: number, depth = 0): Ref | undefined {
   // past the first changed line, a name declared again there is not the one the compiler saw above it
@@ -606,6 +648,8 @@ function refOfName(w: World, name: string, at: number, depth = 0): Ref | undefin
     const again = bindingsBefore(w.text, at).found.some((b) => b.at >= from && b.names.some((n) => bound(n) === name))
     if (again) return written(w, name, at, depth)
   }
+  const seen = NAME.test(name) && depth <= 4 ? asInterface(w, name, at, depth) : undefined
+  if (seen) return seen
   const type = typeOf(w, name, at)
   if (type) return { kind: 'value', type, module: w.file, old: w.old }
   return NAME.test(name) ? written(w, name, at, depth) : undefined
@@ -679,7 +723,7 @@ export function describe(w: World, at: number): Member | undefined {
   if (!name || /^\d/.test(name)) return undefined
   if (clean[start - 1] === '.' && clean[start - 2] !== '.') return completions(w, start)?.find((m) => m.name === name)
   const called = /^\s*\(/.test(clean.slice(end))
-  const before = /(?:fn|struct|new)\s+$/.test(clean.slice(Math.max(0, start - 12), start))
+  const before = /(?:fn|struct|interface|embed|new)\s+$/.test(clean.slice(Math.max(0, start - 12), start))
   const declared = topLevel(w).find((m) => m.name === name)
   // a call of a function of the file or an import; or of a local that is a function: `const double = fn(…)`
   const ref = before || (called && declared) ? undefined : refOfName(w, name, start)
@@ -738,7 +782,7 @@ export function callAt(w: World, at: number): { member: Member; argument: number
       if (found.kind !== 'struct') return signature(found.detail) ? { member: found, argument } : undefined
       // `new Name(`: the constructor, shown as `new Name(…)`
       const text = source(w, found.module) ?? ''
-      const declared = /struct\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name
+      const declared = /(?:struct|interface)\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(found.detail)?.[1] ?? found.name
       const make = declarations(text).find((d) => d.parent === declared && d.name === 'new')
       if (!make) return undefined
       const m = member(text, found.module, make)

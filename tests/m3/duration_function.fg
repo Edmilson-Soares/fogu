@@ -1,0 +1,7 @@
+// the type and a function may have the same name
+fn duration(minutes: int): duration { return minutes * 1m }
+
+fn main() {
+    const d: duration = duration(3)
+    print(d, d + 30s)
+}

@@ -1,0 +1,22 @@
+// Class 11: cycles through typed function fields of a struct held in an `any`: the fn field of a nested struct.
+// FOGU_MEMCHECK=1 must say `0 strings live`, and N=20000 (the default) must finish in 2 s (maxtime).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+struct In { f: fn(): any = fn(): any { return nil } }
+struct Out {
+    inner: In = new In()
+    t: String = ""
+    set(f: fn(): any) { self.inner.f = f }
+}
+fn main() {
+    let n = count()
+    for i in 0..n {
+        let o: any = new Out()
+        o.t = "x" + str(i)
+        o.set(fn(): any { return o })
+    }
+    print("done")
+}

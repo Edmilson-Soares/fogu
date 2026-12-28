@@ -1,0 +1,20 @@
+point 3,4 norm 25
+14 4
+box [1, two]
+named box 2
+int 7
+point 1,1 norm 2
+named x 0
+int 5
+point 2,0 norm 4
+3 4
+true
+label
+found 9
+true
+5
+nil
+owned
+[1, 2, 3] 3
+{a: 1, b: 2}
+{a: 1, b: 2}

@@ -1,0 +1,175 @@
+// fogu:events - an emitter of events with names, as in Fogu 0.8: `on`, `once`, `off`, `emit`.
+// All in Fogu. The listeners of every emitter are in lists of this module, and an `EventEmitter` only has
+// the number of its own: so it is shared like a channel (`bus.clone()` is the same emitter), a listener
+// may use the emitter that calls it, and every task that uses one stays on the first core.
+
+// One listener in each position, in the order in which they were added.
+let ids: list<int> = []                 // 0: removed, the place waits to be packed
+let emitters: list<int> = []
+let names: list<String> = []
+let onces: list<bool> = []
+let calls: list<fn(str)> = []
+let checks: list<fn(str): (bool, error)> = []
+let checked: list<bool> = []            // which of the two functions is the listener
+
+let removed = 0
+let emitting = 0
+let lastListener = 0
+let lastEmitter = 0
+
+fn nothing(data: str) { }
+fn passes(data: str): (bool, error) { return true, nil }
+
+fn add(emitter: int, name: str, once: bool, call: fn(str), check: fn(str): (bool, error), isCheck: bool): int {
+    lastListener += 1
+    ids.push(lastListener)
+    emitters.push(emitter)
+    names.push(String(name))
+    onces.push(once)
+    calls.push(call)
+    checks.push(check)
+    checked.push(isCheck)
+    return lastListener
+}
+
+fn drop(at: int) {
+    ids[at] = 0
+    names[at] = ""
+    calls[at] = nothing
+    checks[at] = passes
+    removed += 1
+}
+
+// Takes the removed ones out of the lists. Not while an `emit` walks them.
+fn pack() {
+    if emitting > 0 || removed < 16 || removed * 2 < ids.len() { return }
+    let to = 0
+    for from in 0..ids.len() {
+        if ids[from] == 0 { continue }
+        if to != from {
+            ids[to] = ids[from]
+            emitters[to] = emitters[from]
+            names[to] = String(names[from])
+            onces[to] = onces[from]
+            calls[to] = calls[from]
+            checks[to] = checks[from]
+            checked[to] = checked[from]
+        }
+        to += 1
+    }
+    while ids.len() > to {
+        ids.pop()
+        emitters.pop()
+        names.pop()
+        onces.pop()
+        calls.pop()
+        checks.pop()
+        checked.pop()
+    }
+    removed = 0
+}
+
+fn mine(at: int, emitter: int, name: str): bool { return ids[at] != 0 && emitters[at] == emitter && names[at] == name }
+
+export struct EventEmitter {
+    // which emitter it is; a copy with the same number is the same emitter
+    id: int = 0
+
+    new() {
+        lastEmitter += 1
+        self.id = lastEmitter
+    }
+
+    // Calls `call(data)` each time the event is emitted. The number that comes back is for `remove`.
+    on(name: str, call: fn(str)): int { return add(self.id, name, false, call, passes, false) }
+    // The same, only for the next time.
+    once(name: str, call: fn(str)): int { return add(self.id, name, true, call, passes, false) }
+    // A listener that may fail: its error ends the `emit`, which returns it. The `bool` is not used.
+    onTry(name: str, call: fn(str): (bool, error)): int { return add(self.id, name, false, nothing, call, true) }
+    onceTry(name: str, call: fn(str): (bool, error)): int { return add(self.id, name, true, nothing, call, true) }
+
+    // Takes out one listener, by the number that `on` gave; false if this emitter does not have it.
+    remove(id: int): bool {
+        if id <= 0 { return false }
+        for at in 0..ids.len() {
+            if ids[at] != id { continue }
+            if emitters[at] != self.id { return false }
+            drop(at)
+            pack()
+            return true
+        }
+        return false
+    }
+    // Takes out the listeners of that event; how many.
+    off(name: str): int {
+        let n = 0
+        for at in 0..ids.len() {
+            if !mine(at, self.id, name) { continue }
+            drop(at)
+            n += 1
+        }
+        pack()
+        return n
+    }
+    // Takes out all the listeners of the emitter; how many.
+    removeAll(): int {
+        let n = 0
+        for at in 0..ids.len() {
+            if ids[at] == 0 || emitters[at] != self.id { continue }
+            drop(at)
+            n += 1
+        }
+        pack()
+        return n
+    }
+
+    // Calls the listeners of the event, here and one after the other, in the order in which they were
+    // added; how many were called. The first error of a listener ends it: the next ones are not called.
+    emit(name: str, data: str): (int, error) {
+        let n = 0
+        // what a listener adds is after `end`: it is not called by this emit
+        const end = ids.len()
+        emitting += 1
+        for at in 0..end {
+            if !mine(at, self.id, name) { continue }
+            const isCheck = checked[at]
+            const call = calls[at]
+            const check = checks[at]
+            // before it runs: if it emits the same event, it is not called again
+            if onces[at] { drop(at) }
+            n += 1
+            if !isCheck {
+                call(data)
+                continue
+            }
+            const _, err = check(data)
+            if err {
+                emitting -= 1
+                pack()
+                return n, err
+            }
+        }
+        emitting -= 1
+        pack()
+        return n, nil
+    }
+
+    // How many listeners the event has.
+    listeners(name: str): int {
+        let n = 0
+        for at in 0..ids.len() {
+            if mine(at, self.id, name) { n += 1 }
+        }
+        return n
+    }
+    hasListeners(name: str): bool { return self.listeners(name) > 0 }
+    // The events with listeners, sorted.
+    eventNames(): list<String> {
+        let found: list<String> = []
+        for at in 0..ids.len() {
+            if ids[at] == 0 || emitters[at] != self.id { continue }
+            if !found.contains(names[at]) { found.push(String(names[at])) }
+        }
+        return found.sort()
+    }
+}

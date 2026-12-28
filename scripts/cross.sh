@@ -5,7 +5,7 @@
 # FOGU_RUNNER is a program that runs them, such as qemu-arm.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-names="math bytes io json net http tls https signal time"
+names="math bytes io json net http tls https signal time toml regex events crypto password jwt log csv sync"
 case "${1:-}" in
   build)
     mkdir -p "$3"

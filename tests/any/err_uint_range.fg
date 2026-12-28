@@ -1,0 +1,6 @@
+// an any that goes into a u64: the range is that of u64
+fn main() {
+    let a: any = -1
+    let u: u64 = a
+    print(u)
+}

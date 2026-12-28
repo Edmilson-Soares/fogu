@@ -1,0 +1,13 @@
+import { Greeter, Base, say } from "./lib"
+import * as lib from "./lib"
+struct Mine {
+    embed Base
+    name: String = "mine"
+}
+struct Other {
+    embed lib.Base
+}
+fn twice(g: lib.Greeter): String { return g.greet() + "!" + say(g) }
+fn main() {
+    print(say(new Base()), twice(new Mine()), twice(new Other()))
+}

@@ -1,0 +1,7 @@
+fn bump(l: list<int>) { l.push(9) }
+fn main() {
+    let g = [[1], [2]]
+    bump([3])
+    bump(g[0].clone())
+    print(g)
+}

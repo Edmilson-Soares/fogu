@@ -1,0 +1,13 @@
+import * as sync from "fogu:sync"
+fn hold(mu: sync.Mutex, wg: sync.WaitGroup) {
+    mu.lock()
+    mu.lock()
+    wg.done()
+}
+fn main() {
+    const mu = sync.Mutex()
+    const wg = sync.WaitGroup()
+    wg.add()
+    fg hold(mu, wg)
+    wg.wait()
+}

@@ -1,10 +1,10 @@
 # Fogu - experimental compiler (Rust + Inkwell + LLVM)
 
-Fogu is a statically typed language with inference and ownership, without a garbage collector, compiled to native code.
+Fogu is a statically typed language with inference and ownership, compiled to native code. Typed values need no garbage collector; only programs that use objects (`any`) have a small one, for the cycles between them.
 
     source text -> tokens -> AST -> types and ownership -> Fogu IR (SSA, GVN, SCCP) -> LLVM IR -> object -> executable
 
-A program starts in `fn main()`; the top level of a file only has declarations:
+A program starts in `fn main()`, and the top level of the file then only has declarations. A short one may leave `main` out, and its statements run in order:
 
 ```
 const name = "Fogu"
@@ -23,7 +23,8 @@ The language is in development. What exists today is described by milestone:
 | `docs/M3.md` | structs, lists, maps, errors, optionals, functions as values |
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
-| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:http`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
+| `docs/DYNAMIC.md` | `any`: objects, and lists and maps with mixed values |
+| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:cli`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:toml`, `fogu:regex`, `fogu:events`, `fogu:password`, `fogu:jwt`, `fogu:log`, `fogu:csv`, `fogu:sync`, `fogu:http`, `fogu:websocket`, `fogu:protobuf`, `fogu:grpc`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.
@@ -38,7 +39,7 @@ Windows:
 
     powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
 
-It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.1` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
+It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.2` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
 
 The rest of this page is for building the compiler from its source.
 
@@ -111,6 +112,8 @@ For a Raspberry Pi, compile on your computer and copy the executable, which need
 - for Linux and Windows, the cross compiler of GCC (`x86_64-linux-gnu-gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`);
 - for any of them, if that one is missing, [zig](https://ziglang.org/download), or a C compiler in `FOGU_CC` that compiles for that system.
 
+An executable for Windows has an icon: that of Fôgu, or the one of `"app": { "icon": "..." }` in `fogu.json` (`docs/PACKAGES.md`). Those of macOS and Linux have no place for one, and do not change.
+
 The exit code is 0, or 1 after an error. `FOGU_MEMCHECK=1` makes the program report how many values are still alive when it ends.
 
 The programs in `examples/` declare what they print in comments (`// expect-out:`, one per line) and the exit code (`// expect-exit:`). `scripts/smoke.sh` checks them in JIT and native.
@@ -147,7 +150,8 @@ To build the compiler itself on Windows, in Git Bash, with Rust, the C++ tools o
 
     fogu new hello && cd hello
     fogu run                          # no file: the project says where it starts
-    fogu test                         # the functions test_* of the files *.test.fg
+    fogu test                         # the tests of the files *.test.fg
+    fogu fmt                          # the usual layout: indentation, spaces, blank lines (--check: only say)
     fogu add user/repo@^1.2.0         # a library from GitHub; also any git URL, an archive or ./folder
     fogu --compile                    # dist/hello: the executable to distribute
 

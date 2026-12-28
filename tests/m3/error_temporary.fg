@@ -1,0 +1,39 @@
+// The text of an error that no variable has: it is a copy, and the error is freed.
+
+struct Out { why: error = nil }
+
+fn refuse(what: str): error { return error("no " + what, "E_" + what.upper()) }
+fn plain(what: str): error { return error("no " + what) }
+fn out(): Out {
+    let o = new Out()
+    o.why = refuse("struct")
+    return o
+}
+fn show(text: str): int {
+    print(text)
+    return text.len()
+}
+fn kept(): String { return refuse("kept").message }
+
+fn main() {
+    print(refuse("a").message, refuse("b").code)
+    print(plain("c").message, plain("d").code == "")
+    print("[" + refuse("e").message + "]", `${refuse("f").code}`)
+    print(show(refuse("g").message), refuse("h").message.upper())
+    const m = refuse("i").message
+    const c = refuse("j").code
+    print(m, c, kept())
+    print(out().why.message, out().why.code)
+    for i in 0..3 {
+        const t = i == 1 ? refuse("k").message : "none"
+        print(t, refuse("l").message == "no l")
+    }
+    let all: list<String> = []
+    all.push(refuse("m").message)
+    all.push(String(refuse("n").code))
+    print(all, error("direct").message)
+    match refuse("o").code {
+        "E_O" => print("matched")
+        _ => print("other")
+    }
+}

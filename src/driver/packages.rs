@@ -1571,7 +1571,6 @@ fn library(dir: &Path, home: &Path, name: &str) -> Option<PathBuf> {
 
 /// `fogu name/file.fg`: a file of an installed package.
 pub fn file_of(spec: &str) -> Result<Option<PathBuf>, String> {
-    use crate::frontend::modules::Files;
     let (name, file) = project::split_package(spec);
     let Some(file) = file.filter(|f| project::is_package_name(name) && !f.split('/').any(|part| part == "..")) else { return Ok(None) };
     // a package that is not what its lock says is an error, not a file that does not exist

@@ -1,0 +1,5 @@
+fn main() {
+    let a: int|str = "abc"
+    let b: int|str = a
+    print(len(b))
+}

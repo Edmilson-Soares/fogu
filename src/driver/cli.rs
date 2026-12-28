@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The tag of a release is `v` and this; also in Cargo.toml and Cargo.lock.
-pub(super) const VERSION: &str = "0.9.1";
+pub(super) const VERSION: &str = "0.9.2";
 
 const USAGE: &str = "\
 fogu - experimental compiler (Rust + Inkwell + LLVM)
@@ -42,8 +42,10 @@ USAGE:
     fogu <script> [args]                      run a script of fogu.json (also: fogu run <script>)
     fogu --watch <file.fg> [args]            run it again when a .fg, fogu.json or .env changes. Also an option
                                             of `fogu run`, `fogu check` and `fogu test`
-    fogu test [path]... [-t text] [--timeout 30s]
-                                            run the functions test_* of the files *.test.fg
+    fogu test [path]... [-t text | --filter text] [--timeout 30s]
+                                            run the tests of the files *.test.fg: test(name, fn) and fn test_*()
+    fogu fmt [path]... [--check]              give the files the usual layout: indentation, spaces and blank
+                                            lines (--check: only say which would change)
     fogu --version                            print the version
 
 Inside a project (a folder with fogu.json) the file can be omitted: `fogu run`, `fogu build`, `fogu build run`, `fogu check`.
@@ -393,7 +395,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             args[0] = "<code>".into();
         }
         // `fogu app.fg a -b` is `fogu run app.fg -- a -b`
-        let folder = !COMMANDS.contains(&first.as_str()) && Path::new(&first).is_dir() && (is_path(&first) || !matches!(script(&args), Ok(Some(_))));
+        let folder = !COMMANDS.contains(&first.as_str()) && first != "fmt" && Path::new(&first).is_dir() && (is_path(&first) || !matches!(script(&args), Ok(Some(_))));
         if let Some((project, name, rest)) = start_script(&first, &args[1..]).filter(|_| folder && !watched) {
             return finish(run_script(&project, &name, &rest));
         }
@@ -435,6 +437,16 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
     if args[0] == "test" {
         return match tests::run(&args[1..]) {
             Ok(passed) => ExitCode::from(u8::from(!passed)),
+            Err(e) => {
+                eprintln!("fogu: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    // a script with this name, from before the command existed, goes first
+    if args[0] == "fmt" && !matches!(script(&args), Ok(Some(_))) {
+        return match fmt::run(&args[1..]) {
+            Ok(fine) => ExitCode::from(u8::from(!fine)),
             Err(e) => {
                 eprintln!("fogu: {e}");
                 ExitCode::from(2)
@@ -531,6 +543,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     let start = match &opts.test {
         Some(name) => Start::Test(name),
         None if opts.cmd == "check" && file.ends_with(TEST_FILE) => Start::Tests,
+        // `test("name", fn)` at the top level: they run
+        None if file.ends_with(TEST_FILE) && !opts.library => Start::Suite,
         None if opts.library => Start::Library,
         None => Start::Main,
     };
@@ -611,7 +625,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("run" | "jit", "exe") => {
             // `fogu test` already built them
-            let libraries = native::load(&module, &opts.input, opts.test.is_some())?;
+            let ready = opts.test.is_some() || std::env::var_os("FOGU_TEST_EVENTS").is_some();
+            let libraries = native::load(&module, &opts.input, ready)?;
             for (name, value) in env::load(opts.input.parent().unwrap_or(&opts.input))? {
                 std::env::set_var(name, value);
             }
@@ -621,6 +636,8 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("build", "exe") if !opts.run => {
             let out = executable_name_for(opts.output.clone().unwrap_or_else(|| opts.input.with_extension("")), opts.target);
+            let system = opts.target.map_or(super::target::host(), |t| t.system);
+            super::app::note_if_ignored(super::app::project_of(Some(&opts.input))?.as_ref(), system);
             build_executable_for(&module, opts.opt, opts.target, Some(&opts.input), &out)?;
             eprintln!("wrote {}", out.display());
             Ok(0)

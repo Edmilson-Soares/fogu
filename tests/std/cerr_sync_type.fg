@@ -1,0 +1,3 @@
+import * as sync from "fogu:sync"
+fn f(a: sync.Atomic) { }
+fn main() { f(sync.Atomic(1)) }

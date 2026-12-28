@@ -71,6 +71,25 @@ pub unsafe fn items<'a>(h: i64) -> &'a [i64] {
     if (*l).length == 0 { &[] } else { std::slice::from_raw_parts((*l).items, (*l).length as usize) }
 }
 
+/// A new element at `i`, before those that are there.
+pub unsafe fn insert(h: i64, i: usize, v: i64) {
+    fogu_list_grow(h);
+    let l = h as *mut List;
+    let place = (*l).items.add(i);
+    place.add(1).copy_from(place, (*l).length as usize - 1 - i);
+    *place = v;
+}
+
+/// Takes the element at `i` out.
+pub unsafe fn remove(h: i64, i: usize) -> i64 {
+    let l = h as *mut List;
+    (*l).length -= 1;
+    let place = (*l).items.add(i);
+    let v = *place;
+    place.copy_from(place.add(1), (*l).length as usize - i);
+    v
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fogu_list_len(h: i64) -> i64 {
     (*(h as *const List)).length

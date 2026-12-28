@@ -1,0 +1,5 @@
+fn main() {
+    let x: String? = nil
+    const n = if false { x = "a" 1 } else { 2 }
+    print(n, x.len())
+}

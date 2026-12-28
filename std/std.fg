@@ -1,14 +1,26 @@
 // fogu:std - the whole standard library in one import: std.io.fs, std.net.tcp, std.math...
 // Only what a program uses goes into it.
 
+import * as cli from "fogu:cli"
 import * as crypto from "fogu:crypto"
+import * as csv from "fogu:csv"
+import * as events from "fogu:events"
+import * as grpc from "fogu:grpc"
 import * as http from "fogu:http"
 import * as io from "fogu:io"
 import * as json from "fogu:json"
+import * as jwt from "fogu:jwt"
+import * as log from "fogu:log"
 import * as math from "fogu:math"
 import * as net from "fogu:net"
+import * as password from "fogu:password"
+import * as protobuf from "fogu:protobuf"
+import * as regex from "fogu:regex"
 import * as signal from "fogu:signal"
+import * as sync from "fogu:sync"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
+import * as toml from "fogu:toml"
+import * as websocket from "fogu:websocket"
 
-export { crypto, http, io, json, math, net, signal, time, tls }
+export { cli, crypto, csv, events, grpc, http, io, json, jwt, log, math, net, password, protobuf, regex, signal, sync, time, tls, toml, websocket }

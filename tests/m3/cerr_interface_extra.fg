@@ -1,0 +1,1 @@
+interface A { go() } struct S { x: int = 1 go() { } } fn f(n: A) { print(n.x) } fn main() { f(new S()) }

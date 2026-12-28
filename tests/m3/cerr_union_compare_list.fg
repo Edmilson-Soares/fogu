@@ -1,0 +1,5 @@
+fn main() {
+    let a: list<int>|str = "a"
+    let b: list<int>|str = "b"
+    print(a == b)
+}

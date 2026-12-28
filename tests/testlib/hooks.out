@@ -1,0 +1,9 @@
+  ok    outer > one
+  ok    outer > inner > two
+  ok    outer > three
+  ok    sibling > four
+  ok    state of a group > sees what beforeEach did
+  ok    state of a group > and afterEach undid
+  ok    the order
+
+7 passed, 0 failed

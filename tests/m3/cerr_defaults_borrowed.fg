@@ -1,0 +1,6 @@
+fn eat(x: String): String { return x }
+fn f(a: String, b: str = a) {
+    const z = eat(a)
+    print(b, z)
+}
+fn main() { f("a" + "b") }

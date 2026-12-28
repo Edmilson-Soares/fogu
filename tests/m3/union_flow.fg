@@ -1,0 +1,51 @@
+fn kind(v: int|str|bool): str {
+    return match typeof(v) {
+        "int" => "a number"
+        "str" => "a text"
+        _ => "a flag"
+    }
+}
+
+fn size(v: int|[]int): int {
+    const n = v is int ? v : v.len()
+    return n
+}
+
+fn later(v: str|nil|duration): String {
+    defer print("end")
+    if v is duration { return `${v.ms} ms` }
+    return if v == nil { String("none") } else { String(v) }
+}
+
+fn main() {
+    print(kind(1), kind("a"), kind(true))
+    print(size(4), size([1, 2, 3]))
+    print(later(20ms))
+    print(later("x"))
+    print(later(nil))
+    let x: int|str = 1
+    fn change() { x = "changed" }
+    if x is int {
+        print(x + 1)
+        change()
+    }
+    print(x)
+    while x is str {
+        x = 5
+    }
+    print(x)
+    const c = chan<int|str>(2)
+    c <- 1
+    c <- "b"
+    close(c)
+    for v in c { print(v) }
+    let all: map<str, int|[]str> = { a: 1, b: ["x", "y"] }
+    for k, v in all { print(k, v) }
+    print(whole([1]), whole("w"), whole(nil))
+}
+
+fn whole(v: str|[]int|nil): str|[]int {
+    if v == nil { return [] }
+    if v is []int { return v }
+    return v
+}

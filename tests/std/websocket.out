@@ -1,0 +1,19 @@
+echo:olá
+true <3 bytes: 00 01 ff>
+200000
+echo:{"a":1}
+timed out TIMED_OUT true
+echo:after
+false 1000
+CLOSED
+v1
+blue
+true 3001 bye blue
+true 1009
+426 still http
+ws://server: the server does not accept a WebSocket: it answered 200
+ws://server: the server does not accept a WebSocket: it answered 403
+http://x/: it does not start with ws:// or wss://
+1000
+400
+echo:tls

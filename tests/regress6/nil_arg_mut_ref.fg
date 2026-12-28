@@ -1,0 +1,7 @@
+// Class 9: nil into a written non-optional type must be refused when it compiles (`fogu check`
+// exits 1); a run-time error is not enough. Here: f(nil) for a &mut P parameter
+struct P { n: int = 0 }
+fn f(p: &mut P) { p.n += 1 }
+fn main() {
+    f(nil)
+}

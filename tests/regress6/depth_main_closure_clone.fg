@@ -1,0 +1,24 @@
+// Class 4: a chain of functions, each one keeping the one before, 200000 long, in an `any`: `clone` in main.
+// Expected: it works (freeing, freezing and sending do not recurse, DYNAMIC.md).
+struct N {
+    v: int = 0
+    next = nil
+}
+fn build(n: int): any {
+    let f: any = fn() { return 0 }
+    for i in 0..n {
+        let prev = f
+        f = fn() { return prev }
+    }
+    return f
+}
+fn main() {
+    let head = build(200000)
+    let w = [head]
+    let c = w.clone()
+    head = nil
+    w = nil
+    print(len(c))
+    c = nil
+    print("freed")
+}

@@ -1,0 +1,6 @@
+fn show(s: str, n: int) { print(s, n) }
+fn main() {
+    let s: String? = "a" + "b"
+    fn drop(): int { s = nil return 1 }
+    if s != nil { show(s, drop()) }
+}

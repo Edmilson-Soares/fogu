@@ -1,0 +1,1 @@
+interface A { go() } fn main() { const a = new A() }

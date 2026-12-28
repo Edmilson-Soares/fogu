@@ -18,6 +18,11 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     /// `a ?? b`.
     Coalesce,
 }
@@ -40,6 +45,11 @@ impl BinOp {
             Ge => ">=",
             And => "&&",
             Or => "||",
+            BitAnd => "&",
+            BitOr => "|",
+            BitXor => "^",
+            Shl => "<<",
+            Shr => ">>",
             Coalesce => "??",
         }
     }
@@ -62,6 +72,12 @@ pub enum ExprKind {
     Template(Vec<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    /// `~a`.
+    Flip(Box<Expr>),
+    /// What an arm of `match` gives a name to: a copy of a number, a look at what has an owner.
+    Look(Box<Expr>),
+    /// Statements that give a value; the last one is `Give`.
+    Block(Vec<Stmt>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
@@ -83,6 +99,8 @@ pub enum ExprKind {
     Try(Box<Expr>),
     /// `fg f()` as a value: the handle of the task.
     Fg(Box<Expr>),
+    /// The same for a call of a `sync.Worker`; only the checker writes it.
+    Work(Box<Expr>),
     /// `<-ch`, or `<-t` of a task.
     Recv(Box<Expr>),
     /// `chan<T>(n)` or `chan(n)`.
@@ -92,6 +110,8 @@ pub enum ExprKind {
     CallValue(Box<Expr>, Vec<Expr>),
     /// `fn(x: int): int { ... }`, a function as a value.
     Lambda(Box<Function>),
+    /// `x is T`: the member of a union, or `nil`, that the value is.
+    Is(Box<Expr>, (String, Span)),
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +132,10 @@ pub enum StmtKind {
     /// `for v in start..end`; `v` may be `_`.
     For { var: String, start: Expr, end: Expr, body: Vec<Stmt> },
     Block(Vec<Stmt>),
+    /// `defer f(x)` or `defer { ... }`: for when the function ends.
+    Defer { body: Vec<Stmt>, call: bool },
+    /// The value of an `ExprKind::Block`.
+    Give(Expr),
     Unsafe(Vec<Stmt>),
     /// `*p = v`; `target` is the pointer.
     AssignThrough { target: Expr, op: Option<BinOp>, value: Expr },
@@ -123,6 +147,8 @@ pub enum StmtKind {
     ForIn { index: Option<String>, var: String, list: Expr, body: Vec<Stmt> },
     Break,
     Continue,
+    /// `fn name() { ... }` inside a function.
+    Fn(Box<Function>),
     Return(Option<Expr>),
     /// `return value, error`.
     ReturnPair(Expr, Expr),
@@ -156,6 +182,12 @@ pub struct SelectCase {
 pub struct Param {
     pub name: String,
     pub ty: Option<(String, Span)>,
+    /// The interface in its type, which the checker moves here: it takes any type that satisfies it.
+    pub needs: Option<(String, Span)>,
+    /// What it has when a call does not give it.
+    pub default: Option<Expr>,
+    /// `...xs: int`: a list with the arguments from here on.
+    pub rest: bool,
     pub span: Span,
 }
 
@@ -164,6 +196,8 @@ pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Option<(String, Span)>,
+    /// The same as in a parameter, for what it returns.
+    pub needs: Option<(String, Span)>,
     pub body: Vec<Stmt>,
     /// `(x) => value`: the body is only the `return` of the value.
     pub short: bool,
@@ -174,6 +208,7 @@ pub struct Function {
 pub struct FieldDecl {
     pub name: String,
     pub ty: Option<(String, Span)>,
+    pub needs: Option<(String, Span)>,
     pub default: Option<Expr>,
     pub span: Span,
 }
@@ -182,9 +217,13 @@ pub struct FieldDecl {
 pub struct Struct {
     pub name: String,
     pub fields: Vec<FieldDecl>,
+    /// `embed Other`: it has its fields and methods.
+    pub embeds: Vec<(String, Span)>,
     /// The `new` method.
     pub ctor: Option<Function>,
     pub methods: Vec<Function>,
+    /// A `shared struct`, which is a channel with a name and methods, and whether it is written `Name<T>`.
+    pub shared: Option<bool>,
     pub span: Span,
 }
 
@@ -200,10 +239,14 @@ pub struct Extern {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub structs: Vec<Struct>,
+    /// Their methods have no body.
+    pub interfaces: Vec<Struct>,
     pub externs: Vec<Extern>,
     pub functions: Vec<Function>,
     /// Top-level `let` and `const`; in the linked program, followed by the body of `main`.
     pub main: Vec<Stmt>,
+    /// The first statement at the top level that is not a declaration: the file is itself the program.
+    pub script: Option<Span>,
     pub imports: Vec<Import>,
     pub exports: Vec<Export>,
     /// The text that belongs to the standard modules, in the linked program.
@@ -212,6 +255,8 @@ pub struct Program {
     pub prelude: Option<usize>,
     /// The file of each module: `x$m2` is from the third one.
     pub modules: Vec<String>,
+    /// Where the `{` of each `[]int{1, 2}` starts, for `fogu fmt`.
+    pub list_braces: std::collections::HashSet<usize>,
     /// Names used in the functions without a name: a top-level variable with one of them is a global.
     pub inner_names: std::collections::HashSet<String>,
     /// The `const` of the imported modules: text in them is copied by who reads it, and never moved.
@@ -238,4 +283,17 @@ pub enum Export {
     Local { name: String, exported: String, span: Span },
     /// `export { a as b } from "p"`; with `names` as `None`, `export * from "p"`.
     From { path: String, names: Option<Vec<(String, String)>>, span: Span },
+}
+
+impl Expr {
+    /// Reading it again gives the same, and costs little.
+    pub fn is_simple(&self) -> bool {
+        use ExprKind::*;
+        match &self.kind {
+            Int(_) | Float(_) | Str(_) | Bool(_) | Var(_) | Nil => true,
+            Field(o, _) => o.is_simple(),
+            Index(o, i) => o.is_simple() && i.is_simple(),
+            _ => false,
+        }
+    }
 }

@@ -1,0 +1,1 @@
+interface A { go() } struct S { x: int = 1 go() { self.x += 1 } } fn f(a: &mut A) { a.go() } fn main() { let s = new S() f(s) }

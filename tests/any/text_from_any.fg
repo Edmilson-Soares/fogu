@@ -1,0 +1,9 @@
+fn main() {
+    const l: any = ["a", "b"]
+    let key = ""
+    for i in 0..2 { key = key + l[i] }
+    print(key)
+    let k2 = "x"
+    k2 = l[0]
+    print(k2)
+}

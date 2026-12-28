@@ -1,0 +1,5 @@
+fn f(a: str, n: int): int { return a.len() + n }
+fn main() {
+    let s = "ab".repeat(3)
+    print(f(s, if true { s = "x" 1 } else { 2 }))
+}

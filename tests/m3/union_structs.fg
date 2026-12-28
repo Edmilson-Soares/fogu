@@ -1,0 +1,93 @@
+// Structs, lists, maps and optionals in unions.
+struct Point {
+    x: int = 0
+    y: int = 0
+    new(x: int, y: int) {
+        self.x = x
+        self.y = y
+    }
+    fn norm(): int { return self.x * self.x + self.y * self.y }
+    fn shift(dx: int) { self.x += dx }
+}
+
+struct Named {
+    name: String = ""
+    tags: list<int|str> = []
+    new(name: str) { self.name = String(name) }
+}
+
+fn describe(s: &(Point|Named|int)): String {
+    if s is Point {
+        return `point ${s.x},${s.y} norm ${s.norm()}`
+    }
+    if s is Named {
+        return `named ${s.name} ${len(s.tags)}`
+    }
+    return `int ${s}`
+}
+
+fn bump(p: &mut Point) { p.shift(10) }
+
+fn find(yes: bool): Point|str|nil {
+    if yes {
+        return new Point(9, 9)
+    }
+    return nil
+}
+
+fn main() {
+    let a: Point|Named|int = new Point(3, 4)
+    print(describe(&a))
+    if a is Point {
+        a.shift(1)
+        bump(&mut a)
+        print(a.x, a.y)
+    }
+    let n: Point|Named|int = new Named("box")
+    if n is Named {
+        n.tags.push(1)
+        n.tags.push("two")
+        print(n.name, n.tags)
+    }
+    print(describe(&n))
+    let k: Point|Named|int = 7
+    print(describe(&k))
+    let shapes: list<Point|Named|int> = [new Point(1, 1), new Named("x"), 5]
+    shapes.push(new Point(2, 0))
+    for s in shapes {
+        print(describe(s))
+    }
+    let copy = shapes.clone()
+    copy.pop()
+    print(len(copy), len(shapes))
+    let maybe: Point|str|nil = nil
+    print(maybe == nil)
+    maybe = "label"
+    print(maybe)
+    const found = find(true)
+    if found is Point {
+        print("found", found.x)
+    }
+    print(find(false) == nil)
+    let o: int? = 5
+    let wide: int|str|nil = o
+    print(wide)
+    let none: int? = nil
+    let wide2: int|str|nil = none
+    print(wide2)
+    let text: String? = String("owned")
+    let wide3: int|str|nil = text
+    print(wide3)
+    let lm: list<int>|map<str, int>|str = [1, 2]
+    if lm is list<int> {
+        lm.push(3)
+        print(lm, len(lm))
+    }
+    lm = {a: 1}
+    if lm is map<str, int> {
+        lm["b"] = 2
+        print(lm)
+    }
+    let s: list<int>|map<str, int>|str = lm
+    print(s)
+}

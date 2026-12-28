@@ -1,0 +1,8 @@
+only.test.fg
+  ok    chosen
+  ok    chosen group > inside
+  ok    chosen group > nested > deeper
+  ok    other > chosen inside other
+  skip  skipped > chosen but skipped
+
+4 passed, 0 failed, 1 skipped

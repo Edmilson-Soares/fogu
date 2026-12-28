@@ -1,0 +1,2 @@
+defer print(1)
+fn main() { }

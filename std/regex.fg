@@ -1,0 +1,126 @@
+// fogu:regex - regular expressions that take linear time: no pattern makes a search slow, so there are
+// no backreferences nor lookaround. Positions are of characters, as in the methods of text.
+// The search is in Rust (`base/regex.rs`), which keeps the last patterns compiled: nothing to close.
+
+extern fn fogu_regex_compile(pattern: str): int
+extern fn fogu_regex_problem(): *u8
+extern fn fogu_regex_name(pattern: str, group: int): *u8
+extern fn fogu_regex_test(pattern: str, text: str, whole: int): int
+extern fn fogu_regex_find(pattern: str, text: str, all: int): int
+extern fn fogu_regex_position(index: int, end: int): int
+extern fn fogu_regex_part(index: int, group: int): *u8
+extern fn fogu_regex_named(index: int, name: int): *u8
+extern fn fogu_regex_replace(pattern: str, text: str, by: str, all: int): *u8
+extern fn fogu_regex_split(pattern: str, text: str, limit: int): int
+extern fn fogu_regex_item(index: int): *u8
+extern fn fogu_regex_escape(text: str): *u8
+
+// The fields are for reading.
+export struct Match {
+    text: String = ""
+    start: int = 0
+    end: int = 0                        // the position after the last character
+    groups: list<String> = []           // of each group, from the first one: "" if it took no part
+    named: map<String, String> = {}     // of the groups with a name
+}
+
+// The fields are for reading: a pattern is made with `compile`.
+export struct Regex {
+    source: String = ""
+    groups: int = 0                     // how many groups, not counting the whole match
+    names: list<String> = []            // of the groups that have one, in order
+
+    // Is there a match somewhere in the text?
+    test(text: str): bool { unsafe { return fogu_regex_test(self.source, text, 0) != 0 } }
+    // Does the whole text match?
+    matches(text: str): bool { unsafe { return fogu_regex_test(self.source, text, 1) != 0 } }
+
+    // The first match, or nil.
+    find(text: str): Match? {
+        unsafe {
+            if fogu_regex_find(self.source, text, 0) == 0 { return nil }
+            return taken(self, 0)
+        }
+    }
+    // Every match, one after the other: none is inside another.
+    findAll(text: str): list<Match> {
+        let all: list<Match> = []
+        unsafe {
+            const count = fogu_regex_find(self.source, text, 1)
+            for i in 0..count { all.push(taken(self, i)) }
+        }
+        return all
+    }
+
+    // `by` may have `$1` or `${1}` for a group, `${name}` for one with a name, and `$$` for a `$`.
+    replace(text: str, by: str): String { unsafe { return String(fogu_regex_replace(self.source, text, by, 0)) } }
+    replaceAll(text: str, by: str): String { unsafe { return String(fogu_regex_replace(self.source, text, by, 1)) } }
+
+    // The parts of the text between the matches.
+    split(text: str): list<String> { return parts(self.source, text, 0) }
+    // At most `limit` parts: the last one is the rest of the text.
+    splitN(text: str, limit: int): list<String> { return parts(self.source, text, limit) }
+}
+
+fn taken(re: &Regex, index: int): Match {
+    let m = new Match()
+    unsafe {
+        m.text = String(fogu_regex_part(index, 0))
+        m.start = fogu_regex_position(index, 0)
+        m.end = fogu_regex_position(index, 1)
+        for g in 0..re.groups { m.groups.push(String(fogu_regex_part(index, g + 1))) }
+        let n = 0
+        for name in re.names {
+            m.named[name] = String(fogu_regex_named(index, n))
+            n += 1
+        }
+    }
+    return m
+}
+
+fn parts(pattern: str, text: str, limit: int): list<String> {
+    let all: list<String> = []
+    unsafe {
+        const count = fogu_regex_split(pattern, text, limit)
+        for i in 0..count { all.push(String(fogu_regex_item(i))) }
+    }
+    return all
+}
+
+// The error says where the pattern is wrong.
+export fn compile(pattern: str): (Regex, error) {
+    let re = new Regex()
+    unsafe {
+        const groups = fogu_regex_compile(pattern)
+        if groups < 0 { return nil, error(String(fogu_regex_problem())) }
+        re.source = String(pattern)
+        re.groups = groups
+        for g in 0..groups {
+            const name = String(fogu_regex_name(pattern, g + 1))
+            if len(name) > 0 { re.names.push(name) }
+        }
+    }
+    return re, nil
+}
+
+// With flags for all the pattern: "i" ignores case, "m" makes ^ and $ those of each line, "s" lets
+// `.` be a line end too, "x" lets the pattern have spaces and comments. As `(?flags)` before it.
+export fn compileWith(pattern: str, flags: str): (Regex, error) {
+    if len(flags) == 0 { return compile(pattern)?, nil }
+    for c in flags.chars() {
+        if c != "i" && c != "m" && c != "s" && c != "x" { return nil, error(`invalid regex flags '${flags}': they are of 'imsx'`) }
+    }
+    return compile("(?" + flags + ")" + pattern)?, nil
+}
+
+// A pattern that matches exactly this text.
+export fn escape(text: str): String { unsafe { return String(fogu_regex_escape(text)) } }
+
+// For a pattern that is used once: the same as `compile(pattern)?` and the method.
+export fn test(text: str, pattern: str): (bool, error) { return compile(pattern)?.test(text), nil }
+export fn matches(text: str, pattern: str): (bool, error) { return compile(pattern)?.matches(text), nil }
+export fn find(text: str, pattern: str): (Match?, error) { return compile(pattern)?.find(text), nil }
+export fn findAll(text: str, pattern: str): (list<Match>, error) { return compile(pattern)?.findAll(text), nil }
+export fn replace(text: str, pattern: str, by: str): (String, error) { return compile(pattern)?.replace(text, by), nil }
+export fn replaceAll(text: str, pattern: str, by: str): (String, error) { return compile(pattern)?.replaceAll(text, by), nil }
+export fn split(text: str, pattern: str): (list<String>, error) { return compile(pattern)?.split(text), nil }

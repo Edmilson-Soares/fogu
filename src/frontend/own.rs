@@ -158,7 +158,7 @@ pub fn check(p: &mut TProgram) -> R<()> {
 
 impl Func<'_> {
     fn name(&self, local: usize) -> &str {
-        &self.locals[local].0
+        self.locals.get(local).map_or("the expression around", |l| &l.0)
     }
 
     /// Variable (view or reference) that still borrows from `local`.
@@ -249,6 +249,10 @@ impl Func<'_> {
 
     /// Read of a field or element of `obj`.
     fn part(&mut self, obj: &TExpr, ty: Type, consume: bool, span: Span) -> R<()> {
+        if consume && obj.ty.members().is_some() {
+            return Err(Diagnostic::new("cannot move a value out of a union", span)
+                .with_note("copy text with String(...), or give the whole union"));
+        }
         if consume {
             return Err(Diagnostic::new("cannot move a value out of a field or element", span)
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
@@ -577,12 +581,19 @@ impl Func<'_> {
     }
 
     fn view(&self, e: &TExpr) -> View {
+        match &e.kind {
+            // the names that `typeof` gives
+            TKind::AnyCall("typeof", _) | TKind::TypeName(_) => return View::Static,
+            // what comes out of an `any` is a copy
+            TKind::AnyCall(..) | TKind::FromAny(..) | TKind::ToAny(_) | TKind::Split(_) => return View::Temporary,
+            _ => {}
+        }
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }
         let of = |owners: R<HashSet<usize>>| owners.map_or(View::Temporary, View::Of);
         match &e.kind {
-            TKind::ErrorMessage(o) if is_place(o) => of(self.roots(o)),
+            TKind::ErrorMessage(o) | TKind::ErrorCode(o) if is_place(o) => of(self.roots(o)),
             // view of the text behind a reference: borrows the reference and its targets
             TKind::Deref(r) => of(self.targets(r)),
             // inside a global, the text may be freed by a function
@@ -597,6 +608,8 @@ impl Func<'_> {
             TKind::Ternary(_, a, b) => self.view(a).join(self.view(b)),
             // a global `str` is static, and so is the `str` that a function returns (`result`)
             TKind::Load(Place::Global(_)) | TKind::Str(_) => View::Static,
+            // checked where the block gives it: only text written in the program stays a `str`
+            TKind::Block(..) if e.ty == Type::Str => View::Static,
             TKind::Call(..) | TKind::CallValue(..) | TKind::Extern(..) | TKind::Try(..) => View::Static,
             // what a task returned
             TKind::Recv(_) => View::Static,
@@ -617,8 +630,12 @@ impl Func<'_> {
         match self.state.moved.get(&l) {
             None => Ok(()),
             Some(&at) => {
-                // moved further down, or right here: only a loop gets back to this point
-                let when = if at.start >= span.start { ", in an earlier iteration" } else { "" };
+                // moved further down, or right here: only a loop and a `defer` get back to this point
+                let when = match at.start >= span.start {
+                    true if self.loops.is_empty() => ", before this 'defer' runs",
+                    true => ", in an earlier iteration",
+                    false => "",
+                };
                 let copy = if self.locals[l].1 == Type::String { "; copy it there with String(...)" } else { "" };
                 Err(Diagnostic::new(format!("use of moved value '{}'", self.name(l)), span)
                     .with_note_at(format!("moved at line {{line}}{when}{copy}"), at))
@@ -779,11 +796,34 @@ impl Func<'_> {
                 self.borrowed.remove(local);
                 self.borrowed_mut.remove(local);
             }
+            TKind::Block(body, value) => {
+                // what the expression around it already borrows stays borrowed in its statements
+                let outer = (std::mem::take(&mut self.borrowed), std::mem::take(&mut self.borrowed_mut));
+                let keys = [usize::MAX - 2 * *value, usize::MAX - 2 * *value - 1];
+                self.refs.insert(keys[0], Loan { owners: outer.0.clone(), mutable: false });
+                self.refs.insert(keys[1], Loan { owners: outer.1.clone(), mutable: true });
+                self.stmts(body)?;
+                keys.iter().for_each(|k| drop(self.refs.remove(k)));
+                (self.borrowed, self.borrowed_mut) = outer;
+            }
             TKind::Nil => {}
+            // a list, map or struct goes inside: it is moved as in any other place
+            TKind::ToAny(a) => {
+                let moves = a.ty.inner().is_compound();
+                self.expr(a, if moves { Mode::Consume } else { Mode::Borrow })?;
+            }
+            TKind::FromAny(a, ..) | TKind::Split(a) => self.expr(a, Mode::Borrow)?,
+            TKind::AnyCall(name, args) => {
+                // the others only look at the value
+                let keeps = matches!(*name, "set_field" | "set_index" | "pair");
+                for a in args {
+                    self.expr(a, if keeps && matches!(a.kind, TKind::ToAny(_)) { Mode::Consume } else { Mode::Borrow })?;
+                }
+            }
             TKind::Some(a) => self.expr(a, mode)?,
             // a channel goes on; a task is received once
             TKind::Recv(a) => self.expr(a, if matches!(a.ty, Type::Task(_)) { Mode::Consume } else { Mode::Borrow })?,
-            TKind::Spawn(call, _) => self.expr(call, Mode::Borrow)?,
+            TKind::Spawn(call, ..) => self.expr(call, Mode::Borrow)?,
             TKind::MakeChan(a) | TKind::Close(a) => self.expr(a, Mode::Borrow)?,
             TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => self.expr(a, Mode::Borrow)?,
             TKind::Coalesce(a, b) => {
@@ -794,8 +834,22 @@ impl Func<'_> {
                 self.expr(b, mode)?;
                 self.state.join(&before);
             }
-            TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Try(call, _) => self.expr(call, Mode::Borrow)?,
+            TKind::MakeError(a, code) => {
+                self.expr(a, Mode::Borrow)?;
+                if let Some(code) = code {
+                    self.expr(code, Mode::Borrow)?;
+                }
+            }
+            TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::ErrorCode(a) => self.expr(a, Mode::Borrow)?,
+            TKind::Try(call, deferred, _) => {
+                self.expr(call, Mode::Borrow)?;
+                // the way out: what comes after does not see what it does
+                let here = (self.state.clone(), self.views.clone(), self.refs.clone());
+                let borrowed = (self.borrowed.clone(), self.borrowed_mut.clone());
+                self.stmts(deferred)?;
+                (self.state, self.views, self.refs) = here;
+                (self.borrowed, self.borrowed_mut) = borrowed;
+            }
             TKind::ListNew(items) => {
                 for v in items {
                     let owned = v.ty.is_owned();
@@ -876,12 +930,20 @@ impl Func<'_> {
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
+                let before = (self.borrowed.clone(), self.borrowed_mut.clone());
                 for (a, p) in args.iter_mut().zip(params) {
                     self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                }
+                // the call is over, and its result refers to nothing that it received: what the arguments
+                // borrowed ends here, but not what the statement borrowed before
+                if !matches!(e.ty, Type::Ref(..) | Type::Any) {
+                    (self.borrowed, self.borrowed_mut) = before;
                 }
             }
             TKind::Ternary(c, a, b) => {
                 self.expr(c, Mode::Borrow)?;
+                // what it chooses has a single owner: whoever receives it
+                let mode = if e.ty.is_compound() { Mode::Consume } else { mode };
                 // borrowed on one side and temporary on the other: copy, so that the result
                 // always has the same owner
                 if mode == Mode::Borrow && e.ty == Type::String {
@@ -908,10 +970,16 @@ impl Func<'_> {
                     (self.borrowed, self.borrowed_mut) = before;
                 }
             }
-            TKind::Binary(_, a, b) => {
+            TKind::Binary(_, a, b) | TKind::CaseEq(a, b) => {
                 self.expr(a, Mode::Borrow)?;
                 self.expr(b, Mode::Borrow)?;
             }
+            // the cell owns the member
+            TKind::Wrap(a) => {
+                let owned = a.ty.is_owned();
+                self.expr(a, if owned { Mode::Consume } else { Mode::Borrow })?
+            }
+            TKind::IsCase(a, ..) | TKind::TypeName(a) => self.expr(a, Mode::Borrow)?,
             TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) => self.expr(a, Mode::Borrow)?,
             TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => {}
         }
@@ -956,13 +1024,26 @@ fn uses(e: &TExpr, l: usize) -> bool {
 
 /// Is there a part of `e` that satisfies `hit`?
 pub fn contains(e: &TExpr, hit: &dyn Fn(&TKind) -> bool) -> bool {
+    if let TKind::Block(body, _) | TKind::Try(_, body, _) = &e.kind {
+        if within(body, hit) {
+            return true;
+        }
+    }
     hit(&e.kind) || children(e).into_iter().any(|c| contains(c, hit))
 }
 
-/// The expressions directly inside this one.
+/// The same, in what the statements do.
+fn within(body: &[TStmt], hit: &dyn Fn(&TKind) -> bool) -> bool {
+    let mut found = false;
+    super::cores::statements(body, &mut |part| found |= matches!(part, super::cores::Part::Expr(e) if hit(&e.kind)));
+    found
+}
+
+/// The expressions directly inside this one; not those of the statements of a block.
 pub fn children(e: &TExpr) -> Vec<&TExpr> {
     match &e.kind {
         TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) | TKind::Deref(a) => vec![a],
+        TKind::ToAny(a) | TKind::FromAny(a, ..) | TKind::Split(a) => vec![a],
         TKind::Field(a, _) | TKind::FieldAddr(a, _) | TKind::Pop(a) | TKind::TempRef(a) => vec![a],
         TKind::Index(a, b) | TKind::IndexAddr(a, b) | TKind::Push(a, b) | TKind::Contains(a, b) | TKind::Bind(_, a, b) => vec![a, b],
         TKind::ListNew(v) => v.iter().collect(),
@@ -973,14 +1054,17 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::New(v, c) => v.iter().chain(c.iter().flat_map(|c| &c.1)).collect(),
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
-        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) => args.iter().collect(),
-        TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, _) => vec![a],
+        TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
+        TKind::MakeError(a, code) => std::iter::once(a).chain(code).map(|a| a.as_ref()).collect(),
+        TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::ErrorCode(a) | TKind::Try(a, ..) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         // the call is not made here, but by the task
-        TKind::Spawn(call, _) => children(call),
+        TKind::Spawn(call, ..) => children(call),
+        TKind::Wrap(a) | TKind::IsCase(a, ..) | TKind::TypeName(a) => vec![a],
+        TKind::CaseEq(a, b) => vec![a, b],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil => Vec::new(),
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
     }
 }
 

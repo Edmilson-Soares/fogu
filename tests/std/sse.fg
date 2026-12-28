@@ -1,0 +1,114 @@
+// http.sse: events that are sent as they happen, with HTTP/1.1 and HTTP/2
+import * as certs from "./tls/certs"
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as tcp from "fogu:net/tcp"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+fn routes(app: &http.Server, left: chan<String>) {
+    app.get("/three", fn(req) {
+        const last = String(req.header("last-event-id") ?? "none")
+        let r = http.sse(fn(s) {
+            s.retry(500)?
+            s.send("one")?
+            s.send("two\nlines\r\nand three", "news", "7")?
+            s.comment("quiet")?
+            let value = json.object()
+            value.setInt("n", 3)
+            s.sendJson(&value, "json")?
+            s.send("")?
+            s.send("last: " + last)?
+            const _, bad = s.send("x", "a\nb")
+            print(bad.message, bad.code)
+            return nil
+        })
+        r.headers["x-more"] = "yes"
+        return r, nil
+    })
+    // until the client leaves
+    app.get("/ever", fn(req) {
+        return http.sse(fn(s) {
+            let n = 0
+            while s.isOpen() {
+                // the client can leave after `isOpen` looked
+                const _, gone = s.send(`${n}`)
+                if gone { break }
+                n += 1
+                time.sleep(5)
+            }
+            left <- (n > 1 ? "left after some" : "left at once")
+            return nil
+        }), nil
+    })
+    app.get("/fails", fn(req) {
+        return http.sse(fn(s) {
+            s.send("before")?
+            return error("a secret")
+        }), nil
+    })
+    app.get("/text", fn(req) { return http.text("a text"), nil })
+}
+
+// One request by hand: what arrives until there is `enough`, and then it leaves.
+fn some(address: String, path: String, enough: String): (String, error) {
+    let c = tcp.connect(address)?
+    c.setTimeout(5000)
+    c.write(`GET ${path} HTTP/1.1\r\nhost: x\r\n\r\n`)?
+    let all = ""
+    while !all.contains(enough) {
+        const more = c.read()?
+        if more == nil { break }
+        all += more
+    }
+    c.close()
+    return all, nil
+}
+
+fn main() {
+    const left = chan<String>(4)
+    let app = http.server()
+    routes(&app, left)
+    app.listen("127.0.0.1:0")?
+    const base = "http://" + app.addr()
+
+    let c = http.client(base)
+    const r = c.get("/three")?
+    print(r.status, r.header("content-type"), r.header("cache-control"), r.header("x-more"), r.version)
+    print(r.body)
+    // the client goes on after it
+    print(c.get("/text")?.body)
+    let again = http.request("GET", "/three")
+    again.headers["last-event-id"] = "7"
+    print(c.send(again)?.body.ends_with("data: last: 7\n\n"))
+    print(c.send(http.request("HEAD", "/three"))?.body.len())
+    print(c.get("/fails")?.body.trim())
+
+    print(some(app.addr(), String("/ever"), String("data: 3\n\n"))?.contains("data: 0\n\ndata: 1\n\n"))
+    print(<-left)
+
+    // the same over HTTP/2
+    let safe = http.server()
+    routes(&safe, left)
+    safe.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    let h = http.client("https://" + safe.addr(), { ca: String(certs.root) })
+    const two = h.get("/three")?
+    print(two.version, two.header("content-type"), two.body == r.body)
+    print(h.send(http.request("HEAD", "/three"))?.status, h.get("/text")?.body)
+    h.timeout = 100
+    const _, late = h.get("/ever")
+    print(late.message)
+    print(<-left)
+
+    // closing the server ends them, and does not wait
+    const ends = fg some(app.addr(), String("/ever"), String("never"))
+    time.sleep(100)
+    const start = time.now()
+    app.close()
+    print(<-left, time.now() - start < 3000)
+    const all, _ = <-ends
+    print(all.contains("data: 0\n\n"))
+    c.close()
+    h.close()
+    safe.close()
+}

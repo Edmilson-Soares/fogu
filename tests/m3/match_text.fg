@@ -1,0 +1,28 @@
+// a `match` whose values are written in the program may be returned as `str`
+fn size(n: int): str {
+    return match n {
+        0 => "nothing"
+        1 | 2 | 3 => "a few"
+        n if n > 100 => if n > 1000 { "too many" } else { "a lot" }
+        _ => "some"
+    }
+}
+
+fn word(n: int): str {
+    return if n == 1 {
+        const twice = n * 2
+        if twice > 1 { "one" } else { "none" }
+    } else {
+        "many"
+    }
+}
+
+fn show(s: str) { print(s, len(s)) }
+
+fn main() {
+    for n in [0, 2, 40, 500, 5000] { print(n, size(n)) }
+    print(word(1), word(2))
+    show(match word(1) { "one" => "um", _ => "?" })
+    const kept: str = match size(0) { "nothing" => "nada", _ => "algo" }
+    print(kept)
+}

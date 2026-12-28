@@ -1,0 +1,20 @@
+[1, a, 2, b] 4
+[1, a, 2, b, 3, c]
+a int str
+[zero, a, 2, b, 3, c]
+zero
+a
+2
+b
+3
+c
+5
+c 5
+[zero, a, 2, b, 3] [zero, a, 2, b, 3, 99]
+{a: false, b: true, c: 3} 3 true
+{a: false, c: 3}
+[[1, x], [y, 2, 3]]
+[1, nil, z, nil]
+{1: [1, one]}
+[true, 2, false]
+true true false

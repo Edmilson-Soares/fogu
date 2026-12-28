@@ -1,0 +1,55 @@
+import * as sync from "fogu:sync"
+
+fn worker(id: int, stop: sync.Cancel, out: chan<int>) {
+    defer { out <- id }
+    let turns = 0
+    while stop.sleep(1ms) { turns += 1 }
+    if turns > 100000 { out <- -1 }
+}
+
+fn reader(from: chan<int>, stop: sync.Cancel): int {
+    let sum = 0
+    while true {
+        select {
+            case v = <-from: sum += v ?? 0
+            case <-stop.done: return sum
+        }
+    }
+    return sum
+}
+
+fn waits(stop: sync.Cancel): String {
+    stop.wait()
+    return "asked " + str(stop.cancelled)
+}
+
+fn main() {
+    const stop = sync.Cancel()
+    print(stop.cancelled)
+    const out = chan<int>(8)
+    for i in 1..5 { fg worker(i, stop, out) }
+    const w = fg waits(stop)
+    const from = chan<int>()
+    const r = fg reader(from, stop)
+    from <- 3
+    from <- 4
+    print(stop.sleep(5ms))
+    stop.cancel()
+    stop.cancel()
+    print(stop.cancelled, stop.sleep(1h))
+    print(<-r, <-w)
+    let ids = 0
+    for i in 1..5 { ids += <-out ?? 0 }
+    print(ids)
+
+    const later = sync.Cancel()
+    later.cancelAfter(5)
+    later.cancelAfter(2ms)
+    print(later.sleep(1h), later.cancelled)
+    // one that was asked before its time does not wait for it
+    const before = sync.Cancel()
+    before.cancelAfter(1h)
+    before.cancel()
+    before.wait()
+    print(before.cancelled)
+}

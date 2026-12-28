@@ -2,7 +2,7 @@
   "name": "fogu-lang",
   "displayName": "Fôgu",
   "description": "Fôgu language support: highlighting, errors while typing (fogu check), run and build, types, completion and documentation of the standard modules and of packages, signatures, outline, definitions and snippets.",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "publisher": "microaitec",
   "license": "MIT",
   "icon": "images/icon.png",

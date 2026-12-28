@@ -46,11 +46,12 @@ Without the `import`, the name does not exist. Names use `fogu:` (like `fogu:`),
 | `fogu:io` | files, directories, paths (fs, path), processes, environment |
 | `fogu:net` | TCP and UDP (client and server), integrated into the scheduler |
 | `fogu:stream` | read and write streams with backpressure, common to files, sockets, HTTP and gRPC |
-| `fogu:http` | server and client: HTTP/1.1 **done**, also with TLS (`fogu:tls`); HTTP/2 to do |
+| `fogu:http` | server and client: HTTP/1.1 and, with TLS (`fogu:tls`), HTTP/2, and events (SSE) **done** |
 | `fogu:protobuff` | Protocol Buffers (proto3): encoding, decoding and Fogu code generation from `.proto` |
 | `fogu:grpc` | server and client: unary and streaming in both directions, deadlines, cancellation, statuses |
-| `fogu:cli` | the same style and API as `fogu:cli`: prompts (`input`, `password`, `confirm`, `select`, `multiSelect`), colors and styles, terminal, spinners and bars, tables, arguments (needs lists, structs and errors, M3; and modules, M5) |
-| `fogu:event` | `EventEmitter`: `on`, `once`, `off`, `emit`; connected to streams, channels, HTTP and the other modules (needs generics) |
+| `fogu:cli` | arguments **done** (`docs/STDLIB.md`); to do, in the same style and API as `fogu:cli`: prompts (`input`, `password`, `confirm`, `select`, `multiSelect`), colors and styles, terminal, spinners and bars, tables (needs lists, structs and errors, M3; and modules, M5) |
+| `fogu:events` | `EventEmitter`: `on`, `once`, `off`, `emit`: **done** (`docs/STDLIB.md`), with text as the data; data of any type, and the connection to streams, channels, HTTP and the other modules, need `any` or generics |
+| `fogu:sqlx` | SQL databases like `fogu:sql`: SQLite, PostgreSQL and MySQL/MariaDB by URL (see below) |
 | `fogu:math` | **done** (`docs/STDLIB.md`) |
 | `fogu:time`, `fogu:json` | like the equivalent `fogu:*` |
 
@@ -63,7 +64,7 @@ Requested: `ssh`, `tls`, `password`, `oidc`, `jwt` and others. The API follows t
 | `fogu:crypto` | SHA-2, HMAC, random bytes, hexadecimal and Base64, comparison in constant time | nothing: first, because the others use it |
 | `fogu:password` | Argon2id: hash and verify | `fogu:crypto` |
 | `fogu:jwt` | create and verify; HS256 first, then RS256, ES256 and EdDSA with key sets (JWKS) | `fogu:crypto`, `fogu:json`, `fogu:time`; the public keys, a library |
-| `fogu:log`, `fogu:csv`, `fogu:toml`, `fogu:regex` | like the equivalent `fogu:*` | nothing |
+| `fogu:log`, `fogu:csv`, `fogu:regex` | like the equivalent `fogu:*` | nothing |
 | `fogu:tls` | client and server over `fogu:net`, with the certificates of the system | `fogu:net` with bytes, a library |
 | `fogu:http` with HTTPS, `fogu:websocket` | like the equivalent `fogu:*` | `fogu:tls` |
 | `fogu:oidc` | OpenID Connect client: discovery, code flow with PKCE, verification of the ID token | HTTPS, `fogu:jwt` with public keys |

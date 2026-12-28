@@ -1,0 +1,91 @@
+(?P<user>[\w.]+)@(?P<host>[\w.]+) 2 user,host
+true false true false
+'ana@fogu.dev' 9-21 [ana|fogu.dev] {user=ana host=fogu.dev}
+a (at x.io), b@y.io
+a (at x.io), b (at y.io)
+x.io:a $, y.io:b $
+one|two|three
+1.2@1 3.10@10 2
+'bbb' 2-5 [] {}
+'b' 2-3 [] {}
+'a' 1-2 [] {}
+'ab' 1-3 [] {}
+'<a><b>' 0-6 [] {}
+'<a>' 0-3 [] {}
+'aaa' 0-3 [] {}
+'aa' 0-2 [] {}
+'aaaa' 0-4 [] {}
+'ac' 0-2 [a||c] {}
+'ab' 0-2 [b] {}
+'2026-12-22' 3-13 [2026|22] {day=22}
+'xyz' 3-6 [] {}
+'1.25' 1-5 [] {}
+'ab_c' 2-6 [] {}
+'ação_1' 2-8 [] {}
+'été' 2-5 [] {}
+'aéc' 4-7 [] {}
+'a
+c' 0-3 [] {}
+'água' 2-6 [] {}
+'AbC' 1-4 [] {}
+'aB' 3-5 [] {}
+'Ab' 3-5 [] {}
+'abcc' 0-4 [] {}
+'Aé😀' 0-3 [] {}
+nil
+nil
+'' 0-0 [] {}
+'ééé' 0-3 [] {}
+one@0 two@4 three@9 3
+@0 aaa@1 2
+@0 @1 @2 3
+@0 @2 @3 @5 4
+é@0 é@2 é@4 3
+a@0 1
+😀@1 😀@3 2
+láo undom <olá> mundo 
+-b-n-n- abc ete
+a|b||c| 1 abc
+a|b,c,d a,b,c,d a|b|c|d a|b|c|d
+|a|b|c|
+false true true false
+1\+1=2\? \(a\.b\) \[x\] \{y\} \^\$ a\|b \\ \#\&\-\~
+true
+---
+'b' 0-1 [|b] {b=b}
+[a] [$2] [${x}] [a0] [ax] ${1 $b
+true 1 0
+(?ims)^b.c$ true a
+error: invalid regex flags 'ig': they are of 'imsx'
+error: invalid regex at position 1: '(' without ')'
+error: invalid regex at position 2: ')' without '('
+error: invalid regex at position 0: '[' without ']'
+error: invalid regex at position 0: there is nothing for '*' to repeat
+error: invalid regex at position 2: a repetition cannot be repeated: put it in a group
+error: invalid regex at position 1: in '{n,m}' the first number is the smaller one
+error: invalid regex at position 2: a repetition goes up to 1000
+error: invalid regex at position 1: the pattern ends with '\'
+error: invalid regex at position 3: backreferences are not supported
+error: invalid regex at position 1: lookaround is not supported
+error: invalid regex at position 0: lookaround is not supported
+error: invalid regex at position 0: Unicode classes ('\p') are not supported
+error: invalid regex at position 0: '\q' has no meaning
+error: invalid regex at position 1: a range goes from the smaller character to the larger one
+error: invalid regex at position 12: two groups have the name 'n'
+error: invalid regex at position 2: after '(?' comes ':', a name as in '(?<name>', or flags of 'imsx' as in '(?i)' and '(?i-s:'
+error: invalid regex at position 0: not the code of a character: '\x41', '\u00e9' or '\x{1F600}'
+error: invalid regex: the pattern is too large
+error: invalid regex at position 300: more than 100 groups
+error: invalid regex at position 300: more than 100 groups inside each other
+error: invalid regex: the pattern has more than 10000 bytes
+error: invalid regex at position 0: '(' without ')'
+error: invalid regex at position 0: '[' without ']'
+2 nil
+false false true 0 100001
+false false true false
+100000 200002 100000
+true
+100 y
+3000
+true 3
+false true abc abc

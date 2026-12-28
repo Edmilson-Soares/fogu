@@ -1,0 +1,11 @@
+// A listener cannot keep a reference to its emitter: it keeps a clone.
+import * as events from "fogu:events"
+
+fn listen(bus: &events.EventEmitter) {
+    bus.on("save", fn(v) { print(bus.listeners("save")) })
+}
+
+fn main() {
+    const bus = new events.EventEmitter()
+    listen(&bus)
+}

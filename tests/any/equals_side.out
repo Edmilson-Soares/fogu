@@ -1,0 +1,17 @@
+b.equals(a)
+b.equals(b)
+true
+a.equals(a)
+0
+any.equals(a)
+true
+zz.equals(a)
+zz.equals(b)
+zz.equals(c)
+-1
+a.equals(a)
+b.equals(x)
+false
+any.equals(q)
+q.equals(any)
+true false

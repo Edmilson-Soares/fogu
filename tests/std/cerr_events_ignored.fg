@@ -1,0 +1,7 @@
+// What `emit` returns is not ignored: a listener may have failed.
+import * as events from "fogu:events"
+
+fn main() {
+    const bus = new events.EventEmitter()
+    bus.emit("save", "x")
+}

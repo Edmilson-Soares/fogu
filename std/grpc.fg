@@ -1,0 +1,481 @@
+// fogu:grpc - calls to functions of other programs, over HTTP/2, with the messages of fogu:protobuf. A message is an
+// object. The status of a call that fails is the code of its error: "NOT_FOUND". The frames are in Rust (`network/grpc.rs`).
+
+import * as stderr from "fogu:process/stderr"
+import * as protobuf from "fogu:protobuf"
+import * as tcp from "fogu:net/tcp"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+extern fn fogu_grpc_start(id: int, server: int, most: int)
+extern fn fogu_grpc_until(ms: int): int
+extern fn fogu_grpc_open(id: int, host: str, path: str, secure: int, until: int): int
+extern fn fogu_grpc_send(id: int, stream: int, data: u64, until: int): int
+extern fn fogu_grpc_finish(id: int, stream: int)
+extern fn fogu_grpc_leave(id: int, stream: int)
+extern fn fogu_grpc_next(id: int, stream: int, most: int, client: int, until: int): int
+extern fn fogu_grpc_text(): *u8
+extern fn fogu_grpc_data(): u64
+extern fn fogu_grpc_code(): int
+extern fn fogu_grpc_accept(id: int): int
+extern fn fogu_grpc_answer(id: int, stream: int)
+extern fn fogu_grpc_end(id: int, stream: int, answered: int, code: int, message: str)
+extern fn fogu_http_h2_end(id: int, ms: int)
+extern fn fogu_http_start(line: str): int
+extern fn fogu_http_header(name: str, value: str): int
+extern fn fogu_http_item(i: int): *u8
+extern fn fogu_http_item_count(): int
+extern fn fogu_http_server(): int
+extern fn fogu_http_close(server: int, closed: int)
+extern fn fogu_http_is_closed(server: int): int
+extern fn fogu_http_busy(server: int, by: int): int
+extern fn fogu_http_logged(message: str): *u8
+
+const CODES = [
+    "OK", "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND", "ALREADY_EXISTS", "PERMISSION_DENIED",
+    "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED", "OUT_OF_RANGE", "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS",
+    "UNAUTHENTICATED",
+]
+// Before the code of an error that `status` made: the others are not for the client.
+const PUBLIC = "grpc:"
+const MOST = 4194304
+
+const INTERNAL = 13
+fn numberOf(code: str): int {
+    for i in 0..CODES.len() { if CODES[i] == code { return i } }
+    return -1
+}
+fn problem(): error { unsafe { return error(String(fogu_grpc_text()), CODES[fogu_grpc_code()]) } }
+
+// An error for a handler to return: the client receives this code and this message. Of any other error it only knows
+// that it was "INTERNAL", and the message goes to the log.
+export fn status(code: str, message: str): error { return error(message, PUBLIC + code) }
+
+// ---- server ----
+
+// A call that is being answered.
+export struct Call {
+    method: String = ""                 // "demo.Greeter/SayHello"
+    metadata: map<String, String> = {}  // the names in lower case
+    peer: String = ""
+    conn: int = 0
+    stream: int = 0
+    schema: int = 0
+    input: String = ""
+    output: String = ""
+    until: int = 0                      // of the limit that the client gave
+    most: int = MOST
+    answered: bool = false
+
+    // The next message of a client that sends several; nil at the end.
+    next(): (any, error) { return received(self.conn, self.stream, self.schema, self.input, self.most, false, self.until)?, nil }
+    // One of the answers of a method that gives several.
+    send(value: &any) {
+        const data = schemaOf(self.schema).encode(self.output, value)?
+        if !self.answered {
+            self.answered = true
+            unsafe { fogu_grpc_answer(self.conn, self.stream) }
+        }
+        unsafe { if fogu_grpc_send(self.conn, self.stream, fogu_handle(data), self.until) == 0 { return nil, problem() } }
+        return nil, nil
+    }
+}
+
+fn schemaOf(id: int): protobuf.Schema {
+    let s = new protobuf.Schema()
+    s.id = id
+    return s
+}
+
+fn received(conn: int, stream: int, schema: int, name: str, most: int, client: bool, until: int): (any, error) {
+    let kind = 0
+    unsafe { kind = fogu_grpc_next(conn, stream, most, client ? 1 : 0, until) }
+    if kind == 0 { return nil, problem() }
+    if kind == 2 { return nil, nil }
+    let data = bytes("")
+    unsafe { data = fogu_own(fogu_grpc_data()) }
+    return schemaOf(schema).decode(name, &data)?, nil
+}
+
+struct Handler {
+    method: protobuf.Method = new protobuf.Method()
+    call: fn(any, &mut Call): (any, error) = fn(value, call) { return nil, nil }
+}
+struct Site {
+    handlers: list<Handler> = []
+    filters: list<fn(&mut Call): error> = []
+}
+struct App {
+    site: Site = new Site()
+    listener: int = 0
+    schema: int = 0
+    maxMessage: int = MOST
+}
+// Only for who makes the servers, as in fogu:http.
+let apps: list<App> = []
+
+fn isClosed(app: int): bool { unsafe { return fogu_http_is_closed(app) != 0 } }
+fn busy(app: int, by: int): int { unsafe { return fogu_http_busy(app, by) } }
+
+// What the server of a method does with one call; the task of a call has a copy of the site.
+fn run(site: &Site, call: &mut Call): (any, error) {
+    for i in 0..site.handlers.len() {
+        if site.handlers[i].method.name != call.method { continue }
+        call.input = String(site.handlers[i].method.input)
+        call.output = String(site.handlers[i].method.output)
+        for k in 0..site.filters.len() {
+            const filter = site.filters[k]
+            const refused = filter(call)
+            if refused != nil { return nil, refused }
+        }
+        const handler = site.handlers[i].call
+        if site.handlers[i].method.clientStreams {
+            const value = handler(nil, call)?
+            if value != nil { call.send(value)? }
+            return nil, nil
+        }
+        const request = call.next()?
+        if request == nil { return nil, status("INVALID_ARGUMENT", "the call has no message") }
+        const value = handler(request, call)?
+        if value != nil { call.send(value)? }
+        return nil, nil
+    }
+    return nil, status("UNIMPLEMENTED", `there is no method '${call.method}'`)
+}
+
+fn answer(app: int, given: Call, runs: fn(&mut Call): (any, error)) {
+    let call = given
+    const _, err = runs(&mut call)
+    let code = 0
+    let message = ""
+    if err {
+        code = INTERNAL
+        message = "internal error"
+        // also those of this module: the client left, the time ended, or the message was not valid
+        const own = err.code.starts_with(PUBLIC) ? err.code.slice(PUBLIC.len()) : (numberOf(err.code) > 0 && err.code != "NOT_FOUND" ? err.code : "")
+        const found = numberOf(own)
+        if found > 0 && err.code.starts_with(PUBLIC) {
+            code = found
+            message = String(err.message)
+        } else {
+            if own == "CANCELLED" || own == "DEADLINE_EXCEEDED" || own == "RESOURCE_EXHAUSTED" || own == "UNAVAILABLE" {
+                code = found
+                message = String(err.message)
+            } else { unsafe { stderr.writeLine("grpc: " + call.method + ": " + String(fogu_http_logged(err.message))) } }
+        }
+    }
+    unsafe { fogu_grpc_end(call.conn, call.stream, call.answered ? 1 : 0, code, message) }
+    busy(app, -1)
+}
+
+fn converse(app: int, conn: tcp.Stream, schema: int, most: int, runs: fn(&mut Call): (any, error)) {
+    conn.setTimeout(0)
+    const peer = conn.peer()
+    unsafe { fogu_grpc_start(conn.id, 1, most) }
+    while !isClosed(app) {
+        let call = new Call()
+        unsafe {
+            call.stream = fogu_grpc_accept(conn.id)
+            if call.stream == 0 { break }
+            call.until = fogu_grpc_until(fogu_grpc_code())
+            call.method = String(fogu_http_item(1)).slice(1)
+            let i = 4
+            while i < fogu_http_item_count() {
+                call.metadata[String(fogu_http_item(i))] = String(fogu_http_item(i + 1))
+                i += 2
+            }
+        }
+        call.conn = conn.id
+        call.schema = schema
+        call.most = most
+        call.peer = String(peer)
+        busy(app, 1)
+        fg answer(app, call, runs)
+    }
+    unsafe { fogu_http_h2_end(conn.id, 10000) }
+    conn.close()
+}
+
+fn serve(app: int, server: tcp.Server, limit: int, schema: int, most: int, runs: fn(&mut Call): (any, error)) {
+    while true {
+        const conn, err = server.accept()
+        if isClosed(app) {
+            if !err { conn.close() }
+            break
+        }
+        if err {
+            time.sleep(20)
+            continue
+        }
+        if limit > 0 { fg welcome(app, server.id, conn, limit, schema, most, runs) } else { fg converse(app, conn, schema, most, runs) }
+    }
+    busy(app, -1)
+}
+
+fn welcome(app: int, server: int, conn: tcp.Stream, limit: int, schema: int, most: int, runs: fn(&mut Call): (any, error)) {
+    const s, err = tls.welcome(conn, server, limit)
+    if err { return }
+    converse(app, s.stream(), schema, most, runs)
+}
+
+// Every copy of it (`share`) is the same server.
+export struct Server {
+    id: int = 0
+
+    // What answers a method: "demo.Greeter/SayHello", or "SayHello" if no other service has it. It receives the message,
+    // or nil if the client sends several (`call.next()`), and gives the answer, or nil if it sent them (`call.send`).
+    handle(method: str, call: fn(any, &mut Call): (any, error)) {
+        const found = schemaOf(apps[self.id].schema).method(method)?
+        let h = new Handler()
+        h.method = found
+        h.call = call
+        apps[self.id].site.handlers.push(h)
+        return nil, nil
+    }
+    // Before every call, in order: an error ends it, such as `grpc.status("UNAUTHENTICATED", "who are you?")`.
+    use(filter: fn(&mut Call): error) { apps[self.id].site.filters.push(filter) }
+    // For each message, in bytes: 4 MB if nothing is said.
+    setMaxMessage(bytes: int) { apps[self.id].maxMessage = bytes }
+
+    // Starts to answer, and goes on. Port 0 is any free one, which `addr()` says. What is handled is said before.
+    listen(address: str) {
+        begin(self.id, address, new tls.ServerOptions("", ""), false)?
+        return nil, nil
+    }
+    listenTls(address: str, options: &tls.ServerOptions) {
+        let o = new tls.ServerOptions(options.cert, options.key)
+        o.ca = String(options.ca)
+        o.optionalClient = options.optionalClient
+        o.timeout = options.timeout
+        o.alpn.push("h2")
+        begin(self.id, address, o, true)?
+        return nil, nil
+    }
+    addr(): String { return listener(self.id).addr() }
+    // No more calls, and waits for those that are being answered, up to 10 s.
+    close() {
+        if apps[self.id].listener == 0 { return }
+        unsafe { fogu_http_close(appOf(self.id), 1) }
+        listener(self.id).close()
+        apps[self.id].listener = 0
+        for i in 0..1000 {
+            if busy(appOf(self.id), 0) == 0 { return }
+            time.sleep(10)
+        }
+    }
+    share(): Server {
+        let s = new Server()
+        s.id = self.id
+        return s
+    }
+}
+
+// The number of each server in the runtime, which also has those of fogu:http.
+let numbers: list<int> = []
+fn appOf(id: int): int { return numbers[id] }
+
+fn listener(id: int): tcp.Server {
+    let s = new tcp.Server()
+    s.id = apps[id].listener
+    return s
+}
+
+fn begin(id: int, address: str, options: tls.ServerOptions, secure: bool) {
+    if apps[id].listener != 0 { return nil, error("the server is already listening") }
+    const server = tcp.server(address)?
+    let limit = 0
+    if secure {
+        limit = options.timeout > 0 ? options.timeout : 10000
+        const _, err = tls.prepare(&server, &options)
+        if err {
+            server.close()
+            return nil, err
+        }
+    }
+    apps[id].listener = server.id
+    const app = appOf(id)
+    unsafe { fogu_http_close(app, 0) }
+    const site = apps[id].site.clone()
+    const runs = fn(call: &mut Call): (any, error) { return run(site, call)?, nil }
+    busy(app, 1)
+    fg serve(app, server, limit, apps[id].schema, apps[id].maxMessage, runs)
+    return nil, nil
+}
+
+export fn server(schema: &protobuf.Schema): Server {
+    let app = new App()
+    app.schema = schema.id
+    apps.push(app)
+    unsafe { numbers.push(fogu_http_server()) }
+    let s = new Server()
+    s.id = apps.len() - 1
+    return s
+}
+
+// ---- client ----
+
+export struct Options {
+    metadata: map<String, String> = {}  // of every call
+    timeout: int = 0                    // ms, for each call; 0, no limit
+    connectTimeout: int = 30000         // ms
+    maxMessage: int = MOST
+    // For `connectTls`, as in `tls.Options`; `ca` is besides the authorities of the system.
+    ca: String = ""
+    cert: String = ""
+    key: String = ""
+    insecure: bool = false
+}
+
+// Of one call, besides those of the client.
+export struct CallOptions {
+    metadata: map<String, String> = {}
+    timeout: int = 0
+}
+
+// A call with several messages, in one direction or in both.
+export struct Stream {
+    conn: int = 0
+    id: int = 0
+    schema: int = 0
+    input: String = ""
+    output: String = ""
+    most: int = MOST
+    until: int = 0
+
+    send(value: &any) {
+        const data = schemaOf(self.schema).encode(self.input, value)?
+        put(self, &data)?
+        return nil, nil
+    }
+    // Nothing more will be sent; the answers can still come.
+    finish() { unsafe { fogu_grpc_finish(self.conn, self.id) } }
+    // Waits for an answer; nil at the end. The status, if it is not OK, is the code of the error.
+    next(): (any, error) {
+        const value, err = received(self.conn, self.id, self.schema, self.output, self.most, true, self.until)
+        if err || value == nil { self.close() }
+        if err { return nil, err }
+        return value, nil
+    }
+    // The rest is not wanted. A call that came to its end is already closed.
+    close() { unsafe { fogu_grpc_leave(self.conn, self.id) } }
+}
+
+// A message that is already written.
+fn put(s: &Stream, data: &bytes) {
+    unsafe { if fogu_grpc_send(s.conn, s.id, fogu_handle(data), s.until) == 0 { return nil, problem() } }
+    return nil, nil
+}
+
+// One connection, for any number of calls at the same time: each task has its `share()`.
+export struct Client {
+    conn: tcp.Stream = new tcp.Stream()
+    schema: int = 0
+    host: String = ""
+    secure: bool = false
+    metadata: map<String, String> = {}
+    timeout: int = 0
+    maxMessage: int = MOST
+
+    // A method that receives one message and gives another.
+    call(method: str, value: &any, options: CallOptions = new CallOptions()): (any, error) {
+        let s = self.stream(method, options)?
+        const data, wrong = schemaOf(s.schema).encode(s.input, value)
+        if wrong {
+            // nothing was sent: there is no answer to wait for
+            s.close()
+            return nil, wrong
+        }
+        const _, unsent = put(&s, &data)
+        if !unsent { s.finish() }
+        // the server can have said why it did not want it
+        const answer, err = s.next()
+        if err {
+            s.close()
+            return nil, err
+        }
+        if unsent {
+            s.close()
+            return nil, unsent
+        }
+        if answer == nil { return nil, error("the server gave no message", "INTERNAL") }
+        const more, last = s.next()
+        s.close()
+        if last { return nil, last }
+        if more != nil { return nil, error("the method gives several messages: use stream", "UNIMPLEMENTED") }
+        return answer, nil
+    }
+
+    // A method with several messages: `send`, `finish` and `next`.
+    stream(method: str, options: CallOptions = new CallOptions()): (Stream, error) {
+        const found = schemaOf(self.schema).method(method)?
+        let s = new Stream()
+        s.conn = self.conn.id
+        s.schema = self.schema
+        s.input = String(found.input)
+        s.output = String(found.output)
+        s.most = self.maxMessage
+        unsafe {
+            s.until = fogu_grpc_until(options.timeout > 0 ? options.timeout : self.timeout)
+            fogu_http_start("")
+            let good = true
+            for name, value in self.metadata { if !options.metadata.has(name) { good = good && fogu_http_header(name, value) != 0 } }
+            for name, value in options.metadata { good = good && fogu_http_header(name, value) != 0 }
+            if !good { return nil, error("the metadata is not valid", "INVALID_ARGUMENT") }
+            s.id = fogu_grpc_open(self.conn.id, self.host, "/" + found.name, self.secure ? 1 : 0, s.until)
+            if s.id == 0 { return nil, problem() }
+        }
+        return s, nil
+    }
+
+    isOpen(): bool { return self.conn.isOpen() }
+    close() {
+        unsafe { fogu_http_h2_end(self.conn.id, 1) }
+        self.conn.close()
+    }
+    share(): Client {
+        let c = new Client()
+        c.conn = self.conn.share()
+        c.schema = self.schema
+        c.host = String(self.host)
+        c.secure = self.secure
+        c.metadata = self.metadata.clone()
+        c.timeout = self.timeout
+        c.maxMessage = self.maxMessage
+        return c
+    }
+}
+
+fn made(conn: tcp.Stream, address: str, schema: int, secure: bool, options: &Options): Client {
+    conn.setTimeout(0)
+    unsafe { fogu_grpc_start(conn.id, 0, options.maxMessage) }
+    let c = new Client()
+    c.conn = conn
+    c.schema = schema
+    c.host = String(address)
+    c.secure = secure
+    c.metadata = options.metadata.clone()
+    c.timeout = options.timeout
+    c.maxMessage = options.maxMessage
+    return c
+}
+
+// "host:port", without TLS: only for this machine, or for a network that is safe.
+export fn connect(address: str, schema: &protobuf.Schema, options: Options = new Options()): (Client, error) {
+    return made(tcp.connectWithin(address, options.connectTimeout)?, address, schema.id, false, &options), nil
+}
+export fn connectTls(address: str, schema: &protobuf.Schema, options: Options = new Options()): (Client, error) {
+    let o = new tls.Options()
+    o.ca = String(options.ca)
+    o.cert = String(options.cert)
+    o.key = String(options.key)
+    o.insecure = options.insecure
+    o.timeout = options.connectTimeout
+    o.alpn.push("h2")
+    const s, err = tls.start(tcp.connectWithin(address, options.connectTimeout)?, address, &o, true)
+    if err { return nil, error(`${address}: ${err.message}`) }
+    if (s.alpn ?? "") != "h2" {
+        s.close()
+        return nil, error(`${address}: the server does not have HTTP/2`)
+    }
+    return made(s.stream(), address, schema.id, true, &options), nil
+}

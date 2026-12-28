@@ -1,0 +1,8 @@
+fn main() {
+    let l = ["a"]
+    fn grow() { l.push("b") }
+    for x in l {
+        grow()
+        print(x)
+    }
+}

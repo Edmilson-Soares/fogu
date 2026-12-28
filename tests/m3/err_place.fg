@@ -1,0 +1,17 @@
+// an error that nobody handles says where it was made
+fn half(n: int): (int, error) {
+    if n % 2 != 0 {
+        return nil, error(`${n} is odd`, "ODD")
+    }
+    return n / 2, nil
+}
+
+fn quarter(n: int): (int, error) {
+    const h = half(n)?
+    return half(h)?, nil
+}
+
+fn main() {
+    print(quarter(8)?)
+    print(quarter(6)?)
+}

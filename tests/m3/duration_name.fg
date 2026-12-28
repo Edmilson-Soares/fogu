@@ -1,0 +1,14 @@
+// a program of 0.9.1 may have a struct or a function called `duration`
+struct duration {
+    seconds: int = 90
+    minutes(): int { return self.seconds / 60 }
+}
+
+fn longer(d: &duration, by: int): int { return d.seconds + by }
+
+fn main() {
+    const d = new duration()
+    print(d.seconds, d.minutes(), longer(&d, 5))
+    const t = 20ms + 1s
+    print(t, typeof(t))
+}

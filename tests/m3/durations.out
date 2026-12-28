@@ -1,0 +1,11 @@
+0s 24h 90s 2m 1500us 2ns 36h -1h 1ms
+90.0 90000 1.5 0.025 90000000000 90000000 duration 1
+90s 90s true true [90s, 1s] 30s 180.0 3m 45s 30s -90s
+2010ms 3ns 1005ms 2s 6s
+5s 1s 0s
+3s
+[3s, 10ms, 1m] true {a: 1s}
+true
+late
+{limit: 2s, name: x} duration 2000 4s 4s 0.5 500ms 3s 3s true true -2s
+2s 2005ms

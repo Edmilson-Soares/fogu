@@ -1,0 +1,14 @@
+tag number 0
+tag number 1
+tag number 2
+0
+0 s0-padding-padding-padding
+1 s1-padding-padding-padding
+2 s2-padding-padding-padding
+0
+one 1
+two 2
+three 3
+[pushed while walking]
+a name long enough to be on the heap
+nil

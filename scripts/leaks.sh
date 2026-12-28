@@ -16,7 +16,7 @@ case "$(uname -s)" in
     leaks() { valgrind -q --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 "$1"; } ;;
   *) echo "leaks: only on macOS and Linux"; exit 2 ;;
 esac
-[ $# -gt 0 ] || set -- "$here"/tests/m[1-4]/*.fg "$here"/tests/m5/*/main.fg "$here"/tests/std/*.fg
+[ $# -gt 0 ] || set -- "$here"/tests/m[1-4]/*.fg "$here"/tests/m5/*/main.fg "$here"/tests/any/*.fg "$here"/tests/std/*.fg
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 n=0; fail=0
 for f; do

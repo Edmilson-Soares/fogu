@@ -1,0 +1,7 @@
+fn f(x: int) {
+    return match x { 1 => "a" }
+}
+
+fn main() {
+    print(f(1))
+}

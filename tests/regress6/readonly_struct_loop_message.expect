@@ -1,0 +1,1 @@
+refuse cannot change the struct 'p' through a read-only reference: change the original where it is

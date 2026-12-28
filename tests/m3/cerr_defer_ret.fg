@@ -1,0 +1,2 @@
+fn f(): int { defer { return 1 } return 2 }
+fn main() { print(f()) }

@@ -1,0 +1,37 @@
+import * as time from "fogu:time"
+struct Options {
+    limit = 5s
+    every: duration? = nil
+    wait: duration
+}
+const minute = 1m
+fn wait(x: duration, y: duration = 5ms): duration { return x + y }
+fn untyped(x) { return x * 2 }
+fn main() {
+    print(0s, 1d, 90s, 120s, 1500us, 1.5ns, 36h, -1h, 1ms)
+    const d = 90s
+    print(d.seconds, d.ms, d.minutes, d.hours, d.ns, d.us, typeof(d), 1500us.ms)
+    print(`${d}`, str(d), d == 90000ms, d > minute, [d, 1s], d / 3, d / 500ms, 2 * d, d * 0.5, d % 1m, -d)
+    let t = 1s
+    t += 5ms
+    t *= 2
+    print(t, 10ns / 3, wait(1s), wait(1s, 1s), untyped(3s))
+    const o = new Options()
+    print(o.limit, o.every ?? 1s, o.wait)
+    const c: chan<duration> = chan(1)
+    c <- 3s
+    print(<-c ?? 0s)
+    let l = [3s, 10ms, 1m]
+    l.sort()
+    print(l, l.contains(60s), { "a": 1s })
+    const from = time.now()
+    time.sleep(20ms)
+    time.sleep(1)
+    print(time.now() - from >= 19)
+    select { case <-timeout(d / 9000): print("late") }
+    // in an `any` it is still a duration
+    let a: any = { limit: 2s, name: "x" }
+    print(a, typeof(a.limit), a.limit.ms, a.limit * 2, 2 * a.limit, a.limit / 4s, a.limit / 4, a.limit * 1.5, a.limit + 1s, a.limit > 1s, a.limit == 2000ms, -a.limit)
+    const back: duration = a.limit
+    print(back, wait(a.limit))
+}

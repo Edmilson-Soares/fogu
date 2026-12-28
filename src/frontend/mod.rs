@@ -4,6 +4,7 @@
 pub mod ast;
 pub mod check;
 pub mod cores;
+pub mod format;
 pub mod lexer;
 pub mod lower;
 pub mod modules;
@@ -40,7 +41,8 @@ pub fn compile_file(src: &str, file: &str, start: Start) -> Result<(ir::Module, 
 fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
     let mut sources = modules::Sources::default();
     let (typed, functions) = analyse(src, file, start, &mut sources, &mut Seen::default()).map_err(|d| sources.render(&d))?;
-    let module = lower::lower(&typed, &|span| sources.place(span));
+    let names = sources.public_names();
+    let module = lower::lower(&typed, &|span| sources.place_in(span, |i| &names[i]));
     crate::driver::check_ir(&module, "lowering")?;
     Ok((module, functions))
 }
@@ -69,6 +71,11 @@ pub fn function_names(src: &str) -> Vec<String> {
         let program = lexer::lex(src).and_then(parser::parse);
         program.map_or(Vec::new(), |p| p.functions.into_iter().map(|f| f.name).collect())
     })
+}
+
+/// Does the top level of this test file register tests, `test("name", fn)`?
+pub fn registers_tests(src: &str) -> bool {
+    on_large_stack(|| lexer::lex(src).and_then(parser::parse).is_ok_and(|p| p.script.is_some()))
 }
 
 /// Everything that can refuse a program; also returns the number of functions.

@@ -89,9 +89,35 @@ impl Sources {
 
     /// `file:line`.
     pub fn place(&self, span: Span) -> String {
-        let s = self.0.iter().rev().find(|s| s.base <= span.start).unwrap_or(&self.0[0]);
+        self.place_in(span, |i| &self.0[i].path)
+    }
+
+    /// The same, with the name that `name` gives to each file.
+    pub fn place_in<'a>(&'a self, span: Span, name: impl Fn(usize) -> &'a str) -> String {
+        let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
+        let s = &self.0[i];
         let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
-        format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
+        format!("{}:{}", name(i), before.iter().filter(|b| **b == b'\n').count() + 1)
+    }
+
+    /// The names of the files that go into the program, for the place of an error. They travel with the
+    /// executable, so they do not have the folders of who compiled it, and are the same from any folder:
+    /// from that of the project or, without one, of the first file. Of a file out of it, only its name.
+    pub fn public_names(&self) -> Vec<String> {
+        let real = |path: &str| std::fs::canonicalize(path).ok();
+        let first = self.0.first().and_then(|s| real(&s.path));
+        let folder = first.as_deref().and_then(|f| f.parent());
+        let project = folder.and_then(|f| f.ancestors().find(|a| a.join(crate::driver::project::MANIFEST).is_file()));
+        let base = project.or(folder);
+        let name = |s: &Source| {
+            // a module of the library, or a text that is not in a file
+            let Some(file) = real(&s.path) else { return s.path.clone() };
+            match base.and_then(|b| file.strip_prefix(b).ok()) {
+                Some(inside) => inside.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/"),
+                None => file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            }
+        };
+        self.0.iter().map(name).collect()
     }
 
     /// The types of the names in the first file, for editors: where each one is, and its type.
@@ -152,8 +178,11 @@ pub fn demangle(s: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
+    Interface,
     Fn,
     Struct,
+    /// A `shared struct`.
+    Shared,
     Const,
     Let,
     Extern,
@@ -239,7 +268,13 @@ pub enum Start<'a> {
     Test(&'a str),
     /// The same for all the tests, one after the other: to check a test file.
     Tests,
+    /// The tests that the top level of a test file registers, `test("name", fn)`: after it, the
+    /// function `RUN` of `fogu:test` runs them.
+    Suite,
 }
+
+/// What runs the tests of `Start::Suite`, in `fogu:test`.
+pub const RUN: &str = "runRegistered";
 
 /// The functions that `fogu test` runs.
 pub const TEST_PREFIX: &str = "test_";
@@ -284,11 +319,20 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
             return fail("a library has no 'main' function, and neither does a test file", f.span);
         }
     }
+    // the editor asks for a library when it finds no `main`: with statements, the file is a program
+    let start = if start == Start::Library && program.script.is_some() { Start::Main } else { start };
+    if let (Some(at), Some(f)) = (program.script, program.functions.iter().find(|f| f.name == "main")) {
+        return Err(Diagnostic::new("statements go inside a function: this file has a 'main', where the program starts", at)
+            .with_note_at("'main' is at line {line}: move this into it", f.span));
+    }
     let first: Vec<String> = match start {
+        // without `main`, the statements of the file are the program
+        Start::Main if program.script.is_some() => Vec::new(),
         Start::Main => vec!["main".into()],
         Start::Library => Vec::new(),
         Start::Test(name) => vec![name.into()],
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
+        Start::Suite => Vec::new(),
     };
     let mut tests = HashSet::new();
     for name in first {
@@ -300,9 +344,15 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         // last of all: the top-level variables come first
         program.main.push(body);
     }
-    if let Start::Test(_) = start {
+    if let Start::Test(_) | Start::Suite = start {
         // the others are like other programs: they may use `?`, which only `main` can
         program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
+    }
+    if start == Start::Suite {
+        // a name that no program can write
+        let (alias, span) = (format!("{RUN}$suite"), Span { start: sources.0[entry].base, end: sources.0[entry].base });
+        program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
+        program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
     }
     let methods = uses_methods(src, sources.0[entry].base);
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
@@ -330,9 +380,23 @@ fn uses_methods(src: &str, base: usize) -> bool {
             Tok::Template(parts) => parts.iter().any(|p| matches!(p, Part::Code(inner) if any(inner))),
             _ => false,
         };
-        tokens.iter().any(template)
+        // `l[1..3]` is a call to `slice`
+        let mut open = Vec::new();
+        let part = tokens.iter().any(|t| match t.tok {
+            Tok::Punct(p @ ("[" | "(" | "{")) => {
+                open.push(p);
+                false
+            }
+            Tok::Punct("]" | ")" | "}") => {
+                open.pop();
+                false
+            }
+            Tok::Punct("..") => open.last() == Some(&"["),
+            _ => false,
+        });
+        part || tokens.iter().any(template)
             || tokens.windows(2).any(|w| match &w[1].tok {
-                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&name.as_str()),
+                Tok::Ident(name) => w[0].tok == Tok::Punct(".") && stdlib::METHODS.contains(&stdlib::method(name)),
                 // `bytes(text, "hex")`, `parseInt(text)`
                 Tok::Punct("(") => matches!(&w[0].tok, Tok::Ident(name) if matches!(name.as_str(), "bytes" | "parseInt" | "parseFloat")),
                 _ => false,
@@ -366,9 +430,20 @@ fn parse(sources: &Sources, i: usize) -> R<Program> {
     let standard = stdlib::find(&s.path).is_some();
     match program.externs.iter().find(|f| f.name.starts_with("fogu_") && !standard) {
         Some(f) => fail(format!("'{}' is already declared or reserved", f.name), f.span),
-        None => Ok(program),
+        None => match program.structs.iter().find(|s| s.shared.is_some() && !standard) {
+            Some(s) => fail("'shared struct' is only for the standard library", s.span),
+            None => Ok(program),
+        },
     }
 }
+
+/// The text of the type of a `shared struct`, from its symbol: `Channel<int>` is a `chan<int>`.
+fn shared_type(target: &str) -> &str {
+    if target.starts_with(CHANNEL) { "chan" } else { target }
+}
+
+/// `Channel`, of `fogu:sync`.
+const CHANNEL: &str = "Channel$m";
 
 impl Loader<'_> {
     /// Loads the dependencies first: the order of `modules` is the order in which top-level variables are initialized.
@@ -401,6 +476,10 @@ impl Loader<'_> {
                     let shown = if is_path(&spec) { display_path(&self.sources.0[source].path, &spec) } else { file.display().to_string() };
                     let next = self.sources.add(shown, text);
                     let parsed = parse(self.sources, next)?;
+                    if let Some(at) = parsed.script {
+                        return Err(Diagnostic::new("statements go inside a function: the top level of an imported file only has declarations", at)
+                            .with_note("only the file that is run may have statements outside functions"));
+                    }
                     let s = &self.sources.0[next];
                     self.methods |= uses_methods(&s.src, s.base);
                     if let Some(f) = parsed.functions.iter().find(|f| f.name == "main") {
@@ -513,6 +592,14 @@ impl Loader<'_> {
     }
 }
 
+/// `Atomic<int>`: the name and the type.
+fn split_argument(name: &str) -> (&str, Option<&str>) {
+    match name.strip_suffix('>').and_then(|n| n.split_once('<')) {
+        Some((name, argument)) => (name, Some(argument)),
+        None => (name, None),
+    }
+}
+
 fn is_path(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../")
 }
@@ -541,7 +628,10 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
         Ok(())
     };
     for s in &p.structs {
-        add(&s.name, Kind::Struct, s.span)?;
+        add(&s.name, if s.shared.is_some() { Kind::Shared } else { Kind::Struct }, s.span)?;
+    }
+    for s in &p.interfaces {
+        add(&s.name, Kind::Interface, s.span)?;
     }
     for f in &p.functions {
         add(&f.name, Kind::Fn, f.span)?;
@@ -566,14 +656,17 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
 fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
+        interfaces: Vec::new(),
         externs: Vec::new(),
         functions: Vec::new(),
         main: Vec::new(),
+        script: None,
         imports: Vec::new(),
         exports: Vec::new(),
         standard: sources.0.iter().filter(|s| stdlib::find(&s.path).is_some()).map(|s| Span::new(s.base, s.base + s.src.len())).collect(),
         prelude,
         modules: modules.iter().map(|m| m.path.clone()).collect(),
+        list_braces: HashSet::new(),
         inner_names: HashSet::new(),
         constants: HashSet::new(),
         exported_vars: HashSet::new(),
@@ -666,6 +759,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             }
         }
         all.structs.extend(p.structs);
+        all.interfaces.extend(p.interfaces);
         all.functions.extend(p.functions);
         mains.push(p.main);
     }
@@ -674,6 +768,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
     let reached = reachable(roots, inner);
     let keep = |name: &str| reached.contains(name) || !standard.contains(name);
     all.structs.retain(|s| keep(&s.name));
+    all.interfaces.retain(|s| keep(&s.name));
     all.functions.retain(|f| keep(&f.name));
     all.externs.retain(|f| keep(&f.name));
     all.main.retain(|s| {
@@ -854,11 +949,55 @@ impl Resolver<'_> {
     fn add_place(&self, target: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
         let Some(name) = self.test.and_then(|m| target.strip_suffix(&format!("$m{m}"))) else { return Ok(()) };
         let Some(f) = self.modules[self.test.unwrap_or(0)].program.functions.iter().find(|f| f.name == name) else { return Ok(()) };
+        // those whose last parameter is `at`: `test(name, fn)` has none
+        if f.params.last().is_none_or(|p| p.name != "at") {
+            return Ok(());
+        }
         if args.len() + 1 != f.params.len() {
             return fail(format!("'{name}' takes {} argument(s), got {}", f.params.len() - 1, args.len()), span);
         }
         args.push(Expr { kind: ExprKind::Str(self.sources.place(span)), span });
         Ok(())
+    }
+
+    /// Is this `expect(x)` of `fogu:test`, or `expect(x).not`...?
+    fn is_expectation(&self, e: &Expr) -> bool {
+        let Some(m) = self.test else { return false };
+        match &e.kind {
+            ExprKind::Call(name, _) => matches!(self.symbol(name), Some(Binding::Symbol(s)) if s.target == format!("expect$m{m}")),
+            ExprKind::MethodCall(object, method, _) => method == "expect" && self.module(object).is_some_and(|(n, _)| n == m),
+            ExprKind::Field(inner, field) => field == "not" && self.is_expectation(inner),
+            _ => false,
+        }
+    }
+
+    /// `test.skip`, `describe.each`, `t.test.skip`...: the function of `fogu:test` that they are, `testSkip`.
+    fn variant(&self, object: &Expr, method: &str) -> Option<String> {
+        const VARIANTS: [(&str, &[&str]); 3] =
+            [("test", &["skip", "only", "todo", "each", "skipIf", "if"]), ("it", &["skip", "only", "todo", "each", "skipIf", "if"]), ("describe", &["skip", "only", "each"])];
+        let m = self.test?;
+        let target = match &object.kind {
+            ExprKind::Var(name) => match self.symbol(name) {
+                Some(Binding::Symbol(s)) => s.target,
+                _ => return None,
+            },
+            // through `import * as t from "fogu:test"`
+            ExprKind::Field(module, name) if self.module(module).is_some_and(|(n, _)| n == m) => match self.modules[m].exports.get(name) {
+                Some(Binding::Symbol(s)) => s.target.clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (_, methods) = VARIANTS.iter().find(|(f, _)| target == format!("{f}$m{m}"))?;
+        if !methods.contains(&method) {
+            return None;
+        }
+        let group = if target.starts_with("describe$") { "describe" } else { "test" };
+        let mut chars = method.chars();
+        let function = format!("{group}{}{}", chars.next()?.to_ascii_uppercase(), chars.as_str());
+        let target = format!("{function}$m{m}");
+        self.uses.borrow_mut().insert(target.clone());
+        Some(target)
     }
 
     /// The module that `object` is, as `io` or `io.fs`, and how it is written.
@@ -912,13 +1051,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if s.kind == Kind::Struct => out.push_str(&s.target),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
                     _ => out.push_str(word),
                 }
             }
@@ -930,8 +1069,11 @@ impl Resolver<'_> {
     /// Also says what each declaration refers to: the name of the declaration, and those names.
     fn program(&mut self, p: &mut Program) -> R<Uses> {
         let mut all = Uses::new();
-        for s in &mut p.structs {
+        for s in p.structs.iter_mut().chain(&mut p.interfaces) {
             s.name = self.own[&s.name].target.clone();
+            for e in &mut s.embeds {
+                self.ty(e)?;
+            }
             for f in &mut s.fields {
                 if let Some(t) = &mut f.ty {
                     self.ty(t)?;
@@ -974,7 +1116,7 @@ impl Resolver<'_> {
     }
 
     fn function(&mut self, f: &mut Function, method: bool) -> R<()> {
-        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.clone()).collect();
+        let mut locals = HashSet::new();
         if method {
             locals.insert("self".to_string());
         }
@@ -987,6 +1129,14 @@ impl Resolver<'_> {
             self.ty(t)?;
         }
         self.scopes.push(locals);
+        // the value of a parameter sees those before it
+        for p in &mut f.params {
+            if let Some(e) = &mut p.default {
+                self.expr(e)?;
+            }
+            self.declare(&mut p.name);
+        }
+        self.inner_functions(&mut f.body);
         for s in &mut f.body {
             self.stmt(s)?;
         }
@@ -994,9 +1144,19 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// The functions of a block can be called in all of it, also before where they are.
+    fn inner_functions(&mut self, stmts: &mut [Stmt]) {
+        for s in stmts {
+            if let StmtKind::Fn(f) = &mut s.kind {
+                self.declare(&mut f.name);
+            }
+        }
+    }
+
     /// A block: a new scope, with the variables that it introduces itself.
     fn block(&mut self, stmts: &mut [Stmt], bound: &[&str]) -> R<()> {
         self.scopes.push(bound.iter().map(|s| s.to_string()).collect());
+        self.inner_functions(stmts);
         for s in stmts {
             self.stmt(s)?;
         }
@@ -1014,6 +1174,10 @@ impl Resolver<'_> {
     fn stmt(&mut self, s: &mut Stmt) -> R<()> {
         let span = s.span;
         match &mut s.kind {
+            StmtKind::Fn(f) => {
+                self.function(f, false)?;
+                check::names_of(f, &HashSet::new(), &mut self.inner_names.borrow_mut());
+            }
             StmtKind::Let { name, ty, init, .. } => {
                 self.expr(init)?;
                 if let Some(t) = ty {
@@ -1046,7 +1210,7 @@ impl Resolver<'_> {
                 self.expr(target)?;
                 self.expr(value)?;
             }
-            StmtKind::Expr(e) | StmtKind::Spawn(e) => self.expr(e)?,
+            StmtKind::Expr(e) | StmtKind::Spawn(e) | StmtKind::Give(e) => self.expr(e)?,
             StmtKind::If { cond, then, els } => {
                 self.expr(cond)?;
                 self.block(then, &[])?;
@@ -1056,7 +1220,7 @@ impl Resolver<'_> {
                 self.expr(cond)?;
                 self.block(body, &[])?;
             }
-            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) => self.block(body, &[])?,
+            StmtKind::Loop { body } | StmtKind::Block(body) | StmtKind::Unsafe(body) | StmtKind::Defer { body, .. } => self.block(body, &[])?,
             StmtKind::For { var, start, end, body } => {
                 self.expr(start)?;
                 self.expr(end)?;
@@ -1107,22 +1271,67 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// `Name<argument>(args)`, of a `shared struct`.
+    fn shared(&mut self, target: &str, argument: Option<&str>, mut args: Vec<Expr>, span: Span) -> R<ExprKind> {
+        let mut argument = argument.map(|t| (t.to_string(), span));
+        if let Some(t) = &mut argument {
+            self.ty(t)?;
+        }
+        for a in &mut args {
+            self.expr(a)?;
+        }
+        if target.starts_with(CHANNEL) {
+            if args.len() > 1 {
+                return fail("'Channel' takes at most the buffer size", span);
+            }
+            return Ok(ExprKind::MakeChan(argument, args.pop().map(Box::new)));
+        }
+        Ok(ExprKind::New(argument.map_or(target.to_string(), |t| format!("{target}<{}>", t.0)), args))
+    }
+
     fn expr(&mut self, e: &mut Expr) -> R<()> {
         let span = e.span;
+        // `expect(x).not.not`: as in 0.8, two `not` cancel out
+        if let ExprKind::Field(object, field) = &e.kind {
+            if let ExprKind::Field(inner, inner_field) = &object.kind {
+                if field == "not" && inner_field == "not" && self.is_expectation(inner) {
+                    let ExprKind::Field(mut object, _) = std::mem::replace(&mut e.kind, ExprKind::Nil) else { unreachable!() };
+                    let ExprKind::Field(inner, _) = std::mem::replace(&mut object.kind, ExprKind::Nil) else { unreachable!() };
+                    *e = *inner;
+                    return self.expr(e);
+                }
+            }
+        }
         // `ns.x` and `ns.f(...)` now refer to the symbol of the other module
         match &mut e.kind {
             ExprKind::Field(object, field) => {
                 if let Some(s) = self.member(object, field, span)? {
                     match s.kind {
                         Kind::Const | Kind::Let => e.kind = ExprKind::Var(s.target),
+                        Kind::Interface => return fail(format!("'{field}' is an interface, which is only for types"), span),
                         Kind::Struct => return fail(format!("'{field}' is a struct: create it with 'new'"), span),
+                        Kind::Shared => return fail(format!("'{field}' is a type: {field}() creates one"), span),
                         Kind::Fn | Kind::Extern => return fail(format!("'{field}' is a function: call it"), span),
                     }
                     return Ok(());
                 }
             }
             ExprKind::MethodCall(object, method, args) => {
+                if let Some(target) = self.variant(object, method) {
+                    let mut args = std::mem::take(args);
+                    for a in &mut args {
+                        self.expr(a)?;
+                    }
+                    e.kind = ExprKind::Call(target, args);
+                    return Ok(());
+                }
+                let (method, argument) = split_argument(method);
                 if let Some(s) = self.member(object, method, span)? {
+                    if s.kind == Kind::Shared {
+                        let args = std::mem::take(args);
+                        e.kind = self.shared(&s.target, argument, args, span)?;
+                        return Ok(());
+                    }
                     if !matches!(s.kind, Kind::Fn | Kind::Extern) {
                         return fail(format!("'{method}' is not a function"), span);
                     }
@@ -1141,11 +1350,16 @@ impl Resolver<'_> {
             ExprKind::Lambda(f) => {
                 // it sees the variables around it
                 self.function(f, false)?;
-                let names = f.params.iter().map(|p| p.name.clone()).collect();
-                check::names_in(&f.body, names, &mut self.inner_names.borrow_mut());
+                check::names_of(f, &HashSet::new(), &mut self.inner_names.borrow_mut());
             }
             ExprKind::Var(name) => self.name(name, span)?,
             ExprKind::Call(name, args) => {
+                let (bare, argument) = split_argument(name);
+                if let Some(Binding::Symbol(s)) = self.symbol(bare).filter(|b| matches!(b, Binding::Symbol(s) if s.kind == Kind::Shared)) {
+                    let args = std::mem::take(args);
+                    e.kind = self.shared(&s.target, argument, args, span)?;
+                    return Ok(());
+                }
                 self.name(name, span)?;
                 for a in args.iter_mut() {
                     self.expr(a)?;
@@ -1174,9 +1388,10 @@ impl Resolver<'_> {
                     self.expr(p)?;
                 }
             }
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) | ExprKind::Fg(a) => {
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Flip(a) | ExprKind::Look(a) | ExprKind::Ref(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Recv(a) | ExprKind::Fg(a) | ExprKind::Work(a) => {
                 self.expr(a)?
             }
+            ExprKind::Block(body) => self.block(body, &[])?,
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
@@ -1197,6 +1412,10 @@ impl Resolver<'_> {
                     self.expr(k)?;
                     self.expr(v)?;
                 }
+            }
+            ExprKind::Is(a, t) => {
+                self.expr(a)?;
+                self.ty(t)?;
             }
         }
         Ok(())

@@ -1,0 +1,18 @@
+// Class 5: the control: maps that contain themselves through an untyped field.
+// Run with N from the command line (default 20000). The memory must stay bounded: run.sh compares
+// the max RSS with N=1000000 to that with N=100000 (see the `rss` line of the .expect).
+import io from "fogu:io"
+fn count(): int {
+    if len(io.process.args) > 0 { return int(io.process.args[0]) }
+    return 20000
+}
+fn main() {
+    let n = count()
+    let sum = 0
+    for i in 0..n {
+        let x = { i: i, pad: [i, i, i, i, i, i, i, i] }
+        x.me = x
+        sum += x.me.i
+    }
+    print(sum)
+}

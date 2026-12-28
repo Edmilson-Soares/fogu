@@ -217,12 +217,24 @@ export const isTest = (file: string) => file.endsWith('.test.fg')
 
 export const hasMain = (text: string) => /(^|[\n;}])[ \t]*fn\s+main\s*\(/.test(code(text))
 
+/** Does the file run by itself: with a `main`, or with statements outside functions? */
+export function isProgram(text: string): boolean {
+  if (hasMain(text)) return true
+  let depth = 0
+  for (const line of code(text).split('\n')) {
+    // a line that begins with a word which declares nothing, or with a call
+    if (depth === 0 && /^[ \t]*(?!(?:import|export|extern|shared|struct|interface|fn|let|const|as|from|embed)\b)[\p{L}_][\p{L}\p{N}_.]*[ \t]*(?:\(|[-+*/%]?=(?!=)|<-|[\p{L}_(<!])/u.test(line)) return true
+    for (const c of line) depth += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0
+  }
+  return false
+}
+
 export type Kind = 'function' | 'struct' | 'method' | 'field' | 'variable' | 'constant'
-/** `start`..`end` is the name; `stop` is where the declaration ends. */
+/** An `interface` is a 'struct' too: it has members. `start`..`end` is the name; `stop` is where the declaration ends. */
 export type Declaration = { name: string; kind: Kind; detail: string; start: number; end: number; stop: number; parent?: string }
 
 const NAME = '[\\p{L}_][\\p{L}\\p{N}_]*'
-const DECLARATION = new RegExp(`\\b(fn|struct|let|const)\\s+(${NAME})`, 'uy')
+const DECLARATION = new RegExp(`\\b(fn|struct|interface|let|const)\\s+(${NAME})`, 'uy')
 const FIELD = new RegExp(`(${NAME})\\s*(?::|(\\())`, 'uy')
 
 /** The declarations at the top level of a file, and the members of its structs. */
@@ -262,7 +274,7 @@ function declare(text: string): Declaration[] {
       if (name) {
         const kind: Kind = !d
           ? f![2] ? 'method' : 'field'
-          : d[1] === 'fn' ? (inside ? 'method' : 'function') : d[1] === 'struct' ? 'struct' : d[1] === 'const' ? 'constant' : 'variable'
+          : d[1] === 'fn' ? (inside ? 'method' : 'function') : d[1] === 'struct' || d[1] === 'interface' ? 'struct' : d[1] === 'const' ? 'constant' : 'variable'
         const start = i + (d ? d[0].length - name.length : 0)
         const end = start + name.length
         const line = clean.indexOf('\n', end)
@@ -364,7 +376,7 @@ export const builtins: Record<string, string> = {
   fg: 'fg f(args) — starts a cooperative task.',
 }
 export const keywords = ['fn', 'let', 'const', 'if', 'else', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'struct', 'new', 'self',
-  'fg', 'select', 'case', 'default', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
+  'fg', 'select', 'case', 'default', 'match', 'defer', 'interface', 'embed', 'is', 'chan', 'import', 'export', 'from', 'as', 'extern', 'unsafe', 'nil', 'true', 'false']
 // the names of named_type in the compiler's check.rs, but those that are also built-in functions (int, float, str, String, char, error)
-export const types = ['bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'int8', 'int16', 'int32', 'int64', 'u8', 'u16', 'u32', 'u64',
+export const types = ['any', 'duration', 'bool', 'list', 'map', 'i8', 'i16', 'i32', 'i64', 'int8', 'int16', 'int32', 'int64', 'u8', 'u16', 'u32', 'u64',
   'uint8', 'uint16', 'uint32', 'uint64', 'byte', 'usize', 'isize', 'float64', 'float32', 'bytes']

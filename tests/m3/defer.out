@@ -1,0 +1,50 @@
+k is 7
+close f
+second 1
+log last
+7
+log inside 2
+k is 7
+close f
+second 2
+log last
+7
+log inside 3
+k is 6
+close f
+second 3
+log last
+60
+shut g
+lost: error: lost
+log t-
+got 1 t-u true
+shut g
+lost: error: lost
+log t-
+ true
+in c
+log end
+changed
+value.
+shared
+called
+4 2
+only 0
+only 1
+v 2
+only 2
+true true true
+list
+list
+[, item] [, item, itemitem]
+body 0
+turn 0
+body 1
+turn 1
+body 2
+turn 2
+[0, 1, 9]
+1 true
+leaving
+end of main

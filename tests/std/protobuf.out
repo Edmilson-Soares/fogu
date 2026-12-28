@@ -1,0 +1,19 @@
+[google.protobuf.Timestamp, shop.Item, shop.Order] [shop.Status] [shop.Orders/Get, shop.Orders/Watch]
+shop.Orders/Watch shop.Item shop.Order true true
+90 082a1203416e611a110a046361666510021900000000000012401a060a046368c3a120012a060a01611201622a0b0a0467696674120379657332030100ff3a02080542040100d804580160ffffffffffffffffff016d0000003f
+{big: 18446744073709551615, cash: true, created: {nanos: 0, seconds: 5}, customerName: Ana, deltas: [-1, 0, 300], id: 42, items: [{price: 4.5, qty: 2, sku: cafe}, {price: 0.0, qty: 0, sku: chá}], ratio: 0.5, signature: <3 bytes: 01 00 ff>, status: PAID, tags: {a: b, gift: yes}}
+0 true true Ana
+true
+0 {price: 0.0, qty: 0, sku: }
+true
+0a01731003
+Item: 'shop.Item' has no field 'nope'
+Item: qty: expects an int, and it is str
+Order: items[1]: qty: 5000000000 does not fit in int32
+Order: only one of the fields of 'how' can have a value
+Order: status: 'shop.Status' has no value 'LOST'
+Item: the message ends before its time
+Nothing: there is no message 'Nothing'
+line 1: expected a name, and there is '{'
+P: id: it is required, and it is not there | P: id: it is required, and it is not there | {id: a}
+{amount: {cents: 990, currency: EUR}}

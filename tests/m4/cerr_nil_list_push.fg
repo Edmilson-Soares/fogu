@@ -1,0 +1,5 @@
+fn main() {
+    let l: list<int> = [1]
+    l.push(nil)
+    print(l)
+}

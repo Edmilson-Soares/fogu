@@ -1,0 +1,5 @@
+fn main() {
+    let m: map<str, int> = { a: 1 }
+    m["a"] = nil
+    print(m)
+}

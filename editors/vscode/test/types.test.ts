@@ -56,6 +56,20 @@ const after = (line: string) => {
   return types.completions(w, at)?.map((m) => m.name) ?? []
 }
 
+test('after a dot: interfaces, and what embed gives', { skip }, () => {
+  const text = 'interface Named {\n    name: String\n    label(): String\n}\nstruct Base {\n    id: int = 7\n    name: String = "b"\n    show(): String { return "x" }\n}\nstruct User {\n    embed Base\n    name: String = "u"\n    label(): String { return "l" }\n}\nfn tell(n: Named) { print(n.label()) }\nfn all(l: list<Named>) { for x in l { print(x.label()) } }\nfn main() {\n    let u = new User()\n    all([new User()])\n    tell(u)\n    print(u.id)\n}\n'
+  const r = spawnSync(fogu, ['check', '--json', '--types', '--stdin', file], { input: text, encoding: 'utf8' })
+  const info = types.parseInfo(r.stdout)
+  assert.ok(info, r.stdout + r.stderr)
+  const w: types.World = { file, text, info, standard: {}, read: () => undefined }
+  const at = (what: string) => types.completions(w, text.indexOf(what) + what.length)?.map((m) => `${m.name}:${m.detail}`) ?? []
+  const user = at('print(u.')
+  assert.deepEqual(user.map((m) => m.split(':')[0]).sort(), ['id', 'label', 'name', 'show'])
+  assert.ok(user.some((m) => m.includes('"u"')) && !user.some((m) => m.includes('"b"')), user.join('\n'))
+  assert.deepEqual(at('print(x.').map((m) => m.split(':')[0]).sort(), ['label', 'name'])
+  assert.deepEqual(at('print(n.').map((m) => m.split(':')[0]).sort(), ['label', 'name'])
+})
+
 test('what comes after a dot', { skip }, () => {
   const has = (line: string, ...names: string[]) => {
     const all = after(line)
@@ -286,6 +300,9 @@ test('locals written after the last check', { skip }, () => {
   has('let v = json.parse("1")?\n    v.|', 'kind')
   has('const t, e = fs.stat("/")\n    t.|', 'size')
   has('let ws: list<String> = []\n    ws.|', 'push', 'join', 'clone', 'sort', 'map')
+  has('let ws: []String = []\n    ws.|', 'push', 'join', 'clone', 'sort', 'map')
+  has('let ps: []Person = []\n    ps[0].|', 'greet')
+  has('let ls: [][]int = []\n    ls[0].|', 'push')
   // an array has a fixed length
   const array = after('let a: [int; 3] = [1, 2, 3]\n    a.|')
   for (const name of ['len', 'clone', 'sort', 'map']) assert.ok(array.includes(name), `[int; 3] has ${name}: ${array}`)

@@ -1,0 +1,167 @@
+// fogu:toml - reading and writing TOML 1.0. The value is the `Json` of fogu:json: d.text("server.host").
+// What needs the system is in Rust (`base/toml.rs`): it reads the whole text, and writes keys and texts.
+
+import * as json from "fogu:json"
+
+extern fn fogu_toml_start(text: str): int
+extern fn fogu_toml_next(): int
+extern fn fogu_toml_token(): *u8
+extern fn fogu_toml_integer(): int
+extern fn fogu_toml_number(): float
+extern fn fogu_toml_problem(): *u8
+extern fn fogu_toml_out_start()
+extern fn fogu_toml_out(): *u8
+extern fn fogu_toml_out_raw(text: str)
+extern fn fogu_toml_out_text(text: str)
+extern fn fogu_toml_out_key(name: str)
+extern fn fogu_toml_out_header(name: str, array: int)
+extern fn fogu_toml_key(name: str): *u8
+
+// The `tag` of a `Json`, as in fogu:json.
+const NULL = 0
+const BOOL = 1
+const INT = 2
+const FLOAT = 3
+const TEXT = 4
+const ARRAY = 5
+const OBJECT = 6
+
+const DEEPEST = 200
+
+// A table is an object. A date or a time is the text that is written, as 1979-05-27T07:32:00Z.
+export fn parse(text: str): (json.Json, error) {
+    unsafe {
+        if fogu_toml_start(text) == 0 { return nil, error(String(fogu_toml_problem())) }
+        fogu_toml_next()            // the text is one table
+        return table(), nil
+    }
+}
+
+// The native side has read everything: here each value comes in order, the key before it in a table.
+fn table(): json.Json {
+    let map = json.object()
+    unsafe {
+        while fogu_toml_next() == 107 {                                     // k
+            const key = String(fogu_toml_token())
+            map.set(key, value(fogu_toml_next()))
+        }
+    }
+    return map
+}
+
+fn value(token: int): json.Json {
+    unsafe {
+        if token == 115 { return json.ofText(String(fogu_toml_token())) }   // s
+        if token == 105 { return json.ofInt(fogu_toml_integer()) }          // i
+        if token == 102 { return json.ofFloat(fogu_toml_number()) }         // f
+        if token == 116 { return json.ofBool(fogu_toml_integer() != 0) }    // t
+        if token == 123 { return table() }                                  // {
+        let list = json.array()
+        let next = fogu_toml_next()
+        while next != 93 && next != 122 {                                   // ] and the end
+            list.push(value(next))
+            next = fogu_toml_next()
+        }
+        return list
+    }
+}
+
+// The value must be an object. A null is left out: TOML has none.
+export fn stringify(value: &json.Json): (String, error) {
+    if value.tag != OBJECT { return nil, error(`TOML: the value must be an object, and this is ${value.kind("")}`) }
+    unsafe {
+        fogu_toml_out_start()
+        body(value, "", 0)?
+        return String(fogu_toml_out()), nil
+    }
+}
+
+// With [[name]]: an array that only has objects, and at least one.
+fn isTables(v: &json.Json): bool {
+    if v.tag != ARRAY || v.whole == 0 { return false }
+    for x in v.items {
+        if x.tag != OBJECT { return false }
+    }
+    return true
+}
+
+// Written after the other keys, with its own [name].
+fn isSection(v: &json.Json): bool { return v.tag == OBJECT || isTables(v) }
+
+// A table that only has tables inside needs no [name] of its own.
+fn onlySections(v: &json.Json): bool {
+    let some = false
+    for k, x in v.fields {
+        if x.tag == NULL { continue }
+        if !isSection(x) { return false }
+        some = true
+    }
+    return some
+}
+
+// What is in a table: first the values of one line, then the tables. `path` is its name in a header.
+fn body(v: &json.Json, path: str, depth: int): (bool, error) {
+    if depth >= DEEPEST { return false, error("TOML: too many levels") }
+    unsafe {
+        for k, x in v.fields {
+            if x.tag == NULL || isSection(x) { continue }
+            fogu_toml_out_key(k)
+            fogu_toml_out_raw(" = ")
+            inline(x, depth + 1)?
+            fogu_toml_out_raw("\n")
+        }
+        for k, x in v.fields {
+            if !isSection(x) { continue }
+            const part = String(fogu_toml_key(k))
+            const name = path == "" ? part : `${path}.${part}`
+            if x.tag == OBJECT {
+                if !onlySections(x) { fogu_toml_out_header(name, 0) }
+                body(x, name, depth + 1)?
+            } else {
+                for item in x.items {
+                    fogu_toml_out_header(name, 1)
+                    body(item, name, depth + 2)?
+                }
+            }
+        }
+    }
+    return true, nil
+}
+
+// A value in one line: an object inside an array is { a = 1 }.
+fn inline(v: &json.Json, depth: int): (bool, error) {
+    unsafe {
+        if v.tag == BOOL { fogu_toml_out_raw(v.whole != 0 ? "true" : "false") }
+        if v.tag == INT { fogu_toml_out_raw(str(v.whole)) }
+        if v.tag == FLOAT {
+            if v.number != v.number {
+                fogu_toml_out_raw("nan")
+            } else if v.number - v.number != 0.0 {
+                fogu_toml_out_raw(v.number > 0.0 ? "inf" : "-inf")
+            } else {
+                fogu_toml_out_raw(str(v.number))
+            }
+        }
+        if v.tag == TEXT { fogu_toml_out_text(v.words) }
+        if v.tag != ARRAY && v.tag != OBJECT { return true, nil }
+        if depth >= DEEPEST { return false, error("TOML: too many levels") }
+        let first = true
+        fogu_toml_out_raw(v.tag == ARRAY ? "[" : "{")
+        for x in v.items {
+            if x.tag == NULL { continue }
+            if !first { fogu_toml_out_raw(", ") }
+            first = false
+            inline(x, depth + 1)?
+        }
+        for k, x in v.fields {
+            if x.tag == NULL { continue }
+            fogu_toml_out_raw(first ? " " : ", ")
+            first = false
+            fogu_toml_out_key(k)
+            fogu_toml_out_raw(" = ")
+            inline(x, depth + 1)?
+        }
+        fogu_toml_out_raw(v.tag == ARRAY ? "]" : (first ? "}" : " }"))
+    }
+    return true, nil
+}

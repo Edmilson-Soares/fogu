@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `crypto` `http` `io` `json` `math` `net` `signal` `time` `tls` |
+| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -24,20 +24,24 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 ## How stable each module is
 
-In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: 0.9.2 may change the language, and brings what the third column says without breaking the promise above. The notes will say how to go from one to the other.
+In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
 
-| Module | What it does not have | What may change in 0.9.2 |
+| Module | What it does not have | What may change in a later 0.9.x |
 |---|---|---|
 | text, lists, bytes | a position in a text is of a character, and at a random place of a long text that is not ASCII it is not found at once | — |
-| `fogu:crypto` | only random bytes: no hash, no cipher, no signature, nothing for passwords | functions are added |
+| `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
+| `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
+| `fogu:csv` `fogu:log` | new | functions are added |
+| `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
-| `fogu:http` | HTTP/2, WebSocket, an answer or a body sent in parts as it is made | errors: a code besides the message |
-| `fogu:json` | reading a text in parts; changing a text into a struct | errors: a code besides the message |
+| `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
+| `fogu:http` | its HTTP/2 and its events (SSE) are new. Any other answer or body sent in parts as it is made | errors get a code besides the message |
+| `fogu:json` | reading a text in parts; changing a text into a struct | errors get a code besides the message |
 | `fogu:math` | numbers of any size, matrices | — |
-| `fogu:net` | sockets of a file (Unix) | errors: a code besides the message |
+| `fogu:net` | sockets of a file (Unix) | functions are added |
 | `fogu:signal` | on Windows, all but Ctrl+C, Ctrl+Break and the end of the session | — |
-| `fogu:test` | `describe`, `it`, `expect` | those are added, and what there is stays |
+| `fogu:test` | `expect` for durations, mocks, coverage | matchers are added |
 | `fogu:time` | named zones (`America/Sao_Paulo`) | — |
 | `fogu:tls` | the newest one: its functions had less use than the others. It does not look at the `keyUsage` of a server certificate | the options |
 
@@ -49,6 +53,25 @@ In every 0.9.x the functions of this page keep their name, their types and their
 - The tests are in `tests/std`, for JIT and native, with the check of leaks. Where Fogu 0.8 has the same function, the expected output comes from it.
 
 The native side gives text to a module in a buffer of its own (`String(p)` copies it) and an error as a message that the module puts in `error(...)`. What has to wait there gives the turn to the other tasks: for a connection with `task::wait_system`, and for a call that stops a thread with a `Pool` of `runtime/worker.rs`, which makes it in another one. The native function puts the text in the buffer only when its task is back, so two tasks do not mix theirs. Still missing: closing resources (files, sockets) at the end of a scope.
+
+## The codes of errors
+
+What the system refuses has a `code`, the same on every platform. It is of `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:net`, and of what is written with them.
+
+```
+const text, err = fs.readText("app.json")
+if err != nil {
+    if err.code != "NOT_FOUND" { return err }
+    print("using the defaults")
+}
+```
+
+| | |
+|---|---|
+| files | `NOT_FOUND` `PERMISSION_DENIED` `ALREADY_EXISTS` `IS_A_FOLDER` `NOT_A_FOLDER` `NOT_EMPTY` `NO_SPACE` `READ_ONLY` `OTHER_DEVICE` |
+| network | `CONNECTION_REFUSED` `CONNECTION_RESET` `CONNECTION_ABORTED` `BROKEN_PIPE` `CLOSED` `ADDRESS_IN_USE` `ADDRESS_NOT_AVAILABLE` `UNREACHABLE` `NAME_NOT_RESOLVED` `TIMED_OUT` |
+
+Any other error of the library has the code `""`: only its message says what happened.
 
 ## Text and lists
 
@@ -135,6 +158,101 @@ Where `x` is, and in every function of `std` that takes bytes, text, a list of i
 
 Differences from Fogu 0.8: the names are like the others here (`to_list`), `push` and `append` do not return the bytes, `reverse` gives new ones, and decoding gives an error that has to be checked.
 
+## `fogu:jwt`
+
+```
+import * as jwt from "fogu:jwt"
+import * as json from "fogu:json"
+
+fn main() {
+    let claims = json.object()
+    claims.setText("sub", "42")
+    let s = new jwt.Signer("the secret")
+    s.expiresIn = 3600
+    const token = s.sign(&claims)?
+
+    let v = new jwt.Verifier("the secret")
+    v.algorithm = "HS256"
+    v.leeway = 5
+    print(v.verify(token)?.text("sub")?)
+}
+```
+
+| | |
+|---|---|
+| `sign(&claims, key)` `verify(token, key)` | `(String, error)`, `(json.Json, error)`: a `Signer` and a `Verifier` without options. `verify` is for a key in PEM: for a secret, a `Verifier` with its `algorithm` |
+| `decode(token)` | `(Token, error)`: `header` and `payload`, without verifying anything |
+| `new Signer(key)` `s.sign(&claims)` | `algorithm`, `expiresIn` and `notBefore` (seconds), `issuer`, `audience`, `subject`, `id`, `keyId` (`kid`), `typ`, and `timestamp` (`iat`, which is added) |
+| `new Verifier(key)` `v.verify(token)` | `algorithm`, `issuer`, `audience`, `ignoreAudience`, `subject`, `leeway` (seconds), `maxAge` (seconds since `iat`, which cannot be in the future), `ignoreExpiration` |
+| `v.verifyWith(token, &keys)` | with a set of public keys, as an identity provider publishes it: the `kid` of the token chooses the key |
+
+- The key is a secret, or PEM as in `crypto.sign` and `crypto.verify`. An empty one ends the program in `sign`, and is an error in `verify`.
+- A secret for HS256 needs 32 random bytes or more, as `crypto.randomHex(32)`: who has a token can try words against it, with no limit. A short one is not refused.
+- A public key that is not PEM (its base64 or hexadecimal, a certificate, a line of OpenSSH, a JWK), also inside quotes or in base64 again, is refused as a secret, because who knows it could make tokens. This does not see every form: the 32 bytes of an Ed25519 key alone are like any secret, and a program that says HS256 with them accepts tokens from whoever has the key.
+- A token with `aud` needs a `Verifier` with `audience`: without it, it is an error (RFC 7519, 4.1.3), because it may be for another program. `ignoreAudience = true` accepts it, whoever it is for.
+- The algorithm is that of the program, or else that of the key: RS256, ES256, ES384 or EdDSA for PEM. To verify with a secret the program has to say it, `algorithm = "HS256"`; only `sign` takes it for granted. If it were guessed, a public key written in a way that is not PEM would be a secret that everyone knows. The one that the token says has to be the same, and nothing else comes from it: a token with another algorithm, with `none`, or signed with a public key as if it were a secret, is refused.
+- `exp`, `nbf` and `aud` are always looked at, if the token has them; the others, if the `Verifier` has them. One with another type is an error.
+- A token with `crit`, or written in another way than the only one that is valid (padding, spaces), is refused.
+
+Not yet: key sets from an address and OpenID Connect discovery, which need HTTPS, and a filter made for `app.use` of `fogu:http`. Differences from Fogu 0.8: `jwt.verify(token, secret)` is an error, and needs a `Verifier` with `algorithm = "HS256"` (there a secret accepts HS256, HS384 and HS512 alike); a token with `aud` is an error without `audience` or `ignoreAudience`.
+
+## `fogu:log`
+
+```
+import * as log from "fogu:log"
+
+fn main() {
+    log.info("server started")
+    const db = log.child(&{ module: "db" })
+    db.warn("slow query")           // 2026-11-04T12:00:00.000Z WARN  slow query module=db
+}
+```
+
+| | |
+|---|---|
+| `trace` `debug` `info` `warn` `error` `(message)` | a line, if the level lets it |
+| `child(&fields)` | a `Logger` with the same functions, also `child`, which adds the fields (`map<String, String>`) to each line, in the order of their names |
+| `setLevel(level)` `level()` | `trace` `debug` `info` `warn` `error` `off`. Until a program says it, that of `FOGU_LOG`, or `info` |
+| `setFormat(format)` | `text` or `json`, an object in each line. Until a program says it, `json` if `FOGU_LOG_FORMAT` is `json` |
+| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
+| `setTime(show)` | whether the lines start with the date, in UTC |
+
+- What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`, and so are the marks that change the order of the text.
+- In `text`, a message can still have what looks like a field (`paid user=ana`). If other programs read the lines, use `json`, or put what comes from outside in fields, where it goes in quotes.
+- Nothing is hidden: do not write passwords, tokens or keys.
+- In JSON a field named `time`, `level` or `msg` is `fields.time`, `fields.level` or `fields.msg`.
+- The lines have colours in a terminal, except on Windows or with `NO_COLOR`.
+- Any task may write, in any core: the lines do not mix. If a file can no longer be written, the program goes on.
+
+Differences from Fogu 0.8: the fields are text, also in JSON, and only `child` takes them: `log.child(&{ ms: `${ms}` }).info("done")`. An unknown level or format ends the program.
+
+## `fogu:csv`
+
+```
+import * as csv from "fogu:csv"
+
+fn main() {
+    const people = csv.parse("name;age\nAna;30\nBob;25\n")?
+    print(people[0]["name"])
+    print(csv.stringify(&people))
+}
+```
+
+| | |
+|---|---|
+| `parse(text)` `read(path)` | `(list<map<String, String>>, error)`: the first row has the names. A row with fewer cells has `""` in the others; one with more is an error |
+| `rows(text)` | `(list<list<String>>, error)`: every row, also the first one |
+| `stringify(&rows)` `write(path, &rows)` | the names that any row has, and then the rows |
+| `stringifyRows(&rows)` | of a list of lists |
+| `new Format(delimiter)` | the same functions, with another delimiter (`""` to guess it), `trim` (the spaces around each cell) and `columns` (which ones to write, and their order) |
+
+To read, the delimiter is the one of `,` `;` tab and `|` that the first line has more times, and to write, a comma. A cell in quotes may have delimiters, lines and quotes (twice). Empty lines and the mark that Excel writes at the start do not count; a name that comes again is `name_2`.
+
+- Each row of `parse` has its names, so a small text could fill the memory. The names by the rows are 3 million at most, where a long name counts one more for each 128 characters; more is an error. `maxCells` of a `Format` is another limit: each one takes 150 to 300 bytes. `rows` has no limit, and takes memory as the text does.
+- A cell that starts with `=`, `+`, `-` or `@` is written as it is, and Excel and others run it as a formula. If the cells come from outside and the file is for a spreadsheet, put a `'` before them.
+
+Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cell)` make numbers of them, and end the program if they are not one), a missing one is `""` and not `nil`, and the options are those of a `Format`.
+
 ## `fogu:math`
 
 | | |
@@ -160,27 +278,10 @@ A mistake in the arguments (`factorial(-1)`, `clamp` with `lo > hi`, `mean` of a
 | Fogu 0.8 | Fogu 0.9 |
 |---|---|
 | `math.sqrt(4)` | `math.sqrt(4.0)`: there are no implicit conversions |
-| `round(x, digits)`, `log(x, base)` | `roundTo(x, digits)`, `log(x) / log(base)`: there are no optional arguments yet |
+| `round(x, digits)`, `log(x, base)` | `roundTo(x, digits)`, `log(x) / log(base)` |
 | `min` and `max` of any number of values or of a list | of two values |
 | `sign(2.5)` is `1.0` | `1` |
 | `choice(list)`, `shuffle(list)` | do not exist yet: `list[math.randomInt(0, len(list) - 1)]` |
-
-## `fogu:crypto`
-
-The random bytes of the system (through the `getrandom` crate: `getrandom(2)` on Linux, or `/dev/urandom` on kernels older than 3.17, which have no `getrandom(2)`; `CCRandomGenerateBytes` on macOS; `ProcessPrng` on Windows). Each is the generator of the system. They are the source for keys, tokens, session ids, salts and nonces.
-
-```
-import * as crypto from "fogu:crypto"
-
-const key = crypto.randomBytes(32)?
-const token = crypto.randomBytes(16)?.hex()
-```
-
-| | |
-|---|---|
-| `randomBytes(n)` | `(bytes, error)`: `n` new bytes, 0 to 1 MiB (1048576) in one call. A negative `n` or one above that is an error, as is a system that gives no random bytes: there is no other source to fall back on |
-
-`math.random`, `math.randomInt` and `math.uniform` must never be used for secrets: whoever sees some of their numbers can tell the next ones, and `seed` makes them all known. Mixing them with the time or with a hash does not change that. Hashes and HMAC are not in the standard library yet.
 
 ## `fogu:io`
 
@@ -192,6 +293,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 |---|---|
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
+| `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says); so can one that takes the place of a link |
 | `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
@@ -227,7 +329,7 @@ On Windows `safeJoin` also refuses the names that do not open a file of that nam
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
 | `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
-| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`; `args`: `fogu run app.fg -- a b`, without the name of the program |
+| `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
 | `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
 | `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
@@ -253,6 +355,85 @@ While a program runs, or the input has nothing, the other tasks go on (on Window
 
 `join` has two arguments, and `basename("..")` is `..` instead of nothing. The options of `run` and `spawn` are fields of `Command`, because there are no optional arguments. There are no streams of files yet.
 
+## `fogu:crypto`
+
+```
+import * as crypto from "fogu:crypto"
+
+fn main() {
+    print(crypto.hash("sha256", "abc"))
+    const box = crypto.encrypt("card 4242", "my secret")
+    print(crypto.decrypt(box, "my secret")?)
+    const pair = crypto.generateKeyPair("ed25519")
+    const signature = crypto.sign("EdDSA", pair.privateKey, "pay 10 to ana")?
+    print(crypto.verify("EdDSA", pair.publicKey, "pay 10 to ana", signature)?)      // true
+}
+```
+
+The algorithms are those of RustCrypto and dalek, in Rust; nothing of the system is needed. Data and keys are bytes or text.
+
+| | |
+|---|---|
+| `hash(algorithm, data)` `hashBytes(algorithm, data)` `hashFile(algorithm, path)` | in hexadecimal, or bytes: `hashBytes(...).base64()`. `sha256`, `sha384`, `sha512`, and for old data `sha1` and `md5`, which are not safe |
+| `hmac(algorithm, key, data)` `hmacBytes(algorithm, key, data)` | the same algorithms. An empty key ends the program: it is a variable that nobody set |
+| `equal(a, b)` | in a time that does not say where they differ, for tokens and codes |
+| `randomBytes(n)` `randomHex(n)` | `(bytes, error)` and `(String, error)`: `n` new bytes from the system, 0 to 1 MiB (1048576) in one call, as they are or in hexadecimal. A negative `n` or one above that is an error, as is a system that gives no random bytes: there is no other source to fall back on |
+| `randomInt(min, max)` | a whole number from the same source, both ends included |
+| `encrypt(data, key)` `decrypt(box, key)` `decryptBytes(box, key)` | AES-256-GCM, as text in base64. `key` is a password (Argon2id) or 64 hexadecimal digits. To decrypt, a wrong or empty key and altered data are errors; to encrypt, an empty key ends the program. With Fogu 0.8 it goes only one way: see below |
+| `encryptFile(from, to, key)` `decryptFile(from, to, key)` | the same for a file, which is all in memory; how many bytes it wrote. If it fails, `to` stays as it was, and it can be the same file. What `decryptFile` creates can only be read by its user, as with `fs.writePrivate` |
+| `seal(cipher, key, data, extra)` `open(cipher, key, sealed, extra)` | for a key of bytes: `aes-128-gcm`, `aes-256-gcm` or `chacha20-poly1305`. The result is the nonce (12 random bytes), the data and the tag; `extra` (`""` for none) is not in it, but has to be the same. Use a key for 2^32 messages at most: with more, two could have the same nonce, which breaks it |
+| `generateKeyPair(algorithm)` | `KeyPair`: `algorithm`, `privateKey` and `publicKey`, in PEM. `ed25519`, `p256`, `p384`, `rsa` (2048 bits), `rsa-3072`, `rsa-4096` |
+| `sign(algorithm, privateKey, data)` | `(bytes, error)`. `RS256` `RS384` `RS512` `PS256` `PS384` `PS512` `ES256` `ES384` `EdDSA`; of ECDSA it is `r` and `s` |
+| `verify(algorithm, key, data, signature)` | `(bool, error)`. `key` is a public key, a certificate (only its key: nothing else of it is checked) or a private key; the signature is bytes, and that of ECDSA can also be in DER, as OpenSSL writes it. The error is a key that does not serve, such as RSA with less than 2048 bits |
+| `jwk(key)` `fromJwk(&jwk)` | a public key as a JSON Web Key, and back to PEM |
+| `uuid()` `uuidv4()` `uuidv7()` `uuidv5(namespace, name)` `uuidInfo(text)` | random; in the order of creation; from a name, with the namespace `dns`, `url`, `oid`, `x500` or a UUID. `uuidInfo` gives `version`, `variant` and `time` |
+| `hex(data)` `base64(data)` `base64url(data)` `fromHex(text)` `fromBase64(text)` | the last two are for text; for any bytes, `bytes(text, "base64")` |
+| `hashPassword(pw)` `verifyPassword(pw, hash)` | those of `fogu:password` |
+
+The random source is the one of the system, through the `getrandom` crate: `getrandom(2)` on Linux, or `/dev/urandom` on kernels older than 3.17; `CCRandomGenerateBytes` on macOS; `ProcessPrng` on Windows. `math.random`, `math.randomInt` and `math.uniform` must never be used for secrets: whoever sees some of their numbers can tell the next ones, and `seed` makes them all known. Mixing them with the time or with a hash does not change that.
+
+An unknown algorithm ends the program, and so does an empty key, except to decrypt: there it may be what a user wrote, and it is an error. What takes long (a password, the primes of RSA) goes to other threads, and the other tasks go on. The native side erases its copies of keys and passwords, but not the texts of the program.
+
+### Coming from Fogu 0.8: keep a copy of what is encrypted
+
+- Fogu 0.9 reads what 0.8 encrypted, with `encrypt` or `encryptFile`.
+- **Fogu 0.8 cannot read what 0.9 encrypts.** The format has another version, where the salt is authenticated too.
+- To read does not change a file. When a program reads one of 0.8 and writes it again with `encrypt` or `encryptFile`, it is in the new format, and 0.8 answers that the data was not made by `crypto.encrypt`: there is no way to write the old one.
+- So, **before a program of 0.9 writes files that 0.8 made, keep a copy of them**, until nothing with 0.8 needs them. While both versions use the same files, only 0.8 can write them.
+
+### Differences from Fogu 0.8
+
+The options are other functions: `hashBytes` for `{ base64 }`, `decryptBytes` for `{ bytes }`, `"rsa-4096"` for `{ bits }`. `verify` takes the signature as bytes (`bytes(text, "base64url")?`) and the key as PEM (`fromJwk` for a JWK), and `jwk` gives a `json.Json`, to which `setText("kid", ...)` adds an id. There is no key agreement, as in Fogu 0.8.
+
+## `fogu:password`
+
+```
+import * as password from "fogu:password"
+
+fn main() {
+    const stored = password.hash("hunter2")                 // $argon2id$v=19$m=19456,t=2,p=1$...
+    if password.verify("hunter2", stored)? { print("welcome") }
+}
+```
+
+| | |
+|---|---|
+| `hash(pw)` | Argon2id with the parameters of OWASP and a random salt |
+| `verify(pw, hash)` | `(bool, error)`, with a hash of any of the algorithms, also from other programs. A text that is not a hash, or one above the limits below, is an error |
+| `needsRehash(hash)` | `(bool, error)`: it is weaker than those of `hash`. After a login, store a new one |
+| `info(hash)` | `(Info, error)`: `algorithm`, `version`, its parameters and `length` |
+| `new Hasher(algorithm)` | `hash(pw)` (here with an error), `verify` and `needsRehash` with other options. `algorithms` has the names: `argon2id` `argon2i` `argon2d` (`memory` in KiB, `time`, `parallelism`), `bcrypt` (`cost`, 12), `scrypt` (`n`, `r`, `p`), `pbkdf2-sha256` and `pbkdf2-sha512` (`iterations`) |
+| `h.pepper` | a secret kept outside the database, needed again to verify; `nil` for none. An empty one is an error |
+| `limitMemory(kib)` | what all the hashes that are being made may take together |
+| `generate(length)` `new Generator()` | a new password; `lower`, `upper`, `digits` and `symbols` are the characters to use, `""` for none, and `excludeAmbiguous` leaves out `Il1O0o` |
+| `passphrase(words)` | words of a list, with `-`: about 10 bits each. 5 for an account, where each attempt is slow; 7 or more for the key of something encrypted |
+
+- The hashes are made in as many threads as there are cores, and the next ones wait: a server goes on answering while it verifies many logins.
+- The memory of all of them together is limited to 2 GiB, or 256 MiB in a 32-bit system. `limitMemory` makes it less: a machine with little memory, or a container, needs it, because a hash that comes from outside may ask for all that the limit allows. Also refused: `memory * time` above 8 GiB, scrypt with `n` = 1, `p` above 64 or 8 GiB of work, a bcrypt cost above 20, and more than 20 million iterations.
+- bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
+
+Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
+
 ## `fogu:http`
 
 A server and a client of HTTP/1.1, also with TLS (https).
@@ -271,13 +452,31 @@ fn main() {
 }
 ```
 
+With the routes in one place, `http.serve` makes the server and starts it:
+
+```
+const app = http.serve({
+    port: 8080,
+    routes: {
+        "/": (req) => { return http.html("<h1>Hello</h1>"), nil },
+        "GET /users/:id": (req) => { return http.text("user " + req.params["id"]), nil },
+    },
+})?
+signal.wait()
+app.close()
+```
+
 `examples/http_api.fg` is an API with JSON.
 
 ### Server
 
 | | |
 |---|---|
+| `http.serve({ port: 8080, routes: { "/": f } })` | `(http.Server, error)`: a server that already answers. `"/users"` is a route of every method, and `"POST /users"` of that one |
+| `http.Options` | `host` (`"127.0.0.1"`: only this machine; `"0.0.0.0"` for the others too), `port` (8080), `routes`, `maxBody` (bytes), `timeout` (ms) |
+| `http.server()` `http.server(options)` | the same without starting: `app.listen()` uses the host and the port of the options |
 | `app.get(path, f)` `post` `put` `patch` `delete` `app.on(method, path, f)` | `f` receives a `&http.Request` and returns `(http.Response, error)` |
+| `app.all(path, f)` | every method. Of two routes with the same path, the one that says its method answers |
 | `app.use(f)` | called before every route, in order: `nil, nil` lets the request go on, and an answer or an error ends it |
 | `app.listen(address)` | starts to answer and goes on; with port 0, `app.addr()` says which one it took |
 | `app.listenTls(address, &options)` | the same with https: `&new tls.ServerOptions("cert.pem", "key.pem")`, of [`fogu:tls`](#fogutls) |
@@ -288,7 +487,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 
 | Request | |
 |---|---|
-| `method` `path` `params` `query` `headers` `body` `peer` | `path` is decoded, with no `..` and no empty parts; the names of the headers are in lower case |
+| `method` `path` `params` `query` `headers` `body` `peer` `version` | `path` is decoded, with no `..` and no empty parts; the names of the headers are in lower case |
 | `req.header(name)` | `String?` |
 | `req.json()` | `(json.Json, error)`; that error is answered with 400 |
 | `req.form()` `req.cookies()` | `map<String, String>` |
@@ -297,6 +496,7 @@ In a path, `:id` is one part and `*`, at the end, is the rest: `req.params["id"]
 |---|---|
 | `http.text(s)` `http.html(s)` `http.json(&value)` | with status 200 |
 | `http.empty(status)` `http.redirect(to)` `http.reply(status, contentType, body)` | |
+| `http.sse(call)` | sends events as they happen: [below](#events-as-they-happen-sse) |
 | `r.status` `r.headers` `r.cookies` `r.body` | to change before it is returned; each of `cookies` is a `Set-Cookie` |
 
 `return nil, http.problem(404, "no such user")` answers with that status and `{"error": "no such user"}`, also from a function that the handler calls with `?`. The status is one of an error, 400 to 599: with any other (`http.problem(200, "x")`, `http.problem(5, "x")`) the error is not sealed and the client receives a 500, and the server only takes a status of exactly three ASCII digits followed by `": "`. Any other error is a 500 `{"error": "internal error"}`, and its message goes to `stderr`: what the text says does not matter, so `error("404: table users_secret")`, from the program or from the client of another service, never reaches the client. What makes an error public is a seal at the start of its text: `http.problem(status, message)` makes the text `"\x01http:" + MAC + "\x01" + "<status>: <message>"`, where the MAC is an HMAC-SHA256 of `"<status>: <message>"` with a key that the runtime makes from 32 random bytes of the system, once in each run, the first time it needs it. The server answers with the status and message only if the seal verifies over the rest of the text; no text from outside (a query, a form, a JSON body, another service) can make a seal that does. A seal that leaks, in a body or in a log, is harmless: it only fits that same status and message, which the client already saw, and any change makes the error a 500. So `error(err.message)` of a problem is still that problem, and `error("ctx: " + err.message)` is a new text, a 500. To answer with a problem of your own, give `http.problem` the text that you want the client to see, not `err.message` of another problem: that one carries its seal, and `http.problem(502, "upstream: " + err.message)` would put that seal, JSON-escaped (`\u0001http:…`), into the answer.
@@ -329,7 +529,7 @@ An error that ends a program (an index out of the list, for example) ends the se
 | `http.get(url)` `head` `delete` | `(http.Response, error)` |
 | `http.post(url, &value)` `put` `patch` | with a JSON body |
 | `http.request(method, url)` and `http.send(call)` | with `call.headers` and `call.body`, or `call.data` with bytes, for the others |
-| `http.client(base)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests |
+| `http.client(base, options)` | the same functions as methods, for paths of `base`. It keeps its connections for the next requests. The options can be left out: `{ timeout: 5000, headers: {...} }`, with the names of the fields |
 | `c.headers` `c.timeout` `c.maxBody` `c.redirects` `c.close()` | the headers go in every request; 30 s, 10 MB and 10 redirects ([what goes with them](#https)) |
 | `r.ok()` `r.status` `r.body` `r.bytes()` `r.json()` `r.header(name)` `r.cookies` | |
 | `http.encode(text)` | for one part of a path or of a query |
@@ -360,16 +560,300 @@ A program with `http.client`, `http.get` and the others has the code of TLS, als
 
 An answer with 4xx or 5xx is not an error; not having an answer is.
 
+### Events as they happen (SSE)
+
+`http.sse(call)` answers with a stream of events (Server-Sent Events), from the server to a page. `call` runs after the headers are sent, and the connection closes when it returns.
+
+```fg
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as time from "fogu:time"
+
+fn main() {
+    let app = http.server()
+    app.get("/clock", fn(req) {
+        return http.sse(fn(s) {
+            for i in 0..3 {
+                s.send(`tick ${i}`)?
+                time.sleep(100)
+            }
+            let total = json.object()
+            total.setInt("n", 3)
+            s.sendJson(&total, "total")?
+            return nil
+        }), nil
+    })
+    app.listen("127.0.0.1:8080")?
+    print(http.get("http://127.0.0.1:8080/clock")?.body)
+    app.close()
+}
+```
+
+The page needs no library:
+
+```js
+const news = new EventSource("/clock")
+news.onmessage = (e) => console.log(e.data)
+news.addEventListener("total", (e) => console.log(JSON.parse(e.data)))
+```
+
+| | |
+|---|---|
+| `s.send(text, event, id)` | the text may have several lines; the name and the id can be left out. It waits while the client does not read, up to the time of the server |
+| `s.sendJson(&value, event, id)` | |
+| `s.comment(text)` | what the page does not see: one now and then keeps the connection through a proxy that closes the quiet ones |
+| `s.retry(ms)` | how long the page waits before it connects again |
+| `s.isOpen()` | `false` after the client left or the server closed |
+
+- When the client is gone `send` gives an error with the code `CLOSED`, or `TIMED_OUT` if it did not read, and `?` ends the function. Any other error goes to the log, and the client only sees the end.
+- The page connects again by itself, with the last `id` that it received in `req.header("last-event-id")`.
+- Only the function of the answer sends. Other tasks give it what to send in a channel.
+- It works with HTTP/1.1 and HTTP/2. A browser opens up to 6 connections to a host with HTTP/1.1, and each `EventSource` takes one: use HTTPS, where HTTP/2 has them all in one.
+- A proxy may keep the answer until it ends: for nginx, `r.headers["x-accel-buffering"] = "no"`.
+- `app.close()` does not wait for them. `http.client` has no reader of events: it waits for the end of the answer.
+
+### HTTP/2
+
+With https, both sides offer HTTP/2 while TLS starts, and speak it if the other one has it: the program is the same. `req.version` and `r.version` say which one it was: `HTTP/1.1` or `HTTP/2`.
+
+- A server answers the requests of a connection at the same time, up to 100. `http.serve` and `listen`, without TLS, have only HTTP/1.1.
+- To leave it out: `c.http2 = false` in a client, and `options.alpn.push("http/1.1")` in the `tls.ServerOptions` of a server.
+- There are no pushes, and no priorities.
+- Any other answer than that of `http.sse` is sent when it is complete.
+- One connection of a client makes one request at a time.
+
 ### Limits
 
-- There is no HTTP/2 or WebSocket.
 - A body with a zero byte, as an image, is not text: `body` is empty, `json()` is an error 415, and `bytes()` gives it.
 - The headers of a message have up to 64 KB and 100 names.
 - What two servers could read in two ways (a repeated `Content-Length`, or one next to `Transfer-Encoding`) is refused.
 
 ### Differences from Fogu 0.8
 
-The routes are methods (`app.get`) and not a map, a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
+The routes are in the options of `http.serve` or are methods (`app.get`), a handler returns a `Response` and not any value, and the options are fields or methods. The client has no cookie jar, forms or files.
+
+### From `fogu:web` of Fogu 0.8
+
+There is no `fogu:web`: a web application is an `http.server()`.
+
+| `fogu:web` | `fogu:http` |
+|---|---|
+| `web.app()` | `http.server()`, or `http.serve({ port, routes })` |
+| `app.get(path, handler)` and the others | the same methods; the handler returns a `Response` |
+| `app.use(fn)` | `app.use(fn)`: `nil, nil` lets the request go on, an answer or an error ends it |
+| `ctx.params` `ctx.query` `ctx.headers` | `req.params` `req.query` `req.headers` |
+| `web.json` `web.text` `web.html` `web.redirect` | `http.json` `http.text` `http.html` `http.redirect` |
+| `app.listen(address)` | `app.listen(address)`, and `app.listenTls` for HTTPS |
+
+Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, and events from the server. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
+
+## `fogu:websocket`
+
+Messages in both directions over one connection, `ws://` or `wss://` (RFC 6455).
+
+```fg
+import * as http from "fogu:http"
+import * as websocket from "fogu:websocket"
+
+fn talk(ws: &mut websocket.Socket): error {
+    while true {
+        const m = ws.next()?
+        if m == nil { return nil }          // the other side closed it
+        ws.send("you said " + m.text)?
+    }
+    return nil
+}
+
+fn main() {
+    let app = http.server()
+    app.get("/chat", fn(req) { return websocket.upgrade(req, talk)?, nil })
+    app.listen("127.0.0.1:8080")?
+
+    let ws = websocket.connect("ws://127.0.0.1:8080/chat")?
+    ws.send("hello")?
+    const m = ws.next()?
+    if m != nil { print(m.text) }
+    ws.close()
+    app.close()
+}
+```
+
+| | |
+|---|---|
+| `websocket.connect(url, options)` | a client. The options can be left out: `headers` `protocols` `timeout` `maxMessage`, and `ca` `cert` `key` `insecure` for `wss` |
+| `websocket.upgrade(req, call, options)` | the answer of a route: `call` has the connection, which closes when it ends, and returns `nil` or an error, which closes it with the code 1011. The options: `protocols` `origins` `maxMessage` |
+| `ws.next()` | `(Message?, error)`: waits for a message, and gives `nil` at the end |
+| `m.text` `m.data` `m.binary` `m.json()` | |
+| `ws.send(text)` `ws.sendBytes(&data)` `ws.sendJson(&value)` `ws.ping()` | any task can send, each one with its `ws.share()`; every message arrives whole |
+| `ws.close(code, reason)` | 1000 if nothing is said |
+| `ws.closeCode` `ws.closeReason` `ws.protocol` `ws.timeout` `ws.maxMessage` | 16 MB for a message, and no limit of time |
+
+**Pages of other places are refused.** A browser sends the cookies of its user from any page, so a request with an `Origin` that is not of the same host is answered with 403. `origins: ["https://example.com"]` says which ones may, and `"*"` is any.
+
+`app.close()` does not wait for the connections that changed to WebSocket. There is no compression, and no WebSocket over HTTP/2: browsers use HTTP/1.1 for it by themselves. There are no rooms: keep the `share()` of each connection.
+
+## `fogu:protobuf`
+
+Messages of Protocol Buffers (proto2 and proto3) from the text of a `.proto`, without generating code. A message is an object of [`any`](DYNAMIC.md).
+
+```fg
+import * as protobuf from "fogu:protobuf"
+
+fn main() {
+    const s = protobuf.parse(`syntax = "proto3"; message Item { string sku = 1; int32 qty = 2; }`)?
+    const data = s.encode("Item", { sku: "tea", qty: 2 })?
+    const back = s.decode("Item", &data)?
+    print(back.sku, back.qty)
+}
+```
+
+| | |
+|---|---|
+| `protobuf.parse(text)` `protobuf.load(path)` | `(Schema, error)`. A file can import others, found from its folder; those of `google/protobuf` are inside |
+| `s.encode(name, value)` | `(bytes, error)`: the error says the field, `items[1].qty: expects an int, and it is text` |
+| `s.decode(name, &data)` | `(any, error)` |
+| `s.messages()` `s.enums()` `s.methods()` `s.method(name)` | what the schema has |
+
+- The names are those of JSON (`customerName`); to write, `customer_name` is also good. A field that the schema does not have is an error, and one that is read and is not known is left out.
+- A field that did not come has its zero (`0`, `""`, `false`, `[]`, `{}`). One that is a message, `optional` or of a `oneof` is not there, and reads as `nil`.
+- An enum is the name of its value, or its number if it has no name. A `uint64` that does not fit in an `int` is a text with its digits.
+- There are no groups, extensions or editions, and `default` of proto2 is not used. `Timestamp`, `Any` and the others are ordinary messages.
+
+## `fogu:grpc`
+
+Calls to functions of other programs, over HTTP/2, with the messages of `fogu:protobuf`.
+
+```fg
+import * as grpc from "fogu:grpc"
+import * as protobuf from "fogu:protobuf"
+
+const SCHEMA = `syntax = "proto3"; package demo;
+message Hello { string name = 1; }
+message Reply { string message = 1; }
+service Greeter { rpc Say (Hello) returns (Reply); }`
+
+fn main() {
+    const schema = protobuf.parse(SCHEMA)?
+    let srv = grpc.server(&schema)
+    srv.handle("Say", fn(req, call) {
+        if req.name == "" { return nil, grpc.status("INVALID_ARGUMENT", "a name is needed") }
+        return { message: "Hello, " + req.name }, nil
+    })?
+    srv.listen("127.0.0.1:0")?
+
+    let c = grpc.connect(srv.addr(), &schema)?
+    print(c.call("Say", { name: "Ana" })?.message)
+    c.close()
+    srv.close()
+}
+```
+
+| Server | |
+|---|---|
+| `srv.handle(method, fn(req, call))` | what answers it: `(any, error)`. If the client sends several messages, `req` is `nil`, and `call.next()` gives each one, and `nil` at the end; to give several, `call.send(value)`, and return `nil` |
+| `call.metadata` `call.method` `call.peer` | |
+| `srv.use(fn(call))` | before every call: an error ends it |
+| `srv.listen(address)` `srv.listenTls(address, &options)` `srv.addr()` `srv.close()` `srv.setMaxMessage(bytes)` | what is handled is said before `listen` |
+| `grpc.status(code, message)` | an error for the client. Of any other error the client only knows that it was `INTERNAL`, and the message goes to `stderr` |
+
+| Client | |
+|---|---|
+| `grpc.connect(address, &schema, options)` | **without TLS**: for this machine, or a network that is safe |
+| `grpc.connectTls(address, &schema, options)` | the options: `metadata` `timeout` `connectTimeout` `maxMessage` `ca` `cert` `key` `insecure` |
+| `c.call(method, value, { timeout, metadata })` | one message and one answer. `err.code` is the status: `NOT_FOUND`, `DEADLINE_EXCEEDED`, `UNAVAILABLE` |
+| `c.stream(method, options)` | `s.send(value)` `s.finish()` `s.next()` `s.close()`, for the others |
+| `c.share()` | the same connection for another task; the calls of all of them go at the same time |
+
+A message has up to 4 MB. What one side sends waits when the other one does not read. Not there yet: a new connection by itself after one that was lost, compression, metadata in the answers, `grpc.health.v1` and server reflection.
+
+## `fogu:cli`
+
+The arguments of a program: flags, options with a value, arguments by position, commands, and the text of `--help`.
+
+```
+import * as cli from "fogu:cli"
+
+fn main() {
+    let app = cli.command("serve", "Serves the files of a folder")
+    app.version = "1.0.0"
+    app.flag("verbose", "v", "Say what is served")
+    app.int("port", "p", 8080, "The port to listen on")
+    app.text("host", "", "localhost", "The address to listen on")
+    app.argument("folder", cli.TEXT, "What to serve")
+
+    const m = app.run()         // serve -vp 9000 ./site
+    print(m.text("folder"), m.text("host"), m.int("port"), m.bool("verbose"))
+}
+```
+
+`serve --help` prints this, and the program ends with 0:
+
+```
+Serves the files of a folder
+
+Usage: serve [options] <folder>
+
+Arguments:
+  <folder>  What to serve
+
+Options:
+  -v, --verbose      Say what is served
+  -p, --port <int>   The port to listen on [default: 8080]
+      --host <text>  The address to listen on [default: localhost]
+  -h, --help         Show this help
+  -V, --version      Show the version
+```
+
+`run` is `parse` for the usual case. `parse` takes a list of text and neither prints nor ends the program, so it can be tested and a program can do something else with what it gives:
+
+```
+const m, err = app.parse(cli.args())
+if err {
+    process.stderr.writeLine(`error: ${err.message}`)
+    process.exit(2)
+}
+if m.asked != "" {              // "help" or "version"
+    print(m.output)
+    return
+}
+```
+
+| | |
+|---|---|
+| `cli.command(name, about)` | a new `Command`; `c.version = "1.0.0"` gives it `--version` |
+| `c.flag(name, short, help)` | `--name` and `-s`: there or not. `short` is one character, or `""` |
+| `c.text(name, short, default, help)` `c.int` `c.float` `c.bool` | an option with a value of that type, and what it is when it is not given |
+| `c.require(name)` | that option must be given |
+| `c.argument(name, kind, help)` | by position, and it must be given. `kind` is `cli.TEXT`, `cli.INT`, `cli.FLOAT` or `cli.BOOL` |
+| `c.optional(name, kind, default, help)` | by position, after the others; the default is text, and `""` is none |
+| `c.rest(name, kind, help)` | all the arguments that are left, none or more: the last one |
+| `c.command(sub)` | a command inside this one, with its own options and arguments: `app logs --lines 5` |
+| `c.parse(args)` | `(Matches, error)`. It takes the list: `c.parse(["-v", "x"])`, `c.parse(cli.args())` |
+| `c.run()` | `Matches` of the arguments of the program. `--help` and `--version` print and end with 0; an error is printed to the errors, and it ends with 2 |
+| `c.help()` `c.usage()` | the text of `--help`, and its line `Usage: ...` |
+| `cli.args()` | the words after the name of the program, a new list: `process.args` |
+| `m.text(name)` `m.int(name)` `m.float(name)` `m.bool(name)` | the value, or the default. `text` is of any kind, as it was written; `float` also reads an int; `bool` also a flag |
+| `m.count(name)` `m.has(name)` | how many times it was given (3 for `-vvv`), and whether it was |
+| `m.texts(name)` `m.ints(name)` `m.floats(name)` | all that were given, in order: of an option that is repeated, or of `rest` |
+| `m.command` | the command that was chosen, `""` if none, `"remote add"` for one inside another |
+| `m.asked` `m.output` | `"help"` or `"version"` and the text to show, if that was asked for; then there are no values |
+
+How the arguments are read:
+
+- `--port 8080`, `--port=8080`, `-p 8080`, `-p8080` and `-p=8080` are the same. Flags go together, and the last letter may take a value: `-vfp 8080`.
+- An option that takes a value takes the next word, whatever it is: `--offset -5`, `--name --x`. A flag takes none: `--verbose=yes` is an error.
+- An option that is repeated keeps the last value; `m.texts` has all of them.
+- Options and arguments may be mixed. After `--` everything is an argument. `-` alone is an argument, and so is a negative number (`-5`, `-.5`), unless the command has an option with that character.
+- An int is a sign and digits, in the range of `int`; a float is digits with a sign, a point and an exponent (`1`, `-0.5`, `.5`, `1e3`), not `inf` or `nan`, and not too large; a bool is `true` `false` `yes` `no` `on` `off` `1` `0`, in any case. A value that is not of its kind is an error, never the end of the program.
+- A command has its options before its name: `app -q logs -n 5`, and not `app logs -q`. With a command chosen, `m` has the values of both. A command with commands has no arguments by position, and its command may be left out (`m.command == ""`).
+- `--help` and `-h` are of every command, and `--version` and `-V` of those with a version, unless the command declares that name or letter. The help that was asked for comes before the errors in what is after it, not before those that come first.
+- The errors: `unknown option '--prot'`, `unknown option '-x' in '-vxf'`, `the option '--port' needs a value`, `the option '--verbose' takes no value`, `invalid value 'abc' for '--port': not a whole number`, `the option '--token' is required`, `the argument <folder> is missing`, `unexpected argument 'x'`, `unknown command 'x'`.
+- A mistake in what was declared (a name twice, an argument after `rest`, a default that is not of its kind) is the error of `parse`, starting with `cli:`. Asking a `Matches` for a name that was not declared, or for another kind (`m.int` of a text), ends the program: it is a mistake in it, not in its arguments.
+- Limits: the time and the memory grow with the number and size of the arguments, which the system limits; nothing is read twice.
+
+### Differences from Fogu 0.8
+
+Only the arguments are here: the prompts, colours, spinners, bars and tables of `fogu:cli` in Fogu 0.8 are not. There, `cli.parse(spec, argv)` takes a map that describes everything and gives a map of values of any type; here the command is declared with methods and the values are read by type. By default it printed the help or the error and ended the program, which is now `run`; `parse` never does. Not here: `choices`, `env`, and `count` as a type (any flag has `m.count`).
 
 ## `fogu:json`
 
@@ -406,9 +890,151 @@ A value is read with the path to it: `user.tags[0]`, `[-1]` for the last one, `[
 - `set` on what is not an object, or `push` on what is not an array, ends the program.
 - A text with `\u0000` or half of a surrogate pair is an error.
 
+### As an object
+
+`parseAny` gives an `any`, whose parts are read as fields, and `stringify` and `pretty` write any value:
+
+```
+import * as json from "fogu:json"
+
+fn main() {
+    const d, err = json.parseAny("{\"user\": {\"name\": \"Ana\", \"tags\": [\"a\", 1]}}")
+    if err != nil { print(err.message) return }
+    print(d.user.name, d.user.tags[0], d.user.age ?? "?")
+    print(json.stringify({ name: "Rui", tags: [1, "two", nil] }))
+}
+```
+
+```
+Ana a ?
+{"name":"Rui","tags":[1,"two",null]}
+```
+
+| | |
+|---|---|
+| `json.parseAny(text)` | `(any, error)`: maps, lists, text, `int`, `float`, `bool` and `nil`, with the limits of `parse`. The text must be UTF-8 |
+| `json.stringify(x)` `json.pretty(x)` | of any value; the keys in alphabetical order. A value that contains itself, or with more than 200 levels, ends the program |
+
 ### Differences from Fogu 0.8
 
-Fogu 0.8 gives maps and lists (`data.name`), which need values of any type. Keys keep their order, and `1e999` is an error instead of `null`.
+`json.parse` gives a `Json`; the maps and lists of Fogu 0.8 (`data.name`) come from `json.parseAny`. The keys of a `Json` keep their order, and `1e999` is an error instead of `null`.
+
+## `fogu:toml`
+
+```
+import * as toml from "fogu:toml"
+
+fn main() {
+    const d = toml.parse("title = \"app\"\n[server]\nhost = \"localhost\"\nports = [8080, 8443]\n[[user]]\nname = \"Ana\"\n")?
+    print(d.text("title")?, d.text("server.host")?, d.int("server.ports[1]")?, d.text("user[0].name")?)
+
+    let o = toml.parse("")?
+    o.setText("name", "fogu")
+    o.set("server", toml.parse("port = 8080")?)
+    print(toml.stringify(&o)?)
+}
+```
+
+```
+app localhost 8443 Ana
+name = "fogu"
+
+[server]
+port = 8080
+```
+
+It reads TOML 1.0. The value is the `Json` of `fogu:json`, with its paths and its methods: a table is an object, and so `d.stringify()` is the same data as JSON.
+
+| | |
+|---|---|
+| `toml.parse(text)` | `(json.Json, error)`: the object with the keys of the text; the error says the line and column |
+| `toml.stringify(&value)` | `(String, error)`: the text of an object, ready for a file. An error if the value is not an object |
+
+- Whole numbers are `int`, also `0xff`, `0o755`, `0b1010` and `1_000`; one that does not fit in 64 bits is an error, and so is a float as `1e999`. `inf` and `nan` are floats.
+- A date or a time is the text that is written, `"1979-05-27T07:32:00Z"`, after it is checked: `2023-02-29` is an error. It is written back as a text, between quotes.
+- What TOML forbids is an error: a key or a table defined twice, a table that is already a value, adding to an inline table or to an array that is not of tables, a number as `01`, a control character.
+- `\u0000` in a text is an error, as in `fogu:json`.
+- Limits: 200 levels of tables and arrays, as `fogu:json`, and a text of 16 MiB. More is an error, in `parse` and in `stringify`.
+- `stringify` writes the values of a table first and then the tables inside it, each with its `[name]`; an array that only has objects is written with `[[name]]`. A `null` is left out, also inside an array: TOML has none. NaN and infinity are `nan` and `inf`.
+- The functions of the module may be called from tasks on any core.
+
+### Differences from Fôgu 0.8
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `toml.read(path)` and `toml.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`. `stringify` gives an error instead of stopping the program when the value is not a table. A date keeps the text as it is written: Fôgu 0.8 writes it again in one form.
+
+## `fogu:regex`
+
+```
+import * as regex from "fogu:regex"
+
+fn main() {
+    const email = regex.compile("(?P<user>[\\w.]+)@(?P<host>[\\w.]+)")?
+    print(email.test("write to ana@fogu.dev"))                       // true
+    const m = email.find("contact: ana@fogu.dev")
+    if m != nil { print(m.text, m.start, m.named["host"], m.groups.join(" ")) }   // ana@fogu.dev 9 fogu.dev ana fogu.dev
+    print(email.replaceAll("a@x.io, b@y.io", "${user} (at ${host})"))    // a (at x.io), b (at y.io)
+    print(regex.split("one, two;three", "\\s*[,;]\\s*")?.join("|"))       // one|two|three
+}
+```
+
+A search takes time in proportion to the size of the text, whatever the pattern is: `(a+)+$` is as quick as `a+$`. So a pattern that comes from outside the program cannot stop it. The price is that there are no backreferences (`\1`) and no lookaround (`(?=...)`): a pattern with them is an error. In a Fôgu text a `\` is written twice: `"\\d"`.
+
+| | |
+|---|---|
+| `regex.compile(pattern)` | `(Regex, error)`; the error says the position in the pattern and what is wrong |
+| `regex.compileWith(pattern, flags)` | with flags for all the pattern, as `"i"` or `"ms"`: the same as `(?flags)` before it |
+| `re.test(text)` `re.matches(text)` | `bool`: a match somewhere; the whole text matches |
+| `re.find(text)` | `Match?`: the first match, or `nil` |
+| `re.findAll(text)` | `list<Match>`: every match, one after the other |
+| `re.replace(text, by)` `re.replaceAll(text, by)` | `String`, with the first match or every match replaced |
+| `re.split(text)` `re.splitN(text, limit)` | `list<String>`: the parts between the matches; at most `limit` parts, the last one with the rest |
+| `re.source` `re.groups` `re.names` | the pattern, the number of groups, and the names of those that have one |
+| `m.text` `m.start` `m.end` | of a `Match`: the text and its positions in characters, `end` after the last one, as in `s.slice(m.start, m.end)` |
+| `m.groups` `m.named` | `list<String>` with the text of each group, `groups[0]` for the first; `map<String, String>` for the groups with a name |
+| `regex.test(text, pattern)` `matches` `find` `findAll` `split` `regex.replace(text, pattern, by)` `replaceAll` | for a pattern used once: `(value, error)` |
+| `regex.escape(text)` | a pattern that matches exactly that text |
+
+- In `by`, `$1` or `${1}` is a group, `${name}` a group with a name, `$0` the whole match and `$$` a `$`. After `$` come all the digits: for group 1 before a digit, `${1}0`. A reference to a group that the pattern does not have stays as it was written.
+- A group that took no part in the match, as `(b)` of `(a)|(b)` in "a", is `""`.
+- The match is the first one in the text, and at that place the one that the pattern prefers: the first alternative of `a|ab`, the longest for `*`, `+`, `?` and `{n,m}`, the shortest for `*?`, `+?`, `??` and `{n,m}?`. It is not the longest of all, as in POSIX.
+- An empty match right after another match is not counted: `a*` has two matches in "baaa", `""` at 0 and `"aaa"`.
+- A pattern does not have to be compiled only once to be fast: each core keeps the last 32 compiled, and `regex.test(text, pattern)` in a loop finds its pattern there. Nothing has to be closed.
+
+### The patterns
+
+| | |
+|---|---|
+| `a` `é` `.` | a character; any character except a line end (`\n`), and with `s` any |
+| `[abc]` `[a-z0-9_]` `[^a-z]` | one of them; none of them. A `]` first and a `-` last are those characters |
+| `\d` `\w` `\s` | a digit `0` to `9`; a letter or digit of any alphabet, or `_`; a space of Unicode. `\D` `\W` `\S` are the others. Also inside `[...]` |
+| `[[:alpha:]]` | inside `[...]`, of ASCII: `alpha` `digit` `alnum` `upper` `lower` `space` `punct` `xdigit` `word` |
+| `\n` `\r` `\t` `\f` `\v` `\x41` `\u00e9` `\x{1F600}` `\u{1F600}` | a character by its name or code |
+| `\.` `\\` `\(` | the character itself: `\` before any that is not a letter or a digit |
+| `x*` `x+` `x?` `x{3}` `x{2,}` `x{2,5}` | repetitions, the longest first; up to 1000 |
+| `x*?` `x+?` `x??` `x{2,5}?` | the shortest first |
+| `a\|b` | one or the other, the first one first |
+| `(x)` `(?:x)` `(?P<name>x)` `(?<name>x)` | a group; one that is not kept; one with a name |
+| `^` `$` `\A` `\z` | the start and the end of the text; with `m`, `^` and `$` are those of each line |
+| `\b` `\B` | between a character of `\w` and one that is not; where that is not so |
+| `(?i)` `(?i:x)` `(?-i)` `(?ims-x)` | flags from there to the end of the group; only for `x`; off; several |
+
+Flags: `i` ignores case, `m` makes `^` and `$` the start and end of each line, `s` lets `.` be a line end, `x` lets the pattern have spaces and comments from `#` to the end of the line (a space is then `\ ` or `[ ]`).
+
+- The characters are those of Unicode, not bytes: `.` and `[^a]` take `é` or `😀` whole, and positions count them as one. A byte of the text that is not UTF-8 counts as U+FFFD.
+- `i` compares each character with its lower and upper case when those are one character: `(?i)ÁGUA` matches "água"; `ß` does not match "SS".
+- `$` is only the end of the text: not before a last `\n`.
+- A `{` that does not start `{n}`, `{n,}` or `{n,m}` is that character.
+- Not supported, each one an error: backreferences (`\1`, `\k<name>`), lookahead and lookbehind, Unicode classes (`\p{L}`), a repetition of a repetition without a group (`a**`, `a++`), and the other escapes with a letter. There are no operations between classes (`[a-z&&[^aeiou]]`).
+
+### Limits
+
+- A pattern has at most 10 000 bytes, 100 groups, 100 groups inside each other and 10 000 instructions when compiled: a character is one, and `x{n,m}` is `m` times those of `x`. With many groups the limit is lower: instructions × (groups + 1) × 2 up to 500 000, which is about 8 MB while a search runs. A larger pattern is an error of `compile`.
+- One search reads each character of the text once, with at most one step for each instruction of the pattern. `findAll`, `replaceAll` and `split` are one search for each match: with a pattern whose matches are short but which has to read far ahead to know it, as `x(.*y)?` in a text of only `x`, the total grows with the square of the size of the text, as in RE2 and in Rust.
+- The memory of `findAll` is that of its result.
+
+### Differences from Fogu 0.8
+
+Fogu 0.8 uses the `regex` library of Rust; here it is a smaller engine inside the runtime, with the same order of matches and the same rules for empty ones. `\d` is only `0` to `9`, `\w` has no combining marks, there are no `\p{...}`, no class operations, no `\Z`, and `(?U)` and `(?u)` do not exist. A `Match` is a struct, and a group that took no part is `""` and not `nil`. `split(text, limit)` is `splitN`, and the options of `compile` are the flags of `compileWith`. The shortcuts return an error for an invalid pattern. In a replacement `$1x` is group 1 and an `x`, not the group named `1x`, `$name` without braces is not a group, and a group that does not exist stays as written instead of being empty.
 
 ## `fogu:net`
 
@@ -606,6 +1232,142 @@ select {
 
 It is a module, not `Fogu.signal`. The data of an event is text, and `wait` has no names or limit of time: that is `notify` with `select`.
 
+## `fogu:events`
+
+An emitter of events with names, as the `EventEmitter` of Fogu 0.8: the listeners of an event are called, one after the other, when it is emitted. It is all written in Fogu.
+
+```
+import * as events from "fogu:events"
+
+fn main() {
+    const bus = new events.EventEmitter()
+    bus.on("request", fn(path) { print("got:", path) })
+    bus.once("start", fn(data) { print("only the first time") })
+
+    print(bus.emit("request", "/home")?)        // got: /home, and then 1: one listener was called
+    bus.emit("start", "")?
+    print(bus.emit("start", "")?)               // 0: nobody listens any more
+    print(bus.listeners("request"), bus.eventNames(), bus.hasListeners("start"))    // 1 [request] false
+    bus.off("request")
+}
+```
+
+| | |
+|---|---|
+| `new EventEmitter()` | an emitter with no listeners |
+| `on(name, f)` | `f(data)` is called each time `name` is emitted; `data` is a `str`. Gives the number of the listener, for `remove` |
+| `once(name, f)` | the same, only the next time |
+| `onTry(name, f)` `onceTry(name, f)` | a listener that may fail: `fn(str): (bool, error)` |
+| `emit(name, data)` | `(int, error)`: calls the listeners of `name`, in the order in which they were added, and gives how many it called. It ends when they have all returned |
+| `remove(id)` | takes out one listener; `false` if the emitter does not have it |
+| `off(name)` | takes out the listeners of `name`; how many |
+| `removeAll()` | takes out all the listeners of the emitter; how many |
+| `listeners(name)` `hasListeners(name)` | how many listeners the event has, and whether it has any |
+| `eventNames()` | the events that have listeners, sorted |
+
+- The data is text. More than text goes as JSON: `bus.emit("user", d.stringify())` and, in the listener, `json.parse(data)`. A listener that keeps the data copies it: `String(data)`.
+- Any text is a name, also `""`. An event with no listeners is not an error: `emit` gives 0.
+- A function has no identity in Fogu 0.9, so one listener is taken out by its number: `const id = bus.on(...)`, `bus.remove(id)`.
+
+**An emitter is shared, like a channel.** `bus.clone()` is the same emitter, not another with the same listeners. A function that listens keeps what it uses (a reference is refused), so the one that uses the emitter keeps a clone, and so does a task:
+
+```
+const bus = new events.EventEmitter()
+const inner = bus.clone()
+const id = bus.on("line", fn(text) { if text == "end" { inner.off("line") } })
+fg reader(bus.clone())
+```
+
+An emitter of the whole program is a `const` at the top of a file, and each function takes its clone: `const bus = app.clone()`. A function can also receive it by reference (`bus: &events.EventEmitter`).
+
+**A listener that changes the listeners**, of the emitter that is calling it or of another:
+
+- one that is added during an `emit` is called from the next `emit` on;
+- one that is taken out is not called any more, also by the `emit` that is running, if its turn had not come;
+- one of `once` leaves before it is called: if it emits the same event, it is not called again;
+- an `emit` inside a listener runs whole before the listener goes on. One that emits its own event without end fills the stack, as any function that calls itself without end.
+
+**A listener that fails.** A function given to `on` returns nothing; one that returns an error is refused there, and is given to `onTry`. Its first value is not used: it is there because the type of a function that only returns an error cannot be written yet.
+
+```
+bus.onTry("save", fn(text) {
+    fs.writeText("out.txt", text)?
+    return nil, nil
+})
+const n, err = bus.emit("save", "hello")        // or bus.emit("save", "hello")?
+```
+
+The first error ends the `emit`, which returns it with the number of listeners called, the one that failed included. The next listeners are not called, and the emitter stays as it was: only a listener of `once` that failed has left. Because a listener may fail, what `emit` returns is never ignored, as with any function that can fail.
+
+**Tasks and cores.** The listeners run in the task that calls `emit`, not in tasks of their own (those of `fogu:signal` do). A listener that waits, on a channel or on the network, holds its `emit`; the other tasks go on, and may add, take out and emit meanwhile, with the rules above. Every task that uses an emitter stays on the first core, where one runs at a time (see `M4.md`): the listeners of all the emitters are in the module, which the compiler sees as shared. So with `FOGU_CORES` there is no data race, and also no listener on another core: a task that computes there gives its result through a channel to one that emits.
+
+### Limits
+
+- `emit`, `off`, `remove` and the others look at every listener of every emitter of the program: it is made for hundreds of listeners, not for one per connection of a busy server.
+- An emitter does not take its listeners with it at the end of its scope (nothing closes at the end of a scope yet): `removeAll()` frees them and what they keep. At the end of the program everything is freed.
+- A listener that never returns holds the place of the listeners that were taken out after its `emit` started, until the program ends.
+
+### Differences from Fogu 0.8
+
+`new events.EventEmitter()` instead of `events.EventEmitter()`. The data is one text, not any number of values of any type, and a listener always has that parameter. `emit` gives how many listeners it called and an error, instead of `true` or `false`. `off(name, f)` and `removeListener` are `remove(id)`, with the number that `on` gives; `removeAll(name)` is `off(name)`; `clear` is `removeAll`. A listener taken out during an `emit` is not called by it (in Fogu 0.8 it still is, that time). An error in a listener is a value that `emit` returns, of a listener of `onTry`.
+
+## `fogu:sync`
+
+What tasks share and wait for.
+
+```
+import * as sync from "fogu:sync"
+
+fn download(url: String, gate: sync.Semaphore, total: sync.Atomic<int>, wg: sync.WaitGroup) {
+    gate.acquire()
+    total.add(size(url))
+    gate.release()
+    wg.done()
+}
+
+fn main() {
+    const wg = sync.WaitGroup()
+    const gate = sync.Semaphore(4)              // four at a time
+    const total = sync.Atomic(0)
+    for url in urls() {
+        wg.add()
+        fg download(url, gate, total, wg)
+    }
+    wg.wait()
+    print(total.get())
+}
+```
+
+| | |
+|---|---|
+| `WaitGroup()` | `add(n)` and `add()`, `done()`, `wait()` until the count is zero, `count` |
+| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served |
+| `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
+| `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
+| `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
+| `Worker(f)` | runs `f` beside the program, one call at a time: `call(...)` waits for `(T, error)`; `close()` `closed` `queued` (`docs/WORKER.md`) |
+| `Channel<T>(n)` | the same as `chan<T>(n)` |
+| `Cancel()` | asks tasks to stop: `cancel()`, `cancelAfter(ms)`; in the task, `cancelled`, `sleep(ms)`, which is `false` if it was cancelled first, `wait()`, and `done`, a channel for `select` |
+
+- They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
+- Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
+- `get()` gives a copy. An `Atomic` can have anything that a channel can: numbers, text, lists, structs, but not `T?`.
+- `const n = m.get()` followed by `m.set(n + 1)` is two steps, and another task may come between them: `add`, `compareAndSwap` or a `Mutex` make it one.
+- A `Cancel` ends nothing by force. The task looks at it, between two steps or while it waits, and returns: what it has is freed, and its `defer` run. The same object is given to every task that should stop together.
+
+```
+fn poll(url: String, stop: sync.Cancel) {
+    while stop.sleep(1s) {
+        check(url)
+    }
+}
+
+const stop = sync.Cancel()
+const task = fg poll("https://example.com", stop)
+stop.cancelAfter(30s)
+<-task
+```
+
 ## `fogu:time`
 
 | | |
@@ -639,28 +1401,91 @@ There are no named zones (`America/Sao_Paulo`). `add({ months: 1 })` is `addMont
 
 ## `fogu:test` and `fogu test`
 
+A test file is a file whose name ends in `.test.fg`. It is written as in Fogu 0.8: its top level registers tests with `test("name", fn)`, in groups made by `describe`, with hooks, and checks values with `expect(value).toBe(expected)`:
+
 ```
 // tests/math.test.fg
-import { equal, notNil } from "fogu:test"
+import { describe, test, expect, beforeEach } from "fogu:test"
 import { divide } from "../src/lib"
 
-fn test_divide() {
-    equal(divide(10, 2)?, 5)          // an error that reaches the test fails it
-}
+let calls = []
+beforeEach(() => calls.clear())
 
-fn test_divide_by_zero() {
-    const _, err = divide(1, 0)
-    notNil(err)
-    equal(err.message, "division by zero")
-}
+describe("divide", () => {
+    test("two numbers", () => {
+        const n, err = divide(10, 2)
+        expect(err).toBeNil()
+        expect(n).toBe(5)
+    })
+    test("by zero", () => {
+        const _, err = divide(1, 0)
+        expect(err).toBeError()
+        expect(err.message).not.toContain("overflow")
+    })
+})
 ```
 
-`fogu test [path]... [-t text] [--timeout 30s]` looks for the files `*.test.fg` of the project (or of the paths) and runs their functions `test_*`, which have no parameters and return nothing. `-t` chooses the tests with that text in the name. Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
+```
+$ fogu test
+tests/math.test.fg
+  ok    divide > two numbers (0 ms)
+  ok    divide > by zero (0 ms)
 
-- Each test is a program of its own, in another process: the top-level variables start again, and a test that fails, crashes or does not end (30 s) does not stop the others. They run at the same time, so two tests must not write the same file.
-- What a test prints is only shown if it fails.
-- The exit code is 0 if everything passed, 1 if something failed or does not compile, 2 if there was nothing to run.
-- A test file has no `main`. It imports the exports of other files; a file with `main` cannot be imported, so what is to be tested goes in a module.
+2 passed, 0 failed [180 ms]
+```
+
+A test file may also have functions `test_*` with expectations as functions, `equal(actual, expected)`, as in 0.9.0-beta.1; both kinds can be in the same file. Only a test file may have statements at its top level, which run in order when it starts, before the tests. It has no `main`, and a file with `main` cannot be imported, so what is tested goes in a module.
+
+### Tests and groups
+
+| | |
+|---|---|
+| `test(name, fn)` `it(name, fn)` | a test: it passes if `fn` ends, and fails if an expectation fails, it stops with a runtime error, or it returns an `error` |
+| `describe(name, fn)` | a group: `fn` declares its tests, hooks and groups; they are named `group > test`, and groups nest |
+| `test.skip(name, fn)` `it.skip` `skip(name, fn)` | shown as skipped, not run |
+| `test.todo(name)` | a test still to write: shown as "to do" |
+| `test.only(name, fn)` `describe.only(name, fn)` | if a file has one, only these tests and the tests of these groups run |
+| `describe.skip(name, fn)` | every test of the group is skipped |
+| `test.skipIf(condition)(name, fn)` | skipped if `condition` is true |
+| `test.if(condition)(name, fn)` | run only if `condition` is true |
+| `test.each(rows)(name, fn)` `describe.each(rows)(name, fn)` | a test (or group) for each row: a list row gives its values as the arguments, another row is the argument. In the name, `%s %d %i %f %j %o %p` take the values of the row in order (`%d` and `%i` as integers, `%j %o %p` in JSON), `%#` is the number of the row, `%%` is `%`, and `$key` is a field of a map row |
+
+The body of a `describe` runs when it is declared: a test is declared in the group whose body is running.
+
+### Hooks
+
+`beforeAll(fn)`, `afterAll(fn)`, `beforeEach(fn)` and `afterEach(fn)` belong to the group they are declared in, or to the file at its top level.
+
+- A group's `beforeAll` runs before its first test, and its `afterAll` after its last one; only if some test of the group runs.
+- Around each test, the `beforeEach` of the outer groups run first, and the `afterEach` of the inner groups first.
+- Cleanup always runs: `afterEach` after a test that failed or a `beforeEach` that failed, `afterAll` after failures, also after a test or a hook that ends the process (see `fogu test`).
+- A `beforeAll` that fails fails the tests of its group (`beforeAll failed: ...`); a `beforeEach` or `afterEach` that fails fails its test. An `afterAll` that fails is reported as one more failure, `group > afterAll`.
+- Several hooks of one kind in one group run in the order they were declared.
+
+The order of a file with a group inside another (`tests/testlib/hooks.test.fg`): `file beforeAll`, `outer beforeAll`, then for a test of `outer`: `file beforeEach`, `outer beforeEach`, the test, `outer afterEach`, `file afterEach`; `inner beforeAll` before the first test of `inner`, whose tests also have `inner beforeEach` and `inner afterEach` inside those of `outer`; `inner afterAll` after its last test, `outer afterAll`, and `file afterAll` at the end.
+
+A function keeps a copy of the local variables it uses, so what hooks and tests share is a variable at the top level of the file (`let calls = []`), or a list or map that they change (`let db = { rows: [] }` in the `describe`, and `db.rows.push(x)` in a hook).
+
+### `expect`
+
+`expect(value)` takes any value, as an `any`, and then one matcher. `.not` turns it into the opposite: `expect(x).not.toBe(3)`; two of them cancel out, as in 0.8. The first matcher that fails ends the test, with the place of the `expect` and both values: `error: tests/math.test.fg:9: expected 4 to be 5`. Text is shown in quotes.
+
+| | passes when the value |
+|---|---|
+| `toBe(x)` `toEqual(x)` | is equal to `x`, with `==` of `any`: lists and maps by their contents, inside too; an `int` equals the same `float` |
+| `toBeTruthy()` | is not `nil` nor `false` (`0`, `""` and `[]` are truthy, as in 0.8) |
+| `toBeFalsy()` | is `nil` or `false` |
+| `toBeNil()` | is `nil` |
+| `toBeError()` | is an `error` |
+| `toBeType(name)` | has this `typeof`: `nil` `bool` `int` `float` `str` `buffer` `error` `list` `map` `fn` `chan` `struct` |
+| `toContain(x)` | is a list with an element equal to `x`, text with the text `x` in it, or a map with the key `x` |
+| `toHaveLength(n)` | is a list, a map or text with `n` elements, entries or characters; another value fails the test |
+| `toBeGreaterThan(n)` `toBeLessThan(n)` | is a number greater (less) than `n`; another value fails the test |
+| `toBeCloseTo(x, tolerance?)` | is a number at most `tolerance` from `x` (`0.000000001` if not given) |
+
+### Expectations as functions
+
+The functions of 0.9.0-beta.1 remain, for the functions `test_*` and for any test. Each one ends the test if it fails, with the place of the call.
 
 | | |
 |---|---|
@@ -671,8 +1496,33 @@ fn test_divide_by_zero() {
 | `isNil(x)` `notNil(x)` | errors and optionals |
 | `fail(message)` | |
 
-The first expectation that fails ends the test, with the file and line of the call. The compiler adds that place as a last argument: the functions of `std/test.fg` have one parameter more, `at`.
+The compiler adds the place of the call as a last argument: these functions and `expect` have one parameter more in `std/test.fg`, `at`. `test.skip` and the others are functions of `std/test.fg` too, `testSkip`, which the compiler calls for them.
+
+### `fogu test`
+
+`fogu test [path]... [-t text | --filter text] [--timeout 30s]` (`--help` shows it)
+
+- It looks for the files `*.test.fg` of the project (or of the paths). Folders that are hidden or called `build`, `dist`, `fogu_modules` or `node_modules`, and other projects inside this one, are skipped.
+- `-t text` (or `--filter text`) runs only the tests with that text in their full name, with their groups: `-t "divide > by"`. For a function, its name.
+- `--timeout` is the time of each call: of the body of each test and of each hook, apart, from when it starts (the time to compile the file does not count, and neither does the top level of the file, which has a time of its own; for a function `test_*`, from when its program starts, which is also the time that is shown). 30 s if not given (also `FOGU_TEST_TIMEOUT`); `500ms`, `30s` (or `30`) and `2m` are times. A call that takes longer fails, and the process with it, with the programs that it started.
+- The tests that a file registers run in one process, one after the other, in the order of the file, as in 0.8: they share the variables of the top level. A test or a hook that ends the process (an expectation that fails, a runtime error, a crash, the time limit) fails, and the file starts again in a new process. Its top level runs again; then comes the cleanup that the process that ended owes: the `afterEach` of its test that had not run (all of them, or those after the one that ended it), and the `afterAll` of every group that it had entered and not left, inner groups first (from the one after an `afterAll` that ended it). Then the tests that are left run, with the `beforeAll` of their groups again. So each `beforeAll` that runs has its `afterAll`, in its process or in the next one, and a failure in any of them is shown. A test or a hook that ends the program itself, with `exit(code)`, fails too: `the test ended the program with exit code 3`. A test or a hook that the system ends says so, `the hook was ended by the system: signal: 15 (SIGTERM)`, and an overflow of the stack says `stack overflow`. A test or a hook that returns an error fails without ending the process. The file is compiled once: on Linux and macOS each of its processes is a copy (`fork`) of the one that compiled it, so a new process costs little; on Windows each one compiles it again.
+- A task (`fg`) belongs to the test that started it (in its hooks or its body), or to the `beforeAll` or `afterAll` that started it. If it fails after the test has ended, that test fails, `in a task (fg) that the test started, which failed after the test had ended`; one of a `beforeAll` or an `afterAll` fails that hook, `group > beforeAll`. What was running then is not blamed, and runs again in the new process: a test whole, an `afterEach` or an `afterAll` in the cleanup. A task of a `beforeAll` that fails again while the tests of its group run fails the test, `in a task (fg) that group > beforeAll started`. (0.8 dropped the tasks of a test when it returned.)
+- Each function `test_*` is a program of its own, in another process: the top-level variables start again for each one. It ends when that program ends, as a file of registered tests: a program that it started and left running does not keep it.
+- On Linux and macOS, the programs that a test starts (`process.spawn`) are in the group of the process of the tests, and are ended with it: what they would write later does not go to another test. Ctrl-C ends `fogu test` and all of them.
+- What a test writes is only output: the events that `fogu test` reads have a pipe of their own (file descriptor 3, which the programs that a test starts do not get; on Windows, lines of the output with a mark). The tests are trusted code: this keeps a test from passing for an event by accident, not one that sets out to lie, which can write to that pipe.
+- The files and the functions run at the same time, so two of them must not write the same file.
+- The output shows each file, and in it `ok`, `FAIL`, `skip` or `todo`, the full name of each test and its time. What a test writes is only shown if it fails, before the message. A summary ends it: `3 passed, 1 failed, 2 skipped, 1 to do [250 ms]`. An error at the top level of a file is one failure, `(the top level of the file)`; a file that does not compile is shown with its error.
+- The exit code is 0 if everything passed, 1 if something failed or does not compile, 2 if there was nothing to run (no test files, or no test with the text of `-t`).
+- Known limits. A process of the tests that ends with no event between two tests (a task that the system ends, with SIGKILL, after its test has ended) cannot be told apart from the test that comes next: that test, or `(the top level of the file)` if it comes at the end, is blamed, and the tests after it in the file do not run. And a program that a test starts which makes a process group of its own (`setsid`, or a `fogu test` inside a test) is not in the group of the test: the time limit and Ctrl-C do not reach it.
+- `fogu run a.test.fg` (or `fogu jit`, or an executable of `fogu build`) runs the registered tests of one file in one process, and prints `ok`, `FAIL`, `skip` and `todo` and the summary; the first test that ends the program ends it, with exit code 1. `fogu check a.test.fg` checks it.
 
 ### Differences from Fogu 0.8
 
-Tests are functions called `test_*`, not `test("name", fn)`. `expect(x).toBe(y)` needs generics, which Fogu does not have yet.
+- A test or a hook that ends the process (an expectation that fails, a runtime error) starts the file again: what the top level did happens again and its variables start again, and the groups that it was in have their `afterAll` and then their `beforeAll` again. In 0.8 everything ran once, in one interpreter.
+- The body of a `describe` runs when it is declared; in 0.8, after the top level of the file. It only shows in what the bodies do besides declaring.
+- A runtime error shows what is wrong but not where, as all those of 0.9; a failed expectation shows its place.
+- What a test prints is only shown if it fails. The output says `ok`, `FAIL`, `skip` and `todo` (0.8: `✓`, `✗`, `○`).
+- Each test and hook has 30 seconds if `--timeout` is not given; 0.8 has no limit. `1h` is not a time.
+- A function cannot assign to a local variable around it (see the hooks above), so `let path = ""` in a `describe` and `path = ...` in a `beforeAll` is an error when it compiles: use a top-level `let`, or a map.
+- `toBeGreaterThan`, `toBeLessThan` and `toBeCloseTo` take numbers; 0.8 also takes durations.
+- `?` cannot be used in the function of a test, which has no error result: `const v, err = f()` and `expect(err).toBeNil()`. A function `test_*` may use it.

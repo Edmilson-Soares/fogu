@@ -1,0 +1,7 @@
+import * as cli from "fogu:cli"
+fn main() {
+    let app = cli.command("app", "")
+    app.int("port", "p", 80, "")
+    const m = app.parse([])?
+    print(m.int("prot"))
+}

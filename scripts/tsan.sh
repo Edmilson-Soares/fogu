@@ -19,7 +19,7 @@ trap 'rm -rf "$out"' EXIT
 export RUSTFLAGS="-Zsanitizer=thread --cfg fogu_tsan"
 export TSAN_OPTIONS="exitcode=66 abort_on_error=0"
 tests() { cargo +nightly test -q -p fogu-std --no-default-features -Zbuild-std --target "$host" "$@"; }
-tests --test race --test handles --test channels --no-run
+tests --test race --test handles --test channels --test sync --no-run
 
 bad=0
 # <test> <what to say> <reports expected: 0 or 1>
@@ -48,5 +48,6 @@ unset FOGU_RACE
 [ $bad = 0 ] || { echo "the detector does not see the tasks: what comes after would say nothing"; exit 1; }
 check handles handles 0
 check channels channels 0
+check sync sync 0
 [ $bad = 0 ] && echo "no race was detected in the parts in Rust, with these tests"
 exit $bad

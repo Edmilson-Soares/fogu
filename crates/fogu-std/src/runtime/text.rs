@@ -37,6 +37,9 @@ pub struct Head {
 }
 const BEFORE: usize = size_of::<Head>() + 4;
 const SEAL: u64 = 0x9e37_79b9_f4a7_c15f;
+/// The seal of an `error` that knows more than its message: after the zero of that come its code, with its own
+/// zero, and the address of the literal that says where it was made, or nil.
+const CODED: u64 = 0xc2b2_ae3d_27d4_eb4f;
 const NOT_UTF8: usize = usize::MAX;
 const PAGE: usize = 4096;
 
@@ -51,7 +54,8 @@ impl Head {
             return None;
         }
         let head: *const Head = s.byte_sub(BEFORE).cast();
-        ((&raw const (*head).seal).read_volatile() == SEAL ^ s as u64).then(|| &*head)
+        let seal = (&raw const (*head).seal).read_volatile() ^ s as u64;
+        (seal == SEAL || seal == CODED).then(|| &*head)
     }
 
     /// Of a `String`, which has one if its address says so.
@@ -218,6 +222,11 @@ pub unsafe extern "C" fn fogu_char_to_str(c: i64) -> Str {
     string([encode(c, &mut [0; 4])])
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn fogu_duration_to_str(ns: i64) -> Str {
+    string([number::duration(ns).as_ref()])
+}
+
 /// Zero is left out: it ends the texts.
 #[no_mangle]
 pub extern "C" fn fogu_int_to_char(c: i64) -> i64 {
@@ -270,6 +279,50 @@ pub extern "C" fn fogu_error_message(e: Str) -> Str {
         die("nil error has no message");
     }
     e
+}
+/// An error with a code, or "". The message is not used any more; the code is only read. `place` is a literal.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_error_new(message: Str, code: Str, place: Str) -> Str {
+    let e = error_with(bytes(message), bytes(code), if *place == 0 { null() } else { place });
+    fogu_str_drop(message);
+    e
+}
+unsafe fn error_with(message: &[u8], code: &[u8], place: Str) -> Str {
+    if code.is_empty() && place.is_null() {
+        return string([message]);
+    }
+    let start = Head::new(message.len() + 1 + code.len() + 1 + size_of::<Str>());
+    start.copy_from_nonoverlapping(message.as_ptr(), message.len());
+    start.add(message.len()).write(0);
+    start.add(message.len() + 1).copy_from_nonoverlapping(code.as_ptr(), code.len());
+    start.add(message.len() + 1 + code.len()).write(0);
+    start.add(message.len() + 1 + code.len() + 1).cast::<Str>().write_unaligned(place);
+    let head = start.sub(BEFORE).cast::<Head>();
+    (*head).length = message.len();
+    (&raw mut (*head).seal).write_volatile(CODED ^ start as u64);
+    start.cast()
+}
+/// The code of an error that has more than a message.
+unsafe fn coded(e: Str) -> Option<Str> {
+    let head = Head::of(e)?;
+    ((&raw const head.seal).read_volatile() == CODED ^ e as u64).then(|| e.add(head.length + 1))
+}
+/// Text inside the error, or a literal.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_error_code(e: Str) -> Str {
+    if e.is_null() {
+        die("nil error has no code");
+    }
+    coded(e).unwrap_or(c"".as_ptr())
+}
+/// Where it was made: a literal, or nil.
+pub unsafe fn error_place(e: Str) -> Str {
+    coded(e).map_or(null(), |code| code.add(CStr::from_ptr(code).to_bytes().len() + 1).cast::<Str>().read_unaligned())
+}
+/// Copy of an `error`, which may be nil, with its code.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_error_copy(e: Str) -> Str {
+    if e.is_null() { e } else { error_with(bytes(e), bytes(fogu_error_code(e)), error_place(e)) }
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_error_text(e: Str) -> Str {

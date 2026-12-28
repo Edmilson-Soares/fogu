@@ -4,6 +4,8 @@
 //! globals are calls to `__fogu_*` functions, which the backend generates inline; since they
 //! are calls, the Fogu IR passes never remove or fold them.
 
+mod any;
+
 use super::ast::BinOp;
 use super::check::*;
 
@@ -23,7 +25,7 @@ fn copies_key(k: &TExpr, value: &TExpr) -> bool {
 /// Type code in the names of the memory and FFI helpers.
 fn code(t: Type) -> &'static str {
     match t {
-        Type::Int => "i64",
+        Type::Int | Type::Duration => "i64",
         Type::Sized(k) => k.name(),
         Type::Float => "f64",
         Type::F32 => "f32",
@@ -31,12 +33,12 @@ fn code(t: Type) -> &'static str {
         Type::Bool => "b",
         Type::Str | Type::String | Type::Error => "s",
         Type::Fallible(t) => code(*t),
-        Type::Chan(_) | Type::Task(_) | Type::Fn(_) => "i64",
+        Type::Chan(_) | Type::Task(_) | Type::Fn(_) | Type::Any => "i64",
         Type::Optional(inner) if inner.is_owned() => code(*inner),
         Type::Optional(_) => "i64",
         Type::Ref(..) | Type::Ptr(..) => "p",
-        Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes => "i64",
-        Type::Unit | Type::Unknown => "v",
+        Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Union(_) => "i64",
+        Type::Unit | Type::Named(..) | Type::Unknown => "v",
     }
 }
 
@@ -62,7 +64,7 @@ fn ir_ty(t: Type) -> Ty {
     match t {
         // all integers and `char` take 64 bits in the IR; the range is checked
         // addresses travel as integers
-        Type::Int | Type::Sized(_) | Type::Char | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Task(_) | Type::Fn(_) => Ty::I64,
+        Type::Int | Type::Sized(_) | Type::Char | Type::Duration | Type::Ref(..) | Type::Ptr(..) | Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Chan(_) | Type::Task(_) | Type::Union(_) | Type::Fn(_) | Type::Any => Ty::I64,
         Type::Float | Type::F32 => Ty::F64,
         Type::Bool => Ty::Bool,
         Type::Str | Type::String | Type::Error => Ty::Str,
@@ -70,7 +72,7 @@ fn ir_ty(t: Type) -> Ty {
         // a `T?` of an owned value is the value itself (0 is `nil`); the others, a cell
         Type::Optional(inner) if inner.is_owned() => ir_ty(*inner),
         Type::Optional(_) => Ty::I64,
-        Type::Unit | Type::Unknown => Ty::Unit,
+        Type::Unit | Type::Named(..) | Type::Unknown => Ty::Unit,
     }
 }
 
@@ -87,6 +89,15 @@ struct Module_ {
     /// The functions that copy structs, lists and maps, and the fields of each struct.
     copies: HashMap<Type, usize>,
     fields: Vec<Vec<Type>>,
+    /// What each type has for `any`.
+    conversions: HashMap<(any::Conversion, Type), usize>,
+    classes: HashMap<u32, Class>,
+    /// For the next error of a value that comes out of an `any`: " for 'timeout'".
+    asked: String,
+    /// The union that the next value out of an `any` is for: errors say it, and not the member.
+    union: Option<String>,
+    /// For the same error: the program wrote `str`, which is a `String` once it comes out.
+    written_str: bool,
     /// The types asked about in `recursive`.
     recursive: HashMap<Type, bool>,
     free: super::cores::Free,
@@ -101,9 +112,57 @@ struct Module_ {
     tasks: HashMap<(usize, bool), String>,
     /// The functions that free a result that nobody received, by its type.
     results: HashMap<Type, String>,
+    /// The tags of the members of unions that have no fixed one, and the functions of each union type.
+    tags: HashMap<Type, i64>,
+    unions: HashMap<(UnionFn, Type), usize>,
+}
+
+/// What the compiler writes for each union type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum UnionFn {
+    Drop,
+    Print,
+    Text,
+    Equal,
+}
+
+/// The tag of a member of a union: the same in every union, so a smaller union is the same value in a larger
+/// one. The runtime knows text and bytes by theirs.
+fn fixed_tag(t: Type) -> Option<i64> {
+    use IntKind::*;
+    Some(match t {
+        Type::Int => 1,
+        Type::Sized(k) => match k {
+            I8 => 2,
+            I16 => 3,
+            I32 => 4,
+            U8 => 5,
+            U16 => 6,
+            U32 => 7,
+            U64 => 8,
+            Usize => 9,
+            Isize => 10,
+        },
+        Type::Float => 11,
+        Type::F32 => 12,
+        Type::Char => 13,
+        Type::Bool => 14,
+        Type::String => 15,
+        Type::Bytes => 16,
+        Type::Duration => 17,
+        _ => return None,
+    })
 }
 
 impl Module_ {
+    fn tag(&mut self, t: Type) -> i64 {
+        if let Some(n) = fixed_tag(t) {
+            return n;
+        }
+        let next = 64 + self.tags.len() as i64;
+        *self.tags.entry(t).or_insert(next)
+    }
+
     fn external(&mut self, name: &str, params: &[Ty], ret: Ty) -> usize {
         if let Some(&i) = self.externs.get(name) {
             return i;
@@ -126,6 +185,7 @@ impl Module_ {
     fn parts(&self, t: Type) -> Vec<Type> {
         match t {
             Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) => vec![*t],
+            Type::Union(members) => members.to_vec(),
             Type::Struct(i, _) => self.fields[i as usize].clone(),
             Type::Fn(_) => self.closures.iter().flat_map(|c| c.kept.clone()).collect(),
             _ => Vec::new(),
@@ -177,6 +237,11 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         map_drops: HashMap::new(),
         copies: HashMap::new(),
         fields: p.structs.clone(),
+        conversions: HashMap::new(),
+        classes: p.classes.clone(),
+        asked: String::new(),
+        union: None,
+        written_str: false,
         recursive: HashMap::new(),
         free: super::cores::free(p),
         map_prints: HashMap::new(),
@@ -187,6 +252,8 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         closure_copy: None,
         tasks: HashMap::new(),
         results: HashMap::new(),
+        tags: HashMap::new(),
+        unions: HashMap::new(),
     };
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
     let returns: Vec<Type> = p.functions.iter().map(|f| f.ret).collect();
@@ -301,6 +368,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         }
         l.stmts(&tf.body);
         if is_main {
+            l.end_of_any();
             l.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         }
         let end = if is_main {
@@ -586,7 +654,7 @@ impl FnLower<'_> {
                 self.declare(*error, err);
             }
             TStmt::Spawn(call) => {
-                self.spawn(call, None);
+                self.spawn(call, None, false);
             }
             TStmt::Discard(task) => {
                 let h = self.expr(task);
@@ -616,7 +684,7 @@ impl FnLower<'_> {
     }
 
     /// Launches the task of a call. With the name of the function, its result goes to a handle, which this gives.
-    fn spawn(&mut self, call: &TExpr, kept: Option<&str>) -> Value {
+    fn spawn(&mut self, call: &TExpr, kept: Option<&str>, work: bool) -> Value {
         let values;
         let (exprs, entry) = match &call.kind {
             TKind::Call(target, exprs) => (exprs, self.task_function(*target, kept.is_some())),
@@ -645,7 +713,7 @@ impl FnLower<'_> {
             h
         });
         let address = self.address_of(&entry);
-        let name = if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
+        let name = if work { "fogu_spawn_worker" } else if self.m.free.task(call) { "fogu_spawn_free" } else { "fogu_spawn" };
         self.rt(name, &[Ty::I64, Ty::I64], Ty::Unit, vec![address, pack]);
         handle.unwrap_or(Value::Unit)
     }
@@ -702,6 +770,7 @@ impl FnLower<'_> {
 
     /// `main` ends: the process exits with 0.
     fn end_main(&mut self) {
+        self.end_of_any();
         self.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
         self.terminate(Term::Ret(Some(Value::ConstInt(0, Ty::I32))));
     }
@@ -771,6 +840,7 @@ impl FnLower<'_> {
                 self.rt("fogu_task_abandon", &[Ty::I64], Ty::Unit, vec![v]);
             }
             Type::Chan(element) => {
+                let element = if let Type::Named(_, _, item) = element { item } else { element };
                 let (callee, name) = self.chan_function(*element);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
@@ -782,8 +852,15 @@ impl FnLower<'_> {
                 let (callee, name) = self.map_function(t, false);
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
+            Type::Any => {
+                self.rt("fogu_any_release", &[Ty::I64], Ty::Unit, vec![v]);
+            }
             Type::Bytes => {
                 self.rt("fogu_bytes_free", &[Ty::I64], Ty::Unit, vec![v]);
+            }
+            Type::Union(_) => {
+                let (callee, name) = self.union_function(UnionFn::Drop, t);
+                self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
             }
             _ => {
                 self.rt("fogu_str_drop", &[Ty::Str], Ty::Unit, vec![v]);
@@ -826,13 +903,14 @@ impl FnLower<'_> {
         match t {
             Type::Optional(inner) if inner.is_owned() => self.copy(*inner, v),
             Type::Optional(_) => self.rt("fogu_opt_copy", &[Ty::I64], Ty::I64, vec![v]),
-            Type::String | Type::Error => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::Error => self.rt("fogu_error_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::String => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
             Type::Bytes => self.rt("fogu_bytes_copy", &[Ty::I64], Ty::I64, vec![v]),
-            Type::Chan(_) | Type::Fn(_) => {
+            t if t.is_shared() => {
                 self.share(t, v.clone());
                 v
             }
-            Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) => {
+            Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Union(_) => {
                 let callee = self.copy_function(t);
                 let name = self.m.funcs[callee].name.clone();
                 if !self.copying {
@@ -902,6 +980,23 @@ impl FnLower<'_> {
                         let addr = l.map_value_at(map, i);
                         l.copy_into(*value, v, addr);
                     });
+                    new
+                }
+                Type::Union(members) => {
+                    let new = l.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![int(2)]);
+                    let tag = l.peek(Type::Int, from.clone());
+                    l.poke(Type::Int, new.clone(), tag.clone());
+                    let (src, dst) = (l.field_addr(from.clone(), 1), l.field_addr(new.clone(), 1));
+                    // what is not owned is the same bits
+                    let raw = l.peek(Type::Int, src.clone());
+                    l.poke(Type::Int, dst.clone(), raw);
+                    let owned: Vec<Type> = members.iter().copied().filter(|m| m.is_owned()).collect();
+                    for m in owned {
+                        l.when_tag(tag.clone(), m, |l| {
+                            let v = l.peek(m, src.clone());
+                            l.copy_into(m, v, dst.clone());
+                        });
+                    }
                     new
                 }
                 _ => unreachable!("only structs, lists and maps have a function"),
@@ -1084,13 +1179,21 @@ impl FnLower<'_> {
             l.if_some(|l| {
                 let left = l.references(-1);
                 let last = l.cmp(CmpKind::Eq, Ty::I64, left, Value::ConstInt(0, Ty::I64));
-                let (start, done) = (l.new_block(), l.new_block());
-                l.terminate(Term::CondBr { cond: last, then_bb: start, else_bb: done });
+                let (start, kept, done) = (l.new_block(), l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: last, then_bb: start, else_bb: kept });
+                // what it keeps may now be only in a cycle: the collector looks at it, as at what a list
+                // that loses a reference has
+                l.cur = kept;
+                let keeps = l.m.closures.clone().iter().any(|c| c.kept.iter().any(|t| l.holds_any(*t)));
+                if keeps {
+                    l.closure_lost();
+                }
+                l.terminate(Term::Br(done));
                 l.cur = start;
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| t.is_owned())) {
-                    let next = l.when(number.clone(), c.function);
+                    let next = l.when(number.clone(), c.function as i64);
                     for (k, t) in c.kept.iter().enumerate().filter(|(_, t)| t.is_owned()) {
                         let addr = l.field_addr(Value::Param(0), 2 + k);
                         let v = l.peek(*t, addr);
@@ -1098,6 +1201,9 @@ impl FnLower<'_> {
                     }
                     l.terminate(Term::Br(next));
                     l.cur = next;
+                }
+                if l.m.free.dynamic {
+                    l.drop_dynamic(number);
                 }
                 l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![Value::Param(0)]);
                 l.terminate(Term::Br(done));
@@ -1107,8 +1213,8 @@ impl FnLower<'_> {
     }
 
     /// Goes on only for the closure of `function`; gives the block for the others.
-    fn when(&mut self, number: Value, function: usize) -> BlockId {
-        let same = self.cmp(CmpKind::Eq, Ty::I64, number, Value::ConstInt(function as i64, Ty::I64));
+    fn when(&mut self, number: Value, function: i64) -> BlockId {
+        let same = self.cmp(CmpKind::Eq, Ty::I64, number, Value::ConstInt(function, Ty::I64));
         let (then_bb, else_bb) = (self.new_block(), self.new_block());
         self.terminate(Term::CondBr { cond: same, then_bb, else_bb });
         self.cur = then_bb;
@@ -1131,7 +1237,7 @@ impl FnLower<'_> {
                 let at = l.field_addr(Value::Param(0), 0);
                 let number = l.peek(Type::Int, at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.ty == ty) {
-                    let next = l.when(number.clone(), c.function);
+                    let next = l.when(number.clone(), c.function as i64);
                     let wants = l.signatures[c.function].clone();
                     let mut args = Vec::new();
                     for (k, (t, want)) in c.kept.iter().zip(wants).enumerate() {
@@ -1149,6 +1255,9 @@ impl FnLower<'_> {
                     l.terminate(Term::Ret(dst.map(Value::Temp)));
                     l.cur = next;
                 }
+                if l.m.free.dynamic {
+                    l.call_dynamic(signature, number);
+                }
             });
             let message = l.m.string("this function was never given a value");
             l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
@@ -1159,7 +1268,9 @@ impl FnLower<'_> {
 
     /// One more reference to a channel or a function.
     fn share(&mut self, t: Type, v: Value) {
-        if matches!(t, Type::Chan(_)) {
+        if t == Type::Any {
+            self.rt("fogu_any_retain", &[Ty::I64], Ty::I64, vec![v]);
+        } else if matches!(t, Type::Chan(_)) {
             self.rt("fogu_chan_retain", &[Ty::I64], Ty::I64, vec![v]);
         } else {
             let callee = self.closure_copy();
@@ -1519,6 +1630,9 @@ impl FnLower<'_> {
 
     /// Copy of a value read from a map (text has to be duplicated).
     fn copied(&mut self, t: Type, v: Value) -> Value {
+        if t.is_shared() {
+            return self.copy(t, v);
+        }
         if t == Type::String {
             self.rt("fogu_str_copy", &[Ty::Str], Ty::Str, vec![v])
         } else {
@@ -1581,9 +1695,11 @@ impl FnLower<'_> {
                 self.cur = end;
                 Value::Unit
             }
+            Type::Any => self.rt("fogu_any_print", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Bytes => self.rt("fogu_print_bytes", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Error => self.rt("fogu_print_error", &[Ty::Str], Ty::Unit, vec![v]),
             Type::Sized(IntKind::U64 | IntKind::Usize) => self.rt("fogu_print_uint", &[Ty::I64], Ty::Unit, vec![v]),
+            Type::Duration => self.rt("fogu_print_duration", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Char => self.rt("fogu_print_char", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Int | Type::Sized(_) => self.rt("fogu_print_int", &[Ty::I64], Ty::Unit, vec![v]),
             Type::Float | Type::F32 => self.rt("fogu_print_float", &[Ty::F64], Ty::Unit, vec![v]),
@@ -1601,8 +1717,166 @@ impl FnLower<'_> {
                 self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
                 Value::Unit
             }
+            Type::Union(_) => {
+                let (callee, name) = self.union_function(UnionFn::Print, ty);
+                self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
+                Value::Unit
+            }
             _ => self.rt("fogu_print_str", &[Ty::Str], Ty::Unit, vec![v]),
         };
+    }
+
+    // A union is the address of a cell of two words: the tag of the member, and its value.
+
+    /// A new cell with the value `v` of the member `t`.
+    fn make_cell(&mut self, t: Type, v: Value) -> Value {
+        let cell = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(2, Ty::I64)]);
+        let tag = self.m.tag(t);
+        self.poke(Type::Int, cell.clone(), Value::ConstInt(tag, Ty::I64));
+        let at = self.field_addr(cell.clone(), 1);
+        self.poke(t, at, v);
+        cell
+    }
+
+    /// Runs `body` if the tag is that of `t`, and goes on after it in any case.
+    fn when_tag(&mut self, tag: Value, t: Type, body: impl FnOnce(&mut Self)) {
+        let id = self.m.tag(t);
+        let same = self.cmp(CmpKind::Eq, Ty::I64, tag, Value::ConstInt(id, Ty::I64));
+        let (yes, next) = (self.new_block(), self.new_block());
+        self.terminate(Term::CondBr { cond: same, then_bb: yes, else_bb: next });
+        self.cur = yes;
+        body(self);
+        self.terminate(Term::Br(next));
+        self.cur = next;
+    }
+
+    /// Runs `body` for the member that the tag names; the last member is what remains.
+    fn switch(&mut self, tag: Value, members: &[Type], mut body: impl FnMut(&mut Self, Type)) {
+        let end = self.new_block();
+        for (i, &m) in members.iter().enumerate() {
+            if i + 1 < members.len() {
+                let id = self.m.tag(m);
+                let same = self.cmp(CmpKind::Eq, Ty::I64, tag.clone(), Value::ConstInt(id, Ty::I64));
+                let (yes, next) = (self.new_block(), self.new_block());
+                self.terminate(Term::CondBr { cond: same, then_bb: yes, else_bb: next });
+                self.cur = yes;
+                body(self, m);
+                self.terminate(Term::Br(end));
+                self.cur = next;
+            } else {
+                body(self, m);
+                self.terminate(Term::Br(end));
+            }
+        }
+        self.cur = end;
+    }
+
+    /// The function that frees, prints, gives the text of or compares the values of a union type.
+    fn union_function(&mut self, what: UnionFn, t: Type) -> (usize, String) {
+        if let Some(&id) = self.m.unions.get(&(what, t)) {
+            return (id, self.m.funcs[id].name.clone());
+        }
+        let id = self.m.funcs.len();
+        // registered before its body: a type may refer to itself
+        self.m.unions.insert((what, t), id);
+        let members = t.members().expect("checked: a union");
+        let name = format!("{}$union${id}", match what {
+            UnionFn::Drop => "drop",
+            UnionFn::Print => "print",
+            UnionFn::Text => "text",
+            UnionFn::Equal => "equal",
+        });
+        let (params, ret) = match what {
+            UnionFn::Drop | UnionFn::Print => (vec![Ty::I64], Ty::Unit),
+            UnionFn::Text => (vec![Ty::I64], Ty::Str),
+            UnionFn::Equal => (vec![Ty::I64, Ty::I64], Ty::Bool),
+        };
+        let cell = Value::Param(0);
+        self.generate_with(&name, params, ret, |l| match what {
+            UnionFn::Drop => l.if_some(|l| {
+                let tag = l.peek(Type::Int, cell.clone());
+                let at = l.field_addr(cell.clone(), 1);
+                for &m in members.iter().filter(|m| m.is_owned()) {
+                    l.when_tag(tag.clone(), m, |l| {
+                        let v = l.peek(m, at.clone());
+                        l.free(m, v);
+                    });
+                }
+                l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![cell.clone()]);
+            }),
+            UnionFn::Print => {
+                let tag = l.peek(Type::Int, cell.clone());
+                let at = l.field_addr(cell.clone(), 1);
+                l.switch(tag, members, |l, m| {
+                    let v = l.peek(m, at.clone());
+                    l.print_value(m, v);
+                });
+            }
+            UnionFn::Text => {
+                let tag = l.peek(Type::Int, cell.clone());
+                let at = l.field_addr(cell.clone(), 1);
+                let slot = l.slot(Ty::Str, "$text");
+                l.switch(tag, members, |l, m| {
+                    let v = l.peek(m, at.clone());
+                    let text = l.convert(m, Type::String, v);
+                    l.emit(Inst::Store { slot, val: text });
+                });
+                let text = l.load(slot);
+                l.terminate(Term::Ret(Some(text)));
+            }
+            UnionFn::Equal => {
+                let other = Value::Param(1);
+                let tag = l.peek(Type::Int, cell.clone());
+                let theirs = l.peek(Type::Int, other.clone());
+                let same = l.cmp(CmpKind::Eq, Ty::I64, tag.clone(), theirs);
+                let (yes, no) = (l.new_block(), l.new_block());
+                l.terminate(Term::CondBr { cond: same, then_bb: yes, else_bb: no });
+                l.cur = no;
+                l.terminate(Term::Ret(Some(Value::ConstBool(false))));
+                l.cur = yes;
+                let (a, b) = (l.field_addr(cell.clone(), 1), l.field_addr(other.clone(), 1));
+                let slot = l.slot(Ty::Bool, "$equal");
+                l.switch(tag, members, |l, m| {
+                    let x = l.peek(m, a.clone());
+                    let y = l.peek(m, b.clone());
+                    let r = l.binary(BinOp::Eq, m, x, y);
+                    l.emit(Inst::Store { slot, val: r });
+                });
+                let r = l.load(slot);
+                l.terminate(Term::Ret(Some(r)));
+            }
+        });
+        (id, name)
+    }
+
+    /// Is the union `v` (of type `ty`) one of `members`, or `nil` when `nil`?
+    fn is_case(&mut self, ty: Type, v: Value, members: &[Type], nil: bool) -> Value {
+        let slot = self.slot(Ty::Bool, "$is");
+        self.emit(Inst::Store { slot, val: Value::ConstBool(false) });
+        let end = self.new_block();
+        if let Type::Optional(_) = ty {
+            let some = self.present(ty, v.clone());
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: no });
+            self.cur = no;
+            self.emit(Inst::Store { slot, val: Value::ConstBool(nil) });
+            self.terminate(Term::Br(end));
+            self.cur = yes;
+        }
+        let tag = self.peek(Type::Int, v);
+        for &m in members {
+            let id = self.m.tag(m);
+            let same = self.cmp(CmpKind::Eq, Ty::I64, tag.clone(), Value::ConstInt(id, Ty::I64));
+            let (hit, next) = (self.new_block(), self.new_block());
+            self.terminate(Term::CondBr { cond: same, then_bb: hit, else_bb: next });
+            self.cur = hit;
+            self.emit(Inst::Store { slot, val: Value::ConstBool(true) });
+            self.terminate(Term::Br(end));
+            self.cur = next;
+        }
+        self.terminate(Term::Br(end));
+        self.cur = end;
+        self.load(slot)
     }
 
     fn contains(&mut self, list: Value, elem: Type, wanted: Value) -> Value {
@@ -1634,7 +1908,9 @@ impl FnLower<'_> {
 
     /// Frees the value of `e` if it is temporary text, after it is used.
     fn release(&mut self, e: &TExpr, v: Value) {
-        if let TKind::TempRef(inner) = &e.kind {
+        if matches!((&e.kind, e.ty), (TKind::FromAny(..), Type::Ref(..))) {
+            self.rt("fogu_any_returned", &[Ty::I64], Ty::Unit, vec![v]);
+        } else if let TKind::TempRef(inner) = &e.kind {
             let object = self.peek(inner.ty, v.clone());
             self.free(inner.ty, object);
             self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
@@ -1751,7 +2027,7 @@ impl FnLower<'_> {
     }
 
     /// `f()?`: on error, frees everything that is alive and exits.
-    fn propagate(&mut self, ty: Type, call: &TExpr, places: &[Place]) -> Value {
+    fn propagate(&mut self, ty: Type, call: &TExpr, deferred: &[TStmt], places: &[Place]) -> Value {
         let v = self.expr(call);
         // a call that returns only `error` gives it as its value; a pair leaves it aside
         let only_error = call.ty == Type::Error;
@@ -1778,10 +2054,14 @@ impl FnLower<'_> {
                 }
             }
         }
+        let held = std::mem::take(&mut self.held);
+        self.stmts(deferred);
+        self.held = held;
         self.drop_places(places);
         match self.ret {
             None => {
-                self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![err]);
+                let place = self.m.string(&(self.place)(call.span));
+                self.rt("fogu_die_at", &[Ty::Str, Ty::Str], Ty::Unit, vec![err, place]);
                 self.terminate(Term::Unreachable);
             }
             Some(Type::Error) => self.terminate(Term::Ret(Some(err))),
@@ -1804,8 +2084,28 @@ impl FnLower<'_> {
         match &e.kind {
             TKind::Nil => match e.ty {
                 Type::Optional(inner) => self.none(*inner),
+                Type::Any => Value::ConstInt(any::NIL, Ty::I64),
                 _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
             },
+            TKind::ToAny(a) => {
+                let v = self.expr(a);
+                if is_place(a) { self.to_any(a.ty, v) } else { self.wrap(a.ty, v) }
+            }
+            TKind::FromAny(a, field, written_str) => {
+                let v = self.expr(a);
+                self.m.asked = if field.is_empty() { String::new() } else { format!(" for '{field}'") };
+                self.m.written_str = *written_str;
+                let r = self.from_any(e.ty, v.clone());
+                self.release(a, v);
+                r
+            }
+            TKind::Split(a) => {
+                let v = self.expr(a);
+                let r = self.rt("fogu_any_split", &[Ty::I64], Ty::I64, vec![v.clone()]);
+                self.release(a, v);
+                r
+            }
+            TKind::AnyCall(name, args) => self.any_call(name, args, e.ty),
             TKind::Some(a) => {
                 let v = self.expr(a);
                 if !e.ty.is_boxed_optional() {
@@ -1847,7 +2147,7 @@ impl FnLower<'_> {
                 self.release(channel, h);
                 v
             }
-            TKind::Spawn(call, name) => self.spawn(call, Some(name)),
+            TKind::Spawn(call, name, work) => self.spawn(call, Some(name), *work),
             TKind::Close(channel) => {
                 let h = self.expr(channel);
                 self.rt("fogu_chan_close", &[Ty::I64], Ty::Unit, vec![h.clone()]);
@@ -1877,7 +2177,28 @@ impl FnLower<'_> {
                 self.cur = end;
                 self.load(slot)
             }
-            TKind::MakeError(message) => self.expr(message),
+            TKind::MakeError(message, code) => {
+                // of the errors of the library, what matters is where the program asked for it
+                let place = Some((self.place)(e.span)).filter(|p| !p.starts_with("fogu:"));
+                if code.is_none() && place.is_none() {
+                    return self.expr(message);
+                }
+                let text = self.expr(message);
+                let v = match code {
+                    Some(code) => self.expr(code),
+                    None => self.m.string(""),
+                };
+                let place = self.m.string(place.as_deref().unwrap_or_default());
+                let made = self.rt("fogu_error_new", &[Ty::Str, Ty::Str, Ty::Str], Ty::Str, vec![text, v.clone(), place]);
+                if let Some(code) = code {
+                    self.release(code, v);
+                }
+                made
+            }
+            TKind::ErrorCode(a) => {
+                let v = self.expr(a);
+                self.rt("fogu_error_code", &[Ty::Str], Ty::Str, vec![v])
+            }
             TKind::IsSome(a) => {
                 let v = self.expr(a);
                 let some = self.present(a.ty, v.clone());
@@ -1888,7 +2209,80 @@ impl FnLower<'_> {
                 let v = self.expr(a);
                 self.rt("fogu_error_message", &[Ty::Str], Ty::Str, vec![v])
             }
-            TKind::Try(call, places) => self.propagate(e.ty, call, places),
+            TKind::Try(call, deferred, places) => self.propagate(e.ty, call, deferred, places),
+            TKind::Wrap(a) => {
+                let v = self.expr(a);
+                let Type::Optional(inner) = a.ty else { return self.make_cell(a.ty, v) };
+                // `nil` stays `nil`
+                let slot = self.slot(Ty::I64, "$wrap");
+                self.emit(Inst::Store { slot, val: Value::ConstInt(0, Ty::I64) });
+                let some = self.present(a.ty, v.clone());
+                let (yes, end) = (self.new_block(), self.new_block());
+                self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: end });
+                self.cur = yes;
+                let value = if a.ty.is_boxed_optional() {
+                    let value = self.peek(*inner, v.clone());
+                    self.rt("fogu_cell_drop", &[Ty::I64], Ty::Unit, vec![v]);
+                    value
+                } else {
+                    v
+                };
+                let cell = self.make_cell(*inner, value);
+                self.emit(Inst::Store { slot, val: cell });
+                self.terminate(Term::Br(end));
+                self.cur = end;
+                self.load(slot)
+            }
+            TKind::IsCase(a, members, nil) => {
+                let v = self.expr(a);
+                let r = self.is_case(a.ty, v.clone(), members, *nil);
+                self.release(a, v);
+                r
+            }
+            TKind::CaseEq(u, w) => {
+                let mark = self.held.len();
+                let x = self.operand(u);
+                let y = self.expr(w);
+                self.held.truncate(mark);
+                let t = if w.ty == Type::Str { Type::String } else { w.ty };
+                let slot = self.slot(Ty::Bool, "$eq");
+                self.emit(Inst::Store { slot, val: Value::ConstBool(false) });
+                let tag = self.peek(Type::Int, x.clone());
+                self.when_tag(tag, t, |l| {
+                    let at = l.field_addr(x.clone(), 1);
+                    let mine = l.peek(t, at);
+                    let r = l.binary(BinOp::Eq, t, mine, y.clone());
+                    l.emit(Inst::Store { slot, val: r });
+                });
+                let r = self.load(slot);
+                self.release(u, x);
+                self.release(w, y);
+                r
+            }
+            TKind::TypeName(a) => {
+                let v = self.expr(a);
+                let members = a.ty.members().expect("checked: a union");
+                let slot = self.slot(Ty::Str, "$typeof");
+                let nil = self.m.string("nil");
+                self.emit(Inst::Store { slot, val: nil });
+                let end = self.new_block();
+                if let Type::Optional(_) = a.ty {
+                    let some = self.present(a.ty, v.clone());
+                    let yes = self.new_block();
+                    self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: end });
+                    self.cur = yes;
+                }
+                let tag = self.peek(Type::Int, v.clone());
+                self.switch(tag, members, |l, m| {
+                    let name = l.m.string(&case_name(m));
+                    l.emit(Inst::Store { slot, val: name });
+                });
+                self.terminate(Term::Br(end));
+                self.cur = end;
+                let r = self.load(slot);
+                self.release(a, v);
+                r
+            }
             TKind::Int(v) => Value::ConstInt(*v, Ty::I64),
             TKind::Float(v) => self.float(*v),
             TKind::Bool(b) => Value::ConstBool(*b),
@@ -1896,8 +2290,8 @@ impl FnLower<'_> {
             TKind::Load(p) => self.read(*p),
             TKind::Move(p) => {
                 let v = self.read(*p);
-                let none = match e.ty {
-                    t if t.is_compound() || matches!(t, Type::Task(_)) => Value::ConstInt(0, Ty::I64),
+                let none = match ir_ty(e.ty) {
+                    Ty::I64 => Value::ConstInt(0, Ty::I64),
                     _ => self.rt("fogu_str_none", &[], Ty::Str, vec![]),
                 };
                 self.write(*p, none);
@@ -1940,6 +2334,10 @@ impl FnLower<'_> {
             TKind::Ternary(c, a, b) => {
                 let c = self.expr(c);
                 self.select(c, ir_ty(e.ty), a, b)
+            }
+            TKind::Block(body, value) => {
+                self.stmts(body);
+                self.read(Place::Local(*value))
             }
             TKind::Convert(a) => {
                 let v = self.expr(a);
@@ -2284,13 +2682,27 @@ impl FnLower<'_> {
         if let (Ptr(..), String) = (from, to) {
             return self.rt("fogu_str_from_ptr", &[Ty::I64], Ty::Str, vec![v]);
         }
+        if to == String && (from.is_compound() || matches!(from, Optional(_))) {
+            self.rt("fogu_print_to_text", &[], Ty::Unit, vec![]);
+            self.print_value(from, v);
+            return self.rt("fogu_print_text", &[], Ty::Str, vec![]);
+        }
         match (from, to) {
+            (Any, String) => return self.rt("fogu_any_str", &[Ty::I64], Ty::Str, vec![v]),
+            // the handles that `fogu_handle` and `fogu_own_any` give to the native side
+            (Any, _) | (_, Any) => return v,
             (Bytes, _) => return v,
             (Sized(IntKind::U64), Bytes) => return v,
             (t, Bytes) if t.is_text() => return self.rt("fogu_bytes_from_text", &[Ty::Str], Ty::I64, vec![v]),
             (Int, Bytes) => return self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![v]),
             (_, Bytes) => return self.rt("fogu_bytes_from_list", &[Ty::I64], Ty::I64, vec![v]),
             _ => {}
+        }
+        if let Union(_) = from {
+            let (callee, name) = self.union_function(UnionFn::Text, from);
+            let dst = self.temp();
+            self.emit(Inst::Call { dst: Some(dst), callee, name, args: vec![v] });
+            return Value::Temp(dst);
         }
         // only templates convert a `T?`: `nil` is the word, as in `print`
         if let Optional(inner) = from {
@@ -2338,6 +2750,7 @@ impl FnLower<'_> {
                 self.in_range(t, v)
             }
             (Str, Bool) => self.cmp_str_nonempty(v),
+            (Duration, String) => self.rt("fogu_duration_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (Char, String) => self.rt("fogu_char_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f == u64t => self.rt("fogu_uint_to_str", &[Ty::I64], Ty::Str, vec![v]),
             (f, String) if f.is_int() => self.rt("fogu_int_to_str", &[Ty::I64], Ty::Str, vec![v]),
@@ -2401,6 +2814,22 @@ impl FnLower<'_> {
             _ => "pow",
         };
         match ty {
+            Type::Any => {
+                let same = self.rt("fogu_any_equal", &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                let wanted = if op == Eq { CmpKind::Ne } else { CmpKind::Eq };
+                self.cmp(wanted, Ty::I64, same, Value::ConstInt(0, Ty::I64))
+            }
+            Type::Union(_) => {
+                let (callee, name) = self.union_function(UnionFn::Equal, ty);
+                let dst = self.temp();
+                self.emit(Inst::Call { dst: Some(dst), callee, name, args: vec![x, y] });
+                if op == Ne {
+                    let not = self.temp();
+                    self.emit(Inst::Not { dst: not, val: Value::Temp(dst) });
+                    return Value::Temp(not);
+                }
+                Value::Temp(dst)
+            }
             Type::Bytes => {
                 let same = self.rt("fogu_bytes_equal", &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
                 let wanted = if op == Eq { CmpKind::Ne } else { CmpKind::Eq };
@@ -2433,6 +2862,21 @@ impl FnLower<'_> {
                 r
             }
             Type::Bool => self.cmp(cmp.expect("checked: bool comparison"), Ty::Bool, x, y),
+            t if matches!(op, BitAnd | BitOr | BitXor | Shl | Shr) => {
+                let name = match op {
+                    BitAnd => "and",
+                    BitOr => "or",
+                    BitXor => "xor",
+                    Shl => "shl",
+                    _ if matches!(t, Type::Sized(IntKind::U64 | IntKind::Usize)) => "ushr",
+                    _ => "shr",
+                };
+                let r = self.rt(&format!("__fogu_{name}"), &[Ty::I64, Ty::I64], Ty::I64, vec![x, y]);
+                match t {
+                    Type::Sized(k) if op == Shl && !k.is_whole() => self.rt(&format!("__fogu_wrap.{}", k.name()), &[Ty::I64], Ty::I64, vec![r]),
+                    _ => r,
+                }
+            }
             Type::Sized(IntKind::U64 | IntKind::Usize) => {
                 let p = [Ty::I64, Ty::I64];
                 match op {

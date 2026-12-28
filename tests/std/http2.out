@@ -1,0 +1,16 @@
+200 HTTP/2 HTTP/2 127.0.0.1
+42 a b
+3000000
+HTTP/2 127.0.0.1 404 204
+418 {"error":"teapot"}
+3000000 true
+{"n":7}
+201 ção|k=v yes [a=1, b=2] yes
+200 0 3000000
+413 {"error":"the body has more than 5000000 bytes"}
+200 1
+the body has more than 1000 bytes
+timed out
+HTTP/1.1 127.0.0.1
+HTTP/1.1 HTTP/1.1 127.0.0.1
+answered 8

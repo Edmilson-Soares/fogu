@@ -1,0 +1,33 @@
+// What is left after a test may still be nil.
+fn text(v: str|nil|int): String {
+    if v is int { return "int" }
+    print(v, v == nil, typeof(v))
+    return v == nil ? "none" : String(v)
+}
+
+fn number(v: int|nil|str): int {
+    if v is str { return -1 }
+    if v != nil { return v + 1 }
+    return 0
+}
+
+fn list(v: []int|nil|bool): int {
+    if !(v is bool) && v != nil { return v.len() }
+    return -1
+}
+
+fn main() {
+    print(text("a"), text(nil), text(1))
+    print(number(1), number(nil), number("x"))
+    print(list([1, 2]), list(nil), list(true))
+    print(first([7]), first(nil))
+    let x: str|nil|int = nil
+    for i in 0..3 {
+        if x is int { continue }
+        if x == nil { x = "now" } else { print(x.len()) }
+    }
+}
+
+fn first(v: []int|[](int|str)|nil): int {
+    return v is []int ? v[0] : -1
+}

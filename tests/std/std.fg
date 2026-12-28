@@ -14,4 +14,5 @@ fn main() {
     print(p.stat.size, std.io.process.os == std.io.system.info.os)
     const s = std.net.tcp.server("127.0.0.1:0")?
     print(std.net.tcp.connect(s.addr())?.isOpen())
+    print(std.regex.test("abc", "b+")?)
 }

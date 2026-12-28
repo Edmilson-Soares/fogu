@@ -1,0 +1,16 @@
+A locked
+true 2 false
+A unlocks B locked false 0
+false
+1 true
+7 8 8 true false 0
+0
+ab true c
+d
+[3, 4, 5] 3
+45
+lock 0 0 false
+gate 0 true 3 3
+true true false 0
+3
+5

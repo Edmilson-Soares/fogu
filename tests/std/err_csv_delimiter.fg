@@ -1,0 +1,2 @@
+import * as csv from "fogu:csv"
+fn main() { print(new csv.Format("::").rows("a")?) }

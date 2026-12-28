@@ -1,0 +1,142 @@
+import * as certs from "./tls/certs"
+import * as grpc from "fogu:grpc"
+import * as protobuf from "fogu:protobuf"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+
+const SCHEMA = `
+syntax = "proto3"; package demo;
+message Hello { string name = 1; }
+message Reply { string message = 1; }
+message Num { int32 n = 1; }
+message Sum { int32 total = 1; }
+service Greeter {
+  rpc Say (Hello) returns (Reply);
+  rpc Count (Num) returns (stream Num);
+  rpc Add (stream Num) returns (Sum);
+  rpc Echo (stream Num) returns (stream Num);
+}`
+
+fn answers(srv: &grpc.Server) {
+    srv.handle("demo.Greeter/Say", fn(req, call) {
+        if req.name == "" { return nil, grpc.status("INVALID_ARGUMENT", "o nome é obrigatório") }
+        if req.name == "secret" { return nil, error("password=1234") }
+        if req.name == "slow" { time.sleep(300) }
+        return { message: `Hello, ${req.name} (${call.metadata.get("x-user", "nobody")})` }, nil
+    })?
+    srv.handle("Count", fn(req, call) {
+        for i in 0..req.n { call.send({ n: i })? }
+        return nil, nil
+    })?
+    srv.handle("Add", fn(req, call) {
+        let total = 0
+        while true {
+            const m = call.next()?
+            if m == nil { return { total: total }, nil }
+            total += m.n
+        }
+        return nil, nil
+    })?
+    srv.handle("Echo", fn(req, call) {
+        while true {
+            const m = call.next()?
+            if m == nil { break }
+            if m.n < 0 { return nil, grpc.status("ABORTED", "negative") }
+            call.send(m)?
+        }
+        return nil, nil
+    })?
+    return nil, nil
+}
+
+fn many(c: grpc.Client, n: int, ch: chan<int>) {
+    let good = 0
+    for i in 0..20 {
+        const r, err = c.call("Say", { name: `${n}-${i}` })
+        if !err && r.message == `Hello, ${n}-${i} (ana)` { good += 1 }
+    }
+    ch <- good
+}
+
+fn main() {
+    const schema = protobuf.parse(SCHEMA)?
+    let srv = grpc.server(&schema)
+    answers(&srv)?
+    const _, wrong = srv.handle("Nope", fn(req, call) { return nil, nil })
+    print(wrong.message)
+    srv.use(fn(call) {
+        if call.metadata.get("x-user", "") == "evil" { return grpc.status("PERMISSION_DENIED", "not you") }
+        return nil
+    })
+    srv.listen("127.0.0.1:0")?
+    let c = grpc.connect(srv.addr(), &schema, { metadata: { "x-user": "ana" } })?
+
+    print(c.call("Say", { name: "Ana" })?.message)
+    for value in ["", "secret"] {
+        const _, err = c.call("Say", { name: String(value) })
+        print(err.code, err.message)
+    }
+    const _, denied = c.call("Say", { name: "x" }, { metadata: { "x-user": "evil" } })
+    print(denied.code, denied.message)
+    const _, late = c.call("Say", { name: "slow" }, { timeout: 50 })
+    print(late.code)
+    const _, bad = c.call("Say", { nome: "x" })
+    print(bad.message)
+    const _, none = c.call("Other", {})
+    print(none.message)
+
+    // several answers, several messages, and both, one at a time
+    let count = c.stream("Count")?
+    count.send({ n: 3 })?
+    count.finish()
+    while true {
+        const m = count.next()?
+        if m == nil { break }
+        print("count", m.n)
+    }
+    let add = c.stream("Add")?
+    for i in 1..101 { add.send({ n: i })? }
+    add.finish()
+    print(add.next()?.total, add.next()? == nil)
+    let echo = c.stream("Echo")?
+    for i in 0..3 {
+        echo.send({ n: i * 10 })?
+        print("echo", echo.next()?.n)
+    }
+    echo.send({ n: -1 })?
+    const _, aborted = echo.next()
+    print(aborted.code, aborted.message)
+
+    // many messages before anyone reads them
+    let long = c.stream("Count")?
+    long.send({ n: 100000 })?
+    long.finish()
+    time.sleep(100)
+    let sum = 0
+    while true {
+        const m = long.next()?
+        if m == nil { break }
+        sum += m.n
+    }
+    print(sum)
+
+    // several tasks on the same connection
+    const ch = chan<int>(10)
+    for n in 0..10 { fg many(c.share(), n, ch) }
+    let good = 0
+    for n in 0..10 { good += <-ch ?? 0 }
+    print(good)
+    c.close()
+    const _, closed = c.call("Say", { name: "x" })
+    print(closed.code)
+    srv.close()
+
+    // with TLS
+    let safe = grpc.server(&schema)
+    answers(&safe)?
+    safe.listenTls("127.0.0.1:0", &new tls.ServerOptions(certs.server, certs.key))?
+    let s = grpc.connectTls(safe.addr(), &schema, { ca: String(certs.root) })?
+    print(s.call("Say", { name: "TLS" })?.message)
+    s.close()
+    safe.close()
+}

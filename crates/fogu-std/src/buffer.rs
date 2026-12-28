@@ -10,6 +10,10 @@ impl Buffer {
         Buffer(Vec::new())
     }
 
+    pub fn from_text(text: &str) -> Buffer {
+        Buffer(text.into())
+    }
+
     pub fn set(&mut self, text: impl AsRef<[u8]>) {
         self.0.clear();
         self.add(text);

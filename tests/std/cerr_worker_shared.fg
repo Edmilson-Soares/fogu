@@ -1,0 +1,13 @@
+import sync from "fogu:sync"
+
+let count = 0
+
+fn bump(): int {
+    count += 1
+    return count
+}
+
+fn main() {
+    const w = sync.Worker(bump)
+    print(w.call()?)
+}

@@ -1,0 +1,51 @@
+// default values of parameters, and `...rest`
+struct Point {
+    x: int = 0
+    y: int = 0
+    moved(by: int = 10): int { return self.x + by }
+}
+
+struct Options { times: int = 1 mark: String = "." }
+
+const step = 3
+
+fn add(a: int, b: int = 2, ...rest: int): int { return a + b + rest.len() }
+fn all(...xs: int): int {
+    let t = 0
+    for x in xs { t += x }
+    return t
+}
+fn names(sep: str, ...all: str): String { return all.join(sep) }
+fn owned(...all: String): int { return all.len() }
+// the value sees the parameters before it, and what is at the top of the file
+fn greet(name: str = "world", times: int = name.len() * step): String { return `${name} ${times}` }
+// it is evaluated in each call that needs it
+fn grow(l: list<int> = [1, 2]): list<int> { l.push(l.len()) return l }
+fn untyped(x, by = 1) { return x + by }
+fn say(text: str, o: Options = {}): String { return text.repeat(o.times) + o.mark }
+fn maybe(n: int? = 5): int { return n ?? -1 }
+fn both(a: String, b: str = a): String { return `${a}/${b}` }
+fn task(done: chan<int>, a: int, b: int = 3) { done <- a * b }
+fn apply(f: fn(int): int): int { return f(10) }
+fn half(n: int, of: int = 2): int { return n / of }
+
+fn main() {
+    print(add(1), add(1, 5), add(1, 5, 3, 4))
+    print(all(), all(1), all(1, 2, 3))
+    print(names("-", "a", "b", "c"), names("-"), owned("x" + "y", "z"))
+    print(greet(), greet("ana"), greet("ana", 1))
+    print(grow(), grow(), grow([7]))
+    print(untyped(1), untyped(1, 10), untyped("a", "b"), untyped(1.5, 0.5))
+    print(say("ha"), say("ha", { times: 3 }), say("ha", { mark: "!" }))
+    // `nil` is a value, not a missing argument
+    print(maybe(), maybe(1), maybe(nil))
+    print(both("a" + "b"), both("a" + "b", "c"))
+    const p = new Point()
+    print(p.moved(), p.moved(1))
+    const done: chan<int> = chan(2)
+    fg task(done, 2)
+    fg task(done, 2, 10)
+    print((<-done ?? 0) + (<-done ?? 0))
+    // where a function is a value, its place says how many it receives
+    print(apply(half), apply((n: int, by: int = 7) => n * by))
+}

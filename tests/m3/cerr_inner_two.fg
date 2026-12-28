@@ -1,0 +1,9 @@
+fn main() {
+    let n = 1
+    fn f() { print(n) }
+    {
+        let n = 2
+        fn g() { print(n) f() }
+        g()
+    }
+}

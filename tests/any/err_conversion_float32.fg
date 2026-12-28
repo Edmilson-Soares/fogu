@@ -1,0 +1,6 @@
+// a finite number beyond the range of a float32 does not fit in one
+fn main() {
+    let v: any = 1e300
+    let f: float32 = v
+    print(f)
+}

@@ -88,7 +88,7 @@ def main():
     work = tempfile.mkdtemp()
     programs = [(p, os.path.abspath(p)) for p in a.programs]
     if not programs:
-        for pattern in ("tests/m*/*.fg", "tests/m5/*/main.fg", "tests/std/*.fg", "examples/*.fg"):
+        for pattern in ("tests/m*/*.fg", "tests/m5/*/main.fg", "tests/any/*.fg", "tests/std/*.fg", "examples/*.fg"):
             programs += [(os.path.relpath(p, ROOT), p) for p in sorted(glob.glob(os.path.join(ROOT, pattern)))]
         programs = [p for p in programs if "cerr_" not in p[0] and p[0] not in VARY]
         for name, source in MORE.items():

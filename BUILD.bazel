@@ -5,7 +5,8 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 rust_library(
     name = "fogu_lib",
     srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
-    compile_data = ["prebuilt/std.pack"] + glob(["std/**"]),  # include_str! in src/frontend and src/driver
+    # include_str! and include_bytes! in src/frontend and src/driver
+    compile_data = ["prebuilt/std.pack"] + glob(["std/**", "assets/branding/fogu/**/*.ico"]),
     crate_name = "fogu",
     edition = "2021",
     deps = all_crate_deps(normal = True) + ["//crates/fogu-std:fogu_std"],
@@ -28,11 +29,12 @@ rust_test(
     size = "large",
     srcs = ["scripts/suite.sh"],
     args = [suite],
-    data = [":fogu"] + glob(["tests/m*/**", "tests/std/**"]),
+    data = [":fogu"] + glob(["tests/m*/**", "tests/any/**", "tests/std/**", "tests/testlib/**"]),
     env = {"FOGU": "$(rootpath :fogu)", "FOGU_MEMCHECK": "1"},
+    timeout = "eternal", # std runs for minutes, and longer where other builds run too
     # `std` measures how late a program wakes: next to m4, which fills every core, it would measure m4
     tags = ["exclusive"] if suite == "std" else [],
-) for suite in ["m1", "m2", "m3", "m4", "m5", "std"]]
+) for suite in ["m1", "m2", "m3", "m4", "m5", "any", "std", "testlib"]]
 
 # these tests read the examples, the bench programs and the programs of m1 to m5 relative to the root (runfiles)
 rust_test(

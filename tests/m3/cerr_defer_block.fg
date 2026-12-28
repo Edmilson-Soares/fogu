@@ -1,0 +1,1 @@
+fn main() { if true { const t = 1 defer { print(t) } } }

@@ -1,0 +1,73 @@
+// what `match` and `if` give, with values that have an owner, `nil`, errors, tasks and loops
+struct P { name: String = "p" tags: list<String> = [] }
+
+fn big(s: str, n: int): String { return s.repeat(n) }
+fn eat(l: list<String>): int { return l.len() }
+
+fn check(n: int): (int, error) {
+    return match n {
+        0 => 100
+        _ if n > 5 => n * 2
+        _ => n + 1
+    }, n == 3 ? error("three") : nil
+}
+
+fn twice(n: int): (int, error) {
+    const v = if n > 0 {
+        const a = check(n)?
+        a * 2
+    } else { -1 }
+    return v, nil
+}
+
+fn list_of(n: int): list<String> {
+    return match n { 0 => [] 1 => [big("a", 2)] _ => [big("b", n), "c"] }
+}
+
+fn main() {
+    let word = big("ab", 3)
+    const long = match word { "ababab" => word + "!" other => other + "?" }
+    print(long, word)
+    const l = if word.len() > 3 { let t: list<String> = [word + "1"] t.push(big("z", 2)) t } else { [] }
+    print(l, eat(match l.len() { 2 => [big("k", 2)] _ => [] }))
+
+    // the arm that runs moves; the other does not
+    let p = new P()
+    p.name = big("n", 2)
+    print(match p.name { "nn" => p.tags.len() name => name.len() })
+
+    for i in 0..4 {
+        const s = match i { 0 => "zero" 1 | 2 => big("i", i) n => `n${n}` }
+        if s == "ii" { continue }
+        print(i, s)
+    }
+
+    let x: String? = big("q", 2)
+    if x != nil {
+        const r = if x.len() > 5 { "long" } else { x + "." }
+        print(r, x)
+    }
+    const y = match x { nil => "none" _ => "some" }
+    print(y)
+
+    const a, e1 = twice(2)
+    print(a, e1 == nil)
+    const b, e2 = twice(3)
+    print(b, e2 != nil)
+    print(twice(0)? + 1)
+
+    const t = fg check(9)
+    const got = match (<-t)? { 18 => big("ok", 2) _ => "no" }
+    print(got)
+
+    const f = (n: int) => match n { 0 => "none" _ => { const m = n + 1 big("m", m) } }
+    print(f(0), f(2))
+    // in the middle of an expression, with a text that is borrowed around it
+    print(word + (if word.len() == 6 { "+" + word } else { "" }) + word, 1 + if word == "" { 1 } else { 2 })
+    let n = 0
+    while n < 5 {
+        match n { 3 => break _ => {} }
+        n += 1
+    }
+    print(n)
+}

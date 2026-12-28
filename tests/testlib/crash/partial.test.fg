@@ -1,0 +1,8 @@
+// What a test writes without a newline at the end: the message of its failure starts on a line of its own.
+import { test, expect } from "fogu:test"
+import { process } from "fogu:io"
+
+test("writes no newline and fails", () => {
+    process.stdout.write("no newline")
+    expect(1).toBe(2)
+})

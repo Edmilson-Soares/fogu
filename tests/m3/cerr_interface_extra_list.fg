@@ -1,0 +1,1 @@
+interface A { go() } struct S { go() { } stop() { } } fn f(l: list<A>) { for a in l { a.stop() } } fn main() { f([new S()]) }

@@ -1,1 +1,1 @@
-a function inside another one is a value
+this function has no name, and nothing uses it

@@ -1,0 +1,4 @@
+# out: Fogu 0.8.9 (x.equals(element) for the 4 elements that were there)
+out
+error
+memcheck

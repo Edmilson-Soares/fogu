@@ -1,0 +1,12 @@
+// a later variable of the same name in an inner block is another variable: `let b = a` is a move
+fn add(l: &mut list<int>) { l.push(9) }
+fn main() {
+    let a = [1]
+    let b = a
+    add(&mut b)
+    {
+        let a = [2]
+        print(a)
+    }
+    print(b)
+}

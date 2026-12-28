@@ -1,0 +1,7 @@
+export interface Greeter { greet(): String }
+export struct Base {
+    name: String = "base"
+    greet(): String { return prefix() + self.name }
+}
+fn prefix(): String { return "hi " + "from " }
+export fn say(g: Greeter): String { return g.greet() }

@@ -24,6 +24,9 @@ fn expr(e: &Expr) -> String {
         ExprKind::Template(parts) => list("template", parts),
         ExprKind::Neg(a) => format!("(neg {})", expr(a)),
         ExprKind::Not(a) => format!("(not {})", expr(a)),
+        ExprKind::Flip(a) => format!("(~ {})", expr(a)),
+        ExprKind::Look(a) => format!("(look {})", expr(a)),
+        ExprKind::Block(body) => format!("(value {})", block(body)),
         ExprKind::Binary(op, a, b) => format!("({} {} {})", op.symbol(), expr(a), expr(b)),
         ExprKind::Ternary(c, a, b) => format!("(?: {} {} {})", expr(c), expr(a), expr(b)),
         ExprKind::Call(f, args) => list(&format!("call {f}"), args),
@@ -46,6 +49,8 @@ fn expr(e: &Expr) -> String {
         ExprKind::Try(a) => format!("(try {})", expr(a)),
         ExprKind::Recv(a) => format!("(recv {})", expr(a)),
         ExprKind::Fg(a) => format!("(fg {})", expr(a)),
+        ExprKind::Work(a) => format!("(work {})", expr(a)),
+        ExprKind::Is(a, ty) => format!("(is {} {})", expr(a), ty.0),
         ExprKind::MakeChan(ty, size) => {
             let size = size.as_ref().map_or(String::new(), |s| format!(" {}", expr(s)));
             format!("(chan {}{size})", ty_or(ty))
@@ -89,6 +94,9 @@ fn stmt(s: &Stmt) -> String {
             format!("(for {index}{var} {} {})", expr(list), block(body))
         }
         StmtKind::Block(body) => block(body),
+        StmtKind::Defer { body, .. } => format!("(defer {})", block(body)),
+        StmtKind::Give(e) => format!("(give {})", expr(e)),
+        StmtKind::Fn(f) => format!("({} {})", function(f), block(&f.body)),
         StmtKind::Unsafe(body) => format!("(unsafe {})", block(body)),
         StmtKind::Break => "break".into(),
         StmtKind::Continue => "continue".into(),
@@ -144,6 +152,9 @@ fn trees(cases: &[(&str, &str)]) {
 #[test]
 fn precedence_and_associativity() {
     trees(&[
+        ("x = a | b ^ c & d << 1 + 2", "(= x (+ (^ (| a b) (<< (& c d) 1)) 2))"),
+        ("x = ~a & b", "(= x (& (~ a) b))"),
+        ("defer f(a)", "(defer {(call f a)})"),
         ("x = 1 + 2 * 3 - 4 / 5 % 6", "(= x (- (+ 1 (* 2 3)) (% (/ 4 5) 6)))"),
         ("x = a - b - c", "(= x (- (- a b) c))"),
         ("x = (a + b) * c", "(= x (* (+ a b) c))"),
@@ -239,6 +250,7 @@ fn control_flow() {
 fn tasks_and_channels() {
     trees(&[
         ("fg f(1) fg p.run()", "(fg (call f 1)) (fg (method p run))"),
+        ("let a: []int = b let c: [][]str = d let e: map<str, []int> = f let g: []int? = h", "(let a list<int> b) (let c list<list<str>> d) (let e map<str,list<int>> f) (let g list<int?> h)"),
         ("let c = chan<int>(3) let d: chan<list<int>> = chan()", "(let c _ (chan int 3)) (let d chan<list<int>> (chan _))"),
         ("c <- a + 1 x = <-c y = -<-c", "(send c (+ a 1)) (= x (recv c)) (= y (neg (recv c)))"),
         (
@@ -374,15 +386,19 @@ fn positions_cover_the_whole_construction() {
 
 // ------------------------------------------------------------------- errors
 
-/// The message, and the text it points at.
-fn error(src: &str) -> (String, String) {
-    let Err(d) = parse(src) else { panic!("should be rejected: {src}") };
-    (d.message, src[d.span.start..d.span.end].to_string())
+/// Each source is refused with its message, at its text. Shows all the differences, not only the first one.
+fn refused(cases: &[(String, &str, &str)]) {
+    let wrong = |(src, message, at): &(String, &str, &str)| {
+        let got = parse(src).map(|_| ()).map_err(|d| (d.message, src[d.span.start..d.span.end].to_string()));
+        (got != Err((message.to_string(), at.to_string()))).then(|| format!("{src}\n    got {got:?}\n    not {:?}", (message, at)))
+    };
+    let wrong: Vec<String> = cases.iter().filter_map(wrong).collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 #[test]
 fn errors_in_statements() {
-    for (text, message, at) in [
+    let cases = [
         ("let = 1", "expected a name", "="),
         ("let x", "expected `=`", "}"),
         ("let x: = 1", "expected a name", "="),
@@ -390,12 +406,10 @@ fn errors_in_statements() {
         ("let 1 = 2", "expected a name", "1"),
         ("let for = 1", "`for` is a reserved word", "for"),
         ("let true = 1", "`true` is a reserved word", "true"),
-        ("let match = 1", "`match` is not supported yet", "match"),
-        ("defer f()", "`defer` is not supported yet", "defer"),
+        ("let match = 1", "`match` is a reserved word", "match"),
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
         ("be f()", "a task is launched with `fg f()`", "be"),
-        ("fn g() { }", "a function inside another one is a value: const f = fn(...) { ... }", "fn"),
         ("import a from \"b\"", "imports and exports go at the top level of a file", "import"),
         ("if a x()", "expected `{`", "x"),
         ("if (a) return", "expected `{`", "return"),
@@ -411,7 +425,7 @@ fn errors_in_statements() {
         ("x = a ? b", "expected `:`", "}"),
         ("x = a.", "expected a name", "}"),
         ("x = * 2 +", "expected an expression", "}"),
-        ("x = a ^ b", "expected an expression", "^"),
+        ("x = a ^^ b", "expected an expression", "^"),
         ("x = {1: 2}", "expected a key: name, \"text\" or [expr]", "1"),
         ("x = `${a b}`", "`${...}` takes exactly one expression", "b"),
         ("x = `${}`", "expected an expression", ""),
@@ -430,37 +444,38 @@ fn errors_in_statements() {
         ("select { case c: }", "expected `<-`", ":"),
         ("select { default: default: }", "a select has a single default", ":"),
         ("select { case <-timeout(): }", "'timeout' takes one duration", ":"),
-        ("let a: Box<int> = b", "generic and union types are not supported yet", "<"),
-        ("let a: int | str = b", "generic and union types are not supported yet", "|"),
         ("let a: [int; n] = b", "expected the array length", "n"),
-    ] {
-        assert_eq!(error(&format!("fn f() {{ {text} }}")), (message.to_string(), at.to_string()), "{text}");
-    }
+        ("let a: int[] = b", "the brackets go before the type: []int, the same as list<int>", "["),
+    ];
+    refused(&cases.map(|(text, message, at)| (format!("fn f() {{ {text} }}"), message, at)));
 }
 
 #[test]
 fn errors_at_the_top_level() {
-    for (src, message, at) in [
-        ("print(1)", "statements go inside a function: the top level only has declarations", "print(1)"),
-        ("let a = 1\na += 1", "statements go inside a function: the top level only has declarations", "a += 1"),
+    let cases = [
+        ("return", "'return' outside a function", "return"),
+        ("if true { return }", "'return' outside a function", "return"),
+        ("defer f()", "'defer' outside a function: it is for when the function ends", "defer"),
         ("}", "expected an expression", "}"),
         ("fn (a) { }", "expected a name", "("),
         ("fn f { }", "expected `(`", "{"),
         ("fn f(1) { }", "expected a name", "1"),
         ("fn f(a b) { }", "expected `)`", "b"),
-        ("fn f(a = 1) { }", "default parameters are not supported yet", "="),
-        ("fn f(...a) { }", "expected a name", "..."),
+        ("fn f(a: int = 1, b: int) { }", "'b' needs a value too: 'a', before it, has one", "b"),
+        ("fn f(...a) { }", "what is the type of each one? write it: ...a: int", "a"),
+        ("fn f(...a: int, b: int) { }", "'...' is only for the last parameter, which has no value of its own", "a"),
         ("fn f() -> int { }", "expected `{`", "->"),
         ("fn f(): (int, str) { }", "the second result of a function is always 'error'", "str"),
         ("fn f() { let a = 1", "expected `}`", ""),
         ("fn f()", "expected `{`", ""),
         ("fn if() { }", "`if` is a reserved word", "if"),
         ("extern fn f(a) { }", "expected `:`", ")"),
-        ("extern fn f() { }", "statements go inside a function: the top level only has declarations", "{ }"),
         ("extern f()", "expected `fn` after `extern`", "f"),
-        ("interface I { }", "`interface` is not supported yet", "interface"),
         ("struct S<T> { }", "generic structs are not supported yet", "<"),
-        ("struct S { embed B }", "`embed` is not supported yet", "embed"),
+        ("interface I<T> { }", "generic interfaces are not supported yet", "<"),
+        ("interface I { go() { } }", "a method of an interface has no body: each struct has its own", "{"),
+        ("interface I { x: int = 1 }", "a field of an interface has no value: each struct has its own", "="),
+        ("struct S { embed 1 }", "expected a name", "1"),
         ("struct S { 1 }", "expected a name", "1"),
         ("import { a }", "expected `from`", ""),
         ("import a from b", "expected the module path, in quotes", "b"),
@@ -469,7 +484,6 @@ fn errors_at_the_top_level() {
         ("import \"m\"", "expected a name, `{` or `*` after `import`", "\"m\""),
         ("export x", "expected `fn`, `struct`, `let`, `const`, `extern` or `{` after `export`", "x"),
         ("export default const a = 1", "'export default' takes a function, a struct or a name", "export"),
-    ] {
-        assert_eq!(error(src), (message.to_string(), at.to_string()), "{src}");
-    }
+    ];
+    refused(&cases.map(|(src, message, at)| (src.to_string(), message, at)));
 }

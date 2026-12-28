@@ -1,0 +1,27 @@
+// fogu:crypto/job - what the native side of crypto, password and jwt gives.
+
+extern fn fogu_crypto_problem(): *u8
+extern fn fogu_crypto_job_done(id: int): int
+extern fn fogu_crypto_job_take(id: int): u64
+
+export fn problem(): error { unsafe { return error(String(fogu_crypto_problem())) } }
+
+// New bytes, or 0 and a problem.
+export fn data(handle: u64): (bytes, error) {
+    if handle == 0 { return nil, problem() }
+    unsafe { return fogu_own(handle), nil }
+}
+
+export fn text(handle: u64): (String, error) { return data(handle)?.text(), nil }
+
+// Slow work has a thread of its own: the other tasks go on until it is done.
+export fn wait(id: int): (bytes, error) {
+    let pause = 1
+    unsafe {
+        while fogu_crypto_job_done(id) == 0 {
+            select { case <-timeout(pause): {} }
+            if pause < 16 { pause = pause * 2 }
+        }
+        return data(fogu_crypto_job_take(id))?, nil
+    }
+}

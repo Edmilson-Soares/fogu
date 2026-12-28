@@ -1,0 +1,78 @@
+import * as fs from "fogu:fs"
+import * as protobuf from "fogu:protobuf"
+
+const SCHEMA = `
+syntax = "proto3";
+package shop;
+import "google/protobuf/timestamp.proto";
+enum Status { UNKNOWN = 0; PAID = 1; SHIPPED = 2; }
+message Item { string sku = 1; int32 qty = 2; double price = 3; }
+message Order {
+  int64 id = 1;
+  string customer_name = 2;
+  repeated Item items = 3;
+  Status status = 4;
+  map<string, string> tags = 5;
+  bytes signature = 6;
+  google.protobuf.Timestamp created = 7;
+  repeated sint32 deltas = 8;
+  optional string note = 9;
+  oneof how { string card = 10; bool cash = 11; }
+  uint64 big = 12;
+  float ratio = 13;
+}
+service Orders { rpc Get (Item) returns (Order); rpc Watch (stream Item) returns (stream Order); }
+`
+
+struct Item {
+    sku: String = "s"
+    qty: int = 3
+}
+
+fn main() {
+    const s = protobuf.parse(SCHEMA)?
+    print(s.messages(), s.enums(), s.methods())
+    const m = s.method("Watch")?
+    print(m.name, m.input, m.output, m.clientStreams, m.serverStreams)
+
+    const order = {
+        id: 42, customerName: "Ana", items: [{ sku: "cafe", qty: 2, price: 4.5 }, { sku: "chá" }], status: "PAID",
+        tags: { gift: "yes", a: "b" }, signature: bytes([1, 0, 255]), created: { seconds: 5 }, deltas: [-1, 0, 300],
+        cash: true, big: "18446744073709551615", ratio: 0.5
+    }
+    const data = s.encode("shop.Order", order)?
+    print(len(data), data.hex())
+    const back = s.decode("Order", &data)?
+    print(back)
+    print(back.items[1].qty, back.note == nil, back.card == nil, back.customerName)
+    print(s.encode("Order", back)? == data)
+
+    // nothing, the names of the schema, and a struct of the program
+    print(len(s.encode("Item", {})?), s.decode("Item", &bytes(""))?)
+    print(s.decode("Order", &s.encode("Order", { customer_name: "x", note: "" })?)?.note == "")
+    print(s.encode("Item", new Item())?.hex())
+
+    const _, e1 = s.encode("Item", { nope: 1 })
+    const _, e2 = s.encode("Item", { qty: "2" })
+    const _, e3 = s.encode("Order", { items: [{}, { qty: 5000000000 }] })
+    const _, e4 = s.encode("Order", { card: "1", cash: false })
+    const _, e5 = s.encode("Order", { status: "LOST" })
+    const _, e6 = s.decode("Item", &bytes([255, 255, 255]))
+    const _, e7 = s.encode("Nothing", {})
+    const _, e8 = protobuf.parse("message {")
+    for e in [e1, e2, e3, e4, e5, e6, e7, e8] { print(e.message) }
+
+    // proto2: what is required
+    const old = protobuf.parse(`syntax = "proto2"; message P { required string id = 1; optional int32 n = 2; }`)?
+    const _, missing = old.encode("P", { n: 1 })
+    const _, absent = old.decode("P", &bytes([16, 1]))
+    print(missing.message, "|", absent.message, "|", old.decode("P", &old.encode("P", { id: "a" })?)?)
+
+    // files that import others
+    fs.mkdir("proto.tmp.d")?
+    fs.writeText("proto.tmp.d/common.proto", `syntax = "proto3"; package common; message Money { int64 cents = 1; string currency = 2; }`)?
+    fs.writeText("proto.tmp.d/pay.proto", `syntax = "proto3"; package pay; import "common.proto"; message Payment { common.Money amount = 1; }`)?
+    const pay = protobuf.load("proto.tmp.d/pay.proto")?
+    print(pay.decode("Payment", &pay.encode("Payment", { amount: { cents: 990, currency: "EUR" } })?)?)
+    fs.removeAll("proto.tmp.d")?
+}

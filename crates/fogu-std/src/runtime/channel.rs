@@ -68,6 +68,15 @@ impl Queue {
         }
     }
 
+    pub unsafe fn len(&self) -> i64 {
+        let (mut n, mut w) = (0, self.first);
+        while !w.is_null() {
+            n += 1;
+            w = (*w).next;
+        }
+        n
+    }
+
     /// The first one that still waits; the caller has to wake it.
     pub unsafe fn take(&mut self) -> Option<*mut Waiter> {
         while !self.first.is_null() {
@@ -106,7 +115,7 @@ impl Busy {
     }
 }
 
-struct Channel {
+pub struct Channel {
     items: *mut i64,
     capacity: i64,
     first: i64,
@@ -115,16 +124,19 @@ struct Channel {
     /// For the rest.
     busy: Busy,
     closed: bool,
-    receivers: Queue,
+    pub receivers: Queue,
     senders: Queue,
+    /// For `fogu:sync`: how many permits are left, or how many tasks a group waits for, and how many permits there are.
+    pub number: i64,
+    pub most: i64,
 }
 
 impl Channel {
-    fn lock(&self) {
+    pub fn lock(&self) {
         self.busy.lock();
     }
 
-    fn unlock(&self) {
+    pub fn unlock(&self) {
         self.busy.unlock();
     }
 
@@ -141,7 +153,7 @@ impl Channel {
     }
 }
 
-unsafe fn channel<'a>(h: i64) -> &'a mut Channel {
+pub unsafe fn channel<'a>(h: i64) -> &'a mut Channel {
     &mut *(h as *mut Channel)
 }
 
@@ -156,7 +168,7 @@ pub unsafe extern "C" fn fogu_chan_new(capacity: i64) -> i64 {
     }
     let c: *mut Channel = value(size_of::<Channel>()).cast();
     let items = if capacity > 0 { raw(capacity as usize * 8).cast() } else { null_mut() };
-    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: Busy::NEW, closed: false, receivers: Queue::EMPTY, senders: Queue::EMPTY });
+    c.write(Channel { items, capacity, first: 0, count: 0, references: AtomicI64::new(1), busy: Busy::NEW, closed: false, receivers: Queue::EMPTY, senders: Queue::EMPTY, number: 0, most: 0 });
     c as i64
 }
 

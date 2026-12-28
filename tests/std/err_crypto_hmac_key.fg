@@ -1,0 +1,2 @@
+import * as crypto from "fogu:crypto"
+fn main() { print(crypto.hmac("sha256", "", "data")) }
