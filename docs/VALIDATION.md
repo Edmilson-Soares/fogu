@@ -797,7 +797,7 @@ The network for hours was not run again: the runtime differs from that of 0.9.0 
 
 Both are with HTTP/1.1. HTTP/2, `http.sse`, `fogu:websocket` and `fogu:grpc` were tried against other programs (Go `x/net`, `curl`, Node and `@grpc/grpc-js`), also with invalid frames and floods, by hand and not in the repository. None of them ran for hours.
 
-**The files of the release were made in two runs.** In the first, on Windows, `tests/std/crypto.fg` failed once with 16 cores: it asked that a file of 49 encrypted bytes does not have the bytes 1 and 2 together, which happens by chance about once in 1400 files (187 times in 300,000 here, and all of them were decrypted right). The commit is the same in both runs. The test now looks for the whole data.
+**The files of the release were made in several attempts of one run** ([52354252060](https://github.com/Edmilson-Soares/fogu/actions/runs/52354252060)), all of the same commit. In the first, on Windows, `tests/std/crypto.fg` failed once with 16 cores: it asked that a file of 49 encrypted bytes does not have the bytes 1 and 2 together, which happens by chance about once in 1400 files (187 times in 300,000 here, and all of them were decrypted right). The test now looks for the whole data. The other attempts waited for a macOS ARM machine, which GitHub did not have for some hours; the jobs that had already passed were not made again.
 
 ## Evidence
 
