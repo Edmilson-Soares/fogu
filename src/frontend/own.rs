@@ -828,7 +828,13 @@ impl Func<'_> {
                 self.expr(b, mode)?;
                 self.state.join(&before);
             }
-            TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) => self.expr(a, Mode::Borrow)?,
+            TKind::MakeError(a, code) => {
+                self.expr(a, Mode::Borrow)?;
+                if let Some(code) = code {
+                    self.expr(code, Mode::Borrow)?;
+                }
+            }
+            TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::ErrorCode(a) => self.expr(a, Mode::Borrow)?,
             TKind::Try(call, deferred, _) => {
                 self.expr(call, Mode::Borrow)?;
                 // the way out: what comes after does not see what it does
@@ -1037,7 +1043,8 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Binary(_, a, b) | TKind::Offset(a, b) | TKind::Coalesce(a, b) => vec![a, b],
         TKind::CallValue(f, args) => std::iter::once(&**f).chain(args).collect(),
         TKind::Call(_, args) | TKind::Extern(_, args) | TKind::Closure(_, args) | TKind::AnyCall(_, args) => args.iter().collect(),
-        TKind::MakeError(a) | TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::Try(a, ..) => vec![a],
+        TKind::MakeError(a, code) => std::iter::once(a).chain(code).map(|a| a.as_ref()).collect(),
+        TKind::IsSome(a) | TKind::ErrorMessage(a) | TKind::ErrorCode(a) | TKind::Try(a, ..) => vec![a],
         TKind::Some(a) | TKind::Unwrap(a) | TKind::CloneOpt(a) | TKind::Copy(a) => vec![a],
         TKind::MakeChan(a) | TKind::Recv(a) | TKind::Close(a) => vec![a],
         // the call is not made here, but by the task

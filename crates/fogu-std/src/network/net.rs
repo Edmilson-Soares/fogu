@@ -8,7 +8,7 @@ use crate::runtime::bytes::{self as data, view};
 use crate::runtime::output::fogu_flush;
 use crate::runtime::text::{bytes, Str};
 use crate::runtime::worker::{Effect, NAMES};
-use crate::system::reason;
+use crate::system::{code, reason};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read};
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 per_thread! { static TEXT: Buffer = Buffer::new(); }
 per_thread! { static SENDER: Buffer = Buffer::new(); }
 per_thread! { static PROBLEM: Buffer = Buffer::new(); }
+per_thread! { static CODE: Buffer = Buffer::new(); }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_net_text() -> Str {
@@ -36,18 +37,42 @@ pub unsafe extern "C" fn fogu_net_problem() -> Str {
     PROBLEM.get().pointer()
 }
 
-type Done<T = ()> = Result<T, String>;
+#[no_mangle]
+pub unsafe extern "C" fn fogu_net_code() -> Str {
+    CODE.get().pointer()
+}
+
+/// What to tell the program, with the code of the error if it has one.
+pub struct Problem {
+    pub text: String,
+    code: &'static str,
+}
+impl From<String> for Problem {
+    fn from(text: String) -> Problem {
+        Problem { text, code: "" }
+    }
+}
+impl From<&str> for Problem {
+    fn from(text: &str) -> Problem {
+        Problem { text: text.into(), code: match text { CLOSED => "CLOSED", TIMED_OUT => "TIMED_OUT", _ => "" } }
+    }
+}
+
+type Done<T = ()> = Result<T, Problem>;
+
+const TIMED_OUT: &str = "timed out";
 
 const CLOSED: &str = "the connection is closed";
 
-fn problem(what: &str, e: &io::Error) -> String {
-    format!("{what}: {}", reason(e))
+fn problem(what: &str, e: &io::Error) -> Problem {
+    Problem { text: format!("{what}: {}", reason(e)), code: code(e) }
 }
 
 /// The result, or 0 and the problem.
 fn tell(done: Done<i64>) -> i64 {
-    done.unwrap_or_else(|text| {
-        unsafe { PROBLEM.get() }.set(text);
+    done.unwrap_or_else(|p| {
+        unsafe { PROBLEM.get() }.set(p.text);
+        unsafe { CODE.get() }.set(p.code);
         0
     })
 }
@@ -182,7 +207,7 @@ fn find(id: i64) -> Option<Arc<Open>> {
     entries.get(place(id)).filter(|e| e.generation == id >> 32)?.open.clone()
 }
 fn open(id: i64) -> Done<Arc<Open>> {
-    find(id).ok_or_else(|| CLOSED.to_string())
+    find(id).ok_or_else(|| CLOSED.into())
 }
 
 fn keep(socket: Socket) -> i64 {
@@ -245,7 +270,7 @@ fn wait_within(o: &Open, writing: bool, timeout: i64) -> Done {
     if ready < 0 || o.closed.load(SeqCst) {
         return Err(CLOSED.into());
     }
-    if ready == 0 { Err("timed out".into()) } else { Ok(()) }
+    if ready == 0 { Err(TIMED_OUT.into()) } else { Ok(()) }
 }
 
 /// Does `f` with the socket, as many times as it takes until it does not have to wait.
@@ -276,12 +301,12 @@ pub(super) fn put_layer(id: i64, layer: Arc<dyn Layer>, ms: i64) -> Done {
             Ok(Some(writing)) => {
                 let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
                 if left.is_some_and(|left| left.is_zero()) {
-                    return Err("timed out".into());
+                    return Err(TIMED_OUT.into());
                 }
                 wait_within(&o, writing, left.map_or(-1, |left| left.as_millis() as i64 + 1))?;
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => return Err(reason(&e)),
+            Err(e) => return Err(Problem { text: reason(&e), code: code(&e) }),
         }
     }
 }
@@ -308,7 +333,8 @@ fn look_up(host: &str, port: u16, what: &str) -> Done<Vec<SocketAddr>> {
     let found = NAMES.call(Effect::Reads, move || (name.as_str(), port).to_socket_addrs().map(|all| all.collect::<Vec<_>>()));
     found.map_err(|e| {
         let why = reason(&e);
-        format!("{what}: {}", why.strip_prefix("failed to lookup address information: ").unwrap_or(&why))
+        let text = format!("{what}: {}", why.strip_prefix("failed to lookup address information: ").unwrap_or(&why));
+        Problem { text, code: "NAME_NOT_RESOLVED" }
     })
 }
 
@@ -320,19 +346,19 @@ fn parse(address: &str, passive: bool) -> Done<Vec<SocketAddr>> {
     let inside = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
     let host = match inside {
         Some(h) => h,
-        None if host.contains(':') => return Err(invalid()),
+        None if host.contains(':') => return Err(invalid().into()),
         None => host,
     };
     if host.is_empty() {
-        return if passive { Ok(vec![(Ipv4Addr::UNSPECIFIED, port).into()]) } else { Err(invalid()) };
+        return if passive { Ok(vec![(Ipv4Addr::UNSPECIFIED, port).into()]) } else { Err(invalid().into()) };
     }
     look_up(host, port, address)
 }
 
 /// Does `f` with each address until one is good.
-fn first_good(address: &str, all: &[SocketAddr], f: impl Fn(&SocketAddr) -> Result<Socket, String>) -> Done<i64> {
+fn first_good(address: &str, all: &[SocketAddr], f: impl Fn(&SocketAddr) -> Done<Socket>) -> Done<i64> {
     use_poller();
-    let mut last = format!("{address}: it has no addresses");
+    let mut last = format!("{address}: it has no addresses").into();
     for a in all {
         match f(a) {
             Ok(socket) => return Ok(keep(socket)),
@@ -415,7 +441,7 @@ fn connect(address: &str, ms: i64) -> Done<i64> {
                 return Err(fail(e));
             }
             if unsafe { task::wait_system(handle(&s), 0, true, if ms > 0 { ms } else { -1 }) } == 0 {
-                return Err(format!("{address}: timed out"));
+                return Err(Problem { text: format!("{address}: timed out"), code: "TIMED_OUT" });
             }
             if let Some(e) = s.take_error().unwrap_or_else(Some) {
                 return Err(fail(e));

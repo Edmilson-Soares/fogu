@@ -122,6 +122,15 @@ pub unsafe extern "C" fn fogu_die_error(message: Str) {
     die(if message.is_null() { b"nil" } else { bytes(message) })
 }
 
+/// An error that nobody handled: with the place where it was made or, for one of the library, the `?` that
+/// ended the program.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_die_at(e: Str, asked: Str) {
+    let made = super::text::error_place(e);
+    let place = bytes(if made.is_null() { asked } else { made });
+    die([bytes(e), b"\n  at ", place].concat())
+}
+
 #[no_mangle]
 pub extern "C" fn fogu_print_int(v: i64) {
     Stream::Out.write(Digits::of(v));

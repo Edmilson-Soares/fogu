@@ -23,7 +23,7 @@ symbols!(
     fogu_chan_free, fogu_chan_send, fogu_chan_receive, fogu_chan_close, fogu_chan_len, fogu_select_new,
     fogu_select_receive, fogu_select_send, fogu_select_timeout, fogu_select_wait, fogu_select_received, fogu_select_free,
     fogu_select_task, fogu_task_new, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
-    fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_text, fogu_print_error, fogu_print_to_text, fogu_print_text, fogu_die_error,
+    fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_new, fogu_error_code, fogu_error_copy, fogu_error_text, fogu_print_error, fogu_print_to_text, fogu_print_text, fogu_die_error, fogu_die_at,
     fogu_cell_new, fogu_cell_drop, fogu_str_from_ptr,
     fogu_struct_new, fogu_struct_drop, fogu_drop_deep, fogu_copy_deep, fogu_copy_later,
     fogu_list_new, fogu_list_grow, fogu_list_at, fogu_list_pop, fogu_list_len, fogu_list_free,
@@ -61,7 +61,7 @@ symbols!(
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
     fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_windows_name, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
-    fogu_io_move, fogu_io_normalize, fogu_io_os, fogu_io_pid, fogu_io_print, fogu_io_problem, fogu_io_read, fogu_io_stdin_take, fogu_io_is_terminal,
+    fogu_io_move, fogu_io_normalize, fogu_io_os, fogu_io_pid, fogu_io_print, fogu_io_problem, fogu_io_code, fogu_io_read, fogu_io_stdin_take, fogu_io_is_terminal,
     fogu_io_real, fogu_io_remove, fogu_io_remove_all, fogu_io_set_env, fogu_io_size, fogu_io_split_lines, fogu_io_stem,
     fogu_io_stderr, fogu_io_temp_dir, fogu_io_text, fogu_io_write, fogu_io_write_atomic, fogu_io_read_bytes, fogu_io_data,
     // fogu:cli
@@ -90,7 +90,7 @@ symbols!(
     fogu_json_any_problem, fogu_json_parse, fogu_json_text,
     // fogu:net
     fogu_net_accept, fogu_net_address, fogu_net_bind, fogu_net_close, fogu_net_connect, fogu_net_finish, fogu_net_is_open,
-    fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,
+    fogu_net_listen, fogu_net_next_line, fogu_net_problem, fogu_net_code, fogu_net_read, fogu_net_read_all, fogu_net_read_bytes,
     fogu_net_read_line, fogu_net_receive, fogu_net_resolve, fogu_net_send, fogu_net_sender, fogu_net_set_timeout,
     fogu_net_read_some, fogu_net_data, fogu_net_text, fogu_net_udp_connect, fogu_net_write,
     // fogu:http

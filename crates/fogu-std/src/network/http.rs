@@ -380,7 +380,7 @@ struct Connection {
 }
 impl Connection {
     fn new(id: i64, deadline: Option<Instant>) -> Done<Connection> {
-        let held = net::with_held(id, std::mem::take).map_err(|why| Fail { status: 0, why })?;
+        let held = net::with_held(id, std::mem::take).map_err(|p| Fail { status: 0, why: p.text })?;
         Ok(Connection { id, held, deadline })
     }
 }
@@ -405,13 +405,13 @@ impl Source for Connection {
                 None => return fail(408, "timed out"),
             },
         };
-        let fail = |why: String| Fail { status: if why == "timed out" { 408 } else { 0 }, why };
+        let fail = |p: net::Problem| Fail { status: if p.text == "timed out" { 408 } else { 0 }, why: p.text };
         let more = net::receive_within(self.id, left).map_err(fail)?;
         net::with_held(self.id, |new| self.held.append(new)).map_err(fail)?;
         Ok(more)
     }
     fn go_on(&mut self) -> Done<()> {
-        net::write(self.id, b"HTTP/1.1 100 Continue\r\n\r\n").map(|_| ()).map_err(|why| Fail { status: 0, why })
+        net::write(self.id, b"HTTP/1.1 100 Continue\r\n\r\n").map(|_| ()).map_err(|p| Fail { status: 0, why: p.text })
     }
 }
 
@@ -522,7 +522,7 @@ pub unsafe extern "C" fn fogu_http_send(id: i64, body: Str, data: i64, what: i64
     if what == 2 {
         out.extend_from_slice(body);
     }
-    net::write(id, &out).unwrap_or_else(|why| problem(Fail { status: 0, why }))
+    net::write(id, &out).unwrap_or_else(|p| problem(Fail { status: 0, why: p.text }))
 }
 
 // ---- the seal of the errors of `http.problem` ----

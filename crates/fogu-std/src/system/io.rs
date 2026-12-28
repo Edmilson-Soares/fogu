@@ -1,6 +1,6 @@
 //! `fogu:io`: files, folders, paths, the environment and processes.
 
-use super::{name, path_text, reason};
+use super::{code, name, path_text, reason};
 use crate::buffer::Buffer;
 use crate::global::Global;
 use crate::runtime::{self, bytes::view};
@@ -15,6 +15,8 @@ use std::time::UNIX_EPOCH;
 
 static TEXT: Global<Buffer> = Global::new(Buffer::new());
 static PROBLEM: Global<Buffer> = Global::new(Buffer::new());
+/// The code of the problem, or nothing.
+static CODE: Global<Buffer> = Global::new(Buffer::new());
 pub(super) static STDERR: Global<Buffer> = Global::new(Buffer::new());
 /// The lines of a file, the names in a folder or the arguments of the program.
 static ITEMS: Global<Vec<Buffer>> = Global::new(Vec::new());
@@ -26,6 +28,10 @@ pub unsafe extern "C" fn fogu_io_text() -> Str {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_problem() -> Str {
     PROBLEM.get().pointer()
+}
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_code() -> Str {
+    CODE.get().pointer()
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_stderr() -> Str {
@@ -41,11 +47,14 @@ pub unsafe extern "C" fn fogu_io_item(i: i64) -> Str {
 }
 
 /// What to tell the program: `<path>: <why>`.
-pub(super) struct Problem(Vec<u8>);
+pub(super) struct Problem {
+    text: Vec<u8>,
+    code: &'static str,
+}
 pub(super) type Done<T = ()> = Result<T, Problem>;
 
 pub(super) fn problem(path: &[u8], why: impl AsRef<[u8]>) -> Problem {
-    Problem([path, b": ", why.as_ref()].concat())
+    Problem { text: [path, b": ", why.as_ref()].concat(), code: "" }
 }
 
 pub(super) trait At<T> {
@@ -53,7 +62,7 @@ pub(super) trait At<T> {
 }
 impl<T> At<T> for io::Result<T> {
     fn at(self, path: &[u8]) -> Done<T> {
-        self.map_err(|e| problem(path, reason(&e)))
+        self.map_err(|e| Problem { code: code(&e), ..problem(path, reason(&e)) })
     }
 }
 
@@ -61,8 +70,9 @@ impl<T> At<T> for io::Result<T> {
 pub(super) fn tell(done: Done) -> i64 {
     match done {
         Ok(()) => 1,
-        Err(Problem(text)) => {
-            unsafe { PROBLEM.get() }.set(text);
+        Err(p) => {
+            unsafe { PROBLEM.get() }.set(p.text);
+            unsafe { CODE.get() }.set(p.code);
             0
         }
     }
@@ -112,7 +122,7 @@ pub unsafe extern "C" fn fogu_io_kind(p: Str) -> i64 {
 
 fn read(p: &[u8], binary: bool) -> Done<Vec<u8>> {
     if path(p).is_dir() {
-        return Err(problem(p, "is a folder"));
+        return Err(Problem { code: "IS_A_FOLDER", ..problem(p, "is a folder") });
     }
     let mut out = Vec::new();
     File::open(path(p)).at(p)?.read_to_end(&mut out).at(p)?;

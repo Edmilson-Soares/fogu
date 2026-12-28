@@ -1,0 +1,80 @@
+// an error may have a code, which tells what happened without reading the message
+import { fs } from "fogu:io"
+
+struct Account {
+    balance: int = 10
+    last: error = nil
+    take(n: int): error {
+        if n <= 0 { return error("not an amount") }
+        if n > self.balance { return error(`only ${self.balance} left`, "NO_FUNDS") }
+        self.balance -= n
+        return nil
+    }
+}
+
+fn load(name: str): (String, error) {
+    const text = fs.readText(name)?
+    return text, nil
+}
+
+fn made(kind: str): (int, error) {
+    // the code may be made while the program runs
+    return nil, error("made of " + kind, kind.toUpper() + "_" + str(len(kind)))
+}
+
+fn through(kind: str): (int, error) {
+    const n = made(kind)?
+    return n, nil
+}
+
+fn main() {
+    let a = new Account()
+    const none = a.take(3)
+    print(none == nil)
+    const bad = a.take(0)
+    if bad != nil { print(bad.message, "[" + bad.code + "]", bad) }
+    const funds = a.take(100)
+    if funds != nil {
+        print(funds.message, funds.code, funds.code == "NO_FUNDS")
+        print(funds)
+        // a copy keeps it
+        a.last = funds
+    }
+    if a.last != nil { print(a.last.code) }
+
+    const _, err = through("disk")
+    if err != nil { print(err.message, err.code) }
+
+    const long = "x".repeat(300)
+    const _, big = made(long)
+    if big != nil {
+        print(len(big.message), len(big.code))
+        const text = String(big.message) + "!"
+        print(len(text), text.endsWith("x!"))
+        // the message is only the text: a new error made of it has no code
+        const again = error(big.message)
+        print("[" + again.code + "]", len(again.message))
+    }
+
+    const _, lost = load("/no/such/file")
+    if lost != nil { print(lost.code) }
+    const _, folder = load("/")
+    if folder != nil { print(folder.code) }
+
+    // in an `any`, too
+    const v: any = error("m", "C")
+    print(v.message, v.code, typeof(v))
+    const e: error = v
+    if e != nil { print(e.code) }
+    const l: list<any> = [error("a", "A"), error("b")]
+    for x in l { print(x.message, x.code == "") }
+
+    const t = fg through("task")
+    const _, late = t.wait()
+    if late != nil { print(late.code) }
+
+    match funds != nil ? funds.code : "" {
+        "NO_FUNDS" => print("pay first")
+        _ => print("other")
+    }
+}

@@ -2,6 +2,7 @@
 
 extern fn fogu_io_text(): *u8
 extern fn fogu_io_problem(): *u8
+extern fn fogu_io_code(): *u8
 extern fn fogu_io_cwd()
 extern fn fogu_io_real(path: str): int
 extern fn fogu_io_normalize(path: str)
@@ -16,7 +17,7 @@ extern fn fogu_io_windows_name(name: str): int
 fn text(): String { unsafe { return String(fogu_io_text()) } }
 
 fn check(ok: int) {
-    if ok == 0 { unsafe { return nil, error(String(fogu_io_problem())) } }
+    if ok == 0 { unsafe { return nil, error(String(fogu_io_problem()), String(fogu_io_code())) } }
     return nil, nil
 }
 

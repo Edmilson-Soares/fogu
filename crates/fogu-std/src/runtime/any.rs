@@ -17,7 +17,7 @@ use super::memory::{drop_value, value};
 use super::number::{self, Digits};
 use super::output::{die, fogu_panic, Stream};
 use super::task::{self, several};
-use super::text::{self, fogu_err_set, fogu_str_copy, fogu_str_drop, Str};
+use super::text::{self, fogu_err_set, fogu_error_copy, fogu_str_copy, fogu_str_drop, Str};
 use std::cmp::Ordering;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicI64, Ordering::*};
@@ -377,7 +377,7 @@ pub unsafe fn shallow(v: Any) -> Any {
     let copy = |l: i64| raw_list(&items(l).iter().map(|v| retain(*v)).collect::<Vec<_>>());
     match read(v) {
         Value::Text(s) => make(Value::Text(fogu_str_copy(s))),
-        Value::Error(s) => make(Value::Error(fogu_str_copy(s))),
+        Value::Error(s) => make(Value::Error(fogu_error_copy(s))),
         Value::Bytes(b) => make(Value::Bytes(fogu_bytes_copy(b))),
         Value::List(l) => make(Value::List(copy(l))),
         Value::Pair(l) => make(Value::Pair(copy(l))),
@@ -591,7 +591,7 @@ pub unsafe extern "C" fn fogu_any_to_text(v: Any, wanted: Str) -> Str {
 pub unsafe extern "C" fn fogu_any_to_error(v: Any, wanted: Str) -> Str {
     match read(v) {
         Value::Nil => null(),
-        Value::Error(s) => fogu_str_copy(s),
+        Value::Error(s) => fogu_error_copy(s),
         v => mismatch(wanted, v),
     }
 }
@@ -673,7 +673,7 @@ pub unsafe extern "C" fn fogu_any_split(v: Any) -> Any {
         e @ Value::Error(_) => (NIL, e),
         _ => (v, Value::Nil),
     };
-    fogu_err_set(if let Value::Error(s) = error { fogu_str_copy(s) } else { null() });
+    fogu_err_set(if let Value::Error(s) = error { fogu_error_copy(s) } else { null() });
     retain(v)
 }
 
@@ -1096,6 +1096,7 @@ pub unsafe extern "C" fn fogu_any_field(v: Any, name: Str) -> Any {
             _ => die([b"a duration has no field '", text::bytes(name), b"'"].concat()),
         },
         Value::Error(s) if text::bytes(name) == b"message" => make(Value::Text(fogu_str_copy(s))),
+        Value::Error(s) if text::bytes(name) == b"code" => make(Value::Text(fogu_str_copy(text::fogu_error_code(s)))),
         v => die([b"access '.", text::bytes(name), b"' not applicable to '", v.name().as_bytes(), b"'"].concat()),
     }
 }

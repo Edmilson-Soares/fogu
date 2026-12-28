@@ -590,7 +590,7 @@ impl Layer for Session {
 /// The items are the version, the cipher, and the protocol and the name, which can be empty.
 fn begin(id: i64, tls: Connection, name: Option<String>, ms: i64) -> Done<()> {
     let session = Session::new(tls);
-    net::put_layer(id, session.clone(), ms)?;
+    net::put_layer(id, session.clone(), ms).map_err(|p| p.text)?;
     let s = session.state();
     let version = match s.tls.protocol_version() {
         Some(ProtocolVersion::TLSv1_3) => "TLSv1.3",

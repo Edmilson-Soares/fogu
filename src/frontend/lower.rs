@@ -845,7 +845,8 @@ impl FnLower<'_> {
         match t {
             Type::Optional(inner) if inner.is_owned() => self.copy(*inner, v),
             Type::Optional(_) => self.rt("fogu_opt_copy", &[Ty::I64], Ty::I64, vec![v]),
-            Type::String | Type::Error => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::Error => self.rt("fogu_error_copy", &[Ty::Str], Ty::Str, vec![v]),
+            Type::String => self.rt("fogu_str_maybe_copy", &[Ty::Str], Ty::Str, vec![v]),
             Type::Bytes => self.rt("fogu_bytes_copy", &[Ty::I64], Ty::I64, vec![v]),
             t if t.is_shared() => {
                 self.share(t, v.clone());
@@ -1826,7 +1827,8 @@ impl FnLower<'_> {
         self.drop_places(places);
         match self.ret {
             None => {
-                self.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![err]);
+                let place = self.m.string(&(self.place)(call.span));
+                self.rt("fogu_die_at", &[Ty::Str, Ty::Str], Ty::Unit, vec![err, place]);
                 self.terminate(Term::Unreachable);
             }
             Some(Type::Error) => self.terminate(Term::Ret(Some(err))),
@@ -1942,7 +1944,28 @@ impl FnLower<'_> {
                 self.cur = end;
                 self.load(slot)
             }
-            TKind::MakeError(message) => self.expr(message),
+            TKind::MakeError(message, code) => {
+                // of the errors of the library, what matters is where the program asked for it
+                let place = Some((self.place)(e.span)).filter(|p| !p.starts_with("fogu:"));
+                if code.is_none() && place.is_none() {
+                    return self.expr(message);
+                }
+                let text = self.expr(message);
+                let v = match code {
+                    Some(code) => self.expr(code),
+                    None => self.m.string(""),
+                };
+                let place = self.m.string(place.as_deref().unwrap_or_default());
+                let made = self.rt("fogu_error_new", &[Ty::Str, Ty::Str, Ty::Str], Ty::Str, vec![text, v.clone(), place]);
+                if let Some(code) = code {
+                    self.release(code, v);
+                }
+                made
+            }
+            TKind::ErrorCode(a) => {
+                let v = self.expr(a);
+                self.rt("fogu_error_code", &[Ty::Str], Ty::Str, vec![v])
+            }
             TKind::IsSome(a) => {
                 let v = self.expr(a);
                 let some = self.present(a.ty, v.clone());

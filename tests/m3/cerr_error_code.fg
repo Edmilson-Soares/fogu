@@ -1,0 +1,4 @@
+fn main() {
+    const e = error("a", 5)
+    print(e)
+}

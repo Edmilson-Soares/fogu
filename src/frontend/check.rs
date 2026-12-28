@@ -491,7 +491,10 @@ pub enum TKind {
     /// `a ?? b`.
     Coalesce(Box<TExpr>, Box<TExpr>),
     /// `error(message)`: the error is the message itself, which now has this owner.
-    MakeError(Box<TExpr>),
+    /// With its code, if it has one.
+    MakeError(Box<TExpr>, Option<Box<TExpr>>),
+    /// `e.code`.
+    ErrorCode(Box<TExpr>),
     /// `err != nil`.
     IsSome(Box<TExpr>),
     ErrorMessage(Box<TExpr>),
@@ -4218,8 +4221,11 @@ impl<'a> Checker<'a> {
             return Ok(TExpr { kind: TKind::Index(Box::new(obj), Box::new(name)), ty: value, span });
         }
         if obj.ty == Type::Error {
+            if field == "code" {
+                return Ok(TExpr { kind: TKind::ErrorCode(Box::new(obj)), ty: Type::Str, span });
+            }
             if field != "message" {
-                return fail("an error only has '.message'", span);
+                return fail("an error only has '.message' and '.code'", span);
             }
             return Ok(TExpr { kind: TKind::ErrorMessage(Box::new(obj)), ty: Type::Str, span });
         }
@@ -5596,7 +5602,10 @@ impl<'a> Checker<'a> {
             if name == "bytes" {
                 return self.make_bytes(fr, args, span);
             }
-            if args.len() != 1 {
+            if name == "error" && args.len() != 1 && args.len() != 2 {
+                return fail("'error' takes a message, and a code if there is one", span);
+            }
+            if args.len() != 1 && name != "error" {
                 return fail(format!("'{name}' takes exactly one argument"), span);
             }
             if name == "parseInt" || name == "parseFloat" {
@@ -5609,7 +5618,11 @@ impl<'a> Checker<'a> {
             let arg = &args[0];
             if name == "error" {
                 let message = self.value_as(fr, arg, Type::Str)?;
-                let kind = TKind::MakeError(Box::new(owned(message)));
+                let code = match args.get(1) {
+                    Some(c) => Some(Box::new(self.value_as(fr, c, Type::Str)?)),
+                    None => None,
+                };
+                let kind = TKind::MakeError(Box::new(owned(message)), code);
                 return Ok(TExpr { kind, ty: Type::Error, span });
             }
             let target = type_from_name(name);

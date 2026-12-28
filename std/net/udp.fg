@@ -3,6 +3,7 @@
 extern fn fogu_net_text(): *u8
 extern fn fogu_net_sender(): *u8
 extern fn fogu_net_problem(): *u8
+extern fn fogu_net_code(): *u8
 extern fn fogu_net_bind(address: str): int
 extern fn fogu_net_address(id: int, peer: int)
 extern fn fogu_net_is_open(id: int): int
@@ -15,7 +16,7 @@ extern fn fogu_net_receive(id: int): int
 extern fn fogu_net_udp_connect(address: str): int
 
 fn text(): String { unsafe { return String(fogu_net_text()) } }
-fn problem(): error { unsafe { return error(String(fogu_net_problem())) } }
+fn problem(): error { unsafe { return error(String(fogu_net_problem()), String(fogu_net_code())) } }
 
 fn check(status: int) {
     if status == 0 { return nil, problem() }
