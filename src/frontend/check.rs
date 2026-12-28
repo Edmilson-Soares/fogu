@@ -3141,6 +3141,8 @@ impl<'a> Checker<'a> {
                     None if may_promote => self.value(fr, value)?,
                     None => self.value_as(fr, value, var.ty)?,
                 };
+                // text out of an `any` is a new one, with an owner: the variable will be a `String`
+                let v = if may_promote && v.ty == Type::Any { coerce(v, Type::String, value.span)? } else { v };
                 // a new value that is not `T?` leaves the variable checked
                 if let (Type::Optional(_), Place::Local(l)) = (var.ty, var.place) {
                     let some = !matches!(v.kind, TKind::Nil) && !matches!(v.ty, Type::Optional(_));
