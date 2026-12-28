@@ -1131,11 +1131,26 @@ fn main() {
 | `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
 | `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
 | `Channel<T>(n)` | the same as `chan<T>(n)` |
+| `Cancel()` | asks tasks to stop: `cancel()`, `cancelAfter(ms)`; in the task, `cancelled`, `sleep(ms)`, which is `false` if it was cancelled first, `wait()`, and `done`, a channel for `select` |
 
 - They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
 - Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
 - `get()` gives a copy. An `Atomic` can have anything that a channel can: numbers, text, lists, structs, but not `T?`.
 - `const n = m.get()` followed by `m.set(n + 1)` is two steps, and another task may come between them: `add`, `compareAndSwap` or a `Mutex` make it one.
+- A `Cancel` ends nothing by force. The task looks at it, between two steps or while it waits, and returns: what it has is freed, and its `defer` run. The same object is given to every task that should stop together.
+
+```
+fn poll(url: String, stop: sync.Cancel) {
+    while stop.sleep(1s) {
+        check(url)
+    }
+}
+
+const stop = sync.Cancel()
+const task = fg poll("https://example.com", stop)
+stop.cancelAfter(30s)
+<-task
+```
 
 ## `fogu:time`
 
