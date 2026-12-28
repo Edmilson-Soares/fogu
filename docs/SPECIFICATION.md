@@ -95,6 +95,22 @@ fn show(f: Figure) { print(f.name, f.area()) }
 
 `embed Other` in a struct gives it the fields and methods of a struct declared before it. What the struct declares itself stays in place of what it would receive, also when a method that it received uses it; of two `embed` with the same name, the last one stays. The `new` of the other struct does not run.
 
+## Functions inside functions
+
+```
+fn total(prices: list<float>): float {
+    let sum = 0.0
+    fn add(p: float) { sum += p }
+    for p in prices { add(p) }
+    return sum
+}
+```
+
+- A function inside another one sees the variables around it, and can change those that are not `const`. It can be called in all of its block, also before where it is written, but not before the variables that it uses.
+- Calling it borrows what it uses, as if it received `&` or `&mut`: a loop over a list cannot call a function that changes that list. It cannot move out what is around it.
+- After a call to one that changes a variable, that variable is not known to be other than `nil`.
+- As a value (`const f = add`), or with `fg`, it may outlive the function around it: it has copies, which it cannot change.
+
 ## What runs when a function ends
 
 `defer f(x)` or `defer { ... }` runs when the function ends: at its last line, at a `return`, and at a `?` that leaves it. The last one deferred runs first.

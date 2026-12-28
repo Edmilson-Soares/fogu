@@ -40,9 +40,23 @@ struct Mark {
     inside: (bool, bool, bool),
 }
 
-const INNER_FUNCTION: &str = "a function inside another one is a value: const f = fn(...) { ... }";
+const NO_NAME: &str = "this function has no name, and nothing uses it: fn name(...) { ... }, or const f = fn(...) { ... }";
 
 const MAX_DEPTH: usize = 200;
+
+/// For a statement that begins with a word of another language: how it is written here.
+fn foreign_word(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "class" => "a type with fields and methods is a `struct Name { ... }`",
+        "function" | "func" | "def" => "a function is `fn name(...) { ... }`",
+        "async" | "await" => "there is no `async` nor `await`: a call waits for its result, and `fg f()` runs it at the same time",
+        "throw" | "raise" => "an error is a value that a function returns: `return nil, error(\"...\")`",
+        "try" | "catch" => "an error is a value: `const v, err = f()`, or `f()?` to pass it on",
+        "switch" => "write `match value { ... }`",
+        "var" => "a variable is `let x = ...`, or `const x = ...` if it does not change",
+        _ => return None,
+    })
+}
 
 /// The level of `==` in `Parser::operator`.
 const EQUALITY: u8 = 4;
@@ -152,7 +166,30 @@ impl Parser {
         r
     }
     fn error<T>(&self, msg: impl Into<String>) -> R<T> {
-        Err(Diagnostic::new(msg, self.span()))
+        let e = Diagnostic::new(msg, self.span());
+        Err(match self.advice() {
+            Some(note) => e.with_note(note),
+            None => e,
+        })
+    }
+    /// What to write, where the program has something of another language that cannot be read here.
+    fn advice(&self) -> Option<&'static str> {
+        let before = |p: &str| self.pos > 0 && matches!(self.toks[self.pos - 1].tok, Tok::Punct(x) if x == p);
+        let touches = || self.pos > 0 && self.toks[self.pos - 1].span.end == self.span().start;
+        match self.peek() {
+            Tok::Punct("=") if (before("==") || before("!=")) && touches() => Some("`==` and `!=` compare the values: there is no `===`"),
+            Tok::Punct("=") => Some("an assignment has no value of its own: write one for each variable, and `==` to compare"),
+            Tok::Punct("+") if before("+") && touches() => Some("write `x += 1`"),
+            Tok::Punct("..") => Some("a range is not a value: it goes in `for i in 0..n`"),
+            Tok::Punct("...") => Some("`...` is only for the last parameter of a function"),
+            Tok::Punct("{") if self.pos > 0 && matches!(&self.toks[self.pos - 1].tok, Tok::Ident(w) if w == "const" || w == "let") => {
+                Some("give each variable its value: `const a = v.a`")
+            }
+            Tok::Ident(w) if w == "import" && matches!(self.peek_at(1), Tok::Punct("(")) => {
+                Some("a module is imported at the top of the file: `import { name } from \"./file\"`")
+            }
+            _ => None,
+        }
     }
     fn expect(&mut self, p: &str) -> R<()> {
         if self.eat(p) {
@@ -1092,6 +1129,9 @@ impl Parser {
             let (name, _) = self.ident()?;
             if self.eat(",") {
                 let (error, _) = self.ident()?;
+                if self.is(",") {
+                    return self.error("only a value and its error have two names: take the elements of a list one by one, l[0], l[1]");
+                }
                 self.expect("=")?;
                 let init = self.expr()?;
                 self.hide(&name);
@@ -1166,7 +1206,9 @@ impl Parser {
         } else if self.is_word("import") || self.is_word("export") {
             return self.error("imports and exports go at the top level of a file");
         } else if self.is_word("fn") && !matches!(self.peek_at(1), Tok::Punct("(")) {
-            return self.error(INNER_FUNCTION);
+            let f = self.function()?;
+            super::check::names_of(&f, &HashSet::new(), &mut self.inner_names);
+            StmtKind::Fn(Box::new(f))
         } else {
             let at = self.pos;
             let renamed = matches!(self.peek(), Tok::Ident(n) if self.alias(n).is_some());
@@ -1218,11 +1260,18 @@ impl Parser {
                 None => {
                     use ExprKind::*;
                     if matches!(e.kind, Lambda(_)) && self.toks[at].tok == Tok::Ident("fn".into()) {
-                        return Err(Diagnostic::new(INNER_FUNCTION, self.toks[at].span));
+                        return Err(Diagnostic::new(NO_NAME, self.toks[at].span));
                     }
                     if !matches!(e.kind, Call(..) | CallValue(..) | MethodCall(..) | New(..) | Recv(_) | Try(_) | Ternary(..)) {
+                        let note = match &e.kind {
+                            Var(name) => foreign_word(name),
+                            Binary(BinOp::Sub, ..) if self.toks[at + 1..self.pos].windows(2).any(|w| {
+                                w.iter().all(|t| t.tok == Tok::Punct("-")) && w[0].span.end == w[1].span.start
+                            }) => Some("write `x -= 1`"),
+                            _ => None,
+                        };
                         return Err(Diagnostic::new("this expression does nothing: its value is not used", e.span)
-                            .with_note("an operator at the start of a line does not continue the line above"));
+                            .with_note(note.unwrap_or("an operator at the start of a line does not continue the line above")));
                     }
                     StmtKind::Expr(e)
                 }
@@ -1405,6 +1454,10 @@ impl Parser {
                 };
                 if !self.is("(") {
                     return self.error("expected `(`: chan(n) creates a channel");
+                }
+                // `chan(buffer: 2)`
+                if matches!(self.peek_at(1), Tok::Ident(w) if w == "buffer") && self.peek_at(2) == &Tok::Punct(":") {
+                    self.toks.drain(self.pos + 1..self.pos + 3);
                 }
                 let mut args = self.arguments()?;
                 if args.len() > 1 {

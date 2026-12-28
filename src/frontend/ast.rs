@@ -143,6 +143,8 @@ pub enum StmtKind {
     ForIn { index: Option<String>, var: String, list: Expr, body: Vec<Stmt> },
     Break,
     Continue,
+    /// `fn name() { ... }` inside a function.
+    Fn(Box<Function>),
     Return(Option<Expr>),
     /// `return value, error`.
     ReturnPair(Expr, Expr),

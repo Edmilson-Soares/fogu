@@ -918,8 +918,14 @@ impl Func<'_> {
             }
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
+                let before = (self.borrowed.clone(), self.borrowed_mut.clone());
                 for (a, p) in args.iter_mut().zip(params) {
                     self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
+                }
+                // the call is over, and its result refers to nothing that it received: what the arguments
+                // borrowed ends here, but not what the statement borrowed before
+                if !matches!(e.ty, Type::Ref(..) | Type::Any) {
+                    (self.borrowed, self.borrowed_mut) = before;
                 }
             }
             TKind::Ternary(c, a, b) => {

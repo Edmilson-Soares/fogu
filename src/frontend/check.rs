@@ -8,6 +8,7 @@ mod any;
 
 use super::ast::*;
 use crate::diag::{Diagnostic, Span};
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 
 mod shared;
@@ -400,7 +401,7 @@ fn intern(t: Type) -> &'static Type {
     Box::leak(Box::new(t))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Local(usize),
     Global(usize),
@@ -624,6 +625,8 @@ struct Var {
     decl: Option<Span>,
     /// Declared with `const`.
     constant: bool,
+    /// It belongs to the function around this one: the local has its address.
+    outer: bool,
 }
 
 /// State of the function being checked.
@@ -672,6 +675,12 @@ struct Frame {
     contracts: HashMap<usize, usize>,
     /// The variable of a `for` over one of those lists, before it is declared.
     coming: Option<(String, usize)>,
+    /// The functions inside this one, and those of the functions around it that it can call.
+    inner: Vec<Inner>,
+    /// The function being checked, if it is one of those.
+    id: usize,
+    /// How many of its first locals are variables of what is around it.
+    around: usize,
 }
 
 /// `defer`: what each way out of the function does after that point.
@@ -701,11 +710,33 @@ pub struct Closure {
     pub ty: Type,
 }
 
+/// `fn name() { ... }` inside a function.
+#[derive(Clone)]
+struct Inner {
+    function: Rc<Function>,
+    /// The scope of the frame that has its name.
+    depth: usize,
+}
+
+/// The same, as it is checked: its first parameters are the variables that it uses from around it, which are
+/// those of `vars`, and also those that the functions that it calls use.
+#[derive(Clone)]
+struct Within {
+    function: Rc<Function>,
+    vars: Vec<(String, Var)>,
+    inner: Vec<Inner>,
+}
+
+/// The index of one of them is this and its position.
+const INNER: usize = 1 << 41;
+
 /// A function without a name; the first parameters are what it uses from around it.
 #[derive(Clone)]
 struct Lambda {
     function: Function,
     kept: usize,
+    /// What it can call.
+    inner: Vec<Inner>,
     /// What its place wants, if it does not say what it returns.
     ret: Option<Type>,
 }
@@ -733,6 +764,11 @@ struct Checker<'a> {
     inside: HashMap<usize, usize>,
     /// Declarations that receive owned text and are therefore `String`.
     promoted: Vec<Span>,
+    /// What the functions inside others change from around them: the function, and which of its first parameters.
+    changed: HashSet<(usize, usize)>,
+    within: HashMap<usize, Within>,
+    /// The types of the parameters of a function that nothing called.
+    checking: Option<Vec<Type>>,
     externs: Vec<TExtern>,
     structs: Vec<StructInfo>,
     names: Vec<TypeName>,
@@ -902,6 +938,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     shared.extend(prog.inner_names.iter().cloned());
     let mut hints = HashMap::new();
     let mut promoted = Vec::new();
+    let mut changed = HashSet::new();
     for _ in 0..16 {
         notes.types.borrow_mut().clear();
         let mut c = Checker {
@@ -920,6 +957,9 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             depth: 0,
             inside: HashMap::new(),
             promoted: promoted.clone(),
+            changed: changed.clone(),
+            within: HashMap::new(),
+            checking: None,
             externs: externs.clone(),
             structs: structs.clone(),
             names: names.clone(),
@@ -927,17 +967,17 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
         let main = match c.run() {
             Ok(m) => m,
             // a promotion to `String` may fix the error: repeat
-            Err(_) if c.promoted.len() > promoted.len() => {
-                promoted = c.promoted;
+            Err(_) if c.promoted.len() > promoted.len() || c.changed.len() > changed.len() => {
+                (promoted, changed) = (c.promoted, c.changed);
                 continue;
             }
             Err(e) => return Err(e),
         };
         let classes = c.classes(&main.body);
         let next: HashMap<_, _> = c.instances.iter().map(|(k, &i)| (k.clone(), c.functions[i].ret)).collect();
-        if next == hints && c.promoted.len() == promoted.len() {
+        if next == hints && c.promoted.len() == promoted.len() && c.changed.len() == changed.len() {
             if let Some((k, _)) = next.iter().find(|(_, t)| matches!(t, Type::Unknown | Type::Fallible(Type::Unknown))) {
-                let f = c.lambdas.get(&k.0).map_or_else(|| &prog.functions[k.0], |l| &l.function);
+                let f = c.function(k.0);
                 return fail(format!("cannot infer the return type of '{}': annotate it", f.name), f.span);
             }
             let structs = c.structs.iter().map(|s| s.fields.iter().map(|f| f.1).collect()).collect();
@@ -956,7 +996,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             });
         }
         hints = next;
-        promoted = c.promoted;
+        (promoted, changed) = (c.promoted, c.changed);
     }
     fail("type inference did not converge: annotate the return types", Span::default())
 }
@@ -1067,6 +1107,11 @@ fn methods(source: &Program, names: &[TypeName]) -> R<(Program, Vec<StructInfo>)
     Ok((prog, infos))
 }
 
+/// The methods of `bytes` that change it.
+fn changes_bytes(name: &str) -> bool {
+    matches!(name, "push" | "append" | "clear" | "fill") || name.starts_with("write_")
+}
+
 fn rooted_at_self(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Var(n) => n == "self",
@@ -1098,6 +1143,7 @@ impl Writes<'_> {
                     (Some((t, _)), _) => t,
                     (None, Some(ExprKind::New(n, _))) => n,
                     (None, Some(ExprKind::Str(_) | ExprKind::Template(_))) => "String",
+                    (None, Some(ExprKind::Call(f, _))) if f == "bytes" => "bytes",
                     _ => return None,
                 };
                 Some(ty.trim_end_matches('?'))
@@ -1121,6 +1167,7 @@ impl Writes<'_> {
     fn method(&self, object: &Expr, name: &str) -> bool {
         match self.type_of(object) {
             Some(t) if self.structs.iter().any(|s| s.name == t) => self.mutating.contains(&(t, name)),
+            Some("bytes") => changes_bytes(super::stdlib::method(name)),
             Some(_) => matches!(name, "push" | "pop" | "remove"),
             None => matches!(name, "push" | "pop" | "remove") || self.mutating.iter().any(|m| m.1 == name),
         }
@@ -1156,6 +1203,7 @@ impl Writes<'_> {
             StmtKind::AssignIndex { object, index, value, .. } => rooted_at_self(object) || e(index) || e(value),
             StmtKind::ForIn { list, body, .. } => e(list) || any(body),
             StmtKind::Let { init, .. } => e(init),
+            StmtKind::Fn(f) => any(&f.body),
             StmtKind::Assign { value, .. } => e(value),
             StmtKind::AssignThrough { target, value, .. } => e(target) || e(value),
             StmtKind::Expr(x) | StmtKind::Give(x) => e(x),
@@ -1249,8 +1297,10 @@ pub fn names_of(f: &Function, bound: &HashSet<String>, out: &mut HashSet<String>
 /// only these refer to top-level variables, which become globals.
 pub fn names_in(stmts: &[Stmt], mut bound: HashSet<String>, out: &mut HashSet<String>) {
     use names_in_expr as expr;
+    bound.extend(inner_functions(stmts).map(|f| f.name.clone()));
     for s in stmts {
         match &s.kind {
+            StmtKind::Fn(f) => names_of(f, &bound, out),
             StmtKind::Let { name, init, .. } => {
                 expr(init, &bound, out);
                 bound.insert(name.clone());
@@ -1476,6 +1526,10 @@ fn assigned_in(e: &Expr, out: &mut HashSet<String>) {
     parts(e).into_iter().for_each(|a| assigned_in(a, out));
 }
 
+fn inner_functions(stmts: &[Stmt]) -> impl Iterator<Item = &Function> {
+    stmts.iter().filter_map(|s| if let StmtKind::Fn(f) = &s.kind { Some(&**f) } else { None })
+}
+
 /// Names of variables that the block assigns to.
 fn assigned(stmts: &[Stmt], out: &mut HashSet<String>) {
     use StmtKind::*;
@@ -1486,6 +1540,7 @@ fn assigned(stmts: &[Stmt], out: &mut HashSet<String>) {
                 (vec![value], Vec::new())
             }
             Break | Continue | Return(None) => continue,
+            Fn(f) => (Vec::new(), vec![&f.body]),
             Let { init: e, .. } | LetPair { init: e, .. } | Expr(e) | Return(Some(e)) | Spawn(e) | Give(e) => (vec![e], Vec::new()),
             If { cond, then, els } => (vec![cond], vec![then, els]),
             While { cond, body } => (vec![cond], vec![body]),
@@ -1558,11 +1613,7 @@ fn zero(ty: Type, span: Span) -> TExpr {
 }
 
 fn unknown_method<T>(what: &str, name: &str, span: Span) -> R<T> {
-    let d = Diagnostic::new(format!("{what} no method '{name}'"), span);
-    // `startsWith` of other languages
-    let snake: String = name.chars().flat_map(|c| if c.is_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] }).collect();
-    let known = super::stdlib::METHODS.contains(&snake.as_str()) && snake != name;
-    Err(if known { d.with_note(format!("it is called '{snake}'")) } else { d })
+    fail(format!("{what} no method '{name}'"), span)
 }
 
 /// All paths end in `return` (or in a loop with no exit).
@@ -2102,7 +2153,12 @@ impl<'a> Checker<'a> {
             return fail("more than 1000 functions call each other in a row", span);
         }
         let lambda = self.lambdas.get(&idx).cloned();
-        let f = lambda.as_ref().map_or_else(|| &self.prog.functions[idx], |l| &l.function);
+        let within = self.within.get(&idx).cloned();
+        let f = match (&lambda, &within) {
+            (Some(l), _) => &l.function,
+            (_, Some(w)) => &*w.function,
+            _ => &self.prog.functions[idx],
+        };
         let kept = lambda.as_ref().map_or(0, |l| l.kept);
         let declared = match &f.ret {
             Some(t) => Some(return_type(t, &self.names)?),
@@ -2136,18 +2192,32 @@ impl<'a> Checker<'a> {
                 t => t,
             },
             fallible,
+            id: idx,
+            inner: lambda.as_ref().map(|l| &l.inner).or(within.as_ref().map(|w| &w.inner)).cloned().unwrap_or_default(),
             ..Frame::default()
         };
+        if let Some(w) = &within {
+            // what is around it is in a scope of its own: its parameters may hide it
+            fr.scopes.push(HashMap::new());
+            (fr.base, fr.around) = (1, w.vars.len());
+        }
         for (k, (p, ty)) in f.params.iter().zip(&key.1).enumerate().filter(|(_, (_, ty))| **ty != ABSENT) {
             let place = Place::Local(fr.locals.len());
             fr.locals.push((p.name.clone(), *ty));
+            if let Some((_, v)) = within.as_ref().and_then(|w| w.vars.get(k)) {
+                // the address of the variable itself, and not a reference that was in it
+                let outer = matches!(ty, Type::Ref(..)) && (v.outer || !matches!(v.ty, Type::Ref(..)));
+                let ty = if outer { ty.inner_ref() } else { *ty };
+                fr.scopes[0].insert(p.name.clone(), Var { place, ty, outer, ..*v });
+                continue;
+            }
             self.note(&p.name, p.span, *ty);
             if let (Some(needs), Place::Local(l)) = (&p.needs, place) {
                 self.satisfies(*ty, needs, span)?;
                 fr.contracts.extend(interface_in(&needs.0, &self.prog.interfaces).map(|(_, i)| (l, i)));
             }
             // what it keeps is a copy: to change it would do nothing outside
-            fr.scopes[0].insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, constant: false });
+            fr.scopes.last_mut().unwrap().insert(p.name.clone(), Var { place, ty: *ty, mutable: k >= kept, decl: None, outer: false, constant: false });
         }
         let mut body = Vec::new();
         for (p, _) in f.params.iter().zip(&key.1).filter(|(_, ty)| **ty == ABSENT) {
@@ -2155,6 +2225,7 @@ impl<'a> Checker<'a> {
             self.stmt(&mut fr, &Stmt { kind: StmtKind::Let { name: p.name.clone(), mutable: true, ty: p.ty.clone(), init }, span: p.span }, &mut body)?;
         }
         body.extend(self.stmts(&mut fr, &f.body)?);
+        self.uncalled(&mut fr)?;
         if !always_exits(&f.body) {
             self.leave(&mut fr, &mut body)?;
         }
@@ -2242,6 +2313,23 @@ impl<'a> Checker<'a> {
 
     fn stmts(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
         let mut out = Vec::new();
+        let depth = fr.scopes.len() - 1;
+        if depth != fr.base {
+            fr.inner.retain(|i| i.depth < depth);
+        }
+        for f in inner_functions(stmts) {
+            if fr.scopes[depth].contains_key(&f.name) || is_builtin(&f.name) || fr.inner.iter().any(|i| i.depth == depth && i.function.name == f.name) {
+                return fail(format!("'{}' is already declared in this scope", f.name), f.span);
+            }
+            for (i, p) in f.params.iter().enumerate() {
+                if f.params[..i].iter().any(|q| q.name == p.name) {
+                    return fail(format!("duplicate parameter '{}'", p.name), p.span);
+                }
+            }
+            let mut f = f.clone();
+            open_types(&mut f, &self.prog.interfaces)?;
+            fr.inner.push(Inner { function: Rc::new(f), depth });
+        }
         for (i, s) in stmts.iter().enumerate() {
             let loose = fr.loose.len();
             self.stmt(fr, s, &mut out)?;
@@ -2290,6 +2378,7 @@ impl<'a> Checker<'a> {
     fn block(&mut self, fr: &mut Frame, stmts: &[Stmt]) -> R<Vec<TStmt>> {
         fr.scopes.push(HashMap::new());
         let r = self.stmts(fr, stmts).and_then(|mut body| {
+            self.uncalled(fr)?;
             // the end of `main`; the other functions do this where their body ends
             if fr.scopes.len() - 1 == fr.base && !always_exits(stmts) {
                 self.leave(fr, &mut body)?;
@@ -2301,7 +2390,161 @@ impl<'a> Checker<'a> {
             Ok(body)
         });
         fr.scopes.pop();
+        let depth = fr.scopes.len();
+        fr.inner.retain(|i| i.depth < depth);
         r
+    }
+
+    /// The function with this name inside the ones being checked, if no variable that is nearer has it.
+    fn inner(&self, fr: &Frame, name: &str) -> Option<Inner> {
+        for depth in (0..fr.scopes.len()).rev() {
+            if fr.scopes[depth].contains_key(name) {
+                return None;
+            }
+            if let Some(i) = fr.inner.iter().find(|i| i.depth == depth && i.function.name == name) {
+                return Some(i.clone());
+            }
+        }
+        None
+    }
+
+    fn function(&self, idx: usize) -> &Function {
+        match (self.lambdas.get(&idx), self.within.get(&idx)) {
+            (Some(l), _) => &l.function,
+            (_, Some(w)) => &w.function,
+            _ => &self.prog.functions[idx],
+        }
+    }
+
+    /// The variables that a function, and those that it calls, use from around them, and those functions.
+    fn around(&self, fr: &Frame, root: Inner) -> R<(Vec<(String, Var)>, Vec<Inner>)> {
+        let mut vars = std::collections::BTreeMap::<String, Var>::new();
+        let mut inner: Vec<Inner> = Vec::new();
+        let span = root.function.span;
+        let two = |name: &str| {
+            Err(Diagnostic::new(format!("this function, and those that it calls, use two different '{name}'"), span)
+                .with_note("give one of them another name"))
+        };
+        let mut pending = vec![root];
+        let mut seen = HashSet::new();
+        while let Some(i) = pending.pop() {
+            if !seen.insert(i.function.span.start) {
+                continue;
+            }
+            let mut used = HashSet::new();
+            names_of(&i.function, &HashSet::new(), &mut used);
+            for name in used {
+                for depth in (0..=i.depth).rev() {
+                    if let Some(v) = fr.scopes[depth].get(&name) {
+                        if let Place::Local(_) = v.place {
+                            if inner.iter().any(|i| i.function.name == name) || vars.insert(name.clone(), *v).is_some_and(|o| o.place != v.place) {
+                                return two(&name);
+                            }
+                        }
+                        break;
+                    }
+                    if let Some(f) = fr.inner.iter().find(|i| i.depth == depth && i.function.name == name) {
+                        if vars.contains_key(&name) || inner.iter().any(|i| i.function.name == name && i.function.span != f.function.span) {
+                            return two(&name);
+                        }
+                        inner.push(Inner { depth: 0, ..f.clone() });
+                        pending.push(f.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        inner.dedup_by_key(|i| i.function.span.start);
+        Ok((vars.into_iter().collect(), inner))
+    }
+
+    /// The function changes this variable: if it is of what is around it, whoever calls it has to know.
+    fn change(&mut self, fr: &Frame, v: &Var) {
+        if let Place::Local(l) = v.place {
+            if l < fr.around {
+                self.changed.insert((fr.id, l));
+            }
+        }
+    }
+
+    /// A call to a function inside this one: the addresses of the variables that it uses go before the arguments.
+    fn call_inner(&mut self, fr: &mut Frame, f: Inner, args: &[Expr], span: Span) -> R<TExpr> {
+        let (vars, inner) = self.around(fr, f.clone())?;
+        let idx = INNER + f.function.span.start;
+        match self.within.get(&idx) {
+            Some(w) if !w.vars.iter().map(|v| &v.0).eq(vars.iter().map(|v| &v.0)) => {
+                return fail(format!("'{}' is called before the declaration of a variable that it uses", f.function.name), span);
+            }
+            Some(_) => {}
+            None => {
+                let mut function = (*f.function).clone();
+                let param = |(name, _): &(String, Var)| Param { name: name.clone(), ty: None, needs: None, default: None, rest: false, span };
+                function.params.splice(0..0, vars.iter().map(param));
+                self.within.insert(idx, Within { function: Rc::new(function), vars: vars.clone(), inner });
+            }
+        }
+        let mut lent = Vec::new();
+        for (k, (name, v)) in vars.iter().enumerate() {
+            let Place::Local(l) = v.place else { unreachable!("only local variables") };
+            if let Some(&(_, e)) = fr.unchecked.iter().find(|(value, _)| *value == l) {
+                return fail(format!("'{name}' is only valid after checking '{}'", fr.locals[e].0), span);
+            }
+            if let Type::Task(_) = v.ty.inner_ref() {
+                return Err(no_place(format!("a function inside another one cannot use '{name}', the handle of a task: give it as an argument"), span));
+            }
+            let changes = self.changed.contains(&(idx, k));
+            if changes {
+                if !v.mutable && !matches!(v.ty, Type::Ref(true, _)) {
+                    return fail(format!("'{}' changes '{name}', which cannot change here: it is a constant, or the copy that a function keeps", f.function.name), span);
+                }
+                self.change(fr, v);
+                fr.narrowed.remove(&l);
+                fr.loose.push(l);
+            }
+            let held = fr.locals[l].1;
+            let load = |ty| TExpr { kind: TKind::Load(v.place), ty, span };
+            lent.push(match held {
+                Type::Ref(_, t) if v.outer => load(Type::Ref(changes, t)),
+                Type::Ref(..) => load(held),
+                Type::Str if changes => {
+                    let Some(decl) = v.decl else {
+                        return fail(format!("'{name}' is a view of a text, and '{}' changes it: declare it as String", f.function.name), span);
+                    };
+                    if !self.promoted.contains(&decl) {
+                        self.promoted.push(decl);
+                    }
+                    load(Type::Str)
+                }
+                Type::String if !changes => load(Type::Str),
+                ty if changes || ty.is_owned() && !ty.is_shared() => {
+                    fr.boxed.insert(l);
+                    TExpr { kind: TKind::AddrOf(v.place), ty: Type::Ref(changes, intern(ty)), span }
+                }
+                ty => load(ty),
+            });
+        }
+        self.user_call(fr, idx, lent, args, span)
+    }
+
+    /// What nothing called is also checked, if it says the types of its parameters.
+    fn uncalled(&mut self, fr: &mut Frame) -> R<()> {
+        let depth = fr.scopes.len() - 1;
+        let here: Vec<Inner> = fr.inner.iter().filter(|i| i.depth == depth).cloned().collect();
+        for i in here {
+            let f = &i.function;
+            if self.within.contains_key(&(INNER + f.span.start)) || f.params.iter().any(|p| p.ty.is_none()) {
+                continue;
+            }
+            let (narrowed, loose) = (fr.narrowed.clone(), fr.loose.len());
+            let types = f.params.iter().map(|p| annotation(p.ty.as_ref().unwrap(), &self.names)).collect::<R<Vec<_>>>()?;
+            self.checking = Some(types);
+            let made = self.call_inner(fr, i.clone(), &[], f.span);
+            self.checking = None;
+            made?;
+            fr.narrowed = narrowed;
+            fr.loose.truncate(loose);
+        }
+        Ok(())
     }
 
     /// `defer`: the arguments are evaluated now, and the call is made in each way out of the function.
@@ -2369,7 +2612,7 @@ impl<'a> Checker<'a> {
         let name = format!("defer@{}", e.span.start);
         fr.locals.push((name.clone(), ty));
         out.push(TStmt::Store(place, v));
-        held.push((name.clone(), Var { place, ty, mutable: false, decl: None, constant: false }));
+        held.push((name.clone(), Var { place, ty, mutable: false, decl: None, outer: false, constant: false }));
         e.kind = ExprKind::Var(name);
         Ok(())
     }
@@ -2421,7 +2664,8 @@ impl<'a> Checker<'a> {
 
     fn declare(&mut self, fr: &mut Frame, name: &str, ty: Type, mutable: bool, span: Span) -> R<Place> {
         let top = !fr.in_function && fr.scopes.len() == 1;
-        if fr.scopes.last().unwrap().contains_key(name) || (top && self.prog.functions.iter().any(|f| f.name == name))
+        let function = fr.inner.iter().any(|i| i.depth == fr.scopes.len() - 1 && i.function.name == name);
+        if function || fr.scopes.last().unwrap().contains_key(name) || (top && self.prog.functions.iter().any(|f| f.name == name))
         {
             return fail(format!("'{name}' is already declared in this scope"), span);
         }
@@ -2438,13 +2682,13 @@ impl<'a> Checker<'a> {
             if !mutable {
                 self.fixed.insert(self.globals.len() - 1);
             }
-            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable });
+            self.global_names.insert(name.to_string(), Var { place, ty, mutable, decl: None, outer: false, constant: !mutable });
             place
         } else {
             fr.locals.push((name.to_string(), ty));
             Place::Local(fr.locals.len() - 1)
         };
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None, constant: !mutable });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable, decl: None, outer: false, constant: !mutable });
         self.note(name, span, ty);
         Ok(place)
     }
@@ -2511,10 +2755,11 @@ impl<'a> Checker<'a> {
     /// With `borrows`, it ends before what is around it, and only looks at those values.
     fn lambda(&mut self, fr: &mut Frame, f: &Function, want: Option<&FnType>, borrows: bool, span: Span) -> R<TExpr> {
         let params = self.value_params(&f.params, want, span)?;
-        let mut used = HashSet::new();
-        names_of(f, &HashSet::new(), &mut used);
-        let mut used: Vec<String> = used.into_iter().collect();
-        used.sort();
+        let (used, inner) = self.around(fr, Inner { function: Rc::new(f.clone()), depth: fr.scopes.len() - 1 })?;
+        let used: Vec<String> = used.into_iter().map(|(name, _)| name).collect();
+        if let Some(p) = f.params.iter().find(|p| !inner.is_empty() && used.contains(&p.name)) {
+            return fail(format!("'{}' is also a variable that the functions called here use: give the parameter another name", p.name), p.span);
+        }
         let (mut names, mut kept, mut types) = (Vec::new(), Vec::new(), Vec::new());
         for name in used {
             let local = fr.scopes.iter().rev().find_map(|s| s.get(&name)).is_some_and(|v| matches!(v.place, Place::Local(_)));
@@ -2568,7 +2813,7 @@ impl<'a> Checker<'a> {
         types.extend(&params);
         let ret = want.map(|w| w.ret).filter(|t| !matches!(t, Type::Unknown | Type::Unit | Type::Fallible(Type::Unknown)));
         let idx = LAMBDA + span.start;
-        self.lambdas.insert(idx, Lambda { function, kept: count, ret });
+        self.lambdas.insert(idx, Lambda { function, kept: count, inner, ret });
         self.closure(idx, kept, types, params, want, span)
     }
 
@@ -2623,6 +2868,8 @@ impl<'a> Checker<'a> {
         let later = self.prog.main.iter().find(|s| matches!(&s.kind, StmtKind::Let { name: n, .. } if n == name));
         Err(match later {
             Some(s) if fr.in_function => e.with_note_at("it is declared at line {line}, and has no value yet when this function is called", s.span),
+            _ if matches!(name, "null" | "undefined" | "None" | "NULL") => e.with_note("the absence of a value is `nil`"),
+            _ if name == "this" => e.with_note("the methods of a struct call it `self`"),
             _ => e,
         })
     }
@@ -2735,6 +2982,8 @@ impl<'a> Checker<'a> {
                 };
                 out.push(TStmt::Expr(v));
             }
+            // `stmts` has them
+            StmtKind::Fn(_) => {}
             StmtKind::Let { name, mutable, ty, init } => {
                 let mut ty = ty.clone();
                 let needs = take_interface(&mut ty, &self.prog.interfaces, &["", "&", "&mut", "list"])?;
@@ -2878,6 +3127,7 @@ impl<'a> Checker<'a> {
                 if let Type::Ref(..) = var.ty {
                     return fail(format!("a reference cannot be reassigned; write *{name} to change the target"), s.span);
                 }
+                self.change(fr, &var);
                 let may_promote = var.ty == Type::Str && var.decl.is_some();
                 let v = match op {
                     Some(op) => {
@@ -2905,7 +3155,13 @@ impl<'a> Checker<'a> {
                     }
                     out.push(TStmt::Assign(var.place, v));
                 } else {
-                    out.push(TStmt::Assign(var.place, coerce(v, var.ty, value.span)?));
+                    let v = coerce(v, var.ty, value.span)?;
+                    out.push(match var.place {
+                        Place::Local(l) if var.outer => {
+                            TStmt::Poke(TExpr { kind: TKind::Load(var.place), ty: fr.locals[l].1, span: s.span }, v)
+                        }
+                        place => TStmt::Assign(place, v),
+                    });
                 }
             }
             StmtKind::AssignField { object, field, op, value } => {
@@ -3147,7 +3403,7 @@ impl<'a> Checker<'a> {
                 if var != "_" {
                     fr.locals.push((var.clone(), ity));
                     let place = Place::Local(fr.locals.len() - 1);
-                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None, constant: false });
+                    fr.scopes.last_mut().unwrap().insert(var.clone(), Var { place, ty: ity, mutable: false, decl: None, outer: false, constant: false });
                     inner.push(TStmt::Store(place, load(counter)));
                 }
                 // the loop variable belongs to each iteration
@@ -3243,9 +3499,18 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// A function inside this one that is used as a value: it keeps copies, as one without a name.
+    fn inner_value(&self, fr: &Frame, e: &Expr) -> Option<Expr> {
+        let ExprKind::Var(n) = &e.kind else { return None };
+        self.inner(fr, n).map(|i| Expr { kind: ExprKind::Lambda(Box::new((*i.function).clone())), span: e.span })
+    }
+
     /// Expression whose type is required by the context: literals adopt it.
     fn value_as(&mut self, fr: &mut Frame, e: &Expr, want: Type) -> R<TExpr> {
         use BinOp::*;
+        if let Some(f) = self.inner_value(fr, e) {
+            return self.value_as(fr, &f, want);
+        }
         if let Type::Fn(f) = want.inner() {
             let made = match &e.kind {
                 ExprKind::Lambda(l) => Some(self.lambda(fr, l, Some(f), false, e.span)?),
@@ -3421,6 +3686,8 @@ impl<'a> Checker<'a> {
         // nothing is known about the variables it changes
         let mut names = HashSet::new();
         assigned(body, &mut names);
+        // the body may call one of the functions around it, which may change what they see
+        fr.inner.iter().for_each(|i| assigned(&i.function.body, &mut names));
         for n in &names {
             if let Some(Var { place: Place::Local(l), .. }) = fr.scopes.iter().rev().find_map(|s| s.get(n.as_str())) {
                 fr.loose.push(*l);
@@ -3504,6 +3771,8 @@ impl<'a> Checker<'a> {
     fn widen(&self, fr: &mut Frame, body: &[Stmt]) {
         let mut names = HashSet::new();
         assigned(body, &mut names);
+        // the body may call one of the functions around it, which may change what they see
+        fr.inner.iter().for_each(|i| assigned(&i.function.body, &mut names));
         for n in &names {
             if let Some(Var { place: Place::Local(l), .. }) = fr.scopes.iter().rev().find_map(|s| s.get(n.as_str())) {
                 fr.narrowed.remove(l);
@@ -3554,6 +3823,12 @@ impl<'a> Checker<'a> {
             ExprKind::CallValue(f, args) if matches!(f.kind, ExprKind::Lambda(_)) => ("this function", args, Some(f)),
             _ => return fail("'fg' launches a function call: fg f(...)", e.span),
         };
+        if let Some(i) = self.inner(fr, name).filter(|_| written.is_none()) {
+            // it may go on after this function ends: it has copies
+            let f = Expr { kind: ExprKind::Lambda(Box::new((*i.function).clone())), span: e.span };
+            let call = Expr { kind: ExprKind::CallValue(Box::new(f), args.clone()), span: e.span };
+            return self.spawn(fr, &call, kept);
+        }
         let received = |ret: Type| {
             if kept || !matches!(ret, Type::Fallible(_)) && !carries_error(ret) {
                 return Ok(());
@@ -3663,7 +3938,7 @@ impl<'a> Checker<'a> {
                         let name = var.as_deref().filter(|n| *n != "_").unwrap_or("$received");
                         fr.locals.push((name.to_string(), ty));
                         let place = Place::Local(fr.locals.len() - 1);
-                        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false });
+                        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, outer: false, constant: false });
                         TOp::Receive(c, place)
                     }
                 }
@@ -3985,7 +4260,7 @@ impl<'a> Checker<'a> {
             let or = second.map_or(String::new(), |i| format!(" or {}", takes(i)));
             return Some(fail(format!("'{name}' takes {}{or} argument(s), got {}", takes(first), args.len()), span));
         };
-        Some(self.user_call(fr, f, Some(this), args, span))
+        Some(self.user_call(fr, f, vec![this], args, span))
     }
 
     fn text_method(&mut self, fr: &mut Frame, obj: TExpr, name: &str, args: &[Expr], span: Span) -> R<TExpr> {
@@ -4257,7 +4532,7 @@ impl<'a> Checker<'a> {
             ("clone", []) => return Ok(copy_of(obj)),
             _ => {}
         }
-        let changes = matches!(name, "push" | "append" | "clear" | "fill") || name.starts_with("write_");
+        let changes = changes_bytes(name);
         if changes {
             match ty {
                 Type::Ref(true, _) => {}
@@ -4470,7 +4745,7 @@ impl<'a> Checker<'a> {
     fn hidden(&self, fr: &mut Frame, name: &str, value: TExpr, out: &mut Vec<TStmt>) -> Place {
         let (place, ty) = (Place::Local(fr.locals.len()), value.ty);
         fr.locals.push((name.into(), ty));
-        fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: true });
+        fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, outer: false, constant: true });
         out.push(TStmt::Store(place, value));
         place
     }
@@ -4535,7 +4810,7 @@ impl<'a> Checker<'a> {
         let mut hold = |fr: &mut Frame, name: &str, v: TExpr| {
             let (ty, place) = (v.ty, Place::Local(fr.locals.len()));
             fr.locals.push((name.into(), ty));
-            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: false });
+            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, outer: false, constant: false });
             out.push(TStmt::Store(place, v));
             temporaries.push(place);
             TExpr { kind: TKind::Load(place), ty, span }
@@ -4586,7 +4861,7 @@ impl<'a> Checker<'a> {
                 if let Some((_, i)) = fr.coming.take_if(|(n, _)| n == name) {
                     fr.contracts.insert(l, i);
                 }
-                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, constant: false });
+                fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place, ty, mutable: false, decl: None, outer: false, constant: false });
                 inner.push(TStmt::Store(place, value));
             }
         };
@@ -4656,7 +4931,7 @@ impl<'a> Checker<'a> {
         let local = |fr: &mut Frame, name: &str, ty: Type| {
             let place = Place::Local(fr.locals.len());
             fr.locals.push((name.into(), ty));
-            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, constant: false });
+            fr.scopes.last_mut().unwrap().insert(name.into(), Var { place, ty, mutable: false, decl: None, outer: false, constant: false });
             place
         };
         let load = |p, ty| TExpr { kind: TKind::Load(p), ty, span };
@@ -4698,7 +4973,7 @@ impl<'a> Checker<'a> {
         let ty = channel.ty;
         let held = Place::Local(fr.locals.len());
         fr.locals.push(("$chan".into(), ty));
-        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None, constant: false });
+        fr.scopes.last_mut().unwrap().insert("$chan".into(), Var { place: held, ty, mutable: false, decl: None, outer: false, constant: false });
         out.push(TStmt::Store(held, channel));
 
         fr.scopes.push(HashMap::new());
@@ -4707,7 +4982,7 @@ impl<'a> Checker<'a> {
         let slot = fr.locals.len();
         fr.locals.push((name.to_string(), item_ty));
         let item = Place::Local(slot);
-        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None, constant: false });
+        fr.scopes.last_mut().unwrap().insert(name.to_string(), Var { place: item, ty: item_ty, mutable: false, decl: None, outer: false, constant: false });
         fr.narrowed.insert(slot);
         let load = |p, ty| TExpr { kind: TKind::Load(p), ty, span };
         let receive = TExpr { kind: TKind::Recv(Box::new(load(held, ty))), ty: item_ty, span };
@@ -4747,7 +5022,10 @@ impl<'a> Checker<'a> {
                     // a loop variable, or what a function keeps, is the same value as outside
                     Type::Any if !var.constant => Ok(()),
                     _ if !var.mutable => fail(format!("cannot change the constant '{n}'"), e.span),
-                    _ => Ok(()),
+                    _ => {
+                        self.change(fr, &var);
+                        Ok(())
+                    }
                 }
             }
             ExprKind::Field(o, _) | ExprKind::Index(o, _) => self.writable(fr, o),
@@ -4803,7 +5081,7 @@ impl<'a> Checker<'a> {
             Some(f) => {
                 // the first argument (`self`) is filled in by the lowering
                 let this = TExpr { kind: TKind::Int(0), ty: Type::Ref(true, intern(ty)), span };
-                let call = self.user_call(fr, f, Some(this), args, span)?;
+                let call = self.user_call(fr, f, vec![this], args, span)?;
                 let TKind::Call(func, mut vals) = call.kind else { unreachable!() };
                 vals.remove(0);
                 Some((func, vals))
@@ -4865,6 +5143,8 @@ impl<'a> Checker<'a> {
             Type::Ref(_, t) => *t,
             t => t,
         };
+        // a struct has the names that it declares
+        let name = if matches!(target, Type::Struct(..)) { name } else { super::stdlib::method(name) };
         if target.is_text() {
             return self.text_method(fr, obj, name, args, span);
         }
@@ -4910,18 +5190,23 @@ impl<'a> Checker<'a> {
             }
             self.address_of(fr, obj, mutable)?
         };
-        self.user_call(fr, f, Some(this), args, span)
+        self.user_call(fr, f, vec![this], args, span)
     }
 
     /// Call to a user function or method; `self` is the receiver, already prepared.
-    fn user_call(&mut self, fr: &mut Frame, idx: usize, this: Option<TExpr>, args: &[Expr], span: Span) -> R<TExpr> {
-        let f = self.prog.functions[idx].clone();
-        let skip = usize::from(this.is_some());
+    fn user_call(&mut self, fr: &mut Frame, idx: usize, first: Vec<TExpr>, args: &[Expr], span: Span) -> R<TExpr> {
+        let f = self.function(idx).clone();
+        if let Some(more) = self.checking.take() {
+            let types = first.iter().map(|v| v.ty).chain(more).collect();
+            let (id, ret) = self.instantiate(idx, types, span)?;
+            return Ok(TExpr { kind: TKind::Call(id, Vec::new()), ty: ret, span });
+        }
+        let skip = first.len();
         let given = complete(&f.name, &f.params[skip..], args, span)?;
         let mut vals: Vec<TExpr> = Vec::new();
         let mut types = Vec::new();
-        if let Some(v) = this {
-            types.push(f.params[0].ty.as_ref().map_or(Ok(v.ty), |t| annotation(t, &self.names))?);
+        for (p, v) in f.params.iter().zip(first) {
+            types.push(p.ty.as_ref().map_or(Ok(v.ty), |t| annotation(t, &self.names))?);
             vals.push(v);
         }
         for (p, a) in f.params[skip..].iter().zip(&given) {
@@ -4988,6 +5273,12 @@ impl<'a> Checker<'a> {
                 let Place::Local(local) = var.place else {
                     return Err(Diagnostic::new(format!("cannot take a reference to '{name}', which functions use"), span).with_note(GLOBAL_BORROW));
                 };
+                if mutable {
+                    self.change(fr, &var);
+                }
+                if var.outer {
+                    return Ok(TExpr { kind: TKind::Load(var.place), ty: Type::Ref(mutable, intern(var.ty)), span });
+                }
                 fr.boxed.insert(local);
                 Ok(TExpr { kind: TKind::AddrOf(var.place), ty: Type::Ref(mutable, intern(var.ty)), span })
             }
@@ -5073,6 +5364,9 @@ impl<'a> Checker<'a> {
             ExprKind::Str(s) => t(TKind::Str(s.clone()), Type::Str),
             ExprKind::Bool(b) => t(TKind::Bool(*b), Type::Bool),
             ExprKind::Var(n) => {
+                if let Some(f) = self.inner_value(fr, e) {
+                    return self.expr(fr, &f);
+                }
                 if let Some(idx) = self.named_function(fr, n) {
                     return self.function_value(idx, None, span);
                 }
@@ -5085,6 +5379,11 @@ impl<'a> Checker<'a> {
                     Type::Ref(_, to) if matches!(*to, Type::Error | Type::Optional(_) | Type::Any) => {
                         let load = TExpr { kind: TKind::Load(v.place), ty: v.ty, span };
                         TExpr { kind: TKind::Deref(Box::new(load)), ty: *to, span }
+                    }
+                    ty if v.outer => {
+                        let Place::Local(l) = v.place else { unreachable!("only local variables") };
+                        let address = TExpr { kind: TKind::Load(v.place), ty: fr.locals[l].1, span };
+                        TExpr { kind: TKind::Deref(Box::new(address)), ty, span }
                     }
                     _ => TExpr { kind: TKind::Load(v.place), ty: v.ty, span },
                 };
@@ -5392,6 +5691,9 @@ impl<'a> Checker<'a> {
                 _ => fail(format!("unknown builtin '{name}'"), span),
             };
         }
+        if let Some(f) = self.inner(fr, name) {
+            return self.call_inner(fr, f, args, span);
+        }
         if self.variable(fr, name).is_some_and(|v| matches!(v.ty.inner_ref().inner(), Type::Fn(_) | Type::Any)) {
             let f = self.expr(fr, &Expr { kind: ExprKind::Var(name.to_string()), span })?;
             return self.call_value(fr, name, f, args, span);
@@ -5416,7 +5718,7 @@ impl<'a> Checker<'a> {
             }
             return fail(format!("undefined function '{name}'"), span);
         };
-        self.user_call(fr, idx, None, args, span)
+        self.user_call(fr, idx, Vec::new(), args, span)
     }
 }
 

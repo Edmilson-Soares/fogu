@@ -1,0 +1,10 @@
+fn main() {
+    let s: String? = "a" + "b"
+    fn drop() { s = nil }
+    if s != nil {
+        for i in 0..2 {
+            print(s.len())
+            drop()
+        }
+    }
+}

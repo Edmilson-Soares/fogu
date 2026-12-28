@@ -1,0 +1,28 @@
+n 3
+inner 100
+n 81
+true 5
+false 10
+6 [+1, +2, +3]
+a;b2; [> 1 a, > 1 b2] b2
+b2
+none
+0 again
+1 none
+a;b2;
+1 level 1.5
+2 level 1.5
+9 2
+2
+all 2
+tried 0
+true
+6
+tried 0
+error: bad -2 of 3
+11 13 32 [11, 12, 13]
+12
+8
+9 true
+[2, 3, 2] {x: [1], y: [4]}
+2

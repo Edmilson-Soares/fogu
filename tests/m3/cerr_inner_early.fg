@@ -1,0 +1,5 @@
+fn main() {
+    show()
+    let n = 1
+    fn show() { print(n) }
+}

@@ -396,7 +396,6 @@ fn errors_in_statements() {
         ("x = return", "`return` is a reserved word", "return"),
         ("x = this.a", "in a struct, use `self` instead of `this`", "this"),
         ("be f()", "a task is launched with `fg f()`", "be"),
-        ("fn g() { }", "a function inside another one is a value: const f = fn(...) { ... }", "fn"),
         ("import a from \"b\"", "imports and exports go at the top level of a file", "import"),
         ("if a x()", "expected `{`", "x"),
         ("if (a) return", "expected `{`", "return"),

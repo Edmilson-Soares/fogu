@@ -1,0 +1,4 @@
+fn main() {
+    const a: int? = null
+    print(a)
+}
