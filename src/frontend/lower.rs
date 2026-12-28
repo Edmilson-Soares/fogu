@@ -81,6 +81,8 @@ struct Module_ {
     externs: HashMap<String, usize>,
     strings: Vec<String>,
     globals: Vec<Ty>,
+    /// What `known` found.
+    known: HashMap<usize, TExpr>,
     owned_globals: HashSet<usize>,
     /// Functions generated per list type: free and print.
     list_drops: HashMap<Type, usize>,
@@ -225,6 +227,44 @@ impl Module_ {
     }
 }
 
+/// The `const` numbers, `bool` and texts of the top level whose value is written there: each use is the value.
+fn known(p: &TProgram) -> HashMap<usize, TExpr> {
+    fn value(e: &TExpr, known: &HashMap<usize, TExpr>) -> Option<TKind> {
+        Some(match &e.kind {
+            k @ (TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_)) => k.clone(),
+            TKind::Load(Place::Global(g)) => known.get(g)?.kind.clone(),
+            TKind::Neg(a) => match value(a, known)? {
+                TKind::Int(n) => TKind::Int(n.checked_neg()?),
+                TKind::Float(n) => TKind::Float(-n),
+                _ => return None,
+            },
+            // what does not fit is left for the program to say
+            TKind::Binary(op, a, b) if e.ty == Type::Int => match (value(a, known)?, value(b, known)?) {
+                (TKind::Int(a), TKind::Int(b)) => TKind::Int(match op {
+                    BinOp::Add => a.checked_add(b)?,
+                    BinOp::Sub => a.checked_sub(b)?,
+                    BinOp::Mul => a.checked_mul(b)?,
+                    _ => return None,
+                }),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    let mut known = HashMap::new();
+    for s in &p.main.body {
+        if let TStmt::Store(Place::Global(g), e) = s {
+            let ty = p.globals[*g];
+            if p.fixed.contains(g) && ty == e.ty && matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str) {
+                if let Some(kind) = value(e, &known) {
+                    known.insert(*g, TExpr { kind, ty, span: e.span });
+                }
+            }
+        }
+    }
+    known
+}
+
 /// `place` gives the file and the line of a part of the program, for the messages of its tasks.
 pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
     let mut m = Module_ {
@@ -232,6 +272,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         externs: HashMap::new(),
         strings: Vec::new(),
         globals: p.globals.iter().map(|t| ir_ty(*t)).collect(),
+        known: known(p),
         owned_globals: (0..p.globals.len()).filter(|&g| p.globals[g].is_owned()).collect(),
         list_drops: HashMap::new(),
         list_prints: HashMap::new(),
@@ -805,6 +846,9 @@ impl FnLower<'_> {
             }
             Place::Local(s) => self.load(s),
             Place::Global(g) => {
+                if let Some(value) = self.m.known.get(&g).cloned() {
+                    return self.expr(&value);
+                }
                 let ty = self.m.globals[g];
                 self.rt(&format!("__fogu_gload.{g}"), &[], ty, vec![])
             }
