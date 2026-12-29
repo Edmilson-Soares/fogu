@@ -1,0 +1,59 @@
+// Functions of the program that C calls: by their name, written in the place, with every kind of type
+extern fn qsort(base: *mut i32, n: usize, size: usize, compare: fn(*i32, *i32): i32)
+extern fn bsearch(key: *i32, base: *i32, n: usize, size: usize, compare: fn(*i32, *i32): i32): *i32
+extern fn calloc(n: usize, size: usize): *mut i32
+extern fn free(p: *mut i32)
+
+let calls = 0
+let seen: list<String> = []
+
+fn ascending(a: *i32, b: *i32): i32 {
+    calls += 1
+    unsafe { return *a < *b ? -1 : (*a > *b ? 1 : 0) }
+}
+
+// C calls it, it calls C, and C calls another one of the program
+fn sortsInside(a: *i32, b: *i32): i32 {
+    seen.push("inside")
+    const q = filled([3, 1, 2])
+    unsafe {
+        qsort(q, 3, 4, ascending)
+        if *q != 1 { seen.push("not sorted") }
+        free(q)
+        return *a < *b ? -1 : 1
+    }
+}
+
+fn filled(values: list<int>): *mut i32 {
+    unsafe {
+        const p = calloc(usize(values.len()), 4)
+        for i, v in values { *(p + i) = i32(v) }
+        return p
+    }
+}
+
+fn show(p: *mut i32, n: int) {
+    let out: list<String> = []
+    for i in 0..n { unsafe { out.push(String(int(*(p + i)))) } }
+    print(out.join(" "))
+}
+
+fn main() {
+    const p = filled([5, 3, 9, -1, 7, 3])
+    unsafe { qsort(p, 6, 4, ascending) }
+    show(p, 6)
+    print(calls > 0)
+    unsafe {
+        qsort(p, 6, 4, fn(a: *i32, b: *i32): i32 { unsafe { return *b < *a ? -1 : (*b > *a ? 1 : 0) } })
+    }
+    show(p, 6)
+    unsafe { qsort(p, 6, 4, ascending) }
+    const key = filled([7])
+    unsafe {
+        const at = bsearch(key, p, 6, 4, ascending)
+        print(at != nil, *at)
+        qsort(p, 2, 4, sortsInside)
+    }
+    print(seen.len() > 0, seen[0])
+    unsafe { free(p); free(key) }
+}

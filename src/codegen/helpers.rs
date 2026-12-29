@@ -90,8 +90,20 @@ impl<'ctx> LlvmBackend<'ctx> {
             let pointer = target.as_global_value().as_pointer_value();
             return ret(&b.build_ptr_to_int(pointer, i64t, "fn").map_err(failed)?);
         }
+        if let Some(spec) = f.name.strip_prefix("__fogu_callback.") {
+            let pointer = self.callback(spec, None)?;
+            return ret(&b.build_ptr_to_int(pointer, i64t, "fn").map_err(failed)?);
+        }
+        if let Some((name, spec)) = f.name.strip_prefix("__fogu_for_c.").and_then(|n| n.split_once('.')) {
+            self.callback(spec, Some(name))?;
+            b.build_return(None).map_err(failed)?;
+            return Ok(());
+        }
+        if let Some(spec) = f.name.strip_prefix("__fogu_ffi_apart.") {
+            return self.define_ffi(spec, fv, true);
+        }
         if let Some(spec) = f.name.strip_prefix("__fogu_ffi.") {
-            return self.define_ffi(spec, fv);
+            return self.define_ffi(spec, fv, false);
         }
         if f.name.starts_with("__fogu_range.") {
             let (v, lo, hi) = (int(0), int(1), int(2));
@@ -413,8 +425,8 @@ impl<'ctx> LlvmBackend<'ctx> {
         })
     }
 
-    /// `name.return.param...`: calls the C function with its own types.
-    fn define_ffi(&self, spec: &str, fv: FunctionValue<'ctx>) -> Result<(), String> {
+    /// `name.return.param...`: calls the C function with its own types; `apart`, in another thread.
+    fn define_ffi(&self, spec: &str, fv: FunctionValue<'ctx>, apart: bool) -> Result<(), String> {
         let b = &self.builder;
         let mut parts = spec.split('.');
         let name = parts.next().ok_or("bad ffi helper")?;
@@ -460,6 +472,10 @@ impl<'ctx> LlvmBackend<'ctx> {
             let v = fv.get_nth_param(i as u32).ok_or("missing ffi parameter")?;
             args.push(self.narrow(v, c)?.into());
         }
+        if apart {
+            let v = self.apart(target, &codes, &args, ret)?;
+            return b.build_return(v.as_ref().map(|v| v as &dyn BasicValue)).map(|_| ()).map_err(failed);
+        }
         let call = b.build_call(target, &args, "c").map_err(failed)?;
         if ret == "v" {
             b.build_return(None).map_err(failed)?;
@@ -469,6 +485,101 @@ impl<'ctx> LlvmBackend<'ctx> {
             b.build_return(Some(&v)).map_err(failed)?;
         }
         Ok(())
+    }
+
+    /// Calls `target` in another thread, while the other tasks go on. The arguments go in places of 8 bytes, that the
+    /// runtime copies, and a function made here takes them from there; the first place gets the result.
+    fn apart(&self, target: FunctionValue<'ctx>, codes: &[&str], args: &[BasicMetadataValueEnum<'ctx>], ret: &str) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let (ctx, b) = (self.context, &self.builder);
+        let (i64t, ptr) = (ctx.i64_type(), ctx.ptr_type(AddressSpace::default()));
+        let here = b.get_insert_block().ok_or("no place for a call")?;
+        let at = |places: PointerValue<'ctx>, i: usize| unsafe { b.build_gep(i64t, places, &[i64t.const_int(i as u64, false)], "at").map_err(failed) };
+        let name = format!("fogu.apart.{}", target.get_name().to_string_lossy());
+        let other = self.module.add_function(&name, ctx.void_type().fn_type(&[ptr.into()], false), Some(Linkage::Internal));
+        b.position_at_end(ctx.append_basic_block(other, "entry"));
+        let places = other.get_first_param().ok_or("missing places")?.into_pointer_value();
+        let mut given: Vec<BasicMetadataValueEnum> = Vec::new();
+        for (i, code) in codes.iter().enumerate() {
+            given.push(b.build_load(self.c_type(code).0, at(places, i + 1)?, "a").map_err(failed)?.into());
+        }
+        let call = b.build_call(target, &given, "c").map_err(failed)?;
+        if ret != "v" {
+            b.build_store(at(places, 0)?, call.try_as_basic_value().unwrap_basic()).map_err(failed)?;
+        }
+        b.build_return(None).map_err(failed)?;
+        b.position_at_end(here);
+        let places = b.build_alloca(i64t.array_type(codes.len() as u32 + 1), "places").map_err(failed)?;
+        let mut texts = 0u64;
+        for (i, (code, v)) in codes.iter().zip(args).enumerate() {
+            let v = BasicValueEnum::try_from(*v).map_err(|_| "bad argument for C")?;
+            b.build_store(at(places, i + 1)?, v).map_err(failed)?;
+            if *code == "s" {
+                texts |= 1 << (i + 1);
+            }
+        }
+        let run = self.module.get_function("fogu_c_apart").unwrap_or_else(|| {
+            self.module.add_function("fogu_c_apart", ctx.void_type().fn_type(&[ptr.into(), ptr.into(), i64t.into(), i64t.into()], false), None)
+        });
+        let count = i64t.const_int(codes.len() as u64 + 1, false);
+        b.build_call(run, &[other.as_global_value().as_pointer_value().into(), places.into(), count.into(), i64t.const_int(texts, false).into()], "").map_err(failed)?;
+        if ret == "v" {
+            return Ok(None);
+        }
+        let v = b.build_load(self.c_type(ret).0, at(places, 0)?, "r").map_err(failed)?;
+        self.widen(v, ret, ret.starts_with('i')).map(Some)
+    }
+
+    /// `return.param,param.name`: a function with the calling rules of C that calls this one of the program. With a
+    /// name, the C of `link` can call it by that name.
+    fn callback(&self, spec: &str, known: Option<&str>) -> Result<PointerValue<'ctx>, String> {
+        let mut parts = spec.splitn(3, '.');
+        let (Some(ret), Some(codes), Some(name)) = (parts.next(), parts.next(), parts.next()) else { return Err("bad callback helper".into()) };
+        let codes: Vec<&str> = codes.split(',').filter(|c| !c.is_empty()).collect();
+        let params: Vec<BasicMetadataTypeEnum> = codes.iter().map(|c| self.c_type(c).0.into()).collect();
+        let ty = match ret {
+            "v" => self.context.void_type().fn_type(&params, false),
+            r => self.c_type(r).0.fn_type(&params, false),
+        };
+        let target = self.module.get_function(&super::llvm::symbol(name)).ok_or("unknown function for C")?;
+        // a small number may come with anything in the bits that it does not use: only what goes back is extended
+        let f = match known {
+            Some(known) if self.module.get_function(known).is_some() => return Err(format!("'{known}' is already used by the runtime")),
+            Some(known) => self.module.add_function(known, ty, Some(Linkage::External)),
+            None => self.module.add_function(&format!("fogu.callback.{name}"), ty, Some(Linkage::Internal)),
+        };
+        let extended = match ret {
+            "i8" | "i16" => Some("signext"),
+            "u8" | "u16" | "b" => Some("zeroext"),
+            _ => None,
+        };
+        if let Some(kind) = extended {
+            f.add_attribute(AttributeLoc::Return, self.context.create_enum_attribute(Attribute::get_named_enum_kind_id(kind), 0));
+        }
+        let b = &self.builder;
+        let before = b.get_insert_block();
+        b.position_at_end(self.context.append_basic_block(f, "entry"));
+        let enter = self.module.get_function("fogu_callback_enter").unwrap_or_else(|| {
+            self.module.add_function("fogu_callback_enter", self.context.void_type().fn_type(&[], false), None)
+        });
+        b.build_call(enter, &[], "").map_err(failed)?;
+        let mut args: Vec<BasicMetadataValueEnum> = Vec::new();
+        for (i, code) in codes.iter().enumerate() {
+            let v = f.get_nth_param(i as u32).ok_or("missing callback parameter")?;
+            args.push(self.widen(v, code, code.starts_with('i'))?.into());
+        }
+        let call = b.build_call(target, &args, "r").map_err(failed)?;
+        // the compiler gives its own functions a quicker way to be called than that of C
+        call.set_call_convention(target.get_call_conventions());
+        if ret == "v" {
+            b.build_return(None).map_err(failed)?;
+        } else {
+            let v = self.narrow(call.try_as_basic_value().unwrap_basic(), ret)?;
+            b.build_return(Some(&v)).map_err(failed)?;
+        }
+        if let Some(block) = before {
+            b.position_at_end(block);
+        }
+        Ok(f.as_global_value().as_pointer_value())
     }
 
     /// Where the files of `fogu:embedded` are: a constant, that is there once.

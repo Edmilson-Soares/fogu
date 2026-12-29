@@ -459,6 +459,13 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         if is_main && recursive(p) {
             l.rt("fogu_stack_watch", &[], Ty::Unit, vec![]);
         }
+        if is_main && !p.for_c.is_empty() {
+            l.rt("fogu_callback_ready", &[], Ty::Unit, vec![]);
+            for (name, f) in &p.for_c {
+                let helper = format!("__fogu_for_c.{name}.{}", l.c_signature(*f));
+                l.rt(&helper, &[], Ty::Unit, vec![]);
+            }
+        }
         let own = tf.body.iter().rev().take_while(|s| matches!(s, TStmt::Drop { .. })).count();
         let (work, end) = tf.body.split_at(tf.body.len() - own);
         l.stmts(work);
@@ -1067,6 +1074,12 @@ impl FnLower<'_> {
         } else {
             self.emit(Inst::Call { dst: None, callee, name, args: vec![v] });
         }
+    }
+
+    /// `return.param,param.name` of a function that C calls, for `callback` in `src/codegen/helpers.rs`.
+    fn c_signature(&self, id: usize) -> String {
+        let params: Vec<&str> = self.signatures[id].iter().map(|&t| code(t)).collect();
+        format!("{}.{}.{}", code(self.returns[id]), params.join(","), self.names[id])
     }
 
     fn address_of(&mut self, function: &str) -> Value {
@@ -2858,12 +2871,12 @@ impl FnLower<'_> {
             }
             TKind::Extern(i, exprs) => {
                 let f = &self.externs[*i];
-                let mut name = format!("__fogu_ffi.{}.{}", f.name, code(f.ret));
+                let mut name = format!("{}.{}.{}", if f.blocking { "__fogu_ffi_apart" } else { "__fogu_ffi" }, f.name, code(f.ret));
                 for &t in &f.params {
                     name.push('.');
-                    name.push_str(code(t));
+                    name.push_str(if c_callback(t).is_some() { "p" } else { code(t) });
                 }
-                let params: Vec<Ty> = f.params.iter().map(|&t| ir_ty(t)).collect();
+                let params: Vec<Ty> = f.params.iter().map(|&t| if c_callback(t).is_some() { Ty::I64 } else { ir_ty(t) }).collect();
                 let ret = ir_ty(f.ret);
                 let mark = self.held.len();
                 let args: Vec<Value> = exprs.iter().map(|a| self.operand(a)).collect();
@@ -2889,6 +2902,12 @@ impl FnLower<'_> {
                 };
                 self.release(a, v);
                 n
+            }
+            TKind::Callback(id) => {
+                // C may call it only from the thread that is here now, which has to be known by then
+                self.rt("fogu_callback_ready", &[], Ty::Unit, vec![]);
+                let name = format!("__fogu_callback.{}", self.c_signature(*id));
+                self.rt(&name, &[], Ty::I64, vec![])
             }
             TKind::Closure(id, kept) => {
                 let n = Value::ConstInt(kept.len() as i64 + 2, Ty::I64);
@@ -3260,12 +3279,22 @@ fn same_place(a: &TExpr, b: &TExpr) -> bool {
 /// value may be any one.
 fn recursive(p: &TProgram) -> bool {
     let mut calls: Vec<HashSet<usize>> = vec![HashSet::new(); p.functions.len()];
+    // C may keep a function that it received, and call it from any other of its own
+    let mut from_c: HashSet<usize> = p.for_c.iter().map(|f| f.1).collect();
+    for f in p.functions.iter().chain(std::iter::once(&p.main)) {
+        super::cores::statements(&f.body, &mut |part| {
+            if let super::cores::Part::Expr(TExpr { kind: TKind::Callback(f), .. }) = part {
+                from_c.insert(*f);
+            }
+        });
+    }
     for (f, calls) in p.functions.iter().zip(&mut calls) {
         super::cores::statements(&f.body, &mut |part| match part {
             super::cores::Part::Expr(TExpr { kind: TKind::Call(f, _) | TKind::New(_, Some((f, _))), .. }) => {
                 calls.insert(*f);
             }
             super::cores::Part::Expr(TExpr { kind: TKind::CallValue(..), .. }) => calls.extend(p.closures.iter().map(|c| c.function)),
+            super::cores::Part::Expr(TExpr { kind: TKind::Extern(..), .. }) => calls.extend(&from_c),
             _ => {}
         });
     }

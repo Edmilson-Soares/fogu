@@ -17,14 +17,23 @@ use std::time::SystemTime;
 /// The functions that the program declares with `extern fn`, also those of the C library. The IR calls
 /// them `__fogu_ffi.<name>.<types>`, and the same one may be there with several types.
 fn functions(ir: &ir::Module) -> Vec<&str> {
-    let names = ir.funcs.iter().filter_map(|f| f.name.strip_prefix("__fogu_ffi.")?.split('.').next());
+    let names = ir.funcs.iter().filter_map(|f| f.name.strip_prefix("__fogu_ffi.").or_else(|| f.name.strip_prefix("__fogu_ffi_apart."))?.split('.').next());
     let names: std::collections::BTreeSet<_> = names.filter(|n| !n.starts_with("fogu_")).collect();
     names.into_iter().collect()
 }
 
+/// The functions of the program that C can call: the name, and the types of the result and of the parameters.
+fn for_c(ir: &ir::Module) -> Vec<(&str, &str, Vec<&str>)> {
+    let all = ir.funcs.iter().filter_map(|f| {
+        let mut parts = f.name.strip_prefix("__fogu_for_c.")?.split('.');
+        Some((parts.next()?, parts.next()?, parts.next()?.split(',').filter(|c| !c.is_empty()).collect()))
+    });
+    all.collect()
+}
+
 /// The arguments that link what a program uses. One without `extern fn` needs nothing.
 pub fn for_program(ir: &ir::Module, input: &Path, compiler: &Toolchain, target: Option<&Target>) -> Result<Vec<String>, String> {
-    if functions(ir).is_empty() { Ok(Vec::new()) } else { libraries(input, compiler, target, false) }
+    if functions(ir).is_empty() && for_c(ir).is_empty() { Ok(Vec::new()) } else { libraries(input, compiler, target, false) }
 }
 
 /// Builds the libraries of the project that has the file `input`, and returns the arguments that link them.
@@ -337,6 +346,8 @@ fn newest(folder: &Path) -> Option<SystemTime> {
 pub struct Loaded {
     /// Name and address of each function.
     pub functions: Vec<(String, usize)>,
+    /// Name of each function of the program that the libraries can call, and where they look for its address.
+    pub wanted: Vec<(String, usize)>,
     /// Writes what the C library of the functions still keeps.
     pub flush: usize,
     #[cfg(windows)]
@@ -346,7 +357,8 @@ pub struct Loaded {
 /// Links everything that `ir` declares into a shared library and loads it. `None` if there is nothing to load.
 pub fn load(ir: &ir::Module, input: &Path, ready: bool) -> Result<Option<Loaded>, String> {
     let names = functions(ir);
-    if names.is_empty() || !has_libraries(input) {
+    let given = for_c(ir);
+    if names.is_empty() && given.is_empty() || !has_libraries(input) {
         return Ok(None);
     }
     let compiler = super::toolchain::find()?;
@@ -354,10 +366,10 @@ pub fn load(ir: &ir::Module, input: &Path, ready: bool) -> Result<Option<Loaded>
     let dir = std::env::temp_dir().join(format!("fogu-native-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (source, library) = (dir.join("table.c"), dir.join("native.dll"));
-    let result = std::fs::write(&source, table(&names))
+    let result = std::fs::write(&source, table(&names, &given))
         .map_err(|e| format!("{}: {e}", source.display()))
         .and_then(|_| compiler.link_shared(&source, &args, &library))
-        .and_then(|_| open(&library, &names));
+        .and_then(|_| open(&library, &names, &given.iter().map(|f| f.0).collect::<Vec<_>>()));
     // Windows does not remove a library in use
     let _ = if cfg!(windows) { std::fs::remove_file(&source) } else { std::fs::remove_dir_all(&dir) };
     result.map(Some)
@@ -380,10 +392,11 @@ fn has_libraries(input: &Path) -> bool {
     !project.link.is_empty() || packages.iter().any(|p| p.manifest().map_or(true, |p| p.is_some_and(|p| !p.link.is_empty())))
 }
 
-/// The C names in strings, because a header may already declare them with another type.
-fn table(names: &[&str]) -> String {
+/// The C names in strings, because a header may already declare them with another type. The functions of the program
+/// are not made yet: here each one is a function that calls the address that is put in its place afterwards.
+fn table(names: &[&str], given: &[(&str, &str, Vec<&str>)]) -> String {
     let mut text = String::from(
-        "#include <stdio.h>\n\
+        "#include <stdint.h>\n#include <stdio.h>\n\
          #if defined(_WIN32)\n#define EXPORT __declspec(dllexport)\n#else\n#define EXPORT __attribute__((visibility(\"default\")))\n#endif\n\
          #define TEXT_(x) #x\n#define TEXT(x) TEXT_(x)\n#define NAMED(x) __asm__(TEXT(__USER_LABEL_PREFIX__) x)\n",
     );
@@ -391,12 +404,45 @@ fn table(names: &[&str]) -> String {
         text += &format!("extern void f{i}(void) NAMED(\"{name}\");\n");
     }
     let all: Vec<_> = (0..names.len()).map(|i| format!("f{i}")).collect();
-    text += &format!("EXPORT void (*fogu_native_functions[])(void) = {{ {} }};\n", all.join(", "));
+    // C has no empty lists
+    text += &format!("EXPORT void (*fogu_native_functions[])(void) = {{ {} }};\n", if all.is_empty() { "0".into() } else { all.join(", ") });
+    for (i, (name, ret, params)) in given.iter().enumerate() {
+        let types: Vec<_> = params.iter().map(|c| c_type(c)).collect();
+        let types = if types.is_empty() { "void".into() } else { types.join(", ") };
+        let named: Vec<_> = params.iter().enumerate().map(|(k, c)| format!("{} a{k}", c_type(c))).collect();
+        let named = if named.is_empty() { "void".into() } else { named.join(", ") };
+        let values: Vec<_> = (0..params.len()).map(|k| format!("a{k}")).collect();
+        let (r, back) = (c_type(ret), if *ret == "v" { "" } else { "return " });
+        text += &format!("static {r} (*p{i})({types});\nextern {r} g{i}({types}) NAMED(\"{name}\");\n{r} g{i}({named}) {{ {back}p{i}({}); }}\n", values.join(", "));
+    }
+    let places: Vec<_> = (0..given.len()).map(|i| format!("&p{i}")).collect();
+    text += &format!("EXPORT void *fogu_native_wanted[] = {{ {} }};\n", if places.is_empty() { "0".into() } else { places.join(", ") });
     text + "EXPORT void fogu_native_flush(void) { fflush(NULL); }\n"
 }
 
+/// The codes of `code` in `src/frontend/lower.rs`, as C writes them.
+fn c_type(code: &str) -> &'static str {
+    match code {
+        "v" => "void",
+        "b" => "_Bool",
+        "i8" => "int8_t",
+        "u8" => "uint8_t",
+        "i16" => "int16_t",
+        "u16" => "uint16_t",
+        "i32" => "int32_t",
+        "u32" => "uint32_t",
+        "u64" => "uint64_t",
+        "usize" => "size_t",
+        "isize" => "intptr_t",
+        "f32" => "float",
+        "f64" => "double",
+        "p" => "void *",
+        _ => "int64_t",
+    }
+}
+
 #[cfg(unix)]
-fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
+fn open(library: &Path, names: &[&str], given: &[&str]) -> Result<Loaded, String> {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
     use std::os::unix::ffi::OsStrExt;
     extern "C" {
@@ -411,8 +457,9 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
         if library.is_null() {
             return Err(format!("cannot load the libraries of \"link\": {}", CStr::from_ptr(dlerror()).to_string_lossy()));
         }
+        let wanted = dlsym(library, c"fogu_native_wanted".as_ptr());
         let (table, flush) = (dlsym(library, c"fogu_native_functions".as_ptr()), dlsym(library, c"fogu_native_flush".as_ptr()));
-        Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize })
+        Ok(Loaded { functions: addresses(table as *const usize, names), wanted: addresses(wanted as *const usize, given), flush: flush as usize })
     }
 }
 
@@ -424,7 +471,7 @@ extern "system" {
 }
 
 #[cfg(windows)]
-fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
+fn open(library: &Path, names: &[&str], given: &[&str]) -> Result<Loaded, String> {
     use std::os::windows::ffi::OsStrExt;
     let path: Vec<u16> = library.as_os_str().encode_wide().chain([0]).collect();
     unsafe {
@@ -432,8 +479,9 @@ fn open(library: &Path, names: &[&str]) -> Result<Loaded, String> {
         if module.is_null() {
             return Err(format!("cannot load the libraries of \"link\": {}", std::io::Error::last_os_error()));
         }
+        let wanted = GetProcAddress(module, c"fogu_native_wanted".as_ptr());
         let (table, flush) = (GetProcAddress(module, c"fogu_native_functions".as_ptr()), GetProcAddress(module, c"fogu_native_flush".as_ptr()));
-        Ok(Loaded { functions: addresses(table as *const usize, names), flush: flush as usize, file: library.to_path_buf() })
+        Ok(Loaded { functions: addresses(table as *const usize, names), wanted: addresses(wanted as *const usize, given), flush: flush as usize, file: library.to_path_buf() })
     }
 }
 

@@ -789,6 +789,11 @@ pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver
         }
     }
     missing_function(module, native)?;
+    // and the libraries learn where the functions of the program are, that they call by their names
+    for (name, place) in native.iter().flat_map(|n| &n.wanted) {
+        let address = ee.get_function_address(name).map_err(|e| format!("JIT: {name}: {e}"))?;
+        unsafe { *(*place as *mut usize) = address };
+    }
     let code = unsafe {
         let main = ee
             .get_function::<unsafe extern "C" fn() -> i32>("main")

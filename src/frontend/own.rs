@@ -992,7 +992,7 @@ impl Func<'_> {
             }
             TKind::IsCase(a, ..) | TKind::TypeName(a) => self.expr(a, Mode::Borrow)?,
             TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => {}
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Callback(_) => {}
         }
         Ok(())
     }
@@ -1075,7 +1075,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Wrap(a) | TKind::IsCase(a, ..) | TKind::TypeName(a) => vec![a],
         TKind::CaseEq(a, b) => vec![a, b],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Callback(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
     }
 }
 

@@ -65,7 +65,7 @@ const EQUALITY: u8 = 4;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
     let mut p = Parser::new(toks);
-    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), list_braces: HashSet::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
+    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), for_c: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), list_braces: HashSet::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
@@ -84,7 +84,7 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
         } else if p.at_shared() {
             prog.structs.push(p.shared_decl()?);
         } else if p.is_word("extern") {
-            prog.externs.push(p.extern_fn()?);
+            p.extern_fn(&mut prog)?;
         } else if p.is_word("fn") {
             prog.functions.push(p.function()?);
         } else {
@@ -326,8 +326,7 @@ impl Parser {
                 prog.structs.push(self.shared_decl()?);
                 prog.structs.last().unwrap().name.clone()
             } else if self.is_word("extern") {
-                prog.externs.push(self.extern_fn()?);
-                prog.externs.last().unwrap().name.clone()
+                self.extern_fn(prog)?
             } else if self.is_word("fn") {
                 prog.functions.push(self.function()?);
                 prog.functions.last().unwrap().name.clone()
@@ -760,9 +759,11 @@ impl Parser {
         }
     }
 
-    fn extern_fn(&mut self) -> R<Extern> {
+    /// A function of C or, with a body, one of the program that C can call. Gives its name.
+    fn extern_fn(&mut self, prog: &mut Program) -> R<String> {
         let start = self.span();
         self.bump();
+        let blocking = self.eat_word("blocking");
         if !self.eat_word("fn") {
             return self.error("expected `fn` after `extern`");
         }
@@ -779,8 +780,19 @@ impl Parser {
         }
         self.expect(")")?;
         let ret = if self.eat(":") { Some(self.type_name()?) } else { None };
+        let span = start.to(self.prev_span());
+        if self.is("{") {
+            if blocking {
+                return Err(Diagnostic::new("'blocking' is for a function of C: this one has a body, and C calls it", span));
+            }
+            let body = self.apart(Self::block)?;
+            prog.for_c.push((name.clone(), name.clone(), span));
+            prog.functions.push(Function { name: name.clone(), params, ret, needs: None, body, short: false, span });
+            return Ok(name);
+        }
         self.eat(";");
-        Ok(Extern { name, params, ret, span: start.to(self.prev_span()) })
+        prog.externs.push(Extern { name: name.clone(), params, ret, blocking, span });
+        Ok(name)
     }
 
     fn function(&mut self) -> R<Function> {

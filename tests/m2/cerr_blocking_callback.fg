@@ -1,0 +1,2 @@
+extern blocking fn each(f: fn(int): int): int
+fn main() {}

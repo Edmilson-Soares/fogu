@@ -1,0 +1,6 @@
+extern fn each(n: int, f: fn(int): int): int
+fn twice(x: int): int { return x * 2 }
+fn main() {
+    const f = twice
+    unsafe { print(each(1, f)) }
+}

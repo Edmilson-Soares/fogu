@@ -1,0 +1,1 @@
+{ "name": "callbacks", "entry": "src/main.fg", "link": { "events": "./c" } }

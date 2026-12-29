@@ -1,0 +1,2 @@
+extern fn each(f: fn(int): (int, error))
+fn main() {}

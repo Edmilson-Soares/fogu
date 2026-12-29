@@ -206,11 +206,12 @@ fn main() {
 
 There is no `extern "rust"` nor `extern "go"`: languages have no fixed way to call their own functions, and all of them use the C convention to talk to the others. The types on each side must match (`int` is `i64`, `float` is `f64`, `str` is a `const char *`, text from C is `*u8`); nobody checks it. `docs/M2.md` has the rules, and `examples/native` a complete project with Rust and C.
 
+- The library can call the program too, by a function that it receives or by the name of an `extern fn` with a body: `docs/M2.md`, and the project `examples/callbacks`.
 - It works in `fogu run`, `fogu build`, `fogu build run` and `fogu test`. `fogu check` compiles no library.
 - Rust needs `cargo`, and nothing in `Cargo.toml` besides the package: the kind of library is chosen by `fogu`. C needs the compiler that already links the programs, and is compiled with `-O2` and the folder as the place of its headers.
 - What is compiled stays in `build/.native/`, and is compiled again when a file of the folder changes. For a package of the store, it is kept by the checksum of the package: see [`fogu.lock` and the store](#fogulock-and-the-store).
 - Zig needs `zig`, and Go needs `go`. A program has at most one Go library: each one brings a complete Go runtime, with its threads and garbage collector. On Windows, Go needs MinGW-w64.
-- While one of these functions runs, the other tasks of Fogu wait.
+- While one of these functions runs, the other tasks of its core wait, unless it is declared with `extern blocking fn` (`docs/M2.md`).
 - A `system` library is searched with `pkg-config`, if it knows the name, and else with `-l<name>`.
 - With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
 - The native code of a package from git or an archive is not built until the project allows it, because to compile Rust runs programs of its author. A package in the store, also one copied with `file:`, cannot use files outside it.

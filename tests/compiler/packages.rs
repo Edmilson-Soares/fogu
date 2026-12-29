@@ -1018,6 +1018,97 @@ fn links_c() {
     w.ok("app", &["check"]);
 }
 
+/// The other way: C calls a function that it receives, now and later, and one that it knows by its name. In a thread
+/// that C started there is no task, and the program ends with a message.
+#[test]
+fn c_calls_the_program() {
+    const C: &str = r#"#include <stdint.h>
+typedef int64_t (*fn)(int64_t v, void *data);
+extern int8_t negated(int8_t v);
+extern uint32_t depth(uint32_t n);
+static fn kept;
+int64_t twice(fn f, void *data) { kept = f; return f(1, data) + f(2, data); }
+int64_t later(int64_t v, void *data) { return kept(v, data); }
+int32_t named(void) { return negated(5); }
+uint32_t down(uint32_t n) { return n ? 1 + depth(n - 1) : 0; }
+#ifdef _WIN32
+#include <windows.h>
+static DWORD WINAPI go(LPVOID data) { kept(1, data); return 0; }
+void elsewhere(void *data) { WaitForSingleObject(CreateThread(0, 0, go, data, 0, 0), INFINITE); }
+#else
+#include <pthread.h>
+static void *go(void *data) { kept(1, data); return 0; }
+void elsewhere(void *data) { pthread_t t; if (!pthread_create(&t, 0, go, data)) pthread_join(t, 0); }
+#endif
+"#;
+    const MAIN: &str = r#"
+extern fn twice(f: fn(int, *mut int): int, data: *mut int): int
+extern fn later(v: int, data: *mut int): int
+extern fn named(): i32
+extern fn down(n: u32): u32
+extern fn elsewhere(data: *mut int)
+
+extern fn negated(v: i8): i8 { return -v }
+extern fn depth(n: u32): u32 { unsafe { return down(n) } }
+
+fn count(v: int, data: *mut int): int {
+    unsafe { *data = *data + 1 }
+    return v * 10
+}
+
+fn main() {
+    let calls = 0
+    unsafe {
+        print(twice(count, &mut calls), later(7, &mut calls), calls)
+        print(named(), down(100))
+        ELSEWHERE
+    }
+}
+"#;
+    let w = World::new("native_callbacks");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write("app/c/calls.c", C);
+    w.write("app/main.fg", &MAIN.replace("ELSEWHERE", ""));
+    for mode in [["run", "-O0"], ["run", "-O2"]] {
+        assert_eq!(w.ok("app", &mode), "30 70 3\n-5 100\n");
+    }
+    w.ok("app", &["build"]);
+    let built = || Command::new(w.dir.path("app/build/app")).output().unwrap();
+    assert_eq!(stdout(&built()).replace('\r', ""), "30 70 3\n-5 100\n");
+    w.write("app/main.fg", &MAIN.replace("ELSEWHERE", "elsewhere(&mut calls)"));
+    w.fails("app", &["run"], "from a thread that is not of Fogu");
+    w.ok("app", &["build"]);
+    let output = built();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("from a thread that is not of Fogu"));
+}
+
+/// `extern blocking fn`: this function of C only ends when another task goes on and says it.
+#[test]
+fn c_does_not_stop_the_other_tasks() {
+    let w = World::new("native_blocking");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write(
+        "app/c/wait.c",
+        "#include <stdatomic.h>\n#include <stdint.h>\nstatic atomic_int said;\nvoid say(void) { atomic_store(&said, 1); }\n\
+         int64_t wait_for_it(const char *text, int8_t less, double more) { while (!atomic_load(&said)) { } return text[0] + less + (int64_t)more; }\n",
+    );
+    w.write(
+        "app/main.fg",
+        "extern fn say()\nextern blocking fn wait_for_it(text: str, less: i8, more: float): int\n\
+         fn waits(n: int): int { unsafe { return wait_for_it(`A${n}`, i8(-5), 100.5) } }\n\
+         fn main() {\n    const t = fg waits(1)\n    const u = fg waits(2)\n    fg nothing()\n    let sum = 0\n    const c = chan<int>()\n\
+         \x20   fg gives(c)\n    sum += <-c ?? 0\n    unsafe { say() }\n    print(sum, <-t, <-u)\n}\n\
+         fn nothing() {}\nfn gives(c: chan<int>) { c <- 7 }\n",
+    );
+    for mode in [["run", "-O0"], ["run", "-O2"]] {
+        assert_eq!(w.ok("app", &mode), "7 160 160\n");
+    }
+    w.ok("app", &["build"]);
+    let output = Command::new(w.dir.path("app/build/app")).output().unwrap();
+    assert_eq!(stdout(&output).replace('\r', ""), "7 160 160\n");
+}
+
 /// A library of `[link]` does not bring TLS into a program that does not use it: only what `main` gets to
 /// decides, as without one. TLS is most of the size of a program on macOS and Windows.
 #[test]

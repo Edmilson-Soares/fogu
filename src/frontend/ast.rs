@@ -233,6 +233,8 @@ pub struct Extern {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Option<(String, Span)>,
+    /// `extern blocking fn`: it runs in another thread, and the other tasks go on.
+    pub blocking: bool,
     pub span: Span,
 }
 
@@ -243,6 +245,8 @@ pub struct Program {
     pub interfaces: Vec<Struct>,
     pub externs: Vec<Extern>,
     pub functions: Vec<Function>,
+    /// `extern fn` with a body: the function, and the name by which C calls it.
+    pub for_c: Vec<(String, String, Span)>,
     /// Top-level `let` and `const`; in the linked program, followed by the body of `main`.
     pub main: Vec<Stmt>,
     /// The first statement at the top level that is not a declaration: the file is itself the program.

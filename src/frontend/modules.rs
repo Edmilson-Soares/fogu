@@ -680,6 +680,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders:
         interfaces: Vec::new(),
         externs: Vec::new(),
         functions: Vec::new(),
+        for_c: Vec::new(),
         main: Vec::new(),
         script: None,
         imports: Vec::new(),
@@ -769,7 +770,8 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders:
         for e in p.externs {
             // the same `extern` in two modules is the same C function
             let signature = format!(
-                "{:?} {:?}",
+                "{} {:?} {:?}",
+                e.blocking,
                 e.params.iter().map(|p| p.ty.as_ref().map(|t| &t.0)).collect::<Vec<_>>(),
                 e.ret.as_ref().map(|t| &t.0)
             );
@@ -785,6 +787,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders:
         all.structs.extend(p.structs);
         all.interfaces.extend(p.interfaces);
         all.functions.extend(p.functions);
+        all.for_c.extend(p.for_c);
         mains.push(p.main);
     }
     splice(entry, &modules, &targets, &mut mains, &mut vec![false; modules.len()], &mut all.main);
@@ -1161,6 +1164,9 @@ impl Resolver<'_> {
             f.name = self.own[&f.name].target.clone();
             self.function(f, false)?;
             all.push((f.name.clone(), self.uses.take()));
+        }
+        for (f, ..) in &mut p.for_c {
+            *f = self.own[f.as_str()].target.clone();
         }
         for f in &mut p.externs {
             for param in &mut f.params {

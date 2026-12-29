@@ -188,6 +188,22 @@ fn first_core() -> *mut Core {
     c
 }
 
+/// A function of the program goes to C: from here on, this thread is known as one that may call it.
+#[no_mangle]
+pub extern "C" fn fogu_callback_ready() {
+    core();
+}
+
+/// C calls a function of the program. In a thread that C made there is no task, and the memory of the program is not
+/// for two threads at once: it ends here, and touches nothing that another thread may be using.
+#[no_mangle]
+pub extern "C" fn fogu_callback_enter() {
+    if CORE.get().is_null() {
+        super::output::Stream::Error.write(b"error: C called a function of Fogu from a thread that is not of Fogu\n");
+        unsafe { libc::_exit(1) }
+    }
+}
+
 fn new_core(number: usize) -> *mut Core {
     let c = Box::into_raw(Box::new(Core {
         main: Task::new(Stack::NONE, null_mut()),
