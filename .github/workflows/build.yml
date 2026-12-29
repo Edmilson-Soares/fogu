@@ -112,6 +112,9 @@ jobs:
       - name: A project with Rust and C
         run: scripts/native.sh
 
+      - name: SSH, with a server of its own
+        run: scripts/ssh.sh
+
       - name: Programs for the other processor
         if: matrix.name == 'macos-arm64'
         run: |

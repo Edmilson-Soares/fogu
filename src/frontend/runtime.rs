@@ -160,7 +160,9 @@ mod tests {
             for line in module.source.lines() {
                 let Some(rest) = line.trim_start().strip_prefix("extern fn ") else { continue };
                 let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                if name.starts_with("fogu_") && !known.contains(name.as_str()) {
+                // the compiler makes this one: it is where the files are
+                let made = name == "fogu_embedded_archive";
+                if name.starts_with("fogu_") && !made && !known.contains(name.as_str()) {
                     missing.push(format!("{} in {}", name, module.name));
                 }
             }
