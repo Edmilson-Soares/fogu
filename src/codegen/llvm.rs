@@ -729,8 +729,19 @@ fn c_function(name: &str) -> Option<usize> {
     })
 }
 
-/// LLVM would end the process, with its own words, at the first call of a C function that does not exist.
+/// Is there a function with that name in this process?
 #[cfg(unix)]
+fn is_loaded(name: &std::ffi::CStr) -> bool {
+    fogu_std::runtime::system::is_loaded(name)
+}
+
+/// The C library of the program, or whatever LLVM finds by itself: another library, and what the compiler of C adds.
+#[cfg(windows)]
+fn is_loaded(name: &std::ffi::CStr) -> bool {
+    c_function(&name.to_string_lossy()).is_some() || !unsafe { inkwell::llvm_sys::support::LLVMSearchForAddressOfSymbol(name.as_ptr()) }.is_null()
+}
+
+/// LLVM would end the process, with its own words, at the first call of a C function that does not exist.
 fn missing_function(module: &Module<'_>, native: Option<&crate::driver::native::Loaded>) -> Result<(), String> {
     // old C libraries have these only for the linker, and LLVM knows them
     const HIDDEN: &[&str] = &["atexit", "stat", "fstat", "lstat", "stat64", "fstat64", "lstat64", "fstatat", "fstatat64", "mknod", "mknod64"];
@@ -738,7 +749,7 @@ fn missing_function(module: &Module<'_>, native: Option<&crate::driver::native::
     for f in module.get_functions().filter(|f| f.count_basic_blocks() == 0 && f.as_global_value().as_pointer_value().get_first_use().is_some()) {
         let name = f.get_name().to_string_lossy();
         let known = name.starts_with("llvm.") || ours.contains(&*name) || HIDDEN.contains(&&*name) || native.is_some_and(|n| n.functions.iter().any(|(n, _)| **n == *name));
-        if !known && !fogu_std::runtime::system::is_loaded(f.get_name()) {
+        if !known && !is_loaded(f.get_name()) {
             return Err(format!("the C function '{name}' does not exist: is its library in 'link'?"));
         }
     }
@@ -775,7 +786,6 @@ pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver
             }
         }
     }
-    #[cfg(unix)]
     missing_function(module, native)?;
     let code = unsafe {
         let main = ee

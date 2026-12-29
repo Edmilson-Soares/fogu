@@ -142,7 +142,9 @@ fn a_build_only_writes_its_output() {
     let text = "fn main() { print(\"one\") }\n";
     let file = dir.write("a.fg", text);
     let script = dir.write("script", text);
-    for (source, out) in [(&file, Some("a.fg")), (&file, Some("other.fg")), (&script, Some("script"))] {
+    // on Windows the output is `script.exe`, which is another file
+    let sources = [(&file, Some("a.fg")), (&file, Some("other.fg")), (&script, Some("script"))];
+    for &(source, out) in &sources[..if cfg!(windows) { 2 } else { 3 }] {
         let o = build(source, out).output().unwrap();
         assert_eq!(code(&o), 1, "{out:?}: {}", stderr(&o));
         assert!(stderr(&o).contains("would replace a source file"), "{}", stderr(&o));

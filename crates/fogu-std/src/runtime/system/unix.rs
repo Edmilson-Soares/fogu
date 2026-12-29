@@ -1,6 +1,6 @@
 //! Linux and macOS: each stack has a guard below, which catches the overflow.
 
-use super::{OVERFLOW, STACK_BYTES};
+use super::{MAIN_OVERFLOW, OVERFLOW, STACK_BYTES};
 use crate::runtime::task::{self, Task};
 use std::arch::naked_asm;
 use std::ffi::{c_int, c_void};
@@ -167,8 +167,7 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
     // the main stack, under `fogu test` (`watch_main_stack`)
     let (low, high) = (MAIN_LOW.load(Relaxed), MAIN_HIGH.load(Relaxed));
     if low != 0 && at < high && at + 1024 * 1024 >= low && at <= low + GUARD_BYTES {
-        const MAIN: &[u8] = b"error: stack overflow\n";
-        libc::write(2, MAIN.as_ptr().cast(), MAIN.len());
+        libc::write(2, MAIN_OVERFLOW.as_ptr().cast(), MAIN_OVERFLOW.len());
         // what was printed before. If the stack ended in the middle of a write, this may never end: the alarm does it
         libc::signal(libc::SIGALRM, libc::SIG_DFL);
         libc::alarm(2);
