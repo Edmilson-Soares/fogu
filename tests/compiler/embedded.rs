@@ -10,13 +10,14 @@ fn at(dir: &Path, args: &[&str]) -> Output {
 
 const PROGRAM: &str = r#"import * as embedded from "fogu:embedded"
 import fs from "fogu:fs"
+import * as stderr from "fogu:process/stderr"
 fn main() {
     const files = embedded.project()
     print(files.files())
     print(files.readText("public/index.html")?, embedded.text("../notes.txt"))
     const page = files.asset("public/index.html")?
     print(fs.readText(page)?)
-    eprint(page)
+    stderr.write(page)
 }
 "#;
 

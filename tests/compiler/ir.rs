@@ -352,7 +352,7 @@ const ARGS: [[i64; 3]; 4] = [[0, 0, 0], [5, -3, 1], [-1, i64::MIN, 1], [i32::MIN
 fn random_module(seed: u64) -> (Module, Vec<Result<i64, TrapKind>>) {
     let helper = Builder::function("helper", &[Ty::I32, Ty::I64], false, seed);
     let random = Builder::function("random", &[Ty::I32, Ty::I64, Ty::Bool], true, seed.rotate_left(32));
-    let mut m = Module { funcs: vec![helper, random], strings: vec![] };
+    let mut m = Module { funcs: vec![helper, random], strings: vec![], files: vec![] };
     let results: Vec<_> = ARGS.iter().map(|a| interpret(&m, RANDOM, a)).collect();
     let (mut insts, mut sum) = (Vec::new(), Value::ConstInt(0, Ty::I32));
     for (a, _) in ARGS.iter().zip(&results).filter(|(_, r)| r.is_ok()) {
@@ -440,7 +440,7 @@ fn diamond() -> Module {
             block(vec![phi], Term::Ret(Some(Value::Temp(2)))),
         ],
     };
-    Module { funcs: vec![f], strings: vec![] }
+    Module { funcs: vec![f], strings: vec![], files: vec![] }
 }
 
 type Damage = (&'static str, fn(&mut Func));
