@@ -1168,7 +1168,7 @@ fn main() {
     const doc = html.parse("<ul><li><a href='/a'>First</a></li><li><a href='/b'>Second</a></li></ul>")
     for a in doc.select("li > a")? { print(doc.text(a), a.attr("href") ?? "") }
     print(html.sanitize("<p onclick='x()'>hi<script>alert(1)</script></p>"))
-    print(html.render("<p>Hi {{ name }}</p>", json.parse("{\"name\": \"<Ana>\"}")?)?)
+    print(html.render("<p>Hi {{ name }}</p>", &json.parse("{\"name\": \"<Ana>\"}")?)?)
 }
 ```
 
