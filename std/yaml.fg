@@ -1,0 +1,83 @@
+// fogu:yaml - reading and writing YAML 1.2. The value is the `Json` of fogu:json: d.text("server.host").
+// What reads the text is in Rust (`base/yaml.rs`).
+
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_yaml_read(text: str, all: int): int
+extern fn fogu_yaml_out_start()
+extern fn fogu_yaml_out(): *u8
+extern fn fogu_yaml_out_raw(text: str)
+extern fn fogu_yaml_out_line(depth: int)
+extern fn fogu_yaml_out_text(text: str)
+
+// The `tag` of a `Json`, as in fogu:json.
+const NULL = 0
+const BOOL = 1
+const INT = 2
+const FLOAT = 3
+const TEXT = 4
+const ARRAY = 5
+const OBJECT = 6
+
+// One document. An empty text is null.
+export fn parse(text: str): (json.Json, error) {
+    let read = 0
+    unsafe { read = fogu_yaml_read(text, 0) }
+    return tree.made(read)?, nil
+}
+
+// An array with the documents of the text, which `---` separates.
+export fn parseAll(text: str): (json.Json, error) {
+    let read = 0
+    unsafe { read = fogu_yaml_read(text, 1) }
+    return tree.made(read)?, nil
+}
+
+// One value in each line, ready for a file.
+export fn stringify(value: &json.Json): String {
+    unsafe {
+        fogu_yaml_out_start()
+        write(value, 0)
+        fogu_yaml_out_raw("\n")
+        return String(fogu_yaml_out())
+    }
+}
+
+fn isBlock(v: &json.Json): bool { return (v.tag == ARRAY || v.tag == OBJECT) && v.whole > 0 }
+
+// Starts where the text is, and does not end the last line.
+fn write(v: &json.Json, depth: int) {
+    unsafe {
+        if v.tag == NULL { fogu_yaml_out_raw("null") }
+        if v.tag == BOOL { fogu_yaml_out_raw(v.whole != 0 ? "true" : "false") }
+        if v.tag == INT { fogu_yaml_out_raw(str(v.whole)) }
+        if v.tag == FLOAT {
+            if v.number != v.number {
+                fogu_yaml_out_raw(".nan")
+            } else if v.number - v.number != 0.0 {
+                fogu_yaml_out_raw(v.number > 0.0 ? ".inf" : "-.inf")
+            } else {
+                fogu_yaml_out_raw(str(v.number))
+            }
+        }
+        if v.tag == TEXT { fogu_yaml_out_text(v.words) }
+        if v.tag == ARRAY && v.whole == 0 { fogu_yaml_out_raw("[]") }
+        if v.tag == OBJECT && v.whole == 0 { fogu_yaml_out_raw("{}") }
+        let first = true
+        for x in v.items {
+            if !first { fogu_yaml_out_line(depth) }
+            first = false
+            fogu_yaml_out_raw("- ")
+            write(x, depth + 1)
+        }
+        for k, x in v.fields {
+            if !first { fogu_yaml_out_line(depth) }
+            first = false
+            fogu_yaml_out_text(k)
+            fogu_yaml_out_raw(":")
+            if isBlock(x) { fogu_yaml_out_line(depth + 1) } else { fogu_yaml_out_raw(" ") }
+            write(x, depth + 1)
+        }
+    }
+}

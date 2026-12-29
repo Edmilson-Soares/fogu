@@ -9,6 +9,7 @@ import * as grpc from "fogu:grpc"
 import * as http from "fogu:http"
 import * as io from "fogu:io"
 import * as json from "fogu:json"
+import * as json5 from "fogu:json5"
 import * as jwt from "fogu:jwt"
 import * as log from "fogu:log"
 import * as math from "fogu:math"
@@ -22,5 +23,6 @@ import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 import * as toml from "fogu:toml"
 import * as websocket from "fogu:websocket"
+import * as yaml from "fogu:yaml"
 
-export { cli, crypto, csv, events, grpc, http, io, json, jwt, log, math, net, password, protobuf, regex, signal, sync, time, tls, toml, websocket }
+export { cli, crypto, csv, events, grpc, http, io, json, json5, jwt, log, math, net, password, protobuf, regex, signal, sync, time, tls, toml, websocket, yaml }

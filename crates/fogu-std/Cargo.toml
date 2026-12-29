@@ -24,6 +24,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem"] }
 socket2 = { version = "0.6", features = ["all"] }
+# fogu:yaml: the events of a text; what they mean is in base/yaml.rs
+saphyr-parser = { version = "0.5", default-features = false }
 # fogu:crypto, fogu:password and fogu:jwt: only Rust, for every target
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }

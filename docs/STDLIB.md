@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` |
+| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `json5` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` `yaml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -961,6 +961,78 @@ It reads TOML 1.0. The value is the `Json` of `fogu:json`, with its paths and it
 ### Differences from Fôgu 0.8
 
 Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `toml.read(path)` and `toml.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`. `stringify` gives an error instead of stopping the program when the value is not a table. A date keeps the text as it is written: Fôgu 0.8 writes it again in one form.
+
+## `fogu:json5`
+
+JSON for the files that people write: comments, a comma at the end, keys without quotes, texts between `'` and in several lines, `0x1F`, `.5`, `+1`, `Infinity` and `NaN` ([JSON5](https://spec.json5.org)).
+
+```
+import * as json5 from "fogu:json5"
+
+fn main() {
+    const d = json5.parse("{ name: 'app', port: 0x1F90, /* ok */ tags: ['a', 'b',], }")?
+    print(d.text("name")?, d.int("port")?, d.text("tags[1]")?)
+    print(json5.stringify(&d))
+}
+```
+
+```
+app 8080 b
+{name:"app",port:8080,tags:["a","b"]}
+```
+
+The value is the `Json` of `fogu:json`, with its paths and its methods.
+
+| | |
+|---|---|
+| `json5.parse(text)` | `(json.Json, error)`: the whole text must be one value; the error says the line and column |
+| `json5.stringify(&value)` `json5.pretty(&value)` | `String`, in one line or with two spaces for each level. A key has quotes only if it needs them |
+
+- A whole number that does not fit in 64 bits is a float, as in `fogu:json`; one as `1e999` is an error. A key that is repeated keeps the last value.
+- Unlike in JSON, `NaN` and the infinities are written, and read again.
+- Limits: 200 levels, and no zero character in a text, as in `fogu:json`.
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `json5.read(path)` and `json5.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`.
+
+## `fogu:yaml`
+
+```
+import * as yaml from "fogu:yaml"
+
+fn main() {
+    const d = yaml.parse("name: app\nserver:\n  ports: [8080, 8443]\nusers:\n  - name: Ana\n")?
+    print(d.text("name")?, d.int("server.ports[1]")?, d.text("users[0].name")?)
+    print(yaml.stringify(&d))
+}
+```
+
+```
+app 8443 Ana
+name: app
+server:
+  ports:
+    - 8080
+    - 8443
+users:
+  - name: Ana
+```
+
+It reads YAML 1.2, with its core schema. The value is the `Json` of `fogu:json`, with its paths and its methods.
+
+| | |
+|---|---|
+| `yaml.parse(text)` | `(json.Json, error)`: the text has one document; an empty one is `null`. The error says the line and column |
+| `yaml.parseAll(text)` | `(json.Json, error)`: an array with the documents that `---` separates |
+| `yaml.stringify(&value)` | `String`, one value in each line, ready for a file |
+
+- `yes`, `no`, `on` and `off` are texts, and so is a date, as YAML 1.2 says: only `true` and `false` are `bool`. `stringify` puts quotes in those texts, so that a program with the older YAML 1.1 reads the same.
+- `012` is 12, `0o14` and `0xC` too. A whole number that does not fit in 64 bits is a text: it may be an identifier, and a float would lose digits.
+- A key is the text that is written, also `1:` and `true:`. A key that is repeated is an error, and so is one that is a list or a map.
+- `&name` and `*name` work: each `*name` is a copy. All of them together may add up to 1,000,000 values, because a few lines of aliases of aliases could fill the memory. `<<` is a key like any other: YAML 1.2 does not merge maps.
+- `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq` and `!!map` are checked. Any other tag, as `!Ref`, is an error: ignoring it would lose what it says.
+- Limits: 200 levels, and no zero character in a text, as in `fogu:json`. Comments are not kept.
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order.
 
 ## `fogu:regex`
 

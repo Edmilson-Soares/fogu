@@ -1,0 +1,59 @@
+import { json, yaml } from "fogu:std"
+
+fn show(text: str) {
+    const v, err = yaml.parse(text)
+    if err { print(err) } else { print(v.stringify()) }
+}
+
+// What is written is read as the same value.
+fn again(text: str) {
+    const v, wrong = json.parse(text)
+    if wrong { print(wrong) return }
+    const w = yaml.stringify(&v)
+    const back, err = yaml.parse(w)
+    if err { print("NOT READ", err, w) return }
+    if back.stringify() != v.stringify() { print("NOT THE SAME", v.stringify(), back.stringify(), w) }
+}
+
+fn main() {
+    const d = yaml.parse("# a service\nname: app\nserver:\n  host: localhost\n  ports: [8080, 8443]\nusers:\n  - name: Ana\n    admin: true\n  - name: Rui\nnotes: |\n  one\n  two\nlong: >\n  a\n  b\n")?
+    print(d.text("name")?, d.int("server.ports[1]")?, d.text("users[1].name")?, d.bool("users[0].admin")?)
+    print(d.stringify())
+    print(yaml.stringify(&d))
+    // the core schema of 1.2: yes, no and dates are texts
+    show("[null, ~, true, False, yes, no, on, 12, -3, +4, 0o17, 0x1F, 017, 1_000, 1.5, 1e3, .5, 5., -.inf, 2026-12-29, 1:30, 1.2.3, '12', \"\\u00e9\", 99999999999999999999]")
+    show("a: !!str 12\nb: !!float 1\nc: ! 12\nd: !!int '7'")
+    show("")
+    show("# nothing\n")
+    show("--- 1\n...\n")
+    show("1: one\ntrue: two\n2.50: three")
+    // anchors and aliases
+    show("base: &b {x: 1, y: [2]}\none: *b\ntwo: [*b, *b]")
+    print(yaml.parseAll("a: 1\n---\n- 2\n---\n")?.stringify())
+    print(yaml.parseAll("")?.stringify())
+    // errors, with their place
+    show("a: 1\na: 2")
+    show("a: 1\n---\nb: 2")
+    show("a: !Ref x")
+    show("a: !!int x")
+    show("a: *none")
+    show("a: &a [*a]")
+    show("? [1, 2]\n: 3")
+    show("a: [1, 2")
+    show("a: b: c")
+    show("a:\n\t- 1")
+    show("\"\\0\"")
+    show("a: 'x")
+    // a few lines cannot fill the memory
+    let laughs = "a0: &a0 [1,1,1,1,1,1,1,1,1,1]\n"
+    for i in 1..12 { laughs += `a${i}: &a${i} [${`*a${i - 1},`.repeat(10)}]\n` }
+    show(laughs)
+    show("[".repeat(100000))
+    show("[".repeat(201) + "]".repeat(201))
+    print(yaml.parse("[".repeat(200) + "]".repeat(200))?.size("")?)
+    // what is written
+    for t in ["{}", "[]", "null", "1.0", "\"\"", "{\"a\":[],\"b\":{},\"c\":[[1,[2]],{\"d\":[{\"e\":null}]}]}",
+        "[\"yes\",\"no\",\"on\",\"Off\",\"y\",\"~\",\"null\",\"true\",\"12\",\"1.5\",\"0x1F\",\"0o7\",\"017\",\"1_000\",\"2026-12-29\",\"1:30\",\".inf\",\"+1\",\"-\",\"- a\",\"a: b\",\"a:\",\"a #b\",\"#a\",\" a\",\"a \",\"&a\",\"*a\",\"!a\",\"%a\",\"@a\",\"`a\",\"|\",\">\",\"[\",\"{a\",\"a,b\",\"a]\",\"?\",\"? a\",\"---\",\"...\",\"a\\nb\",\"a\\tb\",\"\\u0001\\u0085\\u2028\\ufeff\",\"it's\",\"\\\"q\\\"\",\"\\\\\",\"olá\",\"3 apples\",\"a/b.c\",\"/x\",\"=\",\"<<\"]",
+        "{\"yes\":1,\"a: b\":2,\"\":3,\"12\":4,\"- x\":5}"] { again(t) }
+    print(yaml.stringify(&json.parse("{\"on\":\"yes\",\"list\":[[1,2],{\"a\":1,\"b\":[]},\"x: y\"],\"n\":null}")?))
+}
