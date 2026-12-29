@@ -15,6 +15,7 @@
 use super::ast::BinOp;
 use super::check::*;
 use crate::diag::{Diagnostic, Span};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
@@ -306,16 +307,23 @@ impl Func<'_> {
     }
 
     fn stmts(&mut self, stmts: &mut [TStmt]) -> R<()> {
-        // a borrow declared in this block ends after its last use
+        // a borrow declared in this block ends after its last use: for each variable, the last statement that has it
+        let last = RefCell::new(HashMap::new());
+        for (i, s) in stmts.iter().enumerate() {
+            mentions(s, &|l| {
+                last.borrow_mut().insert(l, i);
+                false
+            });
+        }
+        let last = last.into_inner();
         let mut declared = Vec::new();
         for i in 0..stmts.len() {
             if let TStmt::Store(Place::Local(l), _) = &stmts[i] {
                 declared.push(*l);
             }
             self.stmt(&mut stmts[i])?;
-            let rest = &stmts[i + 1..];
             declared.retain(|&l| {
-                let used = rest.iter().any(|s| mentions(s, l));
+                let used = last.get(&l).is_some_and(|at| *at > i);
                 if !used {
                     self.views.remove(&l);
                     self.refs.remove(&l);
@@ -989,8 +997,8 @@ impl Func<'_> {
 }
 
 /// Does the statement use the variable `l`?
-fn mentions(s: &TStmt, l: usize) -> bool {
-    let is = |p: &Place| matches!(p, Place::Local(x) if *x == l);
+fn mentions(s: &TStmt, l: &dyn Fn(usize) -> bool) -> bool {
+    let is = |p: &Place| matches!(p, Place::Local(x) if l(*x));
     let any = |v: &[TStmt]| v.iter().any(|s| mentions(s, l));
     match s {
         TStmt::Store(p, e) | TStmt::Assign(p, e) => is(p) || uses(e, l),
@@ -1019,8 +1027,8 @@ fn mentions(s: &TStmt, l: usize) -> bool {
     }
 }
 
-fn uses(e: &TExpr, l: usize) -> bool {
-    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if *x == l))
+fn uses(e: &TExpr, l: &dyn Fn(usize) -> bool) -> bool {
+    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if l(*x)))
 }
 
 /// Is there a part of `e` that satisfies `hit`?

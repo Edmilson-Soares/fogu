@@ -125,7 +125,7 @@ symbols!(
 
 /// Runs `f`, a program in this process: these are the arguments that `fogu:io` gives it.
 pub fn with_program_args<R>(args: &[String], f: impl FnOnce() -> R) -> R {
-    fogu_std::system::io::set_program_args(Some(args.iter().map(Into::into).collect()));
+    fogu_std::system::io::set_program_args(Some(as_given(args)));
     let result = f();
     fogu_std::system::io::set_program_args(None);
     result
@@ -150,4 +150,12 @@ mod tests {
         }
         assert!(missing.is_empty(), "not in symbols! of src/frontend/runtime.rs: {missing:?}");
     }
+}
+
+/// The arguments of a program, which are the last ones of this process, with their bytes: they may not be UTF-8.
+pub fn as_given(args: &[String]) -> Vec<std::ffi::OsString> {
+    let all: Vec<_> = std::env::args_os().collect();
+    let last = &all[all.len().saturating_sub(args.len())..];
+    let same = last.len() == args.len() && last.iter().zip(args).all(|(a, b)| a.to_string_lossy() == *b);
+    if same { last.to_vec() } else { args.iter().map(Into::into).collect() }
 }

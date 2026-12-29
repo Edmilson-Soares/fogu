@@ -656,13 +656,13 @@ fn execute(opts: &Opts) -> Result<u8, String> {
                 build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe)?;
                 // a name without a folder would be looked for in the PATH
                 let exe = std::path::absolute(&exe).map_err(|e| e.to_string())?;
-                return exit_code(Command::new(&exe).args(&opts.args).envs(variables).status());
+                return exit_code(Command::new(&exe).args(crate::frontend::runtime::as_given(&opts.args)).envs(variables).status());
             }
             let dir = std::env::temp_dir().join(format!("fogu-run-{}", std::process::id()));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a.out" });
             let built = build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe);
-            let code = built.and_then(|_| exit_code(Command::new(&exe).args(&opts.args).envs(variables).status()));
+            let code = built.and_then(|_| exit_code(Command::new(&exe).args(crate::frontend::runtime::as_given(&opts.args)).envs(variables).status()));
             let _ = std::fs::remove_dir_all(&dir);
             code
         }
