@@ -63,6 +63,15 @@ for way in "run -O0" "run -O2" built; do
         echo "FAIL real ($way)"; diff "$here/tests/ssh/real.out" "$t/out" || true; cat "$t/err"; fail=1
     fi
 done
+# what `ssh` receives, with a program that only seems to be it
+for way in "run -O0" "run -O2" "build run -O0" "build run -O2" "build run --gvn --sccp -O2" "build run --no-opt -O0"; do
+    # shellcheck disable=SC2086
+    if FOGU_MEMCHECK=1 "$fogu" $way "$here/tests/ssh/fake.fg" >"$t/out" 2>"$t/err" && cmp -s "$t/out" "$here/tests/ssh/fake.out" && grep -qx 'fogu: 0 strings live' "$t/err"; then
+        echo "ok   fake ($way)"
+    else
+        echo "FAIL fake ($way)"; diff "$here/tests/ssh/fake.out" "$t/out" || true; cat "$t/err"; fail=1
+    fi
+done
 # the tunnel ends with the program, however it ends
 "$fogu" build "$here/tests/ssh/left.fg" -o "$t/left" >/dev/null
 for how in return exit fail KILL INT; do

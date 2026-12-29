@@ -150,6 +150,14 @@ unsafe fn first(top: *mut u64) -> *mut u64 {
     at
 }
 
+/// Ends the program with this error, without the C library, which may have ended before.
+pub fn last_words(text: &[u8]) -> ! {
+    unsafe {
+        libc::write(2, text.as_ptr().cast(), text.len());
+        libc::_exit(1)
+    }
+}
+
 unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: *mut c_void) {
     let at = (*info).si_addr() as usize;
     let mut t = task::all();

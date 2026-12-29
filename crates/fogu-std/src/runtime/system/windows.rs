@@ -78,12 +78,10 @@ pub unsafe fn switch(_from: *mut Stack, to: *const Stack) {
 
 unsafe extern "system" fn fault(info: *const ExceptionPointers) -> i32 {
     const STACK_OVERFLOW: u32 = 0xC000_00FD;
-    const STDERR: u32 = -12i32 as u32;
     let main = task::in_main();
     if (*(*info).record).code == STACK_OVERFLOW && (!main || WATCH_MAIN.load(Relaxed)) {
         let text = if main { MAIN_OVERFLOW } else { OVERFLOW };
-        let mut written = 0;
-        WriteFile(GetStdHandle(STDERR), text.as_ptr(), text.len() as u32, &mut written, null_mut());
+        write_error(text);
         if main {
             // what was printed before. Another thread may be in the middle of a write: this does not wait for ever
             CreateThread(null(), 0, end_soon, null(), 0, null_mut());
@@ -92,6 +90,22 @@ unsafe extern "system" fn fault(info: *const ExceptionPointers) -> i32 {
         TerminateProcess(GetCurrentProcess(), 1);
     }
     0 // the next handler
+}
+
+unsafe fn write_error(text: &[u8]) {
+    const STDERR: u32 = -12i32 as u32;
+    let mut written = 0;
+    WriteFile(GetStdHandle(STDERR), text.as_ptr(), text.len() as u32, &mut written, null_mut());
+}
+
+/// Ends the program with this error. The C library may have ended before: a DLL runs what it gave to `atexit` when it
+/// leaves the process, and then `stderr` is closed and `_exit` would wait for that DLL.
+pub fn last_words(text: &[u8]) -> ! {
+    unsafe {
+        write_error(text);
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+    std::process::abort()
 }
 
 unsafe extern "system" fn end_soon(_: *mut c_void) -> u32 {
