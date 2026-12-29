@@ -1083,6 +1083,27 @@ fn main() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("from a thread that is not of Fogu"));
 }
 
+/// C calls it when the process ends: what the program had is freed, and in `fogu run` its code too.
+#[test]
+fn c_calls_the_program_after_its_end() {
+    let w = World::new("native_late");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write("app/c/late.c", "#include <stdlib.h>\nint at_the_end(void (*f)(void)) { return atexit(f); }\n");
+    w.write(
+        "app/main.fg",
+        "extern fn at_the_end(f: fn()): i32\nlet words: list<String> = [\"a\"]\n\
+         fn last() { print(\"never\", words.len()) }\nfn main() { unsafe { print(at_the_end(last)) } }\n",
+    );
+    let late = |o: std::process::Output| {
+        assert_eq!(stdout(&o).replace('\r', ""), "0\n");
+        assert!(stderr(&o).contains("after the end of 'main'"), "{}", stderr(&o));
+        assert_eq!(o.status.code(), Some(1));
+    };
+    late(w.fogu("app", &["run"]));
+    w.ok("app", &["build"]);
+    late(Command::new(w.dir.path("app/build/app")).output().unwrap());
+}
+
 /// `extern blocking fn`: this function of C only ends when another task goes on and says it.
 #[test]
 fn c_does_not_stop_the_other_tasks() {

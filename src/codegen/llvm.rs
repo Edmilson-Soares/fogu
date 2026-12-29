@@ -814,5 +814,9 @@ pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver
         let flush: unsafe extern "C" fn(*mut std::ffi::c_void) -> i32 = unsafe { std::mem::transmute(address) };
         unsafe { flush(std::ptr::null_mut()) };
     }
+    // C may have kept a function of the program, and call it when the process ends: it has to be there, to say that it is late
+    if module.get_functions().any(|f| f.get_name().to_bytes() == b"fogu_callback_enter") {
+        std::mem::forget(ee);
+    }
     Ok(code)
 }

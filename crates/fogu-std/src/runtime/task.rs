@@ -202,6 +202,11 @@ pub extern "C" fn fogu_callback_enter() {
         super::output::Stream::Error.write(b"error: C called a function of Fogu from a thread that is not of Fogu\n");
         unsafe { libc::_exit(1) }
     }
+    // such as with `atexit`: what the program had is already freed
+    if super::channel::leaving() {
+        super::output::Stream::Error.write(b"error: C called a function of Fogu after the end of 'main'\n");
+        unsafe { libc::_exit(1) }
+    }
 }
 
 fn new_core(number: usize) -> *mut Core {

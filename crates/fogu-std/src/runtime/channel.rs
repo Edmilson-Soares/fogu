@@ -230,6 +230,11 @@ pub unsafe extern "C" fn fogu_chan_release(c: i64) -> i64 {
 /// `main` is leaving what it has: who still waits then ends with the program, and is not told.
 static LEAVING: AtomicBool = AtomicBool::new(false);
 
+/// Has `main` ended?
+pub fn leaving() -> bool {
+    LEAVING.load(Relaxed)
+}
+
 #[no_mangle]
 pub extern "C" fn fogu_main_leaves() {
     LEAVING.store(true, Relaxed);
