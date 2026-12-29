@@ -5016,18 +5016,30 @@ impl<'a> Checker<'a> {
                 initial = Some(v);
                 FnType { params: vec![ty, item], ret: ty }
             }
-            "sort" => FnType { params: vec![item, item], ret: Type::Int },
+            // `int`, or any other number: `a.price - b.price`
+            "sort" => FnType { params: vec![item, item], ret: Type::Unknown },
             "map" => FnType { params: vec![item], ret: Type::Unknown },
             "each" => FnType { params: vec![item], ret: Type::Unit },
             _ => FnType { params: vec![item], ret: Type::Bool },
         };
         if let Some(f) = args.first() {
+            let given = f.span;
             let f = self.callback(fr, f, &wants, name)?;
+            if let ("sort", Type::Fn(own)) = (name, f.ty) {
+                if !own.ret.is_number() && own.ret != Type::Any {
+                    let wanted = Type::Fn(Box::leak(Box::new(FnType { ret: Type::Int, ..wants })));
+                    return fail(format!("type mismatch: expected {}, got {}", wanted.name(), f.ty.name()), given);
+                }
+            }
             values.push(f);
         }
         values.extend(initial);
         let module = self.prog.prelude.expect("loaded: the name is in METHODS");
-        let suffix = if name == "sort" && !args.is_empty() { "_by" } else { "" };
+        let suffix = match name {
+            "sort" if !args.is_empty() => "_by",
+            "sort" if elem.is_float() => "_floats",
+            _ => "",
+        };
         let function = format!("list_{name}{suffix}$m{module}");
         let idx = self.prog.functions.iter().position(|f| f.name == function).expect("it is in the prelude");
         let (id, ret) = self.instantiate(idx, values.iter().map(|v| v.ty).collect(), span)?;
@@ -5085,6 +5097,12 @@ impl<'a> Checker<'a> {
                 };
                 let elem = if elem == Type::Str { Type::String } else { elem };
                 TExpr { kind: TKind::ListNew(Vec::new()), ty: Type::List(intern(elem)), span }
+            }),
+            // is this number, of any type, above zero? A NaN is not
+            "fogu_positive" => self.value(fr, arg).and_then(|v| {
+                let kind = if v.ty.is_float() { TKind::Float(0.0) } else { TKind::Int(0) };
+                let ty = if v.ty == Type::Any { Type::Int } else { v.ty };
+                self.binary(BinOp::Gt, v, TExpr { kind, ty, span }, span)
             }),
             // an element as `for x in l` gives it
             "fogu_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {

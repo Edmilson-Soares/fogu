@@ -107,7 +107,8 @@ export fn roundTo(x: float, digits: int): float {
         // 10^-2 is not exact, so it is never used
         const p = fogu_math_pow(10.0, float(abs(d)))
         const scaled = d >= 0 ? x * p : x / p
-        if !isFinite(scaled) { return x }
+        // from 2^52 on a float has nothing after the point
+        if !isFinite(scaled) || (d >= 0 && abs(scaled) >= 4503599627370496.0) { return x }
         return d >= 0 ? fogu_math_round(scaled) / p : fogu_math_round(scaled) * p
     }
 }

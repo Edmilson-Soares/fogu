@@ -240,6 +240,15 @@ fn list_sort(l) {
     for i in order { all.push(fogu_copy(l[i])) }
     return all
 }
+// A NaN has no order with the others: they are the last ones.
+fn list_sort_floats(l) {
+    let good = fogu_list_like(l)
+    let odd = fogu_list_like(l)
+    for x in l { if x == x { good.push(x) } else { odd.push(x) } }
+    let all = list_sort(good)
+    for x in odd { all.push(x) }
+    return all
+}
 fn list_sort_by(l, f) {
     let order: list<int> = []
     let other: list<int> = []
@@ -254,7 +263,7 @@ fn list_sort_by(l, f) {
             let a = from
             let b = middle
             for k in from..end {
-                if a < middle && (b >= end || f(fogu_view(l[order[a]]), fogu_view(l[order[b]])) <= 0) {
+                if a < middle && (b >= end || !fogu_positive(f(fogu_view(l[order[a]]), fogu_view(l[order[b]])))) {
                     other[k] = order[a]
                     a += 1
                 } else {

@@ -206,7 +206,22 @@ pub unsafe extern "C" fn fogu_io_fsync(p: Str) -> i64 {
 }
 
 /// The file has the old text or the new one, never a part: also if the power goes.
+/// The file that a link leads to, which may not exist yet.
+fn behind_links(p: &[u8]) -> Done<Vec<u8>> {
+    let mut at = p.to_vec();
+    // as many as the systems follow
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(path(&at)) else { return Ok(at) };
+        at = path_text(path(&at).parent().map_or(to.clone(), |folder| folder.join(to)));
+    }
+    Err(io::Error::from_raw_os_error(libc::ELOOP)).at(p)
+}
+
 fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
+    // the file that a link names changes, as with `writeText`; what is private goes in a new file in the place of the link,
+    // because who made the link could read the other one
+    let real = if private { p.to_vec() } else { behind_links(p)? };
+    let p = &real[..];
     let start = p.iter().rposition(|c| is_slash(*c) || (cfg!(windows) && *c == b':')).map_or(0, |n| n + 1);
     let (folder, file) = p.split_at(start);
     if file.is_empty() {
@@ -220,7 +235,7 @@ fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
     // in the same folder, or the rename would be a copy; no one can know the name and put a link there.
     // Without the name of the file, which may be as long as the system lets it
     let temporary = [folder, format!(".fogu-{:016x}", u64::from_ne_bytes(random)).as_bytes()].concat();
-    // a link is replaced, and what it points to does not say who can read what is private
+    // what a link points to does not say who can read what is private
     let old = fs::metadata(path(p)).ok().filter(|_| !private || !fs::symlink_metadata(path(p)).is_ok_and(|m| m.is_symlink()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);

@@ -492,6 +492,22 @@ fn c_function(name: &str) -> Option<usize> {
     })
 }
 
+/// LLVM would end the process, with its own words, at the first call of a C function that does not exist.
+#[cfg(unix)]
+fn missing_function(module: &Module<'_>, native: Option<&crate::driver::native::Loaded>) -> Result<(), String> {
+    // old C libraries have these only for the linker, and LLVM knows them
+    const HIDDEN: &[&str] = &["atexit", "stat", "fstat", "lstat", "stat64", "fstat64", "lstat64", "fstatat", "fstatat64", "mknod", "mknod64"];
+    let ours: std::collections::HashSet<&str> = crate::frontend::runtime::symbols().into_iter().map(|(name, _)| name).collect();
+    for f in module.get_functions().filter(|f| f.count_basic_blocks() == 0 && f.as_global_value().as_pointer_value().get_first_use().is_some()) {
+        let name = f.get_name().to_string_lossy();
+        let known = name.starts_with("llvm.") || ours.contains(&*name) || HIDDEN.contains(&&*name) || native.is_some_and(|n| n.functions.iter().any(|(n, _)| **n == *name));
+        if !known && !fogu_std::runtime::system::is_loaded(f.get_name()) {
+            return Err(format!("the C function '{name}' does not exist: is its library in 'link'?"));
+        }
+    }
+    Ok(())
+}
+
 /// Runs `main` directly through the LLVM Execution Engine.
 pub fn jit_main(module: &Module<'_>, opt: u8) -> Result<i32, String> {
     jit_main_with(module, opt, None)
@@ -522,6 +538,8 @@ pub fn jit_main_with(module: &Module<'_>, opt: u8, native: Option<&crate::driver
             }
         }
     }
+    #[cfg(unix)]
+    missing_function(module, native)?;
     let code = unsafe {
         let main = ee
             .get_function::<unsafe extern "C" fn() -> i32>("main")

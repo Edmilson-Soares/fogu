@@ -136,6 +136,7 @@ pub unsafe extern "C" fn fogu_str_to_uint(s: Str) -> i64 {
 
 extern "C" {
     fn strtod(s: *const c_char, end: *mut *mut c_char) -> f64;
+    fn strtof(s: *const c_char, end: *mut *mut c_char) -> f32;
 }
 
 #[no_mangle]
@@ -146,6 +147,17 @@ pub unsafe extern "C" fn fogu_str_to_float(s: Str) -> f64 {
         cannot_convert(bytes(s), "float");
     }
     v
+}
+
+/// Rounded once, and not first to 64 bits.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_str_to_float32(s: Str) -> f64 {
+    let mut end = std::ptr::null_mut();
+    let v = strtof(s, &mut end);
+    if end.cast_const() == s || bytes(end).iter().any(|c| *c != b' ') {
+        cannot_convert(bytes(s), "float");
+    }
+    v.into()
 }
 
 #[no_mangle]

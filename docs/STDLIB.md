@@ -88,7 +88,7 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.push(x)` `l.pop()` `l.len()` `l.contains(x)` `l.index_of(x)` `l.join(sep)` `l.first()` `l.last()` | `first` and `last` are `nil` if the list is empty |
 | `l.slice(start)` `l.slice(start, end)` `l.reverse()` `l.concat(other)` | a new list |
 | `l.map(f)` `l.filter(f)` `l.each(f)` | `map` and `filter` give a new list |
-| `l.sort()` `l.sort((a, b) => a.age - b.age)` | a new list; equal elements keep their order. Without a function, for numbers, `char` and text |
+| `l.sort()` `l.sort((a, b) => a.age - b.age)` | a new list; equal elements keep their order. Without a function, for numbers, `char` and text; every NaN goes to the end. The function gives any number: below 0, `a` comes first |
 | `l.find(f)` `l.find_index(f)` `l.any(f)` `l.all(f)` | `nil` or -1 if there is none |
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
@@ -261,7 +261,7 @@ Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cel
 | `abs(x)` `min(a, b)` `max(a, b)` `clamp(x, lo, hi)` | any number type, the same for all arguments; `min` and `max` ignore a NaN if the other one is a number |
 | `sign(x): int` | -1, 0 or 1 |
 | `floor(x)` `ceil(x)` `trunc(x)` `round(x)` | `float` to `int`; `round` takes halves away from zero |
-| `roundTo(x, digits)` `fract(x)` `lerp(a, b, t)` | `digits` may be negative |
+| `roundTo(x, digits)` `fract(x)` `lerp(a, b, t)` | `digits` may be negative. Halves go away from zero, after `x * 10^digits` is computed as a float: `roundTo(2.675, 2)` is 2.68 |
 | `sqrt` `cbrt` `pow(x, y)` `hypot(x, y)` | |
 | `sin` `cos` `tan` `asin` `acos` `atan` `atan2(y, x)` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `degrees` `radians` | |
 | `exp` `exp2` `expm1` `log` `log2` `log10` `log1p` | `log` is the natural logarithm |
@@ -294,7 +294,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
 | `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says); so can one that takes the place of a link |
-| `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
+| `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose. Through a link, the file that it names changes, and the link stays |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
 | `readBytes(path)` `writeBytes(path, data)` | any file, such as an image. `data`, also in `append` and `writeAtomic`, can be `bytes` or text |

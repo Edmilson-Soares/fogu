@@ -380,6 +380,9 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
                 l.emit(Inst::Store { slot: k, val: Value::Param(k) });
             }
         }
+        if is_main && recursive(p) {
+            l.rt("fogu_stack_watch", &[], Ty::Unit, vec![]);
+        }
         let own = tf.body.iter().rev().take_while(|s| matches!(s, TStmt::Drop { .. })).count();
         let (work, end) = tf.body.split_at(tf.body.len() - own);
         l.stmts(work);
@@ -1727,6 +1730,11 @@ impl FnLower<'_> {
             return self.element(obj, index);
         }
         let h = self.expr(obj);
+        // the value of `for k, v`: the walk knows where it is
+        if let TKind::KeyAt(_, i) = &index.kind {
+            let i = self.index(i);
+            return self.map_value_at(h, i);
+        }
         let (k, raw) = self.key(index);
         let addr = self.rt("fogu_map_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
         self.release(index, k);
@@ -2842,8 +2850,7 @@ impl FnLower<'_> {
             }
             (Str, Float) => self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]),
             (Str, F32) => {
-                let v = self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]);
-                self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![v])
+                self.rt("fogu_str_to_float32", &[Ty::Str], Ty::F64, vec![v])
             }
             (Str, t) if t == u64t => self.rt("fogu_str_to_uint", &[Ty::Str], Ty::I64, vec![v]),
             (Str, t) if t.is_int() => {
@@ -2873,13 +2880,14 @@ impl FnLower<'_> {
                 self.convert(Int, t, v)
             }
             (f, t) if t.is_float() => {
-                let name = if f == u64t { "__fogu_u2f" } else { "__fogu_i2f" };
-                let r = self.rt(name, &[Ty::I64], Ty::F64, vec![v]);
-                if t == F32 {
-                    self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![r])
-                } else {
-                    r
-                }
+                // to `float32` straight away: through the 64 bits it would be rounded twice
+                let name = match (f == u64t, t == F32) {
+                    (true, true) => "__fogu_u2s",
+                    (false, true) => "__fogu_i2s",
+                    (true, false) => "__fogu_u2f",
+                    (false, false) => "__fogu_i2f",
+                };
+                self.rt(name, &[Ty::I64], Ty::F64, vec![v])
             }
             (_, Bool) => self.cmp(CmpKind::Ne, Ty::I64, v, Value::ConstInt(0, Ty::I64)),
             (_, Char) => self.rt("fogu_int_to_char", &[Ty::I64], Ty::I64, vec![v]),
@@ -3042,5 +3050,31 @@ fn same_place(a: &TExpr, b: &TExpr) -> bool {
         (TKind::Int(a), TKind::Int(b)) => a == b,
         (TKind::Str(a), TKind::Str(b)) => a == b,
         _ => false,
+    }
+}
+
+/// Can a function call itself, straight or through others? Only then can the stack end, or nearly so. A function that is a
+/// value may be any one.
+fn recursive(p: &TProgram) -> bool {
+    let mut calls: Vec<HashSet<usize>> = vec![HashSet::new(); p.functions.len()];
+    for (f, calls) in p.functions.iter().zip(&mut calls) {
+        super::cores::statements(&f.body, &mut |part| match part {
+            super::cores::Part::Expr(TExpr { kind: TKind::Call(f, _) | TKind::New(_, Some((f, _))), .. }) => {
+                calls.insert(*f);
+            }
+            super::cores::Part::Expr(TExpr { kind: TKind::CallValue(..), .. }) => calls.extend(p.closures.iter().map(|c| c.function)),
+            _ => {}
+        });
+    }
+    // the functions that only call others that are out, are out: what stays has a circle
+    let mut left: HashSet<usize> = (0..calls.len()).collect();
+    loop {
+        let out: Vec<usize> = left.iter().copied().filter(|f| calls[*f].is_disjoint(&left)).collect();
+        if out.is_empty() {
+            return !left.is_empty();
+        }
+        out.iter().for_each(|f| {
+            left.remove(f);
+        });
     }
 }

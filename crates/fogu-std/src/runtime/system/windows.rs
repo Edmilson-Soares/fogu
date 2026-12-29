@@ -84,6 +84,10 @@ unsafe extern "system" fn fault(info: *const ExceptionPointers) -> i32 {
     0 // the next handler
 }
 
+/// The main stack is not watched here: an overflow of it ends the program with the code of Windows.
+#[no_mangle]
+pub extern "C" fn fogu_stack_watch() {}
+
 pub unsafe fn watch_stacks(main: *mut Task) {
     (*main).stack.fiber = ConvertThreadToFiberEx(null(), FLOAT_SWITCH);
     if (*main).stack.fiber.is_null() {

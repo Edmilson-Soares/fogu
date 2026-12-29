@@ -233,6 +233,7 @@ Seen while preparing this page, outside the 51 programs:
 
 - **A crash is reported in two ways.** When a program is ended by the system (a stack overflow in `main`, say), `fogu run` ends with the code of the signal (139) and writes nothing, since the program runs inside the compiler; `fogu build run` writes `program terminated by the system: signal: 11 (SIGSEGV)` and ends with 1.
 - **A stack overflow in `main`** (not in a task) is not an error of Fôgu. `fogu run`: exit code 134, with a message of the Rust runtime (`thread 'main' has overflowed its stack`), and what was printed before is kept. `fogu build run`: `signal: 11 (SIGSEGV)`, exit code 1, and what was printed before and was still in the buffer is lost.
+  Corrected after 0.9.2 on macOS and Linux: `error: stack overflow`, exit code 1, and what was printed is kept, in memory and as an executable (`tests/m3/err_main_stack`, `limitations/cases/diagnostics/native-stack-overflow`).
 
 Both are in the list of section 6, with their severity.
 

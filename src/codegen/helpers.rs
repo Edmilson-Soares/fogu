@@ -172,6 +172,10 @@ impl<'ctx> LlvmBackend<'ctx> {
                 ret(&b.build_float_compare(p, flt(0), flt(1), "c").map_err(failed)?)
             }
             "i2f" => ret(&b.build_signed_int_to_float(int(0), ctx.f64_type(), "f").map_err(failed)?),
+            op @ ("i2s" | "u2s") => {
+                let small = if op == "i2s" { b.build_signed_int_to_float(int(0), ctx.f32_type(), "s") } else { b.build_unsigned_int_to_float(int(0), ctx.f32_type(), "s") };
+                ret(&b.build_float_ext(small.map_err(failed)?, ctx.f64_type(), "d").map_err(failed)?)
+            }
             "b2i" => ret(&b.build_int_z_extend(int(0), i64t, "z").map_err(failed)?),
             other => Err(format!("unknown helper __fogu_{other}")),
         }
