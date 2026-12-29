@@ -136,7 +136,11 @@ pub unsafe extern "C" fn fogu_c_apart(call: extern "C" fn(*mut u64), places: *mu
     let texts: Vec<Option<std::ffi::CString>> = given
         .iter()
         .enumerate()
-        .map(|(i, p)| (texts >> i & 1 == 1 && *p != 0).then(|| std::ffi::CStr::from_ptr(*p as usize as *const _).to_owned()))
+        .map(|(i, p)| {
+            // with 32 bits, only half of the place was written
+            let text = *p as usize as *const std::ffi::c_char;
+            (texts >> i & 1 == 1 && !text.is_null()).then(|| std::ffi::CStr::from_ptr(text).to_owned())
+        })
         .collect();
     let mut copy = given.to_vec();
     let result = FOREIGN.call(Effect::Reads, move || {
