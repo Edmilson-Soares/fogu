@@ -4618,13 +4618,15 @@ impl<'a> Checker<'a> {
             return Ok(TExpr { kind: TKind::Index(Box::new(obj), Box::new(name)), ty: value, span });
         }
         if obj.ty == Type::Error {
-            if field == "code" {
-                return Ok(TExpr { kind: TKind::ErrorCode(Box::new(obj)), ty: Type::Str, span });
-            }
-            if field != "message" {
-                return fail("an error only has '.message' and '.code'", span);
-            }
-            return Ok(TExpr { kind: TKind::ErrorMessage(Box::new(obj)), ty: Type::Str, span });
+            // a function may replace the error of a global while its text is in use: a copy
+            let shared = global_root(&obj);
+            let kind = match field {
+                "code" => TKind::ErrorCode(Box::new(obj)),
+                "message" => TKind::ErrorMessage(Box::new(obj)),
+                _ => return fail("an error only has '.message' and '.code'", span),
+            };
+            let text = TExpr { kind, ty: Type::Str, span };
+            return Ok(if shared { owned(text) } else { text });
         }
         if let Type::Chan(Type::Named(..)) = obj.ty.inner_ref() {
             return self.shared_field(obj, field, span);
@@ -5709,6 +5711,10 @@ impl<'a> Checker<'a> {
                 }
                 let (obj, id) = self.as_struct(obj, object.span)?;
                 let (index, ty) = self.field(id, field, span)?;
+                // a function may replace or free it while the reference is in use; a number has nothing to free
+                if global_root(&obj) && (ty.is_owned() || ty == Type::Str) {
+                    return Err(Diagnostic::new("cannot borrow from a value that functions use", span).with_note(GLOBAL_BORROW));
+                }
                 Ok(TExpr { kind: TKind::FieldAddr(Box::new(obj), index), ty: Type::Ref(mutable, intern(ty)), span })
             }
             ExprKind::Index(..) => {

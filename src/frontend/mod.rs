@@ -12,6 +12,7 @@ pub mod own;
 pub mod parser;
 pub mod runtime;
 pub mod stdlib;
+mod unread;
 
 use crate::ir;
 use modules::Start;
@@ -85,6 +86,7 @@ fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, 
     let program = modules::load(src, file, start, &|name| crate::driver::packages::locate(dir, name), sources)?;
     seen.modules = program.modules.clone();
     let mut typed = check::check(&program, seen)?;
+    unread::check(&typed)?;
     own::check(&mut typed)?;
     Ok((typed, program.functions.len()))
 }

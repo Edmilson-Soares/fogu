@@ -1,0 +1,51 @@
+// an error that a loop keeps is accepted when each one is read before the next, or may be
+fn save(n: int): error {
+    if n % 2 == 0 { return error("record " + str(n)) }
+    return nil
+}
+fn value(n: int): (int, error) {
+    if n < 2 { return 0, error("no " + str(n)) }
+    return n, nil
+}
+// the error that a function gives after some tries
+fn tries(): error {
+    let last: error = nil
+    for i in 0..5 {
+        const v, err = value(i)
+        if err == nil { print("value", v); return nil }
+        last = err
+    }
+    return last
+}
+fn first(): error {
+    let e: error = nil
+    for i in 1..9 {
+        e = save(i)
+        if e != nil { break }
+    }
+    return e
+}
+fn main() {
+    let last: error = nil
+    for i in 0..3 {
+        last = save(i)
+        if last != nil { print("failed:", last) }
+    }
+    print(tries(), first())
+    // two paths that depend on one another
+    let e: error = nil
+    for i in 0..2 {
+        if i == 0 { e = save(4) }
+        if i != 0 { print(e) }
+    }
+    // it goes to a list, and the loop goes on
+    let all: list<String> = []
+    let n = 0
+    while n < 4 {
+        e = save(n)
+        n += 1
+        if e == nil { continue }
+        all.push(String(e.message))
+    }
+    print(all)
+}

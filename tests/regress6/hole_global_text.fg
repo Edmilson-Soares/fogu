@@ -1,0 +1,27 @@
+// a text read from a variable that functions use is a copy when a function can replace it: the message and the
+// code of an error, and a field
+struct Status {
+    last: error = nil
+    name: String = ""
+}
+let status = new Status()
+fn reset() {
+    status.last = nil
+    status.name = "changed " + str(2)
+}
+fn two(a: str, b: int) { print(a, b) }
+fn cleared(): int { reset(); return 1 }
+fn main() {
+    status.last = error("first problem " + str(1), "code " + str(1))
+    let message = status.last.message
+    let code = status.last.code
+    reset()
+    print(message, code)
+    status.last = error("second problem " + str(1), "code " + str(2))
+    two(status.last.message, cleared())
+    status.last = error("third problem " + str(1), "code " + str(3))
+    two(status.last.code, cleared())
+    print(status.last == nil)
+    status.name = "first " + str(1)
+    two(status.name, cleared())
+}

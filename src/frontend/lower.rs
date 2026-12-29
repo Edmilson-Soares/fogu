@@ -14,12 +14,24 @@ use crate::ir::*;
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
 
+/// Can computing `e` run code that changes or frees a value made before? What is not listed here can.
+fn disturbs(e: &TExpr) -> bool {
+    use TKind::*;
+    let quiet = |k: &TKind| {
+        matches!(
+            k,
+            Int(_) | Float(_) | Bool(_) | Str(_) | Nil | Load(_) | Move(_) | Neg(_) | Not(_) | Binary(..) | Ternary(..)
+                | Convert(_) | Len(_) | Deref(_) | Field(..) | Index(..) | KeyAt(..) | MapGet(..) | Contains(..) | ListNew(_)
+                | MapNew(_) | Keys(_) | Values(_) | Copy(_) | CloneOpt(_) | Some(_) | Unwrap(_) | Coalesce(..) | IsSome(_)
+                | ErrorCode(_) | ErrorMessage(_) | Wrap(_) | IsCase(..) | CaseEq(..) | TypeName(_) | ToAny(_)
+        )
+    };
+    super::own::contains(e, &|k| !quiet(k))
+}
+
 /// A key read from a variable is only borrowed, and a function called by the value could free it.
 fn copies_key(k: &TExpr, value: &TExpr) -> bool {
-    use TKind::*;
-    k.ty.is_text()
-        && is_place(k)
-        && super::own::contains(value, &|k| matches!(k, Call(..) | Extern(..) | New(..) | Recv(_) | Spawn(..) | Try(..) | Pop(_) | Remove(..)))
+    k.ty.is_text() && is_place(k) && disturbs(value)
 }
 
 /// Type code in the names of the memory and FFI helpers.
@@ -313,6 +325,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -356,6 +369,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret,
         };
@@ -410,6 +424,8 @@ struct FnLower<'a> {
     /// Owned values already evaluated and still without an owner in the current statement:
     /// they are freed if a `?` exits midway.
     held: Vec<(Held, Value)>,
+    /// Indexes and keys already computed, by the address of their expression: see `settle`.
+    settled: HashMap<*const TExpr, Value>,
     /// This is a function that copies: what it leaves for later is made by `fogu_copy_deep`, which called the first.
     copying: bool,
     /// Return type of the function; `None` in `main`.
@@ -536,7 +552,11 @@ impl FnLower<'_> {
                 self.poke(value.ty, addr, v);
             }
             TStmt::SetIndex(obj, index, value) if obj.ty == Type::Bytes => {
-                let args = [obj, index, value].map(|e| self.expr(e)).to_vec();
+                let mark = self.held.len();
+                self.settle(obj);
+                self.held.truncate(mark);
+                let (i, v) = (self.expr(index), self.expr(value));
+                let args = vec![self.expr(obj), i, v];
                 self.rt("fogu_bytes_set", &[Ty::I64, Ty::I64, Ty::I64], Ty::Unit, args);
             }
             TStmt::SetIndex(obj, index, value) => {
@@ -549,18 +569,20 @@ impl FnLower<'_> {
                     self.expr(old); // a place that is not there is an error before the value is computed
                 }
                 let value = more.unwrap_or(whole);
-                // from left to right; the place is looked up last, because the value can change the list
+                // from left to right; the container is read and the place is looked up last, because the index and
+                // the value can change or free what is there
+                self.settle(obj);
                 let (addr, v) = if matches!(obj.ty, Type::Map(..)) {
-                    let h = self.expr(obj);
                     let (k, raw) = self.key_before(index, value);
                     let v = self.operand(value);
+                    let h = self.expr(obj);
                     let addr = self.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                     self.release_key(index, value, k);
                     (addr, v)
                 } else {
-                    let h = self.expr(obj);
                     let i = self.expr(index);
                     let v = self.operand(value);
+                    let h = self.expr(obj);
                     (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
@@ -1051,6 +1073,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1127,6 +1150,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1512,6 +1536,7 @@ impl FnLower<'_> {
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1589,8 +1614,41 @@ impl FnLower<'_> {
     }
 
     /// A key as a 64-bit integer, for the runtime.
+    /// Computes, from left to right, the indexes and keys that lead to `place`. Their code may change or free what
+    /// contains the place, so the containers are only read when every one of them has its value.
+    fn settle(&mut self, place: &TExpr) {
+        match &place.kind {
+            TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Deref(o) => self.settle(o),
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) | TKind::KeyAt(o, i) => {
+                self.settle(o);
+                let v = self.operand(i);
+                self.settled.insert(&**i, v);
+            }
+            _ => {}
+        }
+    }
+
+    /// The same, and then `arg`, that says where in `place` or what goes there.
+    fn settle_with(&mut self, place: &TExpr, arg: &TExpr) {
+        let mark = self.held.len();
+        self.settle(place);
+        let v = self.operand(arg);
+        self.settled.insert(arg, v);
+        self.held.truncate(mark);
+    }
+
+    fn unsettled(&self, arg: &TExpr) -> bool {
+        !self.settled.contains_key(&(arg as *const TExpr)) && disturbs(arg)
+    }
+
+    /// An index, a key or a value, that may have been computed before.
+    fn index(&mut self, i: &TExpr) -> Value {
+        let known = self.settled.remove(&(i as *const TExpr));
+        known.unwrap_or_else(|| self.expr(i))
+    }
+
     fn key(&mut self, k: &TExpr) -> (Value, Value) {
-        let v = self.expr(k);
+        let v = self.index(k);
         let raw = self.raw_key(k, &v);
         (v, raw)
     }
@@ -1897,7 +1955,7 @@ impl FnLower<'_> {
 
     fn element(&mut self, list: &TExpr, index: &TExpr) -> Value {
         let h = self.expr(list);
-        let i = self.expr(index);
+        let i = self.index(index);
         self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
     }
 
@@ -2390,9 +2448,15 @@ impl FnLower<'_> {
                 self.held.pop();
                 h
             }
+            TKind::Index(object, index) | TKind::IndexAddr(object, index) | TKind::KeyAt(object, index) | TKind::Remove(object, index)
+                if self.unsettled(index) =>
+            {
+                self.settle_with(object, index);
+                self.expr(e)
+            }
             TKind::Index(object, index) if object.ty == Type::Bytes => {
                 let h = self.expr(object);
-                let i = self.expr(index);
+                let i = self.index(index);
                 self.rt("fogu_bytes_get", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
             }
             TKind::Index(list, index) => {
@@ -2421,12 +2485,22 @@ impl FnLower<'_> {
                 self.held.pop();
                 h
             }
+            TKind::MapGet(map, k, default) if self.unsettled(k) || self.unsettled(default) => {
+                let mark = self.held.len();
+                self.settle(map);
+                for arg in [k, default] {
+                    let v = self.operand(arg);
+                    self.settled.insert(&**arg, v);
+                }
+                self.held.truncate(mark);
+                self.expr(e)
+            }
             TKind::MapGet(map, k, default) => {
                 let h = self.expr(map);
                 let (kv, raw) = self.key(k);
                 let addr = self.rt("fogu_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                 self.release(k, kv);
-                let other = self.expr(default);
+                let other = self.index(default);
                 let slot = self.slot(ir_ty(e.ty), "$get");
                 let found = self.cmp(CmpKind::Ne, Ty::I64, addr.clone(), Value::ConstInt(0, Ty::I64));
                 let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
@@ -2484,13 +2558,17 @@ impl FnLower<'_> {
             }
             TKind::KeyAt(map, i) => {
                 let h = self.expr(map);
-                let i = self.expr(i);
+                let i = self.index(i);
                 let Type::Map(key, _) = map.ty else { unreachable!("checked: a map") };
                 self.map_key(h, *key, i)
             }
+            TKind::Push(object, value) | TKind::Contains(object, value) if self.unsettled(value) => {
+                self.settle_with(object, value);
+                self.expr(e)
+            }
             TKind::Push(object, value) if object.ty == Type::Bytes => {
                 let h = self.expr(object);
-                let v = self.expr(value);
+                let v = self.index(value);
                 if value.ty == Type::Int {
                     self.rt("fogu_bytes_push", &[Ty::I64, Ty::I64], Ty::Unit, vec![h, v]);
                 } else {
@@ -2502,7 +2580,7 @@ impl FnLower<'_> {
             }
             TKind::Push(list, value) => {
                 let h = self.expr(list);
-                let v = self.expr(value);
+                let v = self.index(value);
                 let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![h]);
                 self.poke(value.ty, addr, v);
                 Value::Unit
@@ -2521,7 +2599,7 @@ impl FnLower<'_> {
             }
             TKind::Contains(list, value) => {
                 let h = self.expr(list);
-                let v = self.expr(value);
+                let v = self.index(value);
                 let elem = list.ty.element().expect("checked: a list");
                 let r = self.contains(h, elem, v.clone());
                 self.release(value, v);

@@ -1,0 +1,27 @@
+// the code of an index, a key or a value changes, or frees, the container that it is for: the indexes and the
+// value are computed first, from left to right, and the containers are only read then (never freed memory)
+fn swap(l: &mut list<list<int>>): int { l[0] = [7, 8, 9]; return 2 }
+fn cut(l: &mut list<list<int>>): int { l.pop(); return 0 }
+fn put(m: &mut map<str, list<int>>, k: str): String { m[k] = [40, 50]; return String(k) }
+fn step(name: str, n: int): int { print(name); return n }
+fn main() {
+    let l = [[1, 2, 3], [4, 5, 6]]
+    print(l[0][swap(&mut l)], l[0][1])
+    let r = &l[0][swap(&mut l)]
+    print(*r)
+    print([[1], [2]][step("a", 1)][step("b", 0)])
+    l[step("c", 1)][step("d", 0)] = step("e", 3)
+    print(l[cut(&mut l)].len(), l.len())
+
+    let m: map<str, list<int>> = {"key": [1, 2]}
+    print(m["key"][put(&mut m, "key").len() - 2])
+
+    let nested: list<map<str, int>> = [{"abc": 1}]
+    fn fresh(k: str): String { nested[0] = {"abc": 5, "x": 6}; return String(k) }
+    print(nested[0][fresh("abc")])
+
+    let lines = ["one"]
+    fn flush(): String { lines = [String(lines[0])]; return "two" }
+    lines.push(flush())
+    print(lines.join(","))
+}

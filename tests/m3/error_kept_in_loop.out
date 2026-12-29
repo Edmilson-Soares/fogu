@@ -1,0 +1,6 @@
+failed: error: record 0
+failed: error: record 2
+value 2
+nil error: record 2
+error: record 4
+[record 0, record 2]
