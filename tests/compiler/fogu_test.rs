@@ -84,6 +84,7 @@ fn every_failure_says_why_and_where() {
           at a.test.fg:4
   FAIL  test_runtime
         error: index 5 out of bounds (length 1)
+          at a.test.fg:29
 
 0 passed, 14 failed";
     assert_eq!(clean(&o), expected);

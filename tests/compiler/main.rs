@@ -122,16 +122,21 @@ impl Native {
     pub fn add(&mut self, src: &str, c: &Config) -> usize {
         let n = self.objects.len();
         let mut m = compile(src, &c.passes);
-        // the functions of each program (`main` included) get names of their own
+        fogu::driver::check_once(&mut m, &c.passes, c.opt).unwrap_or_else(|e| panic!("{c:?}: {e}\n{src}"));
+        // the functions of each program get names of their own; `main` later, as it is the only one that others can call
         for f in &mut m.funcs {
-            if !f.external {
+            if !f.external && f.name != "main" {
                 f.name = format!("p{n}_{}", f.name);
             } else if let Some(task) = f.name.strip_prefix("__fogu_fnaddr.") {
                 f.name = format!("__fogu_fnaddr.p{n}_{task}");
             }
         }
         let object = self.dir.path(&format!("p{n}.o"));
-        fogu::driver::with_llvm_for(&m, c.opt, fogu::driver::toolchain::find().unwrap().triple, |m, machine| fogu::codegen::llvm::write_object(m, machine, &object))
+        fogu::driver::with_llvm_for(&m, c.opt, fogu::driver::toolchain::find().unwrap().triple, |m, machine| {
+            let main = format!("fogu_p{n}_main");
+            m.get_function("main").expect("a program has it").as_global_value().set_name(&main);
+            fogu::codegen::llvm::write_object(m, machine, &object)
+        })
             .unwrap_or_else(|e| panic!("{c:?}: {e}\n{src}"));
         self.objects.push(object);
         n
