@@ -24,7 +24,7 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 ## How stable each module is
 
-In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
+In every 0.9.x the functions of this page keep their name, their types and their meaning, but for the [experimental modules](#experimental-modules); only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
 
 | Module | What it does not have | What may change in a later 0.9.x |
 |---|---|---|
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:zip` `fogu:excel` `fogu:image` `fogu:plot` `fogu:types` `fogu:socketio` `fogu:webview` `fogu:webrtc` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:toml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -44,6 +44,12 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:test` | `expect` for durations, mocks, coverage | matchers are added |
 | `fogu:time` | named zones (`America/Sao_Paulo`) | — |
 | `fogu:tls` | the newest one: its functions had less use than the others. It does not look at the `keyUsage` of a server certificate | the options |
+
+### Experimental modules
+
+These 16 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:cron`, `fogu:shell`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
+
+They work and have tests, but no program outside the project has used them yet. A later 0.9.x may change the name, the types or the meaning of their functions, and its notes will say so. If a program depends on one, keep to one version of Fogu until you have read the notes of the next.
 
 ## How a module is made
 
@@ -967,6 +973,8 @@ Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its k
 
 ## `fogu:json5`
 
+*Experimental: it may change in a later 0.9.x.*
+
 JSON for the files that people write: comments, a comma at the end, keys without quotes, texts between `'` and in several lines, `0x1F`, `.5`, `+1`, `Infinity` and `NaN` ([JSON5](https://spec.json5.org)).
 
 ```
@@ -998,6 +1006,8 @@ The value is the `Json` of `fogu:json`, with its paths and its methods.
 Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `json5.read(path)` and `json5.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`.
 
 ## `fogu:yaml`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as yaml from "fogu:yaml"
@@ -1039,6 +1049,8 @@ Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its k
 
 ## `fogu:cron`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as cron from "fogu:cron"
 import * as time from "fogu:time"
@@ -1072,6 +1084,8 @@ fn main() {
 
 ## `fogu:xml`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as xml from "fogu:xml"
 
@@ -1103,6 +1117,8 @@ pt 1 Olá & adeus
 - Comments and processing instructions are left out. Prefixes stay in the names (`x:id`), and their addresses are not looked up. The text is UTF-8, whatever its declaration says.
 
 ## `fogu:markdown`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as markdown from "fogu:markdown"
@@ -1141,6 +1157,8 @@ Notes
 - The block on top is YAML between `---`, or TOML between `+++`. The other functions leave it out.
 
 ## `fogu:html`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as html from "fogu:html"
@@ -1186,6 +1204,8 @@ Second /b
 
 ## `fogu:shell`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as shell from "fogu:shell"
 
@@ -1221,6 +1241,8 @@ false 3
 - A command ends before the next one of its pipe starts, and its output stays in memory in between: a command that never ends, as `yes`, needs a `timeout`.
 
 ## `fogu:security`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as security from "fogu:security"
@@ -1264,6 +1286,8 @@ true
 
 ## `fogu:zip`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as fs from "fogu:fs"
 import * as zip from "fogu:zip"
@@ -1300,6 +1324,8 @@ two
 
 ## `fogu:excel`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as excel from "fogu:excel"
 import * as json from "fogu:json"
@@ -1331,6 +1357,8 @@ Pão
 - An int with more than 53 bits is written as text, because Excel would round it.
 
 ## `fogu:image`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as image from "fogu:image"
@@ -1371,6 +1399,8 @@ fn main() {
 
 ## `fogu:plot`
 
+*Experimental: it may change in a later 0.9.x.*
+
 ```
 import * as plot from "fogu:plot"
 
@@ -1402,6 +1432,8 @@ fn main() {
 - A value that is not finite is not drawn. A histogram does not take one.
 
 ## `fogu:types`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as json from "fogu:json"
@@ -1440,6 +1472,8 @@ error: types: name: needs 1 character or more, and has 0; age: is a text, and no
 - `email()` and `url()` only see the form.
 
 ## `fogu:socketio`
+
+*Experimental: it may change in a later 0.9.x.*
 
 ```
 import * as http from "fogu:http"
@@ -1492,6 +1526,8 @@ fn main() {
 
 ## `fogu:webview`
 
+*Experimental: it may change in a later 0.9.x.*
+
 A browser that the program drives: pages that need JavaScript, what they show, clicks, images and PDF. It uses the Chrome, Edge or Chromium of the system, and the language brings none: `find()` says which one there is.
 
 ```ts
@@ -1533,6 +1569,8 @@ fn main() {
 - One task uses a page at a time. It is a tool to read and test pages, and not a window for an application.
 
 ## `fogu:webrtc`
+
+*Experimental: it may change in a later 0.9.x.*
 
 Channels of data straight between two programs, or a program and a browser, also when each one is behind a router. There is no sound nor image. The two sides first have to exchange a description, by any way that they have; two ways are here: a room in a WebSocket, and a request of HTTP.
 
