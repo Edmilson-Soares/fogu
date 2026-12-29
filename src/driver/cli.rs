@@ -513,7 +513,10 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
 
 fn emit_text(opts: &Opts, text: String) -> Result<u8, String> {
     match &opts.output {
-        Some(p) => std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?,
+        Some(p) => {
+            not_a_source(p, &opts.input)?;
+            std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?
+        }
         None => print!("{text}"),
     }
     Ok(0)
@@ -617,6 +620,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         (_, "asm") | (_, "obj") => {
             let ext = if opts.emit == "asm" { "s" } else { "o" };
             let out = opts.output.clone().unwrap_or_else(|| opts.input.with_extension(ext));
+            not_a_source(&out, &opts.input)?;
             with_llvm_for(&module, opts.opt, triple, |m, mc| {
                 if ext == "s" { llvm::write_asm(m, mc, &out) } else { llvm::write_object(m, mc, &out) }
             })?;
@@ -636,6 +640,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("build", "exe") if !opts.run => {
             let out = executable_name_for(opts.output.clone().unwrap_or_else(|| opts.input.with_extension("")), opts.target);
+            not_a_source(&out, &opts.input)?;
             let system = opts.target.map_or(super::target::host(), |t| t.system);
             super::app::note_if_ignored(super::app::project_of(Some(&opts.input))?.as_ref(), system);
             build_executable_for(&module, opts.opt, opts.target, Some(&opts.input), &out)?;
@@ -647,6 +652,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
             // in a project, or with `-o`, the executable stays; that of a single file is only for now
             if let Some(out) = &opts.output {
                 let exe = executable_name_for(out.clone(), None);
+                not_a_source(&exe, &opts.input)?;
                 build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe)?;
                 // a name without a folder would be looked for in the PATH
                 let exe = std::path::absolute(&exe).map_err(|e| e.to_string())?;
@@ -662,6 +668,14 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         (cmd, emit) => Err(format!("unsupported combination: `{cmd}` with `--emit {emit}`")),
     }
+}
+
+/// What is built does not take the place of a source.
+fn not_a_source(out: &Path, input: &Path) -> Result<(), String> {
+    if out.extension().is_some_and(|e| e == "fg") || super::same_file(out, input) {
+        return Err(format!("the output '{}' would replace a source file: give another name with -o", out.display()));
+    }
+    Ok(())
 }
 
 /// Written as a path, and not as a name.

@@ -26,6 +26,73 @@ use inkwell::targets::TargetMachine;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Changes a file of the user: whole, or not at all. The new text goes to a file beside it, which then takes its
+/// name; if something fails, as with a full disk, the file stays as it was.
+pub(crate) fn replace_file(file: &Path, text: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // what a link points to is what changes
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let new = target.with_file_name(format!(".{name}.{}.fogu-tmp", std::process::id()));
+    // a file that cannot be changed says so, and not only its folder
+    if target.exists() {
+        std::fs::OpenOptions::new().write(true).open(&target)?;
+    }
+    let beside = std::fs::OpenOptions::new().write(true).create_new(true).open(&new);
+    if beside.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) && target.exists() {
+        // a folder where nothing can be created: the file itself is all there is
+        return std::fs::write(&target, text);
+    }
+    let mut out = beside?;
+    let written = (|| {
+        out.write_all(text)?;
+        out.sync_all()?;
+        if let Ok(old) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&new, old.permissions())?;
+        }
+        std::fs::rename(&new, &target)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written
+}
+
+/// Are they one file, also by a link or by a name that only differs in case?
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    if let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+        use std::os::unix::fs::MetadataExt;
+        return (a.dev(), a.ino()) == (b.dev(), b.ino());
+    }
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// A new folder that only this build uses, for what goes to the linker. It ends with all that it has.
+struct Work(PathBuf);
+impl Work {
+    fn new() -> Result<Work, String> {
+        for n in 0..1000 {
+            let folder = std::env::temp_dir().join(format!("fogu-build-{}-{n}", std::process::id()));
+            let mut new = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+            match new.create(&folder) {
+                Ok(()) => return Ok(Work(folder)),
+                // of another build of this process, or one that was left behind
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: {e}", folder.display())),
+            }
+        }
+        Err("could not make a temporary folder".into())
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Verifies the Fogu IR; an error here is a defect in the compiler, not in the program.
 pub fn check_ir(ir: &ir::Module, stage: &str) -> Result<(), String> {
     ir::verify::verify(ir)
@@ -201,9 +268,12 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let mut native = input.map_or(Ok(Vec::new()), |i| native::for_program(ir, i, &compiler, target))?;
     let (system, arch) = target.map_or((target::host(), std::env::consts::ARCH), |t| (t.system, t.arch));
     // only for Windows: the other executables do not change
-    let resources = app::file(&resources, system, arch, &compiler, out)?;
+    let work = Work::new()?;
+    // the names say nothing of the program: the same source always gives the same executable
+    let part = work.0.join("program");
+    let resources = app::file(&resources, system, arch, &compiler, &part)?;
     native.extend(resources.iter().map(|(file, _)| file.display().to_string()));
-    let obj = out.with_extension("o");
+    let obj = part.with_extension("o");
     let tls = with_llvm_for(ir, opt, compiler.triple, |m, machine| {
         // `fogu:http` can do more than the program asks of it. A library of `[link]` can call by its name any
         // function that has one that C can write, so with one those stay
@@ -216,18 +286,13 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
         for (name, content) in prebuilt::files(compiler.prebuilt(), tls)? {
-            files.push((out.with_extension(name), content));
+            files.push((part.with_extension(name), content));
         }
     }
     let all = || files.iter().chain(&resources);
     let written = all().try_for_each(|(file, content)| std::fs::write(file, content).map_err(|e| format!("{}: {e}", file.display())));
     let runtime: Vec<_> = files.iter().map(|(file, _)| file.clone()).collect();
-    let result = written.and_then(|_| compiler.link_with(&obj, &runtime, &native, out));
-    let _ = std::fs::remove_file(&obj);
-    for (file, _) in all() {
-        let _ = std::fs::remove_file(file);
-    }
-    result
+    written.and_then(|_| compiler.link_with(&obj, &runtime, &native, out))
 }
 
 /// `canonicalize`, without the `\\?\` that Windows puts before the drive and few programs accept.

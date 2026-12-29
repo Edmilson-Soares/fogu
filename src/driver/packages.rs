@@ -305,7 +305,7 @@ fn write_lock(root: &Path, lock: &Lock) -> Result<(), String> {
     let file = root.join(LOCK);
     let packages = Json::Object(lock.iter().map(|(name, l)| (name.clone(), l.json())).collect());
     let json = object([("lockfileVersion", Json::Number("1".into())), ("packages", packages)]);
-    std::fs::write(&file, json.pretty()).map_err(|e| format!("{}: {e}", file.display()))
+    super::replace_file(&file, json.pretty().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -1317,7 +1317,7 @@ fn report(old: &Lock, new: &Lock) {
 fn save(p: &Open, changed: bool, old: &Lock, new: &Lock) -> Result<(), String> {
     if changed {
         let file = p.root.join(MANIFEST);
-        std::fs::create_dir_all(&p.root).and_then(|_| std::fs::write(&file, p.manifest.pretty())).map_err(|e| format!("{}: {e}", file.display()))?;
+        std::fs::create_dir_all(&p.root).and_then(|_| super::replace_file(&file, p.manifest.pretty().as_bytes())).map_err(|e| format!("{}: {e}", file.display()))?;
     }
     if old != new {
         write_lock(&p.root, new)?;

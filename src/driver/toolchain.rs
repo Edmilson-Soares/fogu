@@ -142,7 +142,7 @@ impl Toolchain {
             }
             // without the parts that the program does not use, nor the debug information of Rust
             command.args(match self.system {
-                System::MacOs => &["-Wl,-dead_strip"][..],
+                System::MacOs => &["-Wl,-dead_strip", "-Wl,-S"][..],
                 System::Windows if msvc => &["-Wl,/OPT:REF"],
                 System::Linux | System::Windows => &["-Wl,--gc-sections", "-Wl,-S"],
             });

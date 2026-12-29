@@ -201,6 +201,9 @@ fn string(s: &str, quote: char, base: usize, nesting: usize) -> Result<(Tok, usi
                 }
                 _ => return Err(err("unknown escape sequence")),
             });
+        } else if c == '\r' && it.peek().map(|x| x.1) == Some('\n') {
+            // the end of a line is one character, also in a file with those of Windows: a text does not change
+            // when git or an editor converts the file
         } else if quote == '`' && c == '$' && it.peek().map(|x| x.1) == Some('{') {
             it.next();
             let from = i + 2;
