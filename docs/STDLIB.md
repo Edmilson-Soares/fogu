@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `sync` `time` `tls` `toml` `types` `webrtc` `websocket` `webview` `xml` `yaml` `zip` |
+| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `ssh` `sync` `time` `tls` `toml` `types` `webrtc` `websocket` `webview` `xml` `yaml` `zip` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -47,7 +47,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 
 ### Experimental modules
 
-These 17 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:embedded`, `fogu:cron`, `fogu:shell`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
+These 18 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:embedded`, `fogu:cron`, `fogu:shell`, `fogu:ssh`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
 
 They work and have tests, but no program outside the project has used them yet. A later 0.9.x may change the name, the types or the meaning of their functions, and its notes will say so. If a program depends on one, keep to one version of Fogu until you have read the notes of the next.
 
@@ -1289,6 +1289,54 @@ false 3
 - These commands are inside, the same on Windows: `echo cat ls pwd cd mkdir rm cp mv touch grep head tail wc sort uniq cut tr tee basename dirname which env export true false exit sleep seq`. They have the usual options, and one that they do not know is an error. `grep` takes the patterns of `fogu:regex`. With `native = false`, those of the system are used.
 - `rm` never removes the root of the disk, the folder of the user, the current folder, or a folder that has one of them inside.
 - A command ends before the next one of its pipe starts, and its output stays in memory in between: a command that never ends, as `yes`, needs a `timeout`.
+
+## `fogu:ssh`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as ssh from "fogu:ssh"
+
+fn main() {
+    let o = new ssh.Options()
+    o.key = "~/.ssh/id_ed25519"
+    const s = ssh.connect("deploy@example.com", o)?
+
+    const r = s.run("uname -s; exit 3")?
+    print(r.ok(), r.code, r.stdout.trim())          // false 3 Linux
+
+    s.upload("dist/app", "/opt/app/app")?
+    s.download("/var/log/app.log", "app.log")?
+
+    const db = s.forward(0, "localhost", 5432)?     // the database of that computer, here
+    print("127.0.0.1:" + String(db.port), db.isOpen())
+    db.close()
+}
+```
+
+| | |
+|---|---|
+| `ssh.connect(target, options?)` | `(Ssh, error)`. The target is `"user@host:port"`; an IPv6 address with a port goes in `[ ]`. It connects once, to know that the host, the user and the key are good |
+| `s.run(command, options?)` | `(Output, error)`: `code`, `stdout`, `stderr` and `ok()`. A code that is not 0 is not an error; what stops the connection is |
+| `s.runBytes(command, options?)` | the same, for an output that may not be text |
+| `s.upload(from, to)`, `s.download(from, to)` | a file, or a folder with what it has. As with `cp -r`, if the destination is a folder that exists it goes inside, with its name |
+| `s.forward(port, host, hostPort, bind?)` | `(Tunnel, error)`: a port of this computer that leads to `host:hostPort`, as the other one sees it |
+| `s.reverse(port, host, hostPort, bind?)` | `(Tunnel, error)`: a port of the other computer that leads to `host:hostPort`, as this one sees it |
+| `t.port` `t.target` `t.isOpen()` `t.close()` | the port where the tunnel listens (with 0, a free one was chosen), and where it leads |
+| `ssh.quote(text)` | the text as one word of a command, for a Unix shell |
+
+- `Options`: `user`, `port`, `key` (the file of a private key; then no other is tried), `knownHosts`, `config` (another file than `~/.ssh/config`; `"none"` reads no file), `jump` (through this host, as `"user@host:port"`), `jumpKey`, `timeout` (milliseconds to connect, 10000) and `program` (where `ssh` is). `RunOptions`: `input` and `timeout`.
+- **It needs the OpenSSH client** (`ssh`, and `sftp` for the copies). macOS, Windows 10 and most Linux systems have it. Its keys, its agent and `~/.ssh/config` are used.
+- **A host that is not in `known_hosts`, or whose key changed, is always refused**, with the code `HOST_KEY`: there is no option to accept it. Connect once with `ssh` in a terminal, or put there a key that you checked.
+- Nothing asks in the terminal. **There is no password**: use a key; one with a passphrase, through the agent. OpenSSH has no safe way to receive a password from a program.
+- `run` takes one line, that the shell of the other computer reads. **A text from outside goes through `quote`**: `s.run("ls -- " + ssh.quote(name))?`. `quote` is not for a Windows server.
+- The code 255 is always an error, because `ssh` uses it to say that the connection failed: a command that ends with 255 is not told apart.
+- After its `timeout`, `run` stops waiting, with `TIMED_OUT`; the command may go on in the other computer.
+- Each `run`, each copy and each tunnel is a connection of its own, so an `Ssh` has nothing to close. The other tasks go on while one waits.
+- A tunnel ends with `close()`, or when the program ends, however it ends. Leaving the variable does not close it. If the connection is lost, `isOpen()` is false, and it does not connect again.
+- A tunnel listens on 127.0.0.1; `"*"` in `bind` is every address. For `reverse`, the server decides (`GatewayPorts`).
+- Codes: `HOST_KEY`, `NOT_AUTHENTICATED`, `NOT_VALID` (an argument that was refused, such as a host that begins with `-`), `SSH` (anything else that `ssh` said), and [those of files and network](#the-codes-of-errors).
+- Not here: a shell that stays open, a terminal (`pty`), and mounting a folder. Fogu 0.8 had them.
 
 ## `fogu:security`
 

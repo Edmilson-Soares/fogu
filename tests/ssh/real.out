@@ -1,0 +1,31 @@
+false 3 out err
+it's $HOME; `x` "q" *
+[a, b]
+610062
+true
+SSH
+TIMED_OUT
+220000
+true
+unknown HOST_KEY
+changed HOST_KEY
+key NOT_AUTHENTICATED
+no key NOT_FOUND
+user NOT_AUTHENTICATED
+true
+CONNECTION_REFUSED
+content
+content true
+true true
+true true
+NOT_FOUND NOT_FOUND NOT_FOUND
+far
+content
+true
+true true SSH-2.0-
+ADDRESS_IN_USE
+false
+CONNECTION_REFUSED
+true SSH-2.0-
+true echo hi
+true

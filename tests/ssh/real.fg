@@ -1,0 +1,155 @@
+// `fogu:ssh` with a real server: see scripts/ssh.sh, which makes it, its keys and the variables.
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+import * as ssh from "fogu:ssh"
+import * as tcp from "fogu:net/tcp"
+import { sleep, now } from "fogu:time"
+
+const dir = process.env("SSH_TEST_DIR") ?? ""
+const port = int(process.env("SSH_TEST_PORT") ?? "0")
+const second = int(process.env("SSH_TEST_SECOND") ?? "0")
+let turns = 0
+
+fn options(): ssh.Options {
+    let o = new ssh.Options()
+    o.key = dir + "/mine"
+    o.knownHosts = dir + "/known"
+    o.config = "none"
+    return o
+}
+
+fn refused(what: str, o: ssh.Options) {
+    const _, e = ssh.connect("127.0.0.1:" + String(port), o)
+    print(what, e != nil ? e.code : "accepted")
+}
+
+fn other(stop: chan<bool>) {
+    while true {
+        select {
+            case <-stop: return
+            case <-timeout(5): turns += 1
+        }
+    }
+}
+
+fn echo(server: tcp.Server) {
+    const c, e = server.accept()
+    server.close()
+    if e != nil { return }
+    const line, _ = c.readLine()
+    const _, lost = c.write("echo " + (line ?? "nothing") + "\n")
+    if lost != nil { print(lost) }
+    c.close()
+}
+
+fn banner(at: int): (String, error) {
+    const c = tcp.connect("127.0.0.1:" + String(at))?
+    const line = c.readLine()?
+    c.close()
+    return (line ?? "").slice(0, 8), nil
+}
+
+fn main() {
+    const s = ssh.connect("127.0.0.1:" + String(port), options())?
+
+    // commands
+    const r = s.run("echo out; echo err >&2; exit 3")?
+    print(r.ok(), r.code, r.stdout.trim(), r.stderr.trim())
+    print(s.run("echo " + ssh.quote("it's $HOME; `x` \"q\" *"))?.stdout.trim())
+    let given = new ssh.RunOptions()
+    given.input = "b\na\n"
+    print(s.run("sort", given)?.stdout.lines())
+    print(s.runBytes("printf 'a\\000b'")?.stdout.hex())
+    // a command that looks like an option is a command
+    print(s.run("-oProxyCommand=false")?.code != 0)
+    const _, e255 = s.run("exit 255")
+    print(e255 != nil ? e255.code : "no error")
+    let short = new ssh.RunOptions()
+    short.timeout = 300
+    const _, late = s.run("sleep 20", short)
+    print(late != nil ? late.code : "no error")
+    // more than a pipe holds
+    print(s.run("i=0; while [ $i -lt 20000 ]; do echo 0123456789; i=$((i+1)); done")?.stdout.len())
+
+    // the other tasks go on
+    const stop = chan<bool>(1)
+    fg other(stop)
+    s.run("sleep 0.3")?
+    stop <- true
+    print(turns > 10)
+
+    // who is not known, or changed, or has another key
+    let o = options(); o.knownHosts = dir + "/none"; refused("unknown", o)
+    o = options(); o.knownHosts = dir + "/changed"; refused("changed", o)
+    o = options(); o.key = dir + "/wrong"; refused("key", o)
+    o = options(); o.key = dir + "/missing"; refused("no key", o)
+    o = options(); o.user = "nobody-of-this-name"; refused("user", o)
+    print(fs.readText(dir + "/none")? == "")
+    const _, closed = ssh.connect("127.0.0.1:1", options())
+    print(closed != nil ? closed.code : "accepted")
+
+    // copies, with names that a shell or a pattern would change
+    const name = "a [1]*?'\"\\ $x é.txt"
+    const here = process.cwd()
+    fs.writeText(name, "content\n")?
+    fs.writeText("a 1zz'\"\\ $x é.txt", "of the pattern\n")?
+    fs.mkdir("there")?
+    s.upload(name, here + "/there/" + name)?
+    print(fs.readText("there/" + name)?.trim())
+    s.upload(name, here + "/there/second")?
+    s.download(here + "/there/" + name, "back " + name)?
+    print(fs.readText("back " + name)?.trim(), fs.exists("there/second"))
+    fs.mkdir("tree")?
+    fs.mkdir("tree/in")?
+    fs.writeText("tree/in/x", "x")?
+    s.upload("tree", here + "/there/made")?       // it does not exist: the content
+    s.upload("tree", here + "/there")?            // it exists: inside
+    print(fs.exists("there/made/in/x"), fs.exists("there/tree/in/x"))
+    s.download(here + "/there/made", "got")?
+    s.download(here + "/there/made", "there/tree")?
+    print(fs.exists("got/in/x"), fs.exists("there/tree/made/in/x"))
+    const _, e1 = s.download(here + "/nothing", "x")
+    const _, e2 = s.upload("nothing", "x")
+    const _, e3 = s.upload(name, here + "/no/folder")
+    print(e1 != nil ? e1.code : "copied", e2 != nil ? e2.code : "copied", e3 != nil ? e3.code : "copied")
+
+    // through the first host to the second
+    let through = options()
+    through.jump = "127.0.0.1:" + String(port)
+    const far = ssh.connect("127.0.0.1:" + String(second), through)?
+    print(far.run("echo far")?.stdout.trim())
+    far.download(here + "/there/second", "far")?
+    print(fs.readText("far")?.trim())
+    through = options()
+    through.jump = "127.0.0.1:" + String(port)
+    through.jumpKey = dir + "/wrong"
+    const _, jumped = ssh.connect("127.0.0.1:" + String(second), through)
+    print(jumped != nil)
+
+    // tunnels
+    const t = s.forward(0, "127.0.0.1", port)?
+    print(t.port > 0, t.isOpen(), banner(t.port)?)
+    const _, busy = s.forward(t.port, "127.0.0.1", port)
+    print(busy != nil ? busy.code : "opened")
+    t.close()
+    print(t.isOpen())
+    const _, gone = tcp.connect("127.0.0.1:" + String(t.port))
+    print(gone != nil ? gone.code : "connected")
+    t.close()
+    const again = s.forward(t.port, "127.0.0.1", port)?     // the port is free
+    print(again.port == t.port, banner(again.port)?)
+    again.close()
+
+    const server = tcp.server("127.0.0.1:0")?
+    const address = server.addr()
+    const own = int(address.slice(address.last_index_of(":") + 1))
+    fg echo(server)
+    const back = s.reverse(0, "127.0.0.1", own)?
+    const c = tcp.connect("127.0.0.1:" + String(back.port))?
+    c.write("hi\n")?
+    print(back.port != own, c.readLine()? ?? "")
+    c.close()
+    const _, taken = s.reverse(port, "127.0.0.1", own)
+    print(taken != nil)
+    back.close()
+}
