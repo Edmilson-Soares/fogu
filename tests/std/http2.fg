@@ -4,6 +4,8 @@ import * as json from "fogu:json"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 
+let slow = 0 // how many requests of /slow have begun
+
 fn routes(app: &http.Server) {
     app.get("/v", fn(req) { return http.text(req.version + " " + (req.header("host") ?? "").slice(0, 9)), nil })
     app.get("/users/:id", fn(req) { return http.text(req.params["id"] + " " + req.query.get("q", "")), nil })
@@ -14,6 +16,7 @@ fn routes(app: &http.Server) {
     })
     app.get("/big", fn(req) { return http.text("0123456789".repeat(300000)), nil })
     app.get("/slow", fn(req) {
+        slow += 1
         time.sleep(200)
         return http.text("slow"), nil
     })
@@ -106,10 +109,14 @@ fn main() {
     print(<-first)
     one.close()
 
-    // closing waits for what is being answered
+    // closing waits for what is being answered. A request that has not begun is refused, so the eight begin first
+    slow = 0
     const ch = chan<String>(8)
     for i in 0..8 { fg ask(String(base), String("/slow"), ch) }
-    time.sleep(100)
+    for _ in 0..1000 {
+        if slow == 8 { break }
+        time.sleep(5)
+    }
     app.close()
     let good = 0
     for i in 0..8 { if (<-ch ?? "") == "HTTP/2 slow" { good += 1 } }
