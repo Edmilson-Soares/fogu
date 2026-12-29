@@ -103,3 +103,26 @@ fn an_output_that_is_not_written_is_an_error() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// The lines of a log that cannot be written to its file do not stop the program, and who runs it is told once.
+#[cfg(unix)]
+#[test]
+fn a_log_that_is_not_written_is_told_once() {
+    let folder = std::env::temp_dir().join(format!("fogu-lost-log-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("log.fg");
+    let source = "import * as log from \"fogu:log\"
+import { args } from \"fogu:process\"
+fn main() {
+    log.setOutput(args[0])?
+    for i in 0..3 { log.info(`line ${i}`) }
+    print(\"end\")
+}";
+    std::fs::write(&file, source).unwrap();
+    let script = format!("ulimit -f 0; trap '' XFSZ; exec '{}' '{}' '{}/lines.log'", env!("CARGO_BIN_EXE_fogu"), file.display(), folder.display());
+    let o = std::process::Command::new("sh").arg("-c").arg(script).output().unwrap();
+    let errors = String::from_utf8_lossy(&o.stderr);
+    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "end\n"), "{errors}");
+    assert_eq!(errors.matches("fogu:log: lines are being lost").count(), 1, "{errors}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
