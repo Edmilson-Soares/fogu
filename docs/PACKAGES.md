@@ -8,6 +8,7 @@
 fogu new hello          # fogu.json, main.fg and .gitignore, in a new folder
 fogu new --lib greet    # a library: lib.fg, with exports and no main, and lib.test.fg
 fogu init [-y] [--lib]  # the same in the current folder; keeps the files that exist
+fogu --i c,rust         # code in other languages, in the project of this folder; also with new and init
 ```
 
 In a terminal, `fogu init` asks for the name and the entry file; with `-y` it does not.
@@ -165,6 +166,14 @@ import * as extra from "greet/src/extra" // another file of the package
 Names with `-` are fine in an import (`from "my-lib"`). A file of a package cannot import by path anything outside it.
 
 ## Code in C, Rust, Zig, Go and other languages
+
+`fogu --i <languages>` prepares a project for them: `c`, `rust`, `go` and `zig`, one or several with a comma between them. It also works when the project is created (`fogu new app --i rust`, `fogu init --i c`), and `fogu init --i c` in a folder that is already a project does the same as `fogu --i c`. For each language it writes:
+
+- `native/<language>/`, with a function that adds two numbers;
+- `native/<language>.fg`, the only file that needs `unsafe`, whose function the program calls: `import * as rust from "./native/rust"` and `rust.add(2, 3)`;
+- its line of `link` in `fogu.json`.
+
+A new project already calls them in its `main.fg`. In one that exists, the command says the lines to write, and changes no file but `fogu.json`: a language that `link` already has stays as it is, and if `native/<language>` exists without that line it is an error and nothing is written. The command says each file that it creates or changes. If the tool of the language is missing in this machine, a warning says where it is.
 
 `extern fn` declares a function with the C calling convention, and `link` in `fogu.json` says which library has it:
 

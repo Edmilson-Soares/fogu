@@ -15,6 +15,7 @@ pub mod resources;
 pub(crate) mod target;
 mod env;
 mod fmt;
+mod interop;
 mod service;
 mod watch;
 pub mod toolchain;

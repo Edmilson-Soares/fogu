@@ -3,6 +3,7 @@
 //! `fogu.json` says where a program starts, so that `fogu run` needs no file; where its packages come from (see
 //! `packages`), the libraries of other languages (`link`, see `native`) and the scripts. What else it has is kept.
 
+use super::interop::{self, Language};
 use super::json::{object, Json};
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -73,7 +74,7 @@ impl Project {
 }
 
 /// `fogu new [--lib] <path>`: creates the folder and the project in it.
-pub fn create(path: &str, library: bool) -> Result<(), String> {
+pub fn create(path: &str, library: bool, languages: &[Language]) -> Result<(), String> {
     let root = Path::new(path);
     let name = root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     check_name(name)?;
@@ -81,21 +82,25 @@ pub fn create(path: &str, library: bool) -> Result<(), String> {
         return Err(format!("'{path}' already exists: use 'fogu init' inside it"));
     }
     std::fs::create_dir_all(root).map_err(|e| format!("{path}: {e}"))?;
-    write_files(root, name, if library { LIBRARY } else { ENTRY }, library)?;
+    write_files(root, name, if library { LIBRARY } else { ENTRY }, library, languages)?;
     println!("created project '{name}'\n\n    cd {path}\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
 
 /// `fogu init`: the same in the current folder, without replacing any file. In a terminal it asks for the name
 /// and the entry, except with `-y`.
-pub fn init(args: &[String]) -> Result<(), String> {
+pub fn init(args: &[String], languages: &[Language]) -> Result<(), String> {
     if args.iter().any(|a| !["-y", "--yes", "--lib"].contains(&a.as_str())) {
-        return Err("usage: fogu init [-y] [--lib] (in the folder of the project)".into());
+        return Err("usage: fogu init [-y] [--lib] [--i c,rust,go,zig] (in the folder of the project)".into());
     }
     let library = args.iter().any(|a| a == "--lib");
     let asks = std::io::stdin().is_terminal() && args.iter().all(|a| a == "--lib");
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     if root.join(MANIFEST).exists() {
+        // to have them is all that it asks for
+        if !languages.is_empty() && args.iter().all(|a| a != "--lib") {
+            return interop::add(languages);
+        }
         return Err(format!("this folder already has a {MANIFEST}"));
     }
     let mut name = file_name(&root.file_name().unwrap_or_default().to_string_lossy());
@@ -108,7 +113,12 @@ pub fn init(args: &[String]) -> Result<(), String> {
             entry = ask("entry file", &entry)?;
         }
     }
-    write_files(&root, &name, &entry, library)?;
+    interop::free(&root, languages)?;
+    let kept = root.join(&entry).exists();
+    write_files(&root, &name, &entry, library, if kept { &[] } else { languages })?;
+    if kept && !languages.is_empty() {
+        return interop::add(languages);
+    }
     println!("created project '{name}' in this folder\n\n    fogu {}", if library { "test" } else { "run" });
     Ok(())
 }
@@ -171,9 +181,11 @@ dist/
 *.db-journal
 ";
 
-fn write_files(root: &Path, name: &str, entry: &str, library: bool) -> Result<(), String> {
+fn write_files(root: &Path, name: &str, entry: &str, library: bool, languages: &[Language]) -> Result<(), String> {
     let code = if library {
         "export fn greet(name: str): String {\n    return `Hello, ${name}!`\n}\n".to_string()
+    } else if !languages.is_empty() {
+        interop::entry(name, entry, languages)
     } else {
         format!("fn main() {{\n    print(\"Hello from {name}!\")\n}}\n")
     };
@@ -201,6 +213,10 @@ fn write_files(root: &Path, name: &str, entry: &str, library: bool) -> Result<()
         std::fs::create_dir_all(dir)
             .and_then(|_| std::fs::write(&path, text))
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("created {file}");
+    }
+    if !languages.is_empty() {
+        interop::write(root, languages)?;
     }
     Ok(())
 }
