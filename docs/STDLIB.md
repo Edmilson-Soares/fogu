@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -1098,6 +1098,166 @@ pt 1 Olá & adeus
 - An error, and never another text: a name or a character that XML does not have, two attributes with the same name, more than one root, an element that does not end, more than 200 levels.
 - Nothing outside the text is read. A `DOCTYPE` is passed over, and what it declares does not exist: `&name;` is only known for `lt`, `gt`, `amp`, `quot` and `apos`, so neither an external entity nor one that grows without end does anything.
 - Comments and processing instructions are left out. Prefixes stay in the names (`x:id`), and their addresses are not looked up. The text is UTF-8, whatever its declaration says.
+
+## `fogu:markdown`
+
+```
+import * as markdown from "fogu:markdown"
+
+fn main() {
+    const text = "---\ntitle: Notes\n---\n# Hello, World!\n\nSome **bold** text.\n"
+    print(markdown.toHtml(text).trim())
+    print(markdown.toText(text))
+    for h in markdown.headings(text)? { print(h.level, h.text, h.id) }
+    print(markdown.frontmatter(text)?.meta.text("title")?)
+}
+```
+
+```
+<h1>Hello, World!</h1>
+<p>Some <strong>bold</strong> text.</p>
+Hello, World!
+
+Some bold text.
+1 Hello, World! hello-world
+Notes
+```
+
+| | |
+|---|---|
+| `markdown.toHtml(text, options?)` | `String` |
+| `markdown.toText(text)` | `String`, without the marks |
+| `markdown.parse(text)` | `(json.Json, error)`: the blocks, an array of objects with `type` and `children` |
+| `markdown.headings(text)` | `(list<Heading>, error)`: `level`, `text` and `id`, its anchor |
+| `markdown.toc(text, from = 1, to = 6)` | `String`: a list in Markdown with links to the headings of those levels |
+| `markdown.slug(text)` | the anchor of a heading, as GitHub makes it |
+| `markdown.frontmatter(text)` | `(Page, error)`: `meta`, the block on top as a `json.Json`, and `body`, the rest |
+
+- `Options`: `gfm` (`true`: tables, struck text, tasks, footnotes, alerts), `sanitize`, `headingIds` (each heading with its anchor) and `smart` (curved quotes and long dashes).
+- **For text that is not yours, use `sanitize`.** Markdown lets HTML through: with it, that HTML is shown as text, and a link that runs something (`javascript:`) goes nowhere.
+- The block on top is YAML between `---`, or TOML between `+++`. The other functions leave it out.
+
+## `fogu:html`
+
+```
+import * as html from "fogu:html"
+import * as json from "fogu:json"
+
+fn main() {
+    const doc = html.parse("<ul><li><a href='/a'>First</a></li><li><a href='/b'>Second</a></li></ul>")
+    for a in doc.select("li > a")? { print(doc.text(a), a.attr("href") ?? "") }
+    print(html.sanitize("<p onclick='x()'>hi<script>alert(1)</script></p>"))
+    print(html.render("<p>Hi {{ name }}</p>", json.parse("{\"name\": \"<Ana>\"}")?)?)
+}
+```
+
+```
+First /a
+Second /b
+<p>hi</p>
+<p>Hi &lt;Ana&gt;</p>
+```
+
+| | |
+|---|---|
+| `html.parse(text)` | a `Document`: a whole page, read as a browser does. `html.fragment(text)` reads a piece |
+| `doc.select(css)`, `doc.selectIn(e, css)` | `(list<Element>, error)`: those that match, in the page or inside an element |
+| `doc.find(css)`, `doc.findIn(e, css)` | `(Element?, error)`: the first one |
+| `doc.closest(e, css)` | `(Element?, error)`: the element itself, or the nearest one around it |
+| `doc.parent(e)`, `doc.children(e)` | `Element?`, `list<Element>` |
+| `doc.text(e)`, `doc.html(e)`, `doc.outerHtml(e)` | the text in one line; the HTML inside; the HTML with the element |
+| `doc.toText(e)`, `doc.toMarkdown(e)`, `doc.title()` | `String` |
+| `e.tag`, `e.attrs`, `e.attr(name)`, `e.id()`, `e.classes()`, `e.hasClass(name)` | of an element |
+| `html.escape(text)`, `html.unescape(text)` | `String` |
+| `html.sanitize(text, options?)` | HTML of anybody without scripts, events or links that run something |
+| `html.toText(text)`, `html.toMarkdown(text)` | `String` |
+| `html.render(template, &data)` | `(String, error)`: a Jinja template; `data` is a `json.Json` |
+| `html.template(text, escape = true)` | `(Template, error)`: checked now, and then `t.render(&data)` |
+| `html.templates(folder, escape = true)` | `Templates`: `render(name, &data)` and `renderText(text, &data)` |
+
+- There is no error in HTML that is badly written: it is completed, as a browser does. The error of a function with `css` is a selector that is wrong.
+- An `Element` is a copy of the tag and the attributes, with its place in the document. It is only good for the document that it came from.
+- `Clean`, for `sanitize`: `tags` (only these), `addTags`, `removeTags` (what they have inside stays), `attributes` (in any tag) and `comments`. Adding `script` or `style` lets them through: do it only for text that is yours.
+- In a template, each value is escaped. `{{ text | markdown }}` gives HTML that was sanitized, and `striptags` plain text. A value that does not exist prints nothing. With `escape = false`, for what is not HTML, nothing is escaped.
+- `{% extends %}`, `include` and `import` find files only in the folder of `html.templates`, never outside it. The files are read at each `render`.
+
+## `fogu:shell`
+
+```
+import * as shell from "fogu:shell"
+
+fn main() {
+    print(shell.text("echo b a c | tr ' ' '\\n' | sort | head -n 2")?.lines())
+    let options = new shell.Options()
+    options.env = { "NAME": "x; echo y" }
+    print(shell.text("echo $NAME", options)?)          // the value is only text
+    const out = shell.run("false || exit 3")?
+    print(out.ok(), out.code)
+}
+```
+
+```
+[a, b]
+x; echo y
+false 3
+```
+
+| | |
+|---|---|
+| `shell.run(line, options?)` | `(Output, error)`: `code`, `stdout`, `stderr` and `ok()`. A code that is not 0 is not an error |
+| `shell.exec(line, options?)` | the same, but the output goes to the terminal as it happens |
+| `shell.text(line, options?)`, `shell.lines(...)`, `shell.parse(...)` | the output as `String`, as its lines that are not empty, or as a `json.Json`. Here a code that is not 0 is an error |
+| `shell.quote(text)` | the text as one word of a line |
+| `shell.which(name)` | `String?`: where a program is |
+
+- `Options`: `cwd`, `env` (more variables), `input` (for the first command), `timeout` (milliseconds; after it the code is 124) and `native`.
+- A line has pipes, `&&`, `||`, `;`, `>`, `>>`, `2>`, `2>>`, `&>`, `2>&1`, `>&2`, `<`, `$NAME`, `${NAME}`, `$?`, `$(...)`, `NAME=value`, quotes, `\\`, `*`, `?`, `~` and `#`. There are no subshells `( )`, background jobs (`&`), `if`, loops or functions: a line with one is an error, and never something else.
+- **Text from outside goes in `env`**, and is read as `$NAME`: it stays one word, whatever it has. `quote` is for when that is not possible.
+- These commands are inside, the same on Windows: `echo cat ls pwd cd mkdir rm cp mv touch grep head tail wc sort uniq cut tr tee basename dirname which env export true false exit sleep seq`. They have the usual options, and one that they do not know is an error. `grep` takes the patterns of `fogu:regex`. With `native = false`, those of the system are used.
+- `rm` never removes the root of the disk, the folder of the user, the current folder, or a folder that has one of them inside.
+- A command ends before the next one of its pipe starts, and its output stays in memory in between: a command that never ends, as `yes`, needs a `timeout`.
+
+## `fogu:security`
+
+```
+import * as security from "fogu:security"
+
+fn main() {
+    print(security.isPrivate("127.1")?, security.inCidr("10.1.2.3", "10.0.0.0/8")?)
+    let limit = new security.RateLimiter(5.0, 2.0)          // 5 a second, 2 at once
+    print(limit.allow("1.2.3.4"), limit.allow("1.2.3.4"), limit.allow("1.2.3.4"))
+    const secret = security.totpSecret()?
+    print(security.verifyTotp(secret, security.totp(secret)?)?)
+    print(security.passwordStrength("password")?.score)
+}
+```
+
+```
+true true
+true true false
+true
+0
+```
+
+| | |
+|---|---|
+| `security.isPrivate(ip)` | `(bool, error)`: an address that is not of the public internet, also in the forms that hide one (`127.1`, `0x7f000001`, `::ffff:10.0.0.1`) |
+| `security.inCidr(ip, range)`, `security.cidr(range)`, `security.hosts(range, limit = 65536)` | `(bool, error)`, `(Range, error)`, `(list<String>, error)` |
+| `new security.RateLimiter(rate, burst)` | `allow(key, cost = 1.0)`, `remaining(key)`, `wait(key)` in seconds |
+| `security.totpSecret()`, `security.totp(secret, options?)`, `security.verifyTotp(secret, code, options?)` | codes of two steps (RFC 6238); `Totp` has `step`, `digits`, `window` and `at` |
+| `security.otpauthUrl(secret, account, issuer = "")` | what an application of codes reads |
+| `security.passwordStrength(password, words = [])` | `(Strength, error)`: `score` from 0 to 4, `guesses` as a power of 10, `warning` and `suggestions` |
+| `security.scanSecrets(text)`, `security.scanFiles(path)` | what looks like a key or a password, with its line; only the ends of it are shown. `scanFiles` also gives what it did not read |
+| `security.headers(url, &headers, &cookies)` | `Headers`: a grade from A+ to F, what is missing and what is weak, from an answer of `fogu:http` |
+| `security.certificate(address, ca = "", timeout = 10000)` | `(Tls, error)`: the certificate, and whether it is valid and why not |
+| `security.openPorts(host, "22,80,8000-8100", timeout = 500)` | `(list<int>, error)` |
+
+- **Look only at machines that you may test.** `openPorts` opens a connection to each port, and whoever runs the machine sees it.
+- To refuse the private addresses in what a user asks for, take the IP with `net.resolve`, check it, and connect to that IP: a name can give another address the second time.
+- A code of two steps is good only once: keep the last one that was used, and limit the attempts.
+- A grade, a score or a search with no result does not say that something is safe. `scanSecrets` knows the usual forms, and not every secret.
+- There are no DNS questions by kind of record, as MX or TXT. `net.resolve` gives the addresses of a name.
+- Hashes, signatures and comparisons are in `fogu:crypto`, passwords in `fogu:password`, and certificates for development in `fogu:tls`.
 
 ## `fogu:regex`
 

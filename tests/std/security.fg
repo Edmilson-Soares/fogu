@@ -1,0 +1,95 @@
+import * as fs from "fogu:fs"
+import * as net from "fogu:net"
+import * as security from "fogu:security"
+import * as tls from "fogu:tls"
+import { pid } from "fogu:process"
+
+fn main() {
+    // addresses
+    for ip in ["127.0.0.1", "127.1", "0x7f000001", "169.254.169.254", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "8.8.8.8", "2606:4700:4700::1111"] { print(ip, security.isPrivate(ip)?) }
+    const _, bad = security.isPrivate("example.com")
+    print(bad)
+    print(security.inCidr("10.1.2.3", "10.0.0.0/8")?, security.inCidr("::ffff:10.1.2.3", "10.0.0.0/8")?, security.inCidr("11.0.0.1", "10.0.0.0/8")?, security.inCidr("fe80::1", "fe80::/10")?)
+    const _, range = security.inCidr("10.0.0.1", "10.0.0.0/33")
+    print(range)
+    const r = security.cidr("192.168.1.77/29")?
+    print(r.network, r.broadcast, r.netmask, r.first, r.last, r.version, r.prefix, r.size)
+    const six = security.cidr("2001:db8::/32")?
+    print(six.first, six.last, six.size, security.cidr("0.0.0.0/0")?.size)
+    print(security.hosts("192.168.1.77/29")?, security.hosts("10.0.0.0/8", 2)?, security.hosts("10.0.0.9/32")?)
+
+    // attempts
+    let limit = new security.RateLimiter(0.001, 3.0)
+    print(limit.allow("a"), limit.allow("a"), limit.allow("a"), limit.allow("a"), limit.allow("b"), limit.wait("a") > 900.0, limit.wait("c") == 0.0)
+    let fast = new security.RateLimiter(1000000000.0, 1.0)
+    for i in 0..5000 { fast.allow(String(i)) }
+    print(fast.left.len() < 1100)
+
+    // codes: the vectors of RFC 6238
+    let o = new security.Totp()
+    o.digits = 8
+    const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    for at in [59, 1111111109, 1234567890, 20000000000] {
+        o.at = at * 1000
+        print(security.totp(secret, o.clone())?)
+    }
+    o.at = 1111111109000
+    print(security.verifyTotp(secret, "07081804", o.clone())?, security.verifyTotp(secret, "07081805", o.clone())?)
+    o.at += 30000
+    print(security.verifyTotp(secret, "07081804", o.clone())?)
+    o.at += 30000
+    print(security.verifyTotp(secret, "07081804", o.clone())?)
+    const mine = security.totpSecret()?
+    print(mine.len(), security.verifyTotp(mine, security.totp(mine)?)?)
+    print(security.otpauthUrl("ABC", "ana@x.io", "My App"), security.otpauthUrl("ABC", "ã"))
+    const _, notBase = security.totp("0189")
+    print(notBase)
+
+    // passwords
+    for p in ["password", "Tr0ub4dour&3", "correct horse battery staple zebra"] { print(security.passwordStrength(p)?.score) }
+    print(security.passwordStrength("quimbelo77", ["quimbelo"])?.guesses < security.passwordStrength("quimbelo77")?.guesses, security.passwordStrength("password")?.warning, security.passwordStrength("a".repeat(100000))?.score)
+
+    // secrets, made here so that no file has one
+    const key = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+    for s in security.scanSecrets("one\n  aws = " + key + "\nurl: postgres://ana:" + "hunter22@db/x\npassword = \"" + "abcdefghij\"\n")? { print(s.rule, s.line, s.column, s.text) }
+    print(security.scanSecrets("nothing here: password = os.env")?.len())
+    const where = fs.tempDir() + "/fogu-security-" + String(pid)
+    fs.mkdir(where + "/node_modules")?
+    fs.writeText(where + "/a.env", "KEY=" + key)?
+    fs.writeText(where + "/node_modules/b.env", "KEY=" + key)?
+    fs.writeBytes(where + "/c.bin", &bytes("4100", "hex")?)?
+    const scan = security.scanFiles(where)?
+    for s in scan.secrets { print(s.rule, s.file.slice(where.len(), s.file.len())) }
+    print(scan.skipped.len())
+    fs.removeAll(where)?
+
+    // the headers of a site
+    const all = { "Strict-Transport-Security": "max-age=600", "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=()" }
+    print(security.headers("https://a.b", &all, &["id=1; Secure; HttpOnly; SameSite=Lax"]).grade)
+    const poor = security.headers("http://a.b", &{ "Server": "x/1.2" }, &["insecure=1; Path=/"])
+    print(poor.grade, poor.score, poor.missing.len(), poor.warnings)
+
+    // a certificate and the open ports of this machine
+    const pair = tls.selfSigned(&["localhost"])?
+    let server = tls.listen("127.0.0.1:0", &new tls.ServerOptions(pair.cert, pair.key))?
+    const address = String(server.addr())
+    fg serve(server)
+    const known = security.certificate(address.replace("127.0.0.1", "localhost"), pair.cert)?
+    print(known.valid, known.protocol, known.cert.names, known.cert.daysLeft > 300)
+    const unknown = security.certificate(address)?
+    print(unknown.valid, unknown.problem != "", unknown.cert.selfSigned)
+    const listener = net.tcp.server("127.0.0.1:0")?
+    const port = String(listener.addr().split(":")[1])
+    print(security.openPorts("127.0.0.1", port + "," + port + "-" + port)?.len(), security.openPorts("127.0.0.1", "1")?.len())
+    listener.close()
+    const _, ports = security.openPorts("127.0.0.1", "80-20")
+    print(ports)
+}
+
+fn serve(server: tls.Server) {
+    while true {
+        const conn, err = server.accept()
+        if err != nil { continue }
+        conn.close()
+    }
+}

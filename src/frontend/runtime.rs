@@ -83,6 +83,11 @@ symbols!(
     fogu_json_tree_integer, fogu_json_tree_next, fogu_json_tree_number, fogu_json_tree_problem, fogu_json_tree_text,
     fogu_json5_out, fogu_json5_out_key, fogu_json5_out_line, fogu_json5_out_raw, fogu_json5_out_start, fogu_json5_out_text, fogu_json5_read,
     fogu_yaml_out, fogu_yaml_out_line, fogu_yaml_out_raw, fogu_yaml_out_start, fogu_yaml_out_text, fogu_yaml_read,
+    fogu_security_base32, fogu_security_from_base32, fogu_security_host, fogu_security_inside, fogu_security_private, fogu_security_range, fogu_security_strength,
+    fogu_shell_code, fogu_shell_env, fogu_shell_quote, fogu_shell_run, fogu_shell_text, fogu_shell_which,
+    fogu_html_check, fogu_html_children, fogu_html_element, fogu_html_escape, fogu_html_found, fogu_html_out, fogu_html_parent, fogu_html_part, fogu_html_problem, fogu_html_render,
+    fogu_html_sanitize, fogu_html_select, fogu_html_unescape,
+    fogu_markdown_front, fogu_markdown_headings, fogu_markdown_html, fogu_markdown_nodes, fogu_markdown_part, fogu_markdown_slug, fogu_markdown_text, fogu_markdown_toc,
     fogu_xml_out, fogu_xml_out_line, fogu_xml_out_name, fogu_xml_out_raw, fogu_xml_out_start, fogu_xml_out_text, fogu_xml_read,
     // fogu:regex
     fogu_regex_compile, fogu_regex_escape, fogu_regex_find, fogu_regex_item, fogu_regex_name, fogu_regex_named, fogu_regex_part,
