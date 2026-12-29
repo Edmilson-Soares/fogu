@@ -394,7 +394,7 @@ This is a decision, not a defect. **The text of an error never decides.** An ans
 | Limit | A program that ends with an error frees nothing | `docs/M2.md` |
 | Limit | Files and connections are not closed at the end of a scope | `docs/STDLIB.md` |
 | Limit | A task cannot be ended from outside: `sync.Cancel` asks, and the task has to look | `docs/STDLIB.md` |
-| Limit | Some errors that are not read are still accepted: one that enters a name by assignment, is replaced inside an `if` or a loop, is copied, or is kept in a field. The 12 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
+| Limit | Some errors that are not read are still accepted: one that an early `return` leaves behind, is copied, or is kept in a field. The 9 programs `tests/m3/limit_unchecked_*` record each case | `docs/M3.md` |
 | Limit | `g += x` on a global text copies it all when `x` calls a function or waits, since `g` is read first and the call may change it. `slice` at random places of a long text that is not only ASCII walks from the nearest of the start, the end and the last place | here |
 | Limit | At most 1000 functions that call one another in a row: `more than 1000 functions call each other in a row` | here |
 | Limit | With one core, tasks that are all started before any ends have their memory at the same time: 100,000 take about 400 MB (section 10) | here |
