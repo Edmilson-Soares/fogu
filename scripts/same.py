@@ -3,7 +3,8 @@
 write to stderr, how they exit and the files that they leave in an empty folder have to be the same.
 
 The seal of `http.problem` is made with a key that is new in each run. In the two programs whose errors show it, only
-its 64 digits are left out of the comparison, and what they have to be is checked apart (`seals`).
+its 64 digits are left out of the comparison, and what they have to be is checked apart (`seals`). In one more, the
+number of the process that is in the name of its folder is left out.
 
 A stack overflow in `main` itself is left out: the compiler reports its own, an executable ends with a signal.
 
@@ -19,6 +20,8 @@ VARY = {"tests/std/time.fg", "tests/std/process.fg", "tests/std/net.fg", "tests/
 # their stderr has the seal of `http.problem`, as `fogu:http` writes it: \\u{1}http:<64 digits>\\u{1}
 SEALED = {"tests/std/http_problem.fg", "tests/std/http_forge.fg"}
 SEAL = re.compile(rb"(?<=\\u\{1\}http:)[0-9a-f]{64}(?=\\u\{1\})|(?<=\\u\{1\}HTTP:)[0-9A-F]{64}(?=\\u\{1\})")
+# their stderr has the name of the folder that they make, with the number of the process
+NAMED = {"tests/std/fs_find.fg": re.compile(rb"(?<=/fogu-find-)\d+(?=/)")}
 MORE = {
     "exit": 'import * as process from "fogu:process"\nfn main() { print("a") process.exit(7) }',
     "stderr": 'import * as process from "fogu:process"\nfn main() { print("out") process.stderr.writeLine("err") print("more") }',
@@ -74,6 +77,8 @@ def differences(name, first, other):
             yield "no seal in stderr", a, b
         if a & b:
             yield "a seal of one run is in another: the key is not new", a, b
+    if name in NAMED:
+        first[2], other[2] = (NAMED[name].sub(b"<pid>", text) for text in (first[2], other[2]))
     for what, x, y in zip(("exit", "stdout", "stderr", "files"), first, other):
         if x != y:
             yield what, x, y
