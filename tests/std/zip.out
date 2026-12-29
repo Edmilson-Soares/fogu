@@ -42,7 +42,7 @@ note
 /abs.tmp.zip: '/tmp/abs.txt' would be outside of the folder
 /linkout.tmp.zip: the link 'link' points outside of the folder, to '../../outside'
 /linkabs.tmp.zip: the link 'link' points outside of the folder, to '/etc'
-/chain.tmp.zip: the link 's/x' points outside of the folder, to '../y'
+true
 /tarout.tmp.tar.gz: the link 'link' points outside of the folder, to '../../outside'
 /tarabs.tmp.tar.gz: the link 'link' points outside of the folder, to '/etc'
 false false

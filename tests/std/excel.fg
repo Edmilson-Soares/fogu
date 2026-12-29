@@ -3,7 +3,7 @@ import * as fs from "fogu:fs"
 import * as json from "fogu:json"
 import { pid } from "fogu:process"
 
-fn told(where: str, e: error) { print(e == nil ? "no error" : e.message.replace(where, "")) }
+fn told(where: str, e: error) { print(e == nil ? "no error" : e.message.replace(where, "").replace("The system cannot find the file specified", "No such file or directory")) }
 
 fn main() {
     const where = fs.tempDir() + "/fogu-excel-" + String(pid)
