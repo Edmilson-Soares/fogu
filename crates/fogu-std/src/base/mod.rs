@@ -14,4 +14,5 @@ pub mod time;
 pub mod text;
 pub mod toml;
 pub mod tree;
+pub mod xml;
 pub mod yaml;

@@ -31,6 +31,8 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:json/tree", source: include_str!("../../std/json/tree.fg"), prefix: "fogu_json_" },
     Module { name: "fogu:json5", source: include_str!("../../std/json5.fg"), prefix: "fogu_json5_" },
     Module { name: "fogu:yaml", source: include_str!("../../std/yaml.fg"), prefix: "fogu_yaml_" },
+    Module { name: "fogu:cron", source: include_str!("../../std/cron.fg"), prefix: "fogu_cron_" },
+    Module { name: "fogu:xml", source: include_str!("../../std/xml.fg"), prefix: "fogu_xml_" },
     Module { name: "fogu:jwt", source: include_str!("../../std/jwt.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:log", source: include_str!("../../std/log.fg"), prefix: "fogu_log_" },
     Module { name: "fogu:csv", source: include_str!("../../std/csv.fg"), prefix: "fogu_csv_" },

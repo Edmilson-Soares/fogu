@@ -2,6 +2,7 @@
 // Only what a program uses goes into it.
 
 import * as cli from "fogu:cli"
+import * as cron from "fogu:cron"
 import * as crypto from "fogu:crypto"
 import * as csv from "fogu:csv"
 import * as events from "fogu:events"
@@ -23,6 +24,7 @@ import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 import * as toml from "fogu:toml"
 import * as websocket from "fogu:websocket"
+import * as xml from "fogu:xml"
 import * as yaml from "fogu:yaml"
 
-export { cli, crypto, csv, events, grpc, http, io, json, json5, jwt, log, math, net, password, protobuf, regex, signal, sync, time, tls, toml, websocket, yaml }
+export { cli, cron, crypto, csv, events, grpc, http, io, json, json5, jwt, log, math, net, password, protobuf, regex, signal, sync, time, tls, toml, websocket, xml, yaml }

@@ -1,0 +1,47 @@
+feed pt Olá & adeus 2
+<feed lang="pt"><item id="1">Olá &amp; adeus</item><item id="2"/></feed>
+<?xml version="1.0" encoding="UTF-8"?>
+<feed lang="pt">
+  <item id="1">Olá &amp; adeus</item>
+  <item id="2"/>
+</feed>
+
+{"name":"a","attrs":{},"children":[{"name":"b","attrs":{},"children":[],"text":""}],"text":""}
+{"name":"a","attrs":{},"children":[" ",{"name":"b","attrs":{},"children":[],"text":""}," x"],"text":"  x"}
+{"name":"a","attrs":{},"children":[" "],"text":" "}
+{"name":"a","attrs":{},"children":[" ",{"name":"b","attrs":{},"children":[],"text":""}],"text":" "}
+{"name":"p","attrs":{},"children":["one ",{"name":"b","attrs":{},"children":["two"],"text":"two"}," three"],"text":"one  three"}
+{"name":"a","attrs":{},"children":["1 < 2 && ]]> x<AB"],"text":"1 < 2 && ]]> x<AB"}
+{"name":"a","attrs":{},"children":["one\ntwo\nthree"],"text":"one\ntwo\nthree"}
+{"name":"a","attrs":{"k":"1 2\n3","x:y":"\"'"},"children":[],"text":""}
+{"name":"a","attrs":{},"children":["t"],"text":"t"}
+invalid XML at line 1, column 1: there is no element
+invalid XML at line 1, column 1: there is text outside the root element
+invalid XML at line 1, column 4: the element 'a' does not end
+invalid XML at line 1, column 4: expected `</a>`, but `</b>` was found
+invalid XML at line 1, column 5: there is more than one element at the top
+invalid XML at line 1, column 5: there is text outside the root element
+invalid XML at line 1, column 1: duplicated attribute
+invalid XML at line 1, column 1: attribute value must be enclosed in `"` or `'`
+invalid XML at line 1, column 4: the entity '&nbsp;' is not known
+invalid XML at line 1, column 4: invalid character reference
+invalid XML at line 2, column 2: the character U+0001 cannot be in XML
+invalid XML at line 1, column 1: '1a' is not a name
+invalid XML at line 1, column 4: ']]>' cannot be in a text
+invalid XML at line 1, column 1: '<' cannot be in an attribute: write &lt;
+invalid XML at line 1, column 58: the entity '&e;' is not known
+invalid XML at line 1, column 1: tag not closed: `>` not found before end of input
+invalid XML at line 1, column 1: close tag `</a>` does not match any open tag
+invalid XML at line 1, column 9: '<?xml' only comes at the start
+invalid XML at line 1, column 9: forbidden string `--` was found in a comment
+error: invalid XML at line 1, column 601: too many levels
+a
+<note to="Ana &quot;A&quot;&#10;" n="3" ok="true" none=""><body>1 &lt; 2 &amp; 3&#13;</body></note>
+true
+error: xml: an element is an object with a 'name'
+error: xml: an element is an object with a 'name'
+error: xml: 'a b' is not a name
+error: xml: '<' is not a name
+error: xml: the attribute 'k' of 'a' is a list or an object
+error: xml: the text of 'a' has a character that XML cannot have
+error: xml: a child of 'a' is a list

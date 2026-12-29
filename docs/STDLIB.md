@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `json5` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` `yaml` |
+| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `grpc` `http` `io` `json` `json5` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` `xml` `yaml` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -1033,6 +1033,71 @@ It reads YAML 1.2, with its core schema. The value is the `Json` of `fogu:json`,
 - Limits: 200 levels, and no zero character in a text, as in `fogu:json`. Comments are not kept.
 
 Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order.
+
+## `fogu:cron`
+
+```
+import * as cron from "fogu:cron"
+import * as time from "fogu:time"
+
+fn backup() { print("backup") }
+
+fn main() {
+    cron.schedule("0 3 * * *", backup)?         // each day at 3:00, in UTC
+    const beat = cron.every(10, fn() { print("beat") })?
+    while beat.runs() < 3 {
+        cron.tick()
+        time.sleep(5)
+    }
+}
+```
+
+| | |
+|---|---|
+| `cron.every(ms, f)` | `(Job, error)`: runs `f` each `ms` milliseconds, by a clock that nobody changes |
+| `cron.schedule(expression, f)` | `(Job, error)`: runs `f` at the dates of the expression, in UTC |
+| `cron.next(expression, ms)` | `(int, error)`: the first instant after `ms` that the expression gives, without any job |
+| `cron.tick()` | runs the jobs whose time has come; how many |
+| `cron.list()` `cron.clear()` | the names of the jobs; takes all of them out |
+| `cron.stop()` `cron.start()` `cron.restart()` `cron.reset()` `cron.running()` | for all the jobs |
+| `job.stop()` `job.start()` `job.restart()` `job.reset()` `job.running()` | for one. `start` after `stop` waits from now; `restart` always does; `reset` also puts `runs()` at 0 |
+| `job.name()` `job.runs()` `job.remove()` `job.removed()` | |
+
+- The jobs run where the program calls `tick()`, one after the other. A job never runs twice at once, and one that is late runs once, not once for each time that it missed. A `tick()` with nothing to do only compares two numbers.
+- An expression has five fields: minute, hour, day of the month, month and weekday. Each one is `*`, `n`, `a-b` or a list of them with commas, with `/step` or not. Months and weekdays also have names (`JAN`, `MON-FRI`), and Sunday is 0 or 7. `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly` are known. If both the day of the month and the weekday are written, one of them is enough, as in the `cron` of Unix.
+- An expression that is not valid is an error when the job is added, and so is a date that never comes, as `0 0 31 2 *`.
+
+## `fogu:xml`
+
+```
+import * as xml from "fogu:xml"
+
+fn main() {
+    const d = xml.parse("<feed lang=\"pt\"><item id=\"1\">Olá &amp; adeus</item></feed>")?
+    print(d.text("attrs.lang")?, d.text("children[0].attrs.id")?, d.text("children[0].text")?)
+    let note = xml.element("note", "1 < 2")
+    print(xml.stringify(&note)?)
+}
+```
+
+```
+pt 1 Olá & adeus
+<note>1 &lt; 2</note>
+```
+
+| | |
+|---|---|
+| `xml.parse(text)` | `(json.Json, error)`: the root element. The error says the line and column |
+| `xml.stringify(&element)` | `(String, error)`, in one line |
+| `xml.pretty(&element)` | `(String, error)`, with the declaration and each element in its line |
+| `xml.element(name, text)` | an element with nothing else, to build one |
+
+- An element is an object with `name`, `attrs` (an object of texts), `children` (its elements, and its texts as text, in order) and `text` (its own texts joined, without those of the elements inside it).
+- Space that only separates elements, as the lines of a file written for people, is not a value. In an element that has text, all the space is kept, and `pretty` does not add any.
+- To write, only `name` is needed. `text` counts when there are no `children`. An attribute can be a number or a `bool`; `null` is an empty text.
+- An error, and never another text: a name or a character that XML does not have, two attributes with the same name, more than one root, an element that does not end, more than 200 levels.
+- Nothing outside the text is read. A `DOCTYPE` is passed over, and what it declares does not exist: `&name;` is only known for `lt`, `gt`, `amp`, `quot` and `apos`, so neither an external entity nor one that grows without end does anything.
+- Comments and processing instructions are left out. Prefixes stay in the names (`x:id`), and their addresses are not looked up. The text is UTF-8, whatever its declaration says.
 
 ## `fogu:regex`
 

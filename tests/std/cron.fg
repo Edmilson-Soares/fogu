@@ -1,0 +1,83 @@
+import * as cron from "fogu:cron"
+import * as time from "fogu:time"
+
+fn when(expression: str, from: str): error {
+    const at, err = cron.next(expression, time.parse(from)?.ms)
+    if err { print(err) } else { print(time.at(at).format("%F %H:%M %a")) }
+    return nil
+}
+
+let beats = 0
+fn beat() { beats += 1 }
+let made: list<String> = []
+let own: list<int> = []
+
+fn main() {
+    // the dates, in UTC
+    when("*/5 * * * *", "2026-12-29T10:03:20Z")?
+    when("*/5 * * * *", "2026-12-29T10:05:00Z")?
+    when("0 3 * * *", "2026-12-31T03:00:00Z")?
+    when("30 9 * * MON-FRI", "2026-12-25T10:00:00Z")?
+    when("0 0 29 2 *", "2096-03-01T00:00:00Z")?
+    when("0 0 13 * 5", "2026-12-14T00:00:00Z")?
+    when("0 0 * * 7", "2026-12-29T00:00:00Z")?
+    when("15,45 8-10/2 1 jan,Jul *", "2026-12-29T00:00:00Z")?
+    when("5/20 * * * *", "2026-12-29T10:26:00Z")?
+    when("@monthly", "2026-12-29T00:00:00Z")?
+    when("0 0 1 1 *", "1960-06-01T00:00:00Z")?
+    for bad in ["", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "5-1 * * * *", "*/0 * * * *", "a * * * *", "1-2-3 * * * *", "1/2/3 * * * *", "0 0 L * *", "0 0 31 2 *", "0 0 30 2 *", "@never", "-1 * * * *", ", * * * *"] {
+        const _, err = cron.next(bad, 0)
+        print(err == nil ? "ACCEPTED " + bad : err.message)
+    }
+
+    // the jobs
+    const _, short = cron.every(0, beat)
+    print(short)
+    const fast = cron.every(10, beat)?
+    const slow = cron.every(1000000, fn() { made.push("slow") })?
+    const night = cron.schedule("0 3 * * *", beat)?
+    print(cron.list())
+    print(cron.tick(), fast.runs())
+    for i in 0..8 {
+        time.sleep(10)
+        cron.tick()
+    }
+    print(beats >= 3, beats == fast.runs(), beats <= 8, slow.runs(), night.running())
+
+    // what was missed is one run, and not a queue
+    time.sleep(60)
+    print(cron.tick(), cron.tick())
+
+    // stopped, one and all
+    fast.stop()
+    time.sleep(15)
+    print(cron.tick(), fast.running(), slow.running())
+    fast.start()
+    print(cron.tick(), fast.running())
+    cron.stop()
+    time.sleep(15)
+    print(cron.tick(), cron.running(), fast.running())
+    cron.start()
+    print(cron.tick(), cron.running())
+    cron.reset()
+    print(fast.runs())
+
+    // a job that takes itself out, adds another one and calls tick
+    const once = cron.every(1, fn() {
+        made.push("once")
+        print("inside:", cron.tick())
+        new cron.Job(own[0]).remove()
+        const _, err = cron.every(1000000, beat)
+        if err { print(err) }
+    })?
+    own.push(once.id)
+    fast.stop()
+    time.sleep(5)
+    print(cron.tick(), once.removed(), once.remove(), once.runs(), once.name() == "")
+    time.sleep(5)
+    print(cron.tick(), made)
+    print(cron.list())
+    print(slow.remove(), slow.removed(), cron.list().len())
+    cron.clear()
+    print(cron.list(), night.removed(), cron.tick())
+}

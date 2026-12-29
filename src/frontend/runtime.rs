@@ -79,10 +79,11 @@ symbols!(
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
     fogu_json_step_index, fogu_json_step_is_index, fogu_json_step_name, fogu_json_stop, fogu_json_token,
-    // fogu:json5, fogu:yaml
+    // fogu:json5, fogu:yaml, fogu:xml
     fogu_json_tree_integer, fogu_json_tree_next, fogu_json_tree_number, fogu_json_tree_problem, fogu_json_tree_text,
     fogu_json5_out, fogu_json5_out_key, fogu_json5_out_line, fogu_json5_out_raw, fogu_json5_out_start, fogu_json5_out_text, fogu_json5_read,
     fogu_yaml_out, fogu_yaml_out_line, fogu_yaml_out_raw, fogu_yaml_out_start, fogu_yaml_out_text, fogu_yaml_read,
+    fogu_xml_out, fogu_xml_out_line, fogu_xml_out_name, fogu_xml_out_raw, fogu_xml_out_start, fogu_xml_out_text, fogu_xml_read,
     // fogu:regex
     fogu_regex_compile, fogu_regex_escape, fogu_regex_find, fogu_regex_item, fogu_regex_name, fogu_regex_named, fogu_regex_part,
     fogu_regex_position, fogu_regex_problem, fogu_regex_replace, fogu_regex_split, fogu_regex_test,
