@@ -1,0 +1,25 @@
+true
+[ana got ana: olá, bob got ana: olá, welcome ana]
+[ana noted all, ana noted psst]
+"1null" 2 2 0
+"name" 00ff two 3
+42 "TIMED_OUT"
+error: socketio: 'nothing' was not answered in 50 ms TIMED_OUT
+true true
+socketio: : who are you?
+socketio: : Invalid namespace
+1 2
+bob disconnected here
+bob ended: the server disconnected it
+error: socketio: the socket is closed false
+ana the client left false
+200 true true
+ok
+true true
+ok
+true
+ok {"code":1,"message":"Session ID unknown"}
+poll a message that is not valid
+400 400
+403
+0

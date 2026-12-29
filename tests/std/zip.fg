@@ -1,0 +1,130 @@
+import * as fs from "fogu:fs"
+import * as zip from "fogu:zip"
+import { pid } from "fogu:process"
+
+// The error without the folder of the test, which has another name each time.
+fn told(where: str, e: error) { print(e == nil ? "no error" : e.message.replace(where, "").replace("The system cannot find the file specified", "No such file or directory")) }
+
+fn main() {
+    const where = fs.tempDir() + "/fogu-zip-" + String(pid)
+    fs.mkdir(where + "/site/css")?
+    fs.mkdir(where + "/site/empty")?
+    fs.writeText(where + "/site/index.html", "<p>olá</p>")?
+    fs.writeText(where + "/site/css/a.css", "a{}".repeat(10000))?
+    fs.writeText(where + "/note.txt", "note")?
+
+    // files and folders
+    const z = where + "/a.zip"
+    print(zip.zip(z, [where + "/site", where + "/note.txt"])?)
+    for e in zip.list(z)? { print(e.name, e.size, e.packed < 200, e.isDir, e.encrypted, e.modified.len()) }
+    print(zip.read(z, "site/index.html")?.text())
+    print(zip.unzip(z, where + "/out")?.len(), fs.readText(where + "/out/site/css/a.css")?.len(), fs.isDir(where + "/out/site/empty"))
+    let some = new zip.Extract()
+    some.only = ["site/css"]
+    print(zip.unzip(z, where + "/some", some.clone())?.len(), fs.exists(where + "/some/note.txt"))
+    some.only = ["nope"]
+    const _, notThere = zip.unzip(z, where + "/some", some)
+    told(where, notThere)
+    const _, noEntry = zip.read(z, "nope")
+    told(where, noEntry)
+
+    // what the program has
+    const w = where + "/w.zip"
+    print(zip.write(w, &{ "a.txt": bytes("one"), "d/": bytes(""), "d/b.bin": bytes("00ff", "hex")? })?)
+    print(zip.add(w, &{ "c.txt": bytes("three") })?, zip.list(w)?.len(), zip.read(w, "d/b.bin")?.hex(), zip.read(w, "c.txt")?.text())
+    const _, twice = zip.add(w, &{ "a.txt": bytes("again") })
+    told(where, twice)
+    print(zip.read(w, "a.txt")?.text(), fs.list(where)?.len())
+
+    // a password
+    let secret = new zip.Options()
+    secret.password = "s3cret"
+    zip.write(where + "/s.zip", &{ "a.txt": bytes("hidden") }, secret)?
+    const _, none = zip.read(where + "/s.zip", "a.txt")
+    told(where, none)
+    const _, wrong = zip.read(where + "/s.zip", "a.txt", "other")
+    told(where, wrong)
+    print(zip.read(where + "/s.zip", "a.txt", "s3cret")?.text(), zip.list(where + "/s.zip")?[0].encrypted)
+
+    // limits: the old archive stays when the new one cannot be made
+    let small = new zip.Extract()
+    small.maxSize = 1000
+    const _, large = zip.unzip(z, where + "/large", small)
+    told(where, large)
+    const _, big = zip.read(z, "site/css/a.css", "", 100)
+    told(where, big)
+    const _, missing = zip.zip(z, [where + "/site", where + "/missing"])
+    told(where, missing)
+    print(zip.list(z)?.len())
+    const _, level = zip.zip(z, [where + "/note.txt"], zipLevel(12))
+    told(where, level)
+    // the archive is not in itself
+    print(zip.zip(where + "/site/self.zip", [where + "/site"])?, zip.zip(where + "/site/self.zip", [where + "/site"])?)
+    fs.remove(where + "/site/self.zip")?
+
+    // tar
+    for name in ["/t.tar", "/t.tar.gz"] {
+        print(zip.tar(where + name, [where + "/site"])?, zip.untar(where + name, where + name + ".d")?.len(), fs.readText(where + name + ".d/site/index.html")?, fs.stat(where + name)?.size > 30000)
+    }
+    for e in zip.listTar(where + "/t.tar.gz")? { print(e.name, e.size, e.isDir) }
+    const _, tarLarge = zip.untar(where + "/t.tar.gz", where + "/large", 1000)
+    told(where, tarLarge)
+
+    // gzip
+    const packed = zip.gzip(&bytes("hello ".repeat(1000)))?
+    print(packed.len() < 100, zip.gunzip(&packed)?.len(), zip.gunzip(&zip.gzip(&bytes(""))?)?.len())
+    const _, bomb = zip.gunzip(&packed, 100)
+    print(bomb)
+    const _, not = zip.gunzip(&bytes("text"))
+    print(not)
+    const _, cut = zip.gunzip(&packed.slice(0, packed.len() - 4))
+    print(cut != nil)
+    zip.gzipFile(where + "/note.txt", where + "/note.gz")?
+    zip.gunzipFile(where + "/note.gz", where + "/note2.txt")?
+    print(fs.readText(where + "/note2.txt")?)
+    const _, e1 = zip.gunzipFile(where + "/note.txt", where + "/note2.txt")
+    told(where, e1)
+    print(fs.readText(where + "/note2.txt")?)
+
+    // archives made to write outside of the folder
+    fs.writeBytes(where + "/dotdot.tmp.zip", &bytes("UEsDBBQAAAAAAAAAIVyDFtyMAQAAAAEAAAANAAAALi4vZXNjYXBlLnR4dHhQSwECFAMUAAAAAAAAACFcgxbcjAEAAAABAAAADQAAAAAAAAAAAAAApIEAAAAALi4vZXNjYXBlLnR4dFBLBQYAAAAAAQABADsAAAAsAAAAAAA=", "base64")?)?
+    const _, dotdot = zip.unzip(where + "/dotdot.tmp.zip", where + "/bad")
+    told(where, dotdot)
+    fs.writeBytes(where + "/abs.tmp.zip", &bytes("UEsDBBQAAAAAAAAAIVyDFtyMAQAAAAEAAAAMAAAAL3RtcC9hYnMudHh0eFBLAQIUAxQAAAAAAAAAIVyDFtyMAQAAAAEAAAAMAAAAAAAAAAAAAACkgQAAAAAvdG1wL2Ficy50eHRQSwUGAAAAAAEAAQA6AAAAKwAAAAAA", "base64")?)?
+    const _, abs = zip.unzip(where + "/abs.tmp.zip", where + "/bad")
+    told(where, abs)
+    fs.writeBytes(where + "/linkout.tmp.zip", &bytes("UEsDBBQAAAAAAAAAIVxASv+xDQAAAA0AAAAEAAAAbGluay4uLy4uL291dHNpZGVQSwECFAMUAAAAAAAAACFcQEr/sQ0AAAANAAAABAAAAAAAAAAAAAAA/6EAAAAAbGlua1BLBQYAAAAAAQABADIAAAAvAAAAAAA=", "base64")?)?
+    const _, linkout = zip.unzip(where + "/linkout.tmp.zip", where + "/bad")
+    told(where, linkout)
+    fs.writeBytes(where + "/linkabs.tmp.zip", &bytes("UEsDBBQAAAAAAAAAIVyv5eEIBAAAAAQAAAAEAAAAbGluay9ldGNQSwECFAMUAAAAAAAAACFcr+XhCAQAAAAEAAAABAAAAAAAAAAAAAAA/6EAAAAAbGlua1BLBQYAAAAAAQABADIAAAAmAAAAAAA=", "base64")?)?
+    const _, linkabs = zip.unzip(where + "/linkabs.tmp.zip", where + "/bad")
+    told(where, linkabs)
+    fs.writeBytes(where + "/chain.tmp.zip", &bytes("UEsDBBQAAAAAAAAAIVxC4tQOAQAAAAEAAAABAAAAcy5QSwMEFAAAAAAAAAAhXA6dv2gEAAAABAAAAAMAAABzL3guLi95UEsBAhQDFAAAAAAAAAAhXELi1A4BAAAAAQAAAAEAAAAAAAAAAAAAAP+hAAAAAHNQSwECFAMUAAAAAAAAACFcDp2/aAQAAAAEAAAAAwAAAAAAAAAAAAAA/6EgAAAAcy94UEsFBgAAAAACAAIAYAAAAEUAAAAAAA==", "base64")?)?
+    const _, chain = zip.unzip(where + "/chain.tmp.zip", where + "/bad")
+    print(chain != nil) // on Windows the folder of the second link is refused first
+    fs.writeBytes(where + "/tarout.tmp.tar.gz", &bytes("H4sIAAAAAAAC/+3OOQqAUAwFwH8UT+CGeB9BC1EUXO5vsNTaQpgh8F4RSOZxmdLHytA2zZ3hme9exXqZsjrPi5j1PPaxHz567tyPbovzCQAAAAAAAAAAAP7jAmtPDu8AKAAA", "base64")?)?
+    const _, tarout = zip.untar(where + "/tarout.tmp.tar.gz", where + "/bad")
+    told(where, tarout)
+    fs.writeBytes(where + "/tarabs.tmp.tar.gz", &bytes("H4sIAAAAAAAC/+3OuwmAMAAE0IziBooGM4+IhSgWfvY3WIptCuG95q67W+dtCYU1WR/jk9k7P3rqUhOqtp7OsfS56ziHPU8GAAAAAAAAAAAA+I8bsupCrgAoAAA=", "base64")?)?
+    const _, tarabs = zip.untar(where + "/tarabs.tmp.tar.gz", where + "/bad")
+    told(where, tarabs)
+    print(fs.exists(where + "/escape.txt"), fs.exists(where + "/bad/link"))
+    // links that stay inside
+    fs.writeBytes(where + "/ok.zip", &bytes("UEsDBBQAAAAAAAAAIVwhL0ApBQAAAAUAAAAMAAAAZGlyL3JlYWwudHh0cmVhbApQSwMEFAAAAAAAAAAhXC8yKG4IAAAACAAAAAkAAABkaXIvYWxpYXNyZWFsLnR4dFBLAwQUAAAAAAAAACFcaoa7uAsAAAALAAAACgAAAGRpci9zdWIvdXAuLi9yZWFsLnR4dFBLAwQUAAAAAAAAACFcHZ37BAoAAAAKAAAABwAAAHN1aWQuc2gjIS9iaW4vc2gKUEsBAhQDFAAAAAAAAAAhXCEvQCkFAAAABQAAAAwAAAAAAAAAAAAAAKSBAAAAAGRpci9yZWFsLnR4dFBLAQIUAxQAAAAAAAAAIVwvMihuCAAAAAgAAAAJAAAAAAAAAAAAAAD/oS8AAABkaXIvYWxpYXNQSwECFAMUAAAAAAAAACFcaoa7uAsAAAALAAAACgAAAAAAAAAAAAAA/6FeAAAAZGlyL3N1Yi91cFBLAQIUAxQAAAAAAAAAIVwdnfsECgAAAAoAAAAHAAAAAAAAAAAAAADtiZEAAABzdWlkLnNoUEsFBgAAAAAEAAQA3gAAAMAAAAAAAA==", "base64")?)?
+    print(zip.unzip(where + "/ok.zip", where + "/ok")?.len(), fs.readText(where + "/ok/dir/real.txt")?.trim(), fs.exists(where + "/ok/dir/alias"), fs.exists(where + "/ok/dir/sub/up"))
+    fs.writeBytes(where + "/ok.tar.gz", &bytes("H4sIAAAAAAAC/+3UPQqAMAyG4cyewhNolf6cp6CD4GQreHyrk3RxqiB9n+ULWTKEZOq32a9dPKIUoxKr9Z1Jnol51FffWe2kVfKBPUS/pZFSp2v7jaBWU+/XxYeiM97vP6sHZY2Vdiz/mqq/fwAAAAAAAAAAAAAAAPzbCV4oZXIAKAAA", "base64")?)?
+    print(zip.untar(where + "/ok.tar.gz", where + "/okt")?.len())
+
+    // it is not an archive, or it is not there
+    const _, notZip = zip.list(where + "/note.txt")
+    print(notZip != nil)
+    const _, gone = zip.list(where + "/gone.zip")
+    told(where, gone)
+    fs.removeAll(where)?
+}
+
+fn zipLevel(level: int): zip.Options {
+    let o = new zip.Options()
+    o.level = level
+    return o
+}

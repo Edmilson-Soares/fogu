@@ -1,0 +1,57 @@
+import * as fs from "fogu:fs"
+import * as plot from "fogu:plot"
+import { pid } from "fogu:process"
+
+fn main() {
+    let fig = new plot.Figure()
+    fig.title = "Sales & <more>"
+    fig.xlabel = "month"
+    fig.ylabel = "€"
+    fig.width = 400
+    fig.height = 240
+    let o = new plot.Options()
+    o.label = "2025"
+    o.marker = true
+    fig.line([1.0, 2.0, 3.0], [10.0, 14.0, 9.0], o)?
+    fig.area([1.0, 3.0], [2.0, 3.0])?
+    fig.scatter([1.5], [5.0])?
+    fig.hline(4.0)
+    fig.vline(2.0, "\"><script>")
+    fig.text(2.0, 4.0, "here")
+    const svg = fig.svg()
+    print(svg.starts_with("<svg"), svg.ends_with("</svg>"), svg.contains("Sales &amp; &lt;more&gt;"), svg.contains("2025"), svg.contains("here"), svg.contains("<script>"), fig.series)
+    const _, e8 = fig.line([1.0], [1.0, 2.0])
+    print(e8)
+
+    const where = fs.tempDir() + "/fogu-plot-" + String(pid)
+    fs.mkdir(where)?
+    fig.save(where + "/chart.svg")?
+    fig.save(where + "/chart.png")?
+    print(fs.readText(where + "/chart.svg")? == svg, fs.stat(where + "/chart.png")?.size > 1000)
+    fs.removeAll(where)?
+    print(fig.image()?.width, fig.image(2.0)?.height)
+
+    let bars = new plot.Figure()
+    bars.bar(["a", "b"], [1.0, 2.0])?
+    bars.bar(["b", "c"], [3.0, 0.0 / 0.0])?
+    const two = bars.svg()
+    print(two.split("rx=\"2\"").len() - 1, two.contains("NaN"), two.contains(">c</text>"))
+
+    let pie = new plot.Figure()
+    pie.pie(["A", "B"], [3.0, 1.0], true)?
+    const _, uneven = pie.pie(["A"], [])
+    print(pie.svg().contains("75%"), uneven)
+
+    let h = new plot.Figure()
+    h.hist([1.0, 2.0, 2.0, 3.0, 3.0, 3.0], 3)?
+    print(h.series, h.names, h.all.get("[0].y")?.stringify())
+    const _, e9 = h.hist([], 3)
+    print(e9)
+    // numbers at the ends of what a float can be
+    let far = new plot.Figure()
+    far.line([-1.0e308, 1.0e308], [1.0e16, 1.0e16 + 2.0])?
+    far.xmin = 5.0
+    far.xmax = 5.0
+    const f = far.svg()
+    print(f.contains("NaN"), f.contains("inf"), new plot.Figure().svg().len() > 100)
+}

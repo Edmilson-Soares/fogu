@@ -1,0 +1,40 @@
+40 30 4800 #1e293b
+#ffa500 #1e293b #ffffff
+#00ff00 #ff0000 #0000ff
+#ffffff80
+#00000000 #ffa500
+[17, 34, 51, 128] [255, 165, 0, 255]
+error: image: 'nope' is not a color
+error: image: '#12' is not a color
+error: image: (40, 0) is outside of the image
+error: image: a point is [x, y]
+#0000ff #0000ff #0000ff
+2 4 #0000ff true
+4 2 3
+1
+error: image: resize: there is no filter 'best' (nearest, linear, cubic, gaussian, lanczos)
+3 1
+error: image: crop: 1x1 at (9, 0) is outside of an image of 4x2
+#363636 #00ffff #c80000 #ff000080
+#4c4c4c 4 4 4 4
+error: image: an image of 65535x65535 is not possible: each side goes from 1 to 65535, and there are at most 268435456 pixels
+#000000 #ffffff #808080fe
+20 10 #ff0000 #0000ff 10
+true
+png 20 10 png 20 true
+jpg 20 10 jpg 20 true
+webp 20 10 webp 20 true
+gif 20 10 gif 20 true
+bmp 20 10 bmp 20 true
+ico 20 10 ico 20 true
+tiff 20 10 tiff 20 true
+true data:image/jpeg;base64,
+error: image: 'xyz' is not a format (png, jpg, webp, gif, bmp, ico, tiff)
+error: image: the quality goes from 1 to 100
+image: it is not an image of a known format: /text.png
+true
+3 50 #0000ff
+error: image: a GIF has one image or more
+true
+error: image: there is no font 'No Such Font', nor a file with that name
+error: image: an image of 100x2 has 800 bytes, and not 16

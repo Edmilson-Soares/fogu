@@ -1,0 +1,44 @@
+// The `Json` of a text that a native reader has read: see `base/tree.rs`. For fogu:json5 and fogu:yaml.
+
+import * as json from "fogu:json"
+
+extern fn fogu_json_tree_next(): int
+extern fn fogu_json_tree_text(): *u8
+extern fn fogu_json_tree_integer(): int
+extern fn fogu_json_tree_number(): float
+extern fn fogu_json_tree_problem(): *u8
+
+// `read`: what the reader gave, 0 if there was a problem.
+export fn made(read: int): (json.Json, error) {
+    unsafe {
+        if read == 0 { return nil, error(String(fogu_json_tree_problem())) }
+        return value(fogu_json_tree_next()), nil
+    }
+}
+
+fn value(token: int): json.Json {
+    unsafe {
+        if token == 115 { return json.ofText(String(fogu_json_tree_text())) }    // s
+        if token == 105 { return json.ofInt(fogu_json_tree_integer()) }          // i
+        if token == 102 { return json.ofFloat(fogu_json_tree_number()) }         // f
+        if token == 116 { return json.ofBool(fogu_json_tree_integer() != 0) }    // t
+        if token == 123 {                                                       // {
+            let map = json.object()
+            while fogu_json_tree_next() == 107 {                                // k
+                const key = String(fogu_json_tree_text())
+                map.set(key, value(fogu_json_tree_next()))
+            }
+            return map
+        }
+        if token == 91 {                                                        // [
+            let list = json.array()
+            let next = fogu_json_tree_next()
+            while next != 93 && next != 0 {                                     // ]
+                list.push(value(next))
+                next = fogu_json_tree_next()
+            }
+            return list
+        }
+        return json.ofNull()
+    }
+}

@@ -24,6 +24,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem"] }
 socket2 = { version = "0.6", features = ["all"] }
+# fogu:yaml: the events of a text; what they mean is in base/yaml.rs
+saphyr-parser = { version = "0.5", default-features = false }
 # fogu:crypto, fogu:password and fogu:jwt: only Rust, for every target
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
@@ -40,6 +42,33 @@ sha1 = { version = "0.11", default-features = false }
 subtle = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false, features = ["std", "v5", "v7"] }
 zeroize = { version = "1", features = ["alloc"] }
+# fogu:xml, fogu:markdown
+quick-xml = { version = "0.43.0", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+
+# fogu:html
+ammonia = "4"
+ego-tree = "0.11"
+minijinja = { version = "2", features = ["loader", "json", "urlencode"] }
+scraper = { version = "0.29", default-features = false, features = ["errors"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# fogu:security
+zxcvbn = { version = "3", default-features = false }
+
+# fogu:zip
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2"] }
+# fogu:excel
+calamine = "0.38"
+rust_xlsxwriter = "0.102"
+# fogu:image, fogu:plot
+ab_glyph = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+resvg = "0.48"
+# fogu:webrtc, without the cryptography that they choose, which is in C: network/webrtc_crypto.rs
+dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
+str0m = { version = "0.25", default-features = false }
 
 [lints.rust]
 # scripts/tsan.sh: the runtime with the race detector

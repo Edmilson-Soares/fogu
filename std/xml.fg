@@ -1,0 +1,113 @@
+// fogu:xml - reading and writing XML 1.0. An element is a `Json` of fogu:json with `name`, `attrs`, `children`
+// (elements and texts, in order) and `text` (its own texts, joined): d.text("children[0].attrs.id").
+// What reads the text is in Rust (`base/xml.rs`).
+
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_xml_read(text: str): int
+extern fn fogu_xml_out_start()
+extern fn fogu_xml_out(): *u8
+extern fn fogu_xml_out_raw(text: str)
+extern fn fogu_xml_out_line(depth: int)
+extern fn fogu_xml_out_name(text: str): int
+extern fn fogu_xml_out_text(text: str, attribute: int): int
+
+// The `tag` of a `Json`, as in fogu:json.
+const NULL = 0
+const TEXT = 4
+const ARRAY = 5
+const OBJECT = 6
+
+// The root element.
+export fn parse(text: str): (json.Json, error) {
+    let read = 0
+    unsafe { read = fogu_xml_read(text) }
+    return tree.made(read)?, nil
+}
+
+// An element without the rest: element("item", "text").
+export fn element(name: str, text: str): json.Json {
+    let e = json.object()
+    e.set("name", json.ofText(String(name)))
+    e.set("attrs", json.object())
+    let children = json.array()
+    if text != "" { children.push(json.ofText(String(text))) }
+    e.set("children", children)
+    e.set("text", json.ofText(String(text)))
+    return e
+}
+
+// The element and what it has, in one line. The error says what XML cannot have.
+export fn stringify(value: &json.Json): (String, error) { return written(value, false)?, nil }
+
+// The same for people and files: the declaration, and each element in its line. An element with text stays in
+// one line, because there the space is part of the text.
+export fn pretty(value: &json.Json): (String, error) { return written(value, true)?, nil }
+
+fn written(value: &json.Json, lines: bool): (String, error) {
+    unsafe {
+        fogu_xml_out_start()
+        if lines { fogu_xml_out_raw("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n") }
+        const problem = write(value, 0, lines, 1)
+        if problem != "" { return nil, error("xml: " + problem) }
+        if lines { fogu_xml_out_raw("\n") }
+        return String(fogu_xml_out()), nil
+    }
+}
+
+// The text of a value that is not a list or a map.
+fn plain(v: &json.Json): String {
+    if v.tag == NULL { return "" }
+    if v.tag == TEXT { return String(v.words) }
+    return v.stringify()
+}
+
+// What is wrong, or nothing.
+fn write(v: &json.Json, depth: int, lines: bool, level: int): String {
+    if v.tag != OBJECT || !v.fields.has("name") || v.fields["name"].tag != TEXT { return "an element is an object with a 'name'" }
+    if level > 200 { return "too many levels" }
+    const name = String(v.fields["name"].words)
+    unsafe {
+        fogu_xml_out_raw("<")
+        if fogu_xml_out_name(name) == 0 { return "'" + name + "' is not a name" }
+        if v.fields.has("attrs") {
+            for k, a in v.fields["attrs"].fields {
+                fogu_xml_out_raw(" ")
+                if fogu_xml_out_name(k) == 0 { return "'" + k + "' is not a name" }
+                if a.tag == ARRAY || a.tag == OBJECT { return "the attribute '" + k + "' of '" + name + "' is a list or an object" }
+                fogu_xml_out_raw("=\"")
+                if fogu_xml_out_text(plain(a), 1) == 0 { return "the attribute '" + k + "' of '" + name + "' has a character that XML cannot have" }
+                fogu_xml_out_raw("\"")
+            }
+        }
+        // `text` is for who writes an element by hand: the children already have it
+        const children = v.fields.has("children") && v.fields["children"].items.len() > 0
+        const own = !children && v.fields.has("text")
+        if own && plain(&v.fields["text"]) != "" {
+            fogu_xml_out_raw(">")
+            if fogu_xml_out_text(plain(&v.fields["text"]), 0) == 0 { return "the text of '" + name + "' has a character that XML cannot have" }
+        } else if children {
+            fogu_xml_out_raw(">")
+            let apart = lines
+            for c in v.fields["children"].items { if c.tag != OBJECT { apart = false } }
+            for c in v.fields["children"].items {
+                if c.tag == OBJECT {
+                    if apart { fogu_xml_out_line(depth + 1) }
+                    const problem = write(c, depth + 1, apart, level + 1)
+                    if problem != "" { return problem }
+                } else if c.tag == ARRAY {
+                    return "a child of '" + name + "' is a list"
+                } else if fogu_xml_out_text(plain(c), 0) == 0 {
+                    return "the text of '" + name + "' has a character that XML cannot have"
+                }
+            }
+            if apart { fogu_xml_out_line(depth) }
+        } else {
+            fogu_xml_out_raw("/>")
+            return ""
+        }
+        fogu_xml_out_raw("</" + name + ">")
+    }
+    return ""
+}

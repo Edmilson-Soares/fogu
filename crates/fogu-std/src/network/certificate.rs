@@ -18,7 +18,7 @@ use x509_cert::builder::{self, Builder, CertificateBuilder};
 use x509_cert::der::asn1::{GeneralizedTime, Ia5String, ObjectIdentifier, Uint};
 use x509_cert::der::oid::db::DB;
 use x509_cert::der::pem::LineEnding;
-use x509_cert::der::{Decode, EncodePem};
+use x509_cert::der::{Decode, Encode, EncodePem};
 use x509_cert::ext::pkix::name::GeneralName;
 use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 use x509_cert::ext::{Extension, ToExtension};
@@ -157,6 +157,22 @@ impl BuilderProfile for Own {
 }
 
 fn self_signed(names: &[&str], days: i64) -> Done<[String; 2]> {
+    let (cert, key) = signed_by_itself(names, days)?;
+    let pem = cert.to_pem(LineEnding::LF).map_err(|e| fail(&e))?;
+    Ok([pem, key.to_pkcs8_pem(LineEnding::LF).map_err(|e| fail(&e))?.to_string()])
+}
+
+/// One for a connection whose sides know the print of the other, and not its name. With its key, in DER.
+pub fn own() -> Done<(Vec<u8>, Vec<u8>)> {
+    let (cert, key) = signed_by_itself(&["fogu"], 30)?;
+    Ok((cert.to_der().map_err(|e| fail(&e))?, key.to_pkcs8_der().map_err(|e| fail(&e))?.as_bytes().to_vec()))
+}
+
+fn fail(e: &dyn std::fmt::Display) -> String {
+    format!("selfSigned: {e}")
+}
+
+fn signed_by_itself(names: &[&str], days: i64) -> Done<(Certificate, SigningKey)> {
     let first = names.first().ok_or("selfSigned: there is no name")?;
     if !(1..=36_500).contains(&days) {
         return Err("selfSigned: the days are from 1 to 36500".into());
@@ -170,7 +186,6 @@ fn self_signed(names: &[&str], days: i64) -> Done<[String; 2]> {
         name.ok_or_else(|| "selfSigned: a name has letters without accents, digits, `-` and `.`, or is an IP address".to_string())
     };
     let alternatives = names.iter().map(alternative).collect::<Result<Vec<_>, _>>()?;
-    let fail = |e: &dyn std::fmt::Display| format!("selfSigned: {e}");
     let key = loop {
         // almost any 32 bytes are a key
         if let Ok(key) = SigningKey::from_slice(&random::<32>()?) {
@@ -187,8 +202,7 @@ fn self_signed(names: &[&str], days: i64) -> Done<[String; 2]> {
     let public = SubjectPublicKeyInfo::from_key(key.verifying_key()).map_err(|e| fail(&e))?;
     let builder = CertificateBuilder::new(Own { name, alternatives }, serial, validity, public).map_err(|e| fail(&e))?;
     let cert = builder.build::<_, DerSignature>(&key).map_err(|e| fail(&e))?;
-    let pem = cert.to_pem(LineEnding::LF).map_err(|e| fail(&e))?;
-    Ok([pem, key.to_pkcs8_pem(LineEnding::LF).map_err(|e| fail(&e))?.to_string()])
+    Ok((cert, key))
 }
 
 fn random<const N: usize>() -> Done<[u8; N]> {

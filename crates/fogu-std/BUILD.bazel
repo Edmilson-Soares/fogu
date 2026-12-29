@@ -7,7 +7,7 @@ rust_library(
     name = "fogu_std",
     srcs = glob(["src/**/*.rs"]),
     crate_features = ["tls"],
-    compile_data = ["src/security/words.txt"],
+    compile_data = ["src/network/webrtc_client.js", "src/security/words.txt"],
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = all_crate_deps(normal = True),

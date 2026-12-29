@@ -1,0 +1,465 @@
+// fogu:security - checks that a program makes to protect itself, and to look at what it serves: addresses that a
+// request may not reach, a limit of attempts, codes of two steps, passwords easy to guess, secrets left in files, the
+// headers of a site, its certificate and its open ports. The cryptography is in fogu:crypto, fogu:password and fogu:tls.
+// Look only at the machines that you may test.
+
+import * as crypto from "fogu:crypto"
+import * as fs from "fogu:fs"
+import * as json from "fogu:json"
+import * as net from "fogu:net"
+import * as regex from "fogu:regex"
+import * as time from "fogu:time"
+import * as tls from "fogu:tls"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_security_private(ip: str): int
+extern fn fogu_security_inside(ip: str, of: str): int
+extern fn fogu_security_range(of: str): int
+extern fn fogu_security_host(of: str, index: int): *u8
+extern fn fogu_security_base32(hex: str): *u8
+extern fn fogu_security_from_base32(text: str): *u8
+extern fn fogu_security_strength(password: str, words: str): int
+
+// ---- addresses ----
+
+// Is it an address that is not of the public internet: of this machine, of a private network, or for a special use?
+// It also knows the forms that hide one, as `127.1`, `0x7f000001` or `::ffff:10.0.0.1`. A server that asks for an
+// address that a user gave refuses these; and it asks for the IP that it checked, because a name can change.
+export fn isPrivate(ip: str): (bool, error) {
+    unsafe {
+        const answer = fogu_security_private(ip)
+        if answer < 0 { return false, error("security: '" + ip + "' is not an IP address") }
+        return answer == 1, nil
+    }
+}
+
+// "10.0.0.0/8", or one address.
+export fn inCidr(ip: str, range: str): (bool, error) {
+    unsafe {
+        const answer = fogu_security_inside(ip, range)
+        if answer == -1 { return false, error("security: '" + ip + "' is not an IP address") }
+        if answer == -2 { return false, error("security: '" + range + "' is not a range of addresses") }
+        return answer == 1, nil
+    }
+}
+
+export struct Range {
+    network: String = ""
+    broadcast: String = ""      // the last address, also in IPv6
+    netmask: String = ""
+    first: String = ""          // the first and the last that a machine can have
+    last: String = ""
+    version: int = 4
+    prefix: int = 0
+    size: int = 0               // how many addresses; -1 if an int is not enough
+}
+
+export fn cidr(range: str): (Range, error) {
+    let read = 0
+    unsafe { read = fogu_security_range(range) }
+    const all = tree.made(read)?
+    let r = new Range()
+    r.network = all.text("[0]")?
+    r.broadcast = all.text("[1]")?
+    r.netmask = all.text("[2]")?
+    r.first = all.text("[3]")?
+    r.last = all.text("[4]")?
+    r.version = all.int("[5]")?
+    r.prefix = all.int("[6]")?
+    r.size = all.int("[7]")?
+    return r, nil
+}
+
+// The addresses that a machine can have, at most `limit`.
+export fn hosts(range: str, limit: int = 65536): (list<String>, error) {
+    cidr(range)?
+    let all: list<String> = []
+    for i in 0..limit {
+        let one = ""
+        unsafe { one = String(fogu_security_host(range, i)) }
+        if one == "" { break }
+        all.push(one)
+    }
+    return all, nil
+}
+
+// ---- a limit of attempts ----
+
+// For each key, as the address of who asks: `rate` a second, and up to `burst` at once.
+export struct RateLimiter {
+    rate: float = 1.0
+    burst: float = 1.0
+    left: map<String, float> = {}
+    when: map<String, float> = {}
+    most: int = 1024            // keys, before those that are full again are forgotten
+
+    new(rate: float, burst: float) {
+        self.rate = rate
+        self.burst = burst
+    }
+
+    // How many it has now.
+    remaining(key: str): float {
+        if !self.left.has(key) { return self.burst }
+        const now = self.left[key] + (time.monotonic() - self.when[key]) * self.rate
+        return now > self.burst ? self.burst : now
+    }
+    // Takes `cost` if it has that many.
+    allow(key: str, cost: float = 1.0): bool {
+        const now = self.remaining(key)
+        const enough = now >= cost
+        self.left[key] = enough ? now - cost : now
+        self.when[key] = time.monotonic()
+        if self.left.len() > self.most { self.forget() }
+        return enough
+    }
+    // The seconds until `allow` can say yes, for `Retry-After`.
+    wait(key: str, cost: float = 1.0): float {
+        const missing = cost - self.remaining(key)
+        return missing <= 0.0 ? 0.0 : missing / self.rate
+    }
+
+    // One that is full is as one that never came.
+    forget() {
+        let full: list<String> = []
+        for key in self.left.keys() { if self.remaining(key) >= self.burst { full.push(String(key)) } }
+        for key in full {
+            self.left.remove(key)
+            self.when.remove(key)
+        }
+        self.most = self.left.len() * 2 + 1024
+    }
+}
+
+// ---- codes of two steps (TOTP, RFC 6238) ----
+
+// For an application of codes: in base32, with 160 bits.
+export fn totpSecret(): (String, error) {
+    const hex = crypto.randomHex(20)?
+    unsafe { return String(fogu_security_base32(hex)), nil }
+}
+
+export struct Totp {
+    step: int = 30              // seconds
+    digits: int = 6             // from 6 to 8
+    window: int = 1             // for `verifyTotp`: codes before and after this one that are also good
+    at: int = 0                 // milliseconds since 1970; 0, now
+}
+
+fn counterOf(o: &Totp): (int, error) {
+    if o.step < 1 || o.digits < 6 || o.digits > 8 || o.window < 0 || o.window > 10 { return 0, error("security: a code has from 6 to 8 digits, a step of a second or more, and a window from 0 to 10") }
+    return (o.at == 0 ? time.now() : o.at) / 1000 / o.step, nil
+}
+
+fn keyOf(secret: str): (bytes, error) {
+    let hex = ""
+    unsafe { hex = String(fogu_security_from_base32(secret)) }
+    if hex == "" { return nil, error("security: the secret is not base32") }
+    return bytes(hex, "hex")?, nil
+}
+
+fn code(key: &bytes, counter: int, digits: int): (String, error) {
+    let hex = ""
+    for i in 0..16 { hex += "0123456789abcdef".slice((counter >> ((15 - i) * 4)) & 15, ((counter >> ((15 - i) * 4)) & 15) + 1) }
+    const mac = crypto.hmacBytes("sha1", key, &bytes(hex, "hex")?)
+    const at = int(mac[19]) & 15
+    const number = ((int(mac[at]) & 127) << 24) | (int(mac[at + 1]) << 16) | (int(mac[at + 2]) << 8) | int(mac[at + 3])
+    let most = 1
+    for _ in 0..digits { most *= 10 }
+    let text = String(number % most)
+    while text.len() < digits { text = "0" + text }
+    return text, nil
+}
+
+export fn totp(secret: str, options: Totp = new Totp()): (String, error) {
+    const counter = counterOf(&options)?
+    return code(&keyOf(secret)?, counter, options.digits)?, nil
+}
+
+// Is it the code of now? Each one is good only once: keep the last one that a person used, and limit the attempts.
+export fn verifyTotp(secret: str, given: str, options: Totp = new Totp()): (bool, error) {
+    const counter = counterOf(&options)?
+    const key = keyOf(secret)?
+    const text = given.trim()
+    let good = false
+    for i in 0..options.window * 2 + 1 {
+        const n = counter + i - options.window
+        // all of them, so that the time does not say which one it was
+        if n >= 0 { if crypto.equal(code(&key, n, options.digits)?, text) { good = true } }
+    }
+    return good, nil
+}
+
+// What an application of codes reads, as a QR code.
+export fn otpauthUrl(secret: str, account: str, issuer: str = ""): String {
+    if issuer == "" { return "otpauth://totp/" + encoded(account) + "?secret=" + secret }
+    return "otpauth://totp/" + encoded(issuer) + ":" + encoded(account) + "?secret=" + secret + "&issuer=" + encoded(issuer)
+}
+
+fn encoded(text: str): String {
+    let out = ""
+    const data = bytes(text)
+    for i in 0..data.len() {
+        const c = int(data[i])
+        const plain = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126
+        if plain {
+            out += data.slice(i, i + 1).text()
+        } else {
+            out += "%" + data.slice(i, i + 1).hex().upper()
+        }
+    }
+    return out
+}
+
+// ---- passwords ----
+
+export struct Strength {
+    score: int = 0                      // from 0, the first that anybody tries, to 4
+    guesses: float = 0.0                // how many attempts it takes, as a power of 10
+    warning: String = ""
+    suggestions: list<String> = []
+}
+
+// How hard it is to guess. `words`: what someone who knows the person would try, as the name and the e-mail.
+export fn passwordStrength(password: str, words: list<String> = []): (Strength, error) {
+    let read = 0
+    unsafe { read = fogu_security_strength(password, words.join("\n")) }
+    const all = tree.made(read)?
+    let s = new Strength()
+    s.score = all.int("[0]")?
+    s.guesses = all.float("[1]")?
+    s.warning = all.text("[2]")?
+    for i in 3..all.size("")? { s.suggestions.push(all.text("[" + String(i) + "]")?) }
+    return s, nil
+}
+
+// ---- secrets left in a text ----
+
+export struct Secret {
+    rule: String = ""
+    file: String = ""
+    line: int = 0
+    column: int = 0
+    text: String = ""           // only its ends
+}
+
+fn rules(): list<list<String>> {
+    return [
+        ["aws-access-key", "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"],
+        ["github-token", "\\bgh[pousr]_[A-Za-z0-9]{36,255}\\b"],
+        ["github-pat", "\\bgithub_pat_[A-Za-z0-9_]{60,255}\\b"],
+        ["gitlab-token", "\\bglpat-[A-Za-z0-9_-]{20,}"],
+        ["slack-token", "\\bxox[baprs]-[A-Za-z0-9-]{10,}"],
+        ["slack-webhook", "https://hooks\\.slack\\.com/services/[A-Za-z0-9/]{20,}"],
+        ["google-api-key", "\\bAIza[0-9A-Za-z_-]{35}"],
+        ["stripe-key", "\\b(?:sk|rk)_live_[0-9a-zA-Z]{24,}\\b"],
+        ["anthropic-key", "\\bsk-ant-[A-Za-z0-9_-]{32,}"],
+        ["openai-key", "\\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}"],
+        ["private-key", "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"],
+        ["jwt", "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"],
+        ["url-password", "\\b[a-z][a-z0-9+.-]*://[^/\\s:@]+:[^/\\s:@]{3,}@[^\\s/]+"],
+        ["generic-secret", "(?i)\\b(?:api[_-]?key|secret|token|passwd|password|pwd)\\b[\"']?\\s*[:=]\\s*[\"'][^\"'\\s]{8,}[\"']"]
+    ]
+}
+
+// What looks like a key or a password. It finds the usual forms, and not every secret.
+export fn scanSecrets(text: str): (list<Secret>, error) { return secretsOf(text, "")?, nil }
+
+fn secretsOf(text: str, file: str): (list<Secret>, error) {
+    let all: list<Secret> = []
+    for r in rules() {
+        const re = regex.compile(r[1])?
+        if !re.test(text) { continue }
+        let n = 0
+        for line in text.lines() {
+            n += 1
+            for m in re.findAll(line) {
+                // the key of Anthropic also has the form of the one of OpenAI
+                if r[0] == "openai-key" && m.text.starts_with("sk-ant-") { continue }
+                let s = new Secret()
+                s.rule = String(r[0])
+                s.file = String(file)
+                s.line = n
+                s.column = m.start + 1
+                const size = m.text.chars().len()
+                s.text = size <= 8 ? "*".repeat(size) : m.text.slice(0, 4) + "…" + m.text.slice(size - 2, size)
+                all.push(s)
+            }
+        }
+    }
+    return all, nil
+}
+
+export struct Scan {
+    secrets: list<Secret> = []
+    skipped: list<String> = []          // what was not read: more than 2 MB, not text, or not allowed
+}
+
+// The same in a file, or in all those of a folder, but those of `.git`, `node_modules` and the like.
+export fn scanFiles(path: str): (Scan, error) {
+    let scan = new Scan()
+    if !fs.exists(path) { return nil, error("security: '" + path + "' does not exist") }
+    let left: list<String> = [String(path)]
+    while left.len() > 0 {
+        const one = String(left[left.len() - 1])
+        left.pop()
+        if fs.isDir(one) {
+            const names, closed = fs.list(one)
+            if closed != nil {
+                scan.skipped.push(one)
+                continue
+            }
+            for name in names {
+                if [".git", "node_modules", "target", "dist", ".venv", "__pycache__"].contains(name) { continue }
+                left.push(one + "/" + name)
+            }
+            continue
+        }
+        const about, gone = fs.stat(one)
+        if gone != nil {
+            scan.skipped.push(one)
+            continue
+        }
+        if about.size > 2000000 {
+            scan.skipped.push(one)
+            continue
+        }
+        const text, bad = fs.readText(one)
+        if bad != nil {
+            scan.skipped.push(one)
+            continue
+        }
+        for s in secretsOf(text, one)? { scan.secrets.push(s.clone()) }
+    }
+    return scan, nil
+}
+
+// ---- a site ----
+
+export struct Headers {
+    grade: String = ""                  // from A+ to F
+    score: int = 0                      // how many of the six it has
+    missing: map<String, String> = {}   // and what each one is for
+    warnings: list<String> = []
+}
+
+// What the headers of an answer say: const r = http.get(url)?  security.headers(url, &r.headers, &r.cookies).
+export fn headers(url: str, headers: &map<String, String>, cookies: &list<String>): Headers {
+    let found = new Headers()
+    const secure = url.lower().starts_with("https://")
+    let all: map<String, String> = {}
+    for name, value in headers { all[name.lower()] = String(value) }
+    const csp = of(&all, "content-security-policy")
+    const hsts = of(&all, "strict-transport-security").lower()
+    const checks = [
+        ["strict-transport-security", "keeps the next visits in HTTPS", said(!secure || (hsts.contains("max-age=") && !hsts.contains("max-age=0")))],
+        ["content-security-policy", "limits where scripts and content come from", said(csp != "")],
+        ["x-content-type-options", "stops a file from being taken for another kind (nosniff)", said(of(&all, "x-content-type-options").lower() == "nosniff")],
+        ["x-frame-options", "stops the page from being put inside another", said(of(&all, "x-frame-options") != "" || csp.contains("frame-ancestors"))],
+        ["referrer-policy", "limits what other sites know about where one came from", said(of(&all, "referrer-policy") != "")],
+        ["permissions-policy", "limits the camera, the place and the like", said(of(&all, "permissions-policy") != "")]
+    ]
+    for c in checks { if c[2] == "yes" { found.score += 1 } else { found.missing[c[0]] = String(c[1]) } }
+    if !secure { found.warnings.push("the site is not in HTTPS") }
+    const server = of(&all, "server")
+    if hasDigit(server) { found.warnings.push("'server' says the version: " + server) }
+    if of(&all, "x-powered-by") != "" { found.warnings.push("'x-powered-by' says what it is made with: " + of(&all, "x-powered-by")) }
+    if csp.contains("'unsafe-inline'") || csp.contains("'unsafe-eval'") { found.warnings.push("the content security policy allows 'unsafe-inline' or 'unsafe-eval'") }
+    if of(&all, "access-control-allow-origin") == "*" { found.warnings.push("any site can read the answers (access-control-allow-origin: *)") }
+    for cookie in cookies {
+        let has: list<String> = []
+        for part in cookie.split(";") { has.push(part.split("=")[0].trim().lower()) }
+        let without: list<String> = []
+        if secure && !has.contains("secure") { without.push("Secure") }
+        if !has.contains("httponly") { without.push("HttpOnly") }
+        if !has.contains("samesite") { without.push("SameSite") }
+        if without.len() > 0 { found.warnings.push("the cookie '" + cookie.split("=")[0].trim() + "' does not have " + without.join(", ")) }
+    }
+    const clean = found.warnings.len() == 0
+    const s = found.score
+    found.grade = s == 6 ? (clean ? "A+" : "A") : s == 5 ? (clean ? "A" : "B") : s == 4 ? "B" : s == 3 ? "C" : s == 2 ? "D" : "F"
+    return found
+}
+
+fn said(yes: bool): String { return yes ? "yes" : "no" }
+fn of(all: &map<String, String>, name: str): String { return all.has(name) ? String(all[name]) : "" }
+fn hasDigit(text: str): bool {
+    for d in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] { if text.contains(d) { return true } }
+    return false
+}
+
+export struct Tls {
+    valid: bool = false
+    problem: String = ""                // why it is not
+    protocol: String = ""
+    cipher: String = ""
+    cert: tls.Certificate = new tls.Certificate()
+}
+
+// The certificate of "example.com:443", also when it is not valid. `ca`: authorities to trust, as in fogu:tls.
+export fn certificate(address: str, ca: str = "", timeout: int = 10000): (Tls, error) {
+    let o = new tls.Options()
+    o.ca = String(ca)
+    o.timeout = timeout
+    let found = new Tls()
+    const good, why = tls.connectWith(address, &o)
+    if why != nil {
+        // once more, only to see it: nothing is sent there
+        found.problem = String(why.message)
+        o.insecure = true
+        const seen = tls.connectWith(address, &o)?
+        describe(&mut found, &seen)?
+        return found, nil
+    }
+    found.valid = true
+    describe(&mut found, &good)?
+    return found, nil
+}
+
+fn describe(found: &mut Tls, conn: &tls.Stream) {
+    found.protocol = String(conn.protocol)
+    found.cipher = String(conn.cipher)
+    const cert = conn.peerCert()?
+    conn.close()
+    if cert != nil { found.cert = cert }
+    return nil, nil
+}
+
+// "22,80,8000-8100"
+fn portsOf(text: str): (list<int>, error) {
+    let all: list<int> = []
+    for part in text.split(",") {
+        const ends = part.trim().split("-")
+        const from, a = parseInt(ends[0].trim())
+        const to, b = parseInt(ends[ends.len() - 1].trim())
+        if a != nil || b != nil || ends.len() > 2 || from < 1 || to > 65535 || from > to { return nil, error("security: '" + part + "' is not a port, nor two with '-'") }
+        for p in from..to + 1 { if !all.contains(p) { all.push(p) } }
+    }
+    return all, nil
+}
+
+fn knock(ip: String, jobs: chan<int>, open: chan<int>, timeout: int) {
+    for port in jobs {
+        const conn, closed = net.tcp.connectWithin((ip.contains(":") ? "[" + ip + "]" : String(ip)) + ":" + String(port), timeout)
+        if closed == nil { conn.close() }
+        open <- closed == nil ? port : 0
+    }
+}
+
+// The ports of a machine that accept a connection, in order. `timeout`: milliseconds for each one.
+export fn openPorts(host: str, ports: str, timeout: int = 500): (list<int>, error) {
+    const wanted = portsOf(ports)?
+    const ip = String(net.resolve(host)?[0])
+    const jobs = chan<int>(wanted.len())
+    const open = chan<int>(wanted.len())
+    for p in wanted { jobs <- p }
+    close(jobs)
+    const tasks = wanted.len() < 64 ? wanted.len() : 64
+    for _ in 0..tasks { fg knock(String(ip), jobs, open, timeout) }
+    let all: list<int> = []
+    for _ in 0..wanted.len() {
+        const p = <-open ?? 0
+        if p != 0 { all.push(p) }
+    }
+    return all.sort(), nil
+}

@@ -1209,12 +1209,35 @@ pub unsafe extern "C" fn fogu_regex_escape(text: Str) -> Str {
     let state = STATE.get();
     state.out.0.clear();
     for &c in bytes(text) {
-        if b"\\.+*?()|[]{}^$#&-~".contains(&c) {
+        if SPECIAL.contains(&c) {
             state.out.0.push(b'\\');
         }
         state.out.0.push(c);
     }
     state.out.pointer()
+}
+
+/// A pattern for the rest of the library, in any thread.
+pub struct Matcher {
+    program: Program,
+    machine: Machine,
+}
+
+impl Matcher {
+    pub fn new(pattern: &str) -> Result<Matcher, String> {
+        Ok(Matcher { program: compile(pattern.as_bytes())?, machine: Machine::new() })
+    }
+
+    pub fn is_match(&mut self, text: &str) -> bool {
+        self.machine.search(&self.program, text.as_bytes(), 0, 0, false)
+    }
+}
+
+const SPECIAL: &[u8] = b"\\.+*?()|[]{}^$#&-~";
+
+/// The pattern of a text that is only itself.
+pub fn escape_text(text: &str) -> String {
+    text.chars().flat_map(|c| (c.is_ascii() && SPECIAL.contains(&(c as u8))).then_some('\\').into_iter().chain([c])).collect()
 }
 
 #[cfg(test)]

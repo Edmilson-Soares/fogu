@@ -1,0 +1,61 @@
+import * as fs from "fogu:fs"
+import * as shell from "fogu:shell"
+import { pid } from "fogu:process"
+
+fn show(o: shell.Output) { print(o.code, "[" + o.stdout.trim() + "]", "[" + o.stderr.trim() + "]") }
+
+fn main() {
+    // everything is made in a folder of this test
+    const where = fs.tempDir() + "/fogu-shell-" + String(pid)
+    fs.mkdir(where)?
+    let at = new shell.Options()
+    at.cwd = String(where)
+
+    // pipes, operators, variables
+    print(shell.text("echo b a c | tr ' ' '\\n' | sort | head -n 2", at.clone())?.lines())
+    print(shell.lines("false && echo no || echo yes; echo; echo 2", at.clone())?)
+    show(shell.run("echo out; echo err >&2; exit 3", at.clone())?)
+    print(shell.text("X=1; echo $X \"$X 2\" '$X' ${X}3 $(echo in | tr a-z A-Z)", at.clone())?)
+
+    // a value is never part of the line
+    let mine = new shell.Options()
+    mine.cwd = String(where)
+    mine.env = { "NAME": "a; echo b | c $(echo d) *", "EMPTY": "" }
+    print(shell.text("echo $NAME", mine.clone())?)
+    print(shell.quote("it's $x"), shell.text("echo " + shell.quote("it's $x"))?)
+
+    // files
+    show(shell.run("mkdir -p a/b && echo one > a/1.txt && echo two >> a/1.txt && cp a/1.txt a/b/2.txt && touch a/.hidden", at.clone())?)
+    print(shell.text("cat a/1.txt a/b/2.txt | grep -c o; ls a; ls a/*.txt a/*/*.txt; echo '*.txt'; echo z*", at.clone())?)
+    print(shell.text("wc -l < a/1.txt; cat nothing 2> e.txt; grep -c nothing e.txt; mv a/1.txt a/3.txt; ls a", at.clone())?)
+    show(shell.run("cp a/3.txt a/3.txt", at.clone())?)
+    show(shell.run("cp -r a a/b/c", at.clone())?)
+    show(shell.run("rm a", at.clone())?)
+    show(shell.run("cd a && pwd | grep -c /a && rm -r b && ls; ls -Z", at.clone())?)
+
+    // the input, the time, JSON
+    let given = new shell.Options()
+    given.input = "b\na\nb\n"
+    print(shell.lines("sort | uniq -c", given.clone())?)
+    print(shell.parse("echo '{\"n\": 1}'")?.int("n")?)
+    let short = new shell.Options()
+    short.timeout = 50
+    show(shell.run("sleep 20; echo late", short)?)
+
+    // a program of the system, and one that does not exist
+    show(shell.run("no-such-program-here a b")?)
+    print(shell.which("no-such-program-here") == nil)
+    print(shell.exec("echo to the terminal | cat")?.ok())
+
+    // what is wrong
+    for line in ["echo 'open", "echo a |", "&& echo", "(echo a)", "sleep 1 &", "echo >"] {
+        const _, e = shell.run(line)
+        print(e)
+    }
+    const _, code = shell.text("echo why >&2; exit 4")
+    print(code)
+    given.cwd = where + "/nothing"
+    const _, folder = shell.run("pwd", given.clone())
+    print(folder != nil)
+    fs.removeAll(where)?
+}
