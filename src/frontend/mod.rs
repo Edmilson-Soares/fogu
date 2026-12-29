@@ -50,7 +50,11 @@ fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), 
         sources.render(&more)
     })?;
     let names = sources.public_names();
-    let module = lower::lower(&typed, &sources.places(&names));
+    let mut module = lower::lower(&typed, &sources.places(&names));
+    let embedded = sources.embedded().borrow();
+    if !embedded.is_empty() {
+        module.files = embedded.pack();
+    }
     crate::driver::check_ir(&module, "lowering")?;
     Ok((module, functions))
 }

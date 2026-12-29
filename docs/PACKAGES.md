@@ -41,7 +41,7 @@ In a terminal, `fogu init` asks for the name and the entry file; with `-y` it do
 | `app` | the icon and the name that a Windows executable shows: see `fogu --compile`. Fogu 0.8 does not have it |
 | `exclude` | a list of files and folders of a package that Fogu 0.8 leaves out of an executable. Here only the code that the program uses goes in, so it changes nothing |
 
-Any other key is kept when `fogu` writes the file, and ignored; only `embed` is an error in `fogu --compile`, which does not put files inside the executable yet. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
+Any other key is kept when `fogu` writes the file, and ignored. `embed` chooses the files for `embedded.project()`, of `fogu:embedded`. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
 
 The project files of before, `fogu.toml` and `be.toml`, are not read: `fogu` says so when it finds one.
 
@@ -82,7 +82,7 @@ It makes the executable to distribute, optimised (`-O2`; `-O0` to `-O3` choose),
 - On macOS and Windows it uses the libraries that every installation of the system has. A `"system"` library of `link` is the exception: the program needs it where it runs.
 - An executable does not read `.env`.
 
-There is no `windows-x86` nor `wasm`, no `--embed` and no `fogu build --lib`, which Fogu 0.8 has.
+There is no `windows-x86` nor `wasm`, and no `fogu build --lib`, which Fogu 0.8 has.
 
 ### Services
 

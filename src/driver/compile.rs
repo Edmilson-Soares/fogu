@@ -2,13 +2,14 @@
 //! system or for others. It has everything inside: on Linux, also the C library.
 
 use super::project::{self, Project};
+use super::embedded;
 use super::service::Service;
 use super::target::{self, System, Target, TARGETS};
 use super::{build_executable_for, prebuilt, run_passes, toolchain, Passes};
 use crate::frontend::modules::Start;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: fogu --compile [file or folder] [-o <folder>] [--target <system>[,<system>]... | all] [-O0 to -O3]
+const USAGE: &str = "usage: fogu --compile [file or folder] [-o <folder>] [--target <system>[,<system>]... | all] [--embed <files>] [-O0 to -O3]
        [--service] [--service-name <name>] [--display-name <name>] [--description <text>] [--start-type auto|manual|delayed]";
 
 struct Options {
@@ -47,7 +48,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--display-name" => o.settings.push(("displayName", value()?)),
             "--description" => o.settings.push(("description", value()?)),
             "--start-type" => o.settings.push(("startType", value()?)),
-            "--embed" => return Err(EMBED.into()),
+            "--embed" => embedded::ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(value()?),
             a if a.starts_with('-') => return Err(format!("unknown option `{a}`\n{USAGE}")),
             a if o.input.is_none() => o.input = Some(PathBuf::from(a)),
             a => return Err(format!("unexpected argument `{a}`\n{USAGE}")),
@@ -60,8 +61,6 @@ fn parse(args: &[String]) -> Result<Options, String> {
     o.targets.retain(|t| !seen.contains(&t.name) && { seen.push(t.name); true });
     Ok(o)
 }
-
-const EMBED: &str = "files inside the executable (`embed`) do not exist yet in this version: distribute them next to it";
 
 /// The file where the program starts, and the project that names the executable.
 fn program(input: Option<&Path>) -> Result<(PathBuf, Option<Project>), String> {
@@ -89,9 +88,6 @@ fn can_link(target: &'static Target) -> Result<(), String> {
 pub fn run(args: &[String]) -> Result<u8, String> {
     let options = parse(args)?;
     let (input, project) = program(options.input.as_deref())?;
-    if project.as_ref().is_some_and(|p| p.embed) {
-        return Err(EMBED.into());
-    }
     let name = project.as_ref().map_or_else(|| input.file_stem().unwrap_or_default().to_string_lossy().into_owned(), |p| p.name.clone());
     let service = project.as_ref().map(|p| &p.service).map_or(Ok(None), |json| Service::read(json, &name)).map_err(|e| format!("{}: {e}", project::MANIFEST))?;
     let wanted = options.service || !options.settings.is_empty();

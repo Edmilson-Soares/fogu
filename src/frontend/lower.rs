@@ -486,7 +486,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         let done = l.f;
         m.funcs[i] = done;
     }
-    Module { funcs: m.funcs, strings: m.strings }
+    Module { funcs: m.funcs, strings: m.strings, files: Vec::new() }
 }
 
 struct FnLower<'a> {
@@ -2851,6 +2851,10 @@ impl FnLower<'_> {
                 let n = self.expr(n);
                 let size = size_of(target(p.ty));
                 self.rt(&format!("__fogu_offset.{size}"), &[Ty::I64, Ty::I64], Ty::I64, vec![addr, n])
+            }
+            TKind::Extern(i, _) if self.externs[*i].name == "fogu_embedded_archive" => {
+                let ret = ir_ty(self.externs[*i].ret);
+                self.rt("__fogu_embedded", &[], ret, vec![])
             }
             TKind::Extern(i, exprs) => {
                 let f = &self.externs[*i];

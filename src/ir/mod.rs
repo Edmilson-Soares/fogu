@@ -139,6 +139,8 @@ pub struct Module {
     pub funcs: Vec<Func>,
     /// String literals (UTF-8, without the final NUL).
     pub strings: Vec<String>,
+    /// The files of `fogu:embedded`, as `driver::embedded` packs them; empty if there are none.
+    pub files: Vec<u8>,
 }
 
 impl fmt::Display for Value {

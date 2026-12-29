@@ -8,6 +8,7 @@ use super::ast::*;
 use super::{check, lexer, parser, stdlib};
 use crate::diag::{Diagnostic, Span};
 use crate::driver::canonicalize;
+use crate::driver::embedded::{Archive, Place};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -67,9 +68,14 @@ impl Report {
 
 /// The files that were read, to report each error in its own file.
 #[derive(Default)]
-pub struct Sources(Vec<Source>);
+pub struct Sources(Vec<Source>, RefCell<Archive>);
 
 impl Sources {
+    /// What `fogu:embedded` was asked for.
+    pub fn embedded(&self) -> &RefCell<Archive> {
+        &self.1
+    }
+
     fn add(&mut self, path: String, src: String) -> usize {
         let base = self.0.last().map_or(0, |s| s.base + s.src.len() + 1);
         self.0.push(Source { path, src, base });
@@ -213,6 +219,8 @@ enum Binding {
 
 struct Module {
     program: Program,
+    /// Where it is, without links.
+    file: PathBuf,
     standard: bool,
     path: String,
     exports: HashMap<String, Binding>,
@@ -234,6 +242,9 @@ pub struct Package {
 pub trait Files: Send + Sync {
     fn has(&self, name: &str) -> bool;
     fn read(&self, name: &str) -> Result<String, String>;
+    /// Any file.
+    fn bytes(&self, name: &str) -> Result<Arc<Vec<u8>>, String>;
+    fn names(&self) -> Vec<String>;
     /// A file that is not `name` and looks like it: the same letters with other capitals, or with the accents
     /// written in the other way. Only for the message of a file that was not found.
     fn like(&self, name: &str) -> Option<String>;
@@ -379,7 +390,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         let parsed = parse(loader.sources, source)?;
         prelude = Some(loader.module(parsed, source, Path::new(module.name))?);
     }
-    link(loader.modules, loader.targets, loader.sources, main, prelude)
+    link(loader.modules, loader.targets, &loader.roots, loader.sources, main, prelude)
 }
 
 /// Does the text have a call to a method of `fogu:prelude`?
@@ -504,7 +515,7 @@ impl Loader<'_> {
         let index = self.modules.len();
         let shown = self.sources.0[source].path.clone();
         let standard = stdlib::find(&shown).is_some();
-        self.modules.push(Module { program, standard, path: shown, exports: HashMap::new() });
+        self.modules.push(Module { program, file: path.to_path_buf(), standard, path: shown, exports: HashMap::new() });
         self.targets.push(targets);
         self.seen.insert(path.to_path_buf(), Some(index));
         Ok(index)
@@ -663,7 +674,7 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
     Ok(out)
 }
 
-fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
+fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders: &[Root], sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
         interfaces: Vec::new(),
@@ -729,6 +740,9 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             imports: &imports,
             modules: &modules,
             test: targets[m].get(stdlib::TEST).copied(),
+            embedded: targets[m].get(stdlib::EMBEDDED).copied(),
+            file: &modules[m].file,
+            folders,
             sources,
             scopes: Vec::new(),
             uses: RefCell::default(),
@@ -903,6 +917,10 @@ struct Resolver<'a> {
     modules: &'a [Module],
     /// The module `fogu:test`, if this one imports it.
     test: Option<usize>,
+    /// The module `fogu:embedded`, if this one imports it.
+    embedded: Option<usize>,
+    file: &'a Path,
+    folders: &'a [Root],
     sources: &'a Sources,
     /// Empty at the top level of the module: there a `let` declares a symbol, not a local.
     scopes: Vec<HashSet<String>>,
@@ -955,8 +973,50 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// `embedded.text("a.txt")`: the file is read now, and the function receives its number.
+    fn embed(&self, name: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
+        // `bytes` is a name of the language, and the module exports `content` with it
+        let name = if name == "content" { "bytes" } else { name };
+        const TAKES_A_PATH: [&str; 4] = ["text", "bytes", "folder", "asset"];
+        let number = |n: usize| Expr { kind: ExprKind::Int(n as u64), span };
+        let folder = self.file.parent().unwrap_or(Path::new("."));
+        let mut archive = self.sources.embedded().borrow_mut();
+        if name == "project" {
+            if !args.is_empty() {
+                return fail("'project' takes no arguments: \"embed\" in fogu.json says which files", span);
+            }
+            args.push(number(archive.project(folder).map_err(|e| Diagnostic::new(e, span))?));
+            return Ok(());
+        }
+        if !TAKES_A_PATH.contains(&name) {
+            return Ok(());
+        }
+        let [Expr { kind: ExprKind::Str(path), .. }] = &args[..] else {
+            return Err(Diagnostic::new(format!("'{name}' takes one path, written between quotes: the compiler reads the file"), span)
+                .with_note("for a path that the program works out, take the folder: embedded.folder(\"public\").readText(path)"));
+        };
+        let package = self.folders.iter().filter(|r| self.file.starts_with(&r.path)).max_by_key(|r| r.path.as_os_str().len());
+        let project = crate::driver::project::root_of(folder).unwrap_or(folder.to_path_buf());
+        let place = Place { folder, root: package.map_or(&project, |r| &r.path), files: package.and_then(|r| r.files.as_deref()) };
+        let (path, mut last) = (path.clone(), None);
+        let n = match name {
+            "text" | "bytes" => archive.file(&place, &path, name == "text"),
+            "folder" => archive.folder(&place, &path),
+            _ => archive.asset(&place, &path).map(|(n, file)| {
+                last = Some(Expr { kind: ExprKind::Str(file), span });
+                n
+            }),
+        };
+        *args = vec![number(n.map_err(|e| Diagnostic::new(e, span))?)];
+        args.extend(last);
+        Ok(())
+    }
+
     /// The functions of `fogu:test` also receive the place of the call, which their messages show.
     fn add_place(&self, target: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
+        if let Some(name) = self.embedded.and_then(|m| target.strip_suffix(&format!("$m{m}"))) {
+            return self.embed(name, args, span);
+        }
         let Some(name) = self.test.and_then(|m| target.strip_suffix(&format!("$m{m}"))) else { return Ok(()) };
         let Some(f) = self.modules[self.test.unwrap_or(0)].program.functions.iter().find(|f| f.name == name) else { return Ok(()) };
         // those whose last parameter is `at`: `test(name, fn)` has none

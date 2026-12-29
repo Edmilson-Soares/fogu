@@ -3,6 +3,7 @@
 pub mod app;
 pub mod cli;
 mod compile;
+pub mod embedded;
 mod json;
 pub mod packages;
 pub mod project;

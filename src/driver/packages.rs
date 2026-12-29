@@ -629,6 +629,14 @@ impl crate::frontend::modules::Files for Snapshot {
         String::from_utf8(self.bytes(name)?.to_vec()).map_err(|_| "it is not text (UTF-8)".to_string())
     }
 
+    fn bytes(&self, name: &str) -> Result<Arc<Vec<u8>>, String> {
+        Snapshot::bytes(self, name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
     fn like(&self, name: &str) -> Option<String> {
         // without capitals and without accents: a letter with its accent is one character, or the letter and
         // then the accent (U+0300 to U+036F), and both are taken out

@@ -31,7 +31,8 @@ pub struct Project {
     /// For `fogu --compile` (see `service`).
     pub service: Json,
     /// Files that Fogu 0.8 puts inside the executable.
-    pub embed: bool,
+    /// The files for `embedded.project()`.
+    pub embed: Vec<String>,
     /// `app`: what the executables show of themselves (see `app`).
     pub app: App,
 }
@@ -358,9 +359,23 @@ fn parse(json: &Json, root: &Path, files: &dyn Files) -> Result<Project, String>
         link,
         scripts: texts("scripts")?,
         service: json.get("service").cloned().unwrap_or_default(),
-        embed: json.get("embed").is_some_and(|e| !matches!(e, Json::Null) && *e != Json::List(Vec::new())),
+        embed: embed(json.get("embed"))?,
         app: app(json.get("app"))?,
     })
+}
+
+/// `"public"`, or `["public", "templates/*.html"]`.
+fn embed(json: Option<&Json>) -> Result<Vec<String>, String> {
+    let wrong = || "\"embed\" must be a list of files, folders or patterns: [\"public\", \"templates/*.html\"]".to_string();
+    let text = |j: &Json| match j {
+        Json::Text(t) if !t.is_empty() => Ok(t.clone()),
+        _ => Err(wrong()),
+    };
+    match json {
+        None | Some(Json::Null) => Ok(Vec::new()),
+        Some(Json::List(all)) => all.iter().map(text).collect(),
+        Some(one) => Ok(vec![text(one)?]),
+    }
 }
 
 fn app(json: Option<&Json>) -> Result<App, String> {

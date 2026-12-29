@@ -1,0 +1,3 @@
+import * as embedded from "fogu:embedded"
+fn main() { const p = "embedded/note.txt"
+  print(embedded.text(p)) }
