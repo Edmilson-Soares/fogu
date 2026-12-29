@@ -1,0 +1,11 @@
+fn work(n: int, out: chan<int>) { out <- n * n }
+
+fn main() {
+    let sum = 0
+    for round in 0..10 {
+        const out = chan<int>(100)
+        for i in 0..5000 { fg work(i, out) }
+        for i in 0..5000 { sum += <-out ?? 0 }
+    }
+    print(sum)
+}

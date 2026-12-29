@@ -1,0 +1,11 @@
+fn main() {
+    let text = ""
+    for i in 0..400000 { text += `word${i * 7919 % 5000} ` }
+    let total = 0
+    for r in 0..10 {
+        let seen: map<String, int> = {}
+        for w in text.split(" ") { if seen.has(w) { seen[w] += 1 } else { seen[String(w)] = 1 } }
+        total += seen.len() + seen["word42"]
+    }
+    print(total)
+}
