@@ -20,6 +20,25 @@ function Get-UserPath {
     if ($path) { @($path.Split(";") | Where-Object { $_ }) } else { @() }
 }
 
+# Windows says 225 or 226 when the antivirus does not let a file be read or run. In that case the file is gone, or stays closed.
+function Test-Blocked($problem) {
+    for ($e = $problem.Exception; $e; $e = $e.InnerException) {
+        if (($e.HResult -band 0xffff) -in 225, 226 -or $e.NativeErrorCode -in 225, 226) { return $true }
+    }
+    $false
+}
+function Stop-Blocked($version, $url) {
+    throw @"
+the antivirus of this computer did not let Fogu $version be installed.
+The file came from $url and its SHA-256 is the published one. It has no digital signature yet, and an antivirus may distrust a new program for that.
+What you can do:
+  - see what it says: Windows Security > Virus & threat protection > Protection history
+  - if it is Microsoft Defender, tell Microsoft that the file is wrongly detected: https://www.microsoft.com/wdsi/filesubmission
+  - tell us the name of the threat that it shows: https://github.com/$repo/issues
+On a computer of a company or a school, ask who looks after it. You do not have to turn the antivirus off.
+"@
+}
+
 if ($Uninstall) {
     if (Test-Path $exe) { Remove-Item $exe -Force; Write-Host "removed $exe" }
     foreach ($notice in "LICENSE", "THIRD_PARTY_LICENSES") { Remove-Item (Join-Path $Dir "fogu-$notice.txt") -Force -ErrorAction SilentlyContinue }
@@ -71,7 +90,18 @@ try {
     $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
     if ($actual -ne $expected) { throw "the file is not the published one (sha256 $actual, expected $expected)" }
 
-    Expand-Archive $zip -DestinationPath $tmp
+    $new = Join-Path $tmp "$name\fogu.exe"
+    # it runs here first: if it cannot, the Fogu that is installed stays as it is
+    try {
+        Expand-Archive $zip -DestinationPath $tmp
+        $runs = & $new --version
+    } catch {
+        if (Test-Blocked $_) { Stop-Blocked $version $url }
+        # Expand-Archive hides the reason, and what was unpacked may be gone a moment later
+        if (-not (Test-Path $new)) { Stop-Blocked $version $url }
+        throw
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Fogu $version does not run on this system" }
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     # Fogu 0.8, another program with the same name, says only its version
     if ((Test-Path $exe) -and ("$(& $exe --version)" -match '^0\.[0-8]\.')) {
@@ -83,7 +113,19 @@ try {
         Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
         Move-Item $exe "$exe.old" -Force
     }
-    Copy-Item (Join-Path $tmp "$name\fogu.exe") $exe
+    try {
+        Copy-Item $new $exe
+        $installed = & $exe --version
+        if ($LASTEXITCODE -ne 0) { throw "Fogu $version does not run in $Dir" }
+    } catch {
+        # what was there comes back
+        if (Test-Path "$exe.old") {
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
+            Move-Item "$exe.old" $exe -Force
+        }
+        if ((Test-Blocked $_) -or -not (Test-Path $new)) { Stop-Blocked $version $url }
+        throw
+    }
     # the notices that have to go with the compiler and with the programs that it makes
     foreach ($notice in "LICENSE", "THIRD_PARTY_LICENSES") {
         $from = Join-Path $tmp "$name\$notice"
@@ -93,8 +135,6 @@ try {
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
-$installed = & $exe --version
-if ($LASTEXITCODE -ne 0) { throw "Fogu $version does not run on this system" }
 Write-Host "installed $exe ($installed)"
 
 if (-not (Get-Command gcc, clang -ErrorAction SilentlyContinue)) {

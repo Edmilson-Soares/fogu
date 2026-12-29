@@ -41,6 +41,8 @@ Windows:
 
 It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.2` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
 
+On Windows, `fogu.exe` has no digital signature yet, and an antivirus may stop it or the command above. *Windows Security > Virus & threat protection > Protection history* says what was stopped. If it is Microsoft Defender, tell Microsoft that the [file is wrongly detected](https://www.microsoft.com/wdsi/filesubmission), and [tell us](https://github.com/Edmilson-Soares/fogu/issues) the name of the threat. You can also download the `.zip` from the releases and compare its SHA-256 with the one in `SHA256SUMS` (`Get-FileHash`). You do not have to turn the antivirus off.
+
 The rest of this page is for building the compiler from its source.
 
 ## Requirements
