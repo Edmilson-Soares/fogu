@@ -1,0 +1,33 @@
+{
+  "title": "a reference to a field of a top-level variable is refused, as one to the variable is",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/r.fg\" -O2 -o \"$WORK/p\" || exit 97; \"$WORK/p\""
+    },
+    "guard": {
+      "shell": "\"$FOGU\" build \"$CASE/r.fg\" -O0 -o \"$WORK/g\" || exit 97; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/g\""
+    },
+    "whole": {
+      "source": "whole.fg",
+      "compile": true
+    },
+    "rust": {
+      "source": "r.rs",
+      "compile": true
+    },
+    "c": {
+      "shell": "cc -std=c11 -O0 -w \"$CASE/r.c\" -o \"$WORK/c\" || exit 98; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/c\""
+    }
+  },
+  "properties": [
+    "whole.code != 0 and 'which functions use' in whole.err",
+    "rust.code != 0 and 'E0502' in rust.err",
+    "c.code == 139",
+    "(fogu.code == 97 and 'error: cannot' in fogu.err) or (fogu.code == 0 and fogu.out == 'original 1\\n')",
+    "(guard.code == 97 and 'error: cannot' in guard.err) or (guard.code == 0 and guard.out == 'original 1\\n')"
+  ],
+  "about": [
+    "src/frontend/check.rs"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "title": "a stack overflow says so, and what was printed before it is not lost",
+  "level": "consolidation",
+  "runs": {
+    "native": {
+      "source": "deep.fg"
+    },
+    "jit": {
+      "shell": "\"$FOGU\" \"$CASE/deep.fg\""
+    },
+    "task": {
+      "source": "task.fg"
+    },
+    "rust": {
+      "source": "deep.rs"
+    },
+    "c": {
+      "source": "deep.c"
+    }
+  },
+  "properties": [
+    "rust.out == 'before\\n' and 'stack' in rust.err and rust.code != 0",
+    "task.out == 'before\\n' and 'stack overflow' in task.err and task.code == 1",
+    "jit.out == 'before\\n' and 'stack' in jit.err and jit.code != 0",
+    "native.out == 'before\\n'",
+    "'stack' in native.err",
+    "native.code == 1"
+  ]
+}

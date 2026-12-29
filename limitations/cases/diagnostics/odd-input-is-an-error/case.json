@@ -1,0 +1,7 @@
+{
+  "title": "whatever the file has, check answers with an error in a short time",
+  "level": "consolidation",
+  "timeout": 60,
+  "runs": { "fogu": { "shell": "python3 \"$CASE/odd.py\" \"$FOGU\" \"$WORK\"" } },
+  "properties": ["fogu.code == 0 and fogu.out.startswith('checked ')", "fogu.peak < 500 * MB"]
+}

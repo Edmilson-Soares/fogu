@@ -1,0 +1,13 @@
+// What a program has to write today.
+fn mul(a: u64, b: u64): u64 {
+    const low: u64 = 0xffffffff
+    const p = (a & low) * (b & low)
+    const middle = (p >> 32) + ((a >> 32) * (b & low) & low) + ((a & low) * (b >> 32) & low)
+    return middle << 32 | p & low
+}
+
+fn main() {
+    let h: u64 = 14695981039346656037
+    for b in bytes("a") { h = mul(h ^ u64(b), 1099511628211) }
+    print(h)
+}

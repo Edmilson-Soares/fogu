@@ -1,0 +1,22 @@
+{
+  "title": "an atomic write through a link changes the file that the link names",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "source": "a.fg",
+      "shell": "mkdir -p l1/shared && cd l1 && printf old > shared/app.conf && ln -s shared/app.conf app.conf && \"$EXE\" && cat shared/app.conf && test -L app.conf && echo ' link'"
+    },
+    "rust": {
+      "source": "a.rs",
+      "shell": "mkdir -p l2/shared && cd l2 && printf old > shared/app.conf && ln -s shared/app.conf app.conf && \"$EXE\" && cat shared/app.conf && test -L app.conf && echo ' link'"
+    },
+    "c": {
+      "source": "a.c",
+      "shell": "mkdir -p l3/shared && cd l3 && printf old > shared/app.conf && ln -s shared/app.conf app.conf && \"$EXE\" && cat shared/app.conf && test -L app.conf && echo ' link'"
+    }
+  },
+  "properties": [
+    "rust.out == c.out == 'new link\\n'",
+    "fogu.out == 'new link\\n' or 'error' in fogu.out"
+  ]
+}

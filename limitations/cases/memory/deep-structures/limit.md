@@ -1,0 +1,1 @@
+A structure of any depth is freed and copied in constant stack: `stack(free(n)) = stack(free(1))`. 200,000 levels, through a `list` and a `map` in turns, in `main` and in a task of 512 KB, with a `clone` of each. Rust overflows its stack in `drop` with 1,000,000 levels unless the program writes its own `Drop`. Nothing to do: `fogu_drop_deep` and `fogu_copy_deep` have to stay.

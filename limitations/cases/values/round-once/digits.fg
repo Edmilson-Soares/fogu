@@ -1,0 +1,6 @@
+import { roundTo } from "fogu:math"
+
+fn main() {
+    // a float this large has no digits there: nothing to round
+    print(roundTo(1e300, 5) == 1e300, roundTo(1e22, 2) == 1e22, roundTo(123456789012345.67, 2) == 123456789012345.67)
+}

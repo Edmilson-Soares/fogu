@@ -1,0 +1,27 @@
+{
+  "title": "an optional field can give its value away without a copy",
+  "level": "later",
+  "runs": {
+    "take": {
+      "source": "take.fg",
+      "compile": true
+    },
+    "move": {
+      "source": "move.fg",
+      "compile": true
+    },
+    "list": {
+      "source": "list.fg"
+    },
+    "rust": {
+      "source": "take.rs"
+    },
+    "c": {
+      "source": "take.c"
+    }
+  },
+  "properties": [
+    "rust.out == c.out == list.out == '2\\n'",
+    "take.code == 0 or move.code == 0"
+  ]
+}

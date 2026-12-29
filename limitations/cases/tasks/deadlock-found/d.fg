@@ -1,0 +1,7 @@
+fn stuck(c: chan<int>, d: chan<int>) { <-c  d <- 1 }
+fn main() {
+    const c = chan<int>()
+    const d = chan<int>()
+    for i in 0..8 { fg stuck(c, d) }
+    <-d
+}

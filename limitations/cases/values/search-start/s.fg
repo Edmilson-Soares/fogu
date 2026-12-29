@@ -1,0 +1,9 @@
+import * as process from "fogu:process"
+
+fn main() {
+    const n = parseInt(process.args[0])?
+    const text = "abcdefgh".repeat(n / 8)
+    let found = 0
+    for i in 0..n / 4 { if text.contains("abc") { found += 1 } }
+    print(found)
+}

@@ -1,0 +1,12 @@
+struct Status { last: error = nil }
+
+let status = new Status()
+
+fn retry() { status.last = nil }
+
+fn main() {
+    status.last = error("first problem " + str(1))
+    let message: str = status.last.message
+    retry()
+    print(message)
+}

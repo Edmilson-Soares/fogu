@@ -1,0 +1,1 @@
+`m` after 200 000 `put` and `remove`, with int and text keys, has the entries of a table kept beside it, and is walked in the order of insertion: a key that is put again after `remove` goes to the end. Nothing to do; keep it for when small maps change.

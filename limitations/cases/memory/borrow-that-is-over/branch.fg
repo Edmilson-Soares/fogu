@@ -1,0 +1,6 @@
+fn main() {
+    let l = [[1], [2]]
+    let r = &l[0]
+    if len(l) > 5 { print(len(r)) } else { l.push([3]) }     // r is not used after the push
+    print(len(l))
+}

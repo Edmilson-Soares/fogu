@@ -1,0 +1,8 @@
+# `writeAtomic` takes the place of a link, and the real file keeps the old text
+
+- **Property:** `write(link, t)  =>  read(target(link)) == t`.
+- **0.9.2:** false. With `app.conf -> shared/app.conf`, `writeAtomic("app.conf", "new")` makes `app.conf` a new file; `shared/app.conf` still says `old`, and there is no error. Who reads the shared file never sees the change, and the link is gone. `docs/STDLIB.md` says that `writeAtomic` is "the same as `writeText`", which follows links; only the line of `writePrivate` speaks of a link that is replaced, and there it is right: a secret must not go where someone else points.
+- **Rust and C:** the same happens with a plain `rename`; who wants the link resolves it first (`canonicalize`, `realpath`), and the temporary file goes in the folder of the real one.
+- **Solution:** in `write_atomic` of `crates/fogu-std/src/system/io.rs`, when `private` is false and the last part is a link, use the resolved path from the start, also for the folder of the temporary file and for `sync`. A link to nothing: create what it names, as `writeText` does, or an error. Cost: one `lstat` for each write, and a folder of the target that cannot be written is now an error where before the link was replaced.
+- **Not known:** hard links and extended attributes are also lost with a `rename`, in every language; that needs a line in the page and not a change.
+- **Review:** the notes of the version have to say it: in a folder where others can write, following a link is less safe than replacing it, and `writePrivate` goes on replacing it. A link to nothing: the file that it names is created, as `writeText` does.

@@ -1,0 +1,18 @@
+import { args } from "fogu:cli"
+
+fn fails(): (int, error) {
+    return nil, error("made here")
+}
+
+fn main() {
+    const what = args()[0]
+    const n = what.len()
+    const l = [1, 2, 3]
+    const m = {a: 1}
+    if what == "overflow" { print(9223372036854775807 - 7 + n) }
+    if what == "zero" { print(n / (n - 4)) }
+    if what == "index" { print(l[n]) }
+    if what == "key" { print(m[what]) }
+    if what == "text" { print(int(what)) }
+    if what == "error" { print(fails()?) }
+}

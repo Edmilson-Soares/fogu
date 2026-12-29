@@ -1,0 +1,18 @@
+{
+  "title": "an atomic write that does not fit leaves the old file and nothing else",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "source": "a.fg",
+      "shell": "rm -rf disk; mkdir disk && printf old > disk/data && ulimit -f 100; trap '' XFSZ; exec \"$EXE\""
+    },
+    "rust": {
+      "source": "a.rs",
+      "shell": "rm -rf disk; mkdir disk && printf old > disk/data && ulimit -f 100; trap '' XFSZ; exec \"$EXE\""
+    }
+  },
+  "properties": [
+    "fogu.code == 0 and rust.code == 0",
+    "fogu.out == rust.out == 'error\\nold 1\\n'"
+  ]
+}

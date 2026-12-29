@@ -1,0 +1,12 @@
+struct Account {
+    total: int = 0
+    name: String = "abc"
+    fn add(n: int) { self.total += n }
+    fn count() { self.add(self.name.len()) }       // the argument is an int: nothing is borrowed when add() begins
+}
+
+fn main() {
+    let a = new Account()
+    a.count()
+    print(a.total)
+}

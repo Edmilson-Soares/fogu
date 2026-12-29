@@ -1,0 +1,10 @@
+import process from "fogu:process"
+
+fn main() {
+    let m: map<str, String> = {}
+    for i in 0..int(process.args[0]) {
+        m["key " + str(i)] = "value " + str(i)
+        if i >= 100 { m.remove("key " + str(i - 100)) }
+    }
+    print(len(m))
+}

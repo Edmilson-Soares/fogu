@@ -1,0 +1,7 @@
+{
+  "title": "sorting numbers takes a time near that of Rust",
+  "level": "later",
+  "repeat": 5,
+  "runs": { "fogu": { "source": "s.fg" }, "rust": { "source": "s.rs" }, "c": { "source": "s.c" } },
+  "properties": ["fogu.out == rust.out == c.out", "fogu.cpu < 5 * rust.cpu"]
+}

@@ -1,0 +1,11 @@
+import * as process from "fogu:process"
+
+fn main() {
+    const n = parseInt(process.args[0])?
+    const times = parseInt(process.args[1])?
+    let m: map<int, int> = {}
+    for i in 0..n { m[i] = i }
+    let sum = 0
+    for t in 0..times { for k, v in m { sum += v } }
+    print(sum)
+}

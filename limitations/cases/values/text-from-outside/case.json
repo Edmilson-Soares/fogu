@@ -1,0 +1,13 @@
+{
+  "title": "a text that came from outside keeps the laws of text, or is refused",
+  "level": "consolidation",
+  "runs": {
+    "good": { "source": "t.fg", "args": ["héllo"] },
+    "fogu": { "source": "t.fg", "shell": "\"$EXE\" \"$(printf '\\200\\200')\"" },
+    "rust": { "source": "t.rs", "shell": "\"$EXE\" \"$(printf '\\200\\200')\"" }
+  },
+  "properties": [
+    "good.out == rust.out == 'true true true true\\n'",
+    "fogu.code != 0 or fogu.out == rust.out"
+  ]
+}

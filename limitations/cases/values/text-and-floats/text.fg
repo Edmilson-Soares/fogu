@@ -1,0 +1,31 @@
+fn main() {
+    let s = 7
+    let bad = 0
+    const al = ["a", "é", "日", "😀", ",", "ab"]
+    for round in 0..3000 {
+        let t = ""
+        const n = round % 90
+        for i in 0..n { s = (s * 1103515245 + 12345) % 2147483648  t += al[(s / 65536) % 6] }
+        const len_ = t.len()
+        const cs = t.chars()
+        if len(cs) != len_ || cs.join("") != t { bad += 1 }
+        for k in 0..len_ + 1 {
+            if t.slice(0, k) + t.slice(k) != t { bad += 1 }
+            if t.slice(0, k).len() != k { bad += 1 }
+        }
+        for a in al {
+            const parts = t.split(a)
+            const i = t.index_of(a)
+            const j = t.last_index_of(a)
+            if (i < 0) != !t.contains(a) { bad += 1 }
+            if i >= 0 && (t.slice(i, i + a.len()) != a || t.slice(0, i).contains(a) || t.slice(j, j + a.len()) != a) { bad += 1 }
+            if t.split(a).join(a) != t { bad += 1 }
+            if t.replace(a, "X").len() != t.len() - (len(parts) - 1) * (a.len() - 1) && t != "" { bad += 1 }
+        }
+        const b = bytes(t)
+        if b.text() != t { bad += 1 }
+        const d, e = bytes(b.base64(), "base64")
+        if e != nil { print("x") } else if d.text() != t { bad += 1 }
+    }
+    print(bad)
+}

@@ -1,0 +1,11 @@
+{
+  "title": "no change made with a mutex is lost, with one core and with four",
+  "level": "blocker",
+  "repeat": 5,
+  "runs": {
+    "one": { "source": "m.fg", "env": { "FOGU_CORES": "1" } },
+    "four": { "source": "m.fg", "env": { "FOGU_CORES": "4" } },
+    "rust": { "source": "m.rs" }
+  },
+  "properties": ["one.steady and four.steady", "one.out == four.out == rust.out == '80000\\n'"]
+}

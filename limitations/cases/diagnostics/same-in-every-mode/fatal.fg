@@ -1,0 +1,19 @@
+import { args } from "fogu:cli"
+
+// the results are not used: the checks have to stay
+fn main() {
+    const what = args()[0]
+    const n = what.len()
+    const m = {a: 1}
+    let l = [1]
+    let small: u8 = 255
+    print("before")
+    if what == "overflow" { const _a = 9223372036854775807 - 7 + n }
+    if what == "zero" { const _b = n / (n - 4) }
+    if what == "index" { const _c = l[n] }
+    if what == "key" { const _d = m[what] }
+    if what == "text" { const _e = int(what) }
+    if what == "small" { small += 1 }
+    if what == "pop" { l.pop() l.pop() }
+    print("never")
+}

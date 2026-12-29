@@ -1,0 +1,17 @@
+{
+  "title": "a signal that nobody listens to any more has its normal effect",
+  "level": "later",
+  "runs": {
+    "fogu": {
+      "source": "s.fg"
+    },
+    "c": {
+      "source": "s.c"
+    }
+  },
+  "properties": [
+    "c.code == -15 and c.out == 'SIGTERM\\n'",
+    "'SIGTERM' in fogu.out",
+    "fogu.code == -15"
+  ]
+}

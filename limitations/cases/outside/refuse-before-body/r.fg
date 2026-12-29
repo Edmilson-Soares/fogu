@@ -1,0 +1,15 @@
+import * as http from "fogu:http"
+import * as process from "fogu:process"
+fn main() {
+    let app = http.server()
+    app.use(fn(req) {
+        if req.header("authorization") == nil { return http.reply(401, "text/plain", "no"), nil }
+        return nil, nil
+    })
+    app.post("/", fn(req) { return http.text("in"), nil })
+    app.setTimeout(1500)
+    app.listen("127.0.0.1:0")?
+    print(app.addr())
+    process.stdin.readAll()         // until the client ends
+    app.close()
+}

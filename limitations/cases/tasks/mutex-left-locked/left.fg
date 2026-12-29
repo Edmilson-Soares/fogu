@@ -1,0 +1,14 @@
+import * as sync from "fogu:sync"
+fn load(): (int, error) { return nil, error("no data") }
+fn update(m: sync.Mutex): (int, error) {
+    m.lock()
+    const v = load()?
+    m.unlock()
+    return v, nil
+}
+fn main() {
+    const m = sync.Mutex()
+    const _, e = update(m)
+    if e != nil { print(e.message) }
+    print("locked:", m.locked)
+}

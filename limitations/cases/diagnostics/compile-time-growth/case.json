@@ -1,0 +1,46 @@
+{
+  "title": "twice the variables take about twice the time to check, and one more struct does not double it",
+  "level": "consolidation",
+  "repeat": 3,
+  "timeout": 60,
+  "runs": {
+    "fogu1": {
+      "shell": "python3 \"$CASE/variables.py\" fg 300 > \"$WORK/v300.fg\"; \"$FOGU\" check \"$WORK/v300.fg\""
+    },
+    "rust1": {
+      "shell": "python3 \"$CASE/variables.py\" rs 300 > \"$WORK/v300.rs\"; rustc --emit=metadata -o \"$WORK/v300.meta\" \"$WORK/v300.rs\""
+    },
+    "c1": {
+      "shell": "python3 \"$CASE/variables.py\" c 300 > \"$WORK/v300.c\"; cc -fsyntax-only \"$WORK/v300.c\""
+    },
+    "fogu2": {
+      "shell": "python3 \"$CASE/variables.py\" fg 600 > \"$WORK/v600.fg\"; \"$FOGU\" check \"$WORK/v600.fg\""
+    },
+    "rust2": {
+      "shell": "python3 \"$CASE/variables.py\" rs 600 > \"$WORK/v600.rs\"; rustc --emit=metadata -o \"$WORK/v600.meta\" \"$WORK/v600.rs\""
+    },
+    "c2": {
+      "shell": "python3 \"$CASE/variables.py\" c 600 > \"$WORK/v600.c\"; cc -fsyntax-only \"$WORK/v600.c\""
+    },
+    "structs1": {
+      "shell": "python3 \"$CASE/structs.py\" fg 15 > \"$WORK/s15.fg\"; \"$FOGU\" check \"$WORK/s15.fg\""
+    },
+    "ruststructs1": {
+      "shell": "python3 \"$CASE/structs.py\" rs 15 > \"$WORK/s15.rs\"; rustc -A warnings --emit=obj -o \"$WORK/s15.o\" \"$WORK/s15.rs\""
+    },
+    "structs2": {
+      "shell": "python3 \"$CASE/structs.py\" fg 16 > \"$WORK/s16.fg\"; \"$FOGU\" check \"$WORK/s16.fg\""
+    },
+    "ruststructs2": {
+      "shell": "python3 \"$CASE/structs.py\" rs 16 > \"$WORK/s16.rs\"; rustc -A warnings --emit=obj -o \"$WORK/s16.o\" \"$WORK/s16.rs\""
+    }
+  },
+  "properties": [
+    "all(r.code == 0 and not r.timeout for r in (fogu1, fogu2, rust1, rust2, c1, c2, structs1, structs2, ruststructs1, ruststructs2))",
+    "rust2.cpu < 3 * rust1.cpu and c2.cpu < 3 * c1.cpu",
+    "fogu2.cpu < 3 * fogu1.cpu",
+    "fogu2.cpu < 3 * rust2.cpu",
+    "ruststructs2.cpu < 1.5 * ruststructs1.cpu",
+    "structs2.cpu < 1.5 * structs1.cpu"
+  ]
+}

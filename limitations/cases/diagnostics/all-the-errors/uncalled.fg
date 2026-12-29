@@ -1,0 +1,2 @@
+fn three(x) { return x + missing_three }
+fn main() { print(1) }

@@ -1,0 +1,22 @@
+{
+  "title": "a select in a long loop does not keep its timeouts nor its places in channels",
+  "level": "consolidation",
+  "runs": {
+    "short": {
+      "source": "select.fg",
+      "args": [
+        "1000"
+      ]
+    },
+    "long": {
+      "source": "select.fg",
+      "args": [
+        "1000000"
+      ]
+    }
+  },
+  "properties": [
+    "short.out == '1000\\n' and long.out == '1000000\\n'",
+    "long.peak < short.peak + 8 * MB"
+  ]
+}

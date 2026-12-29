@@ -1,0 +1,13 @@
+struct Node {
+    v: int = 0
+    next: Node? = nil
+}
+
+struct Stack { head: Node? = nil }
+
+fn main() {
+    let s = new Stack()
+    let n = new Node()
+    n.next = s.head
+    s.head = n
+}

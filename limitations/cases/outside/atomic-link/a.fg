@@ -1,0 +1,5 @@
+import * as fs from "fogu:fs"
+fn main() {
+    const _, err = fs.writeAtomic("app.conf", "new")
+    if err { print("error") }
+}

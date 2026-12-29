@@ -1,0 +1,15 @@
+{
+  "title": "a C function that does not exist is an error that says its name",
+  "level": "consolidation",
+  "runs": {
+    "jit": { "shell": "\"$FOGU\" \"$CASE/missing.fg\"" },
+    "native": { "source": "missing.fg", "compile": true },
+    "rust": { "source": "missing.rs", "compile": true },
+    "c": { "source": "missing.c", "compile": true }
+  },
+  "properties": [
+    "all(r.code > 0 and 'no_such_function' in r.err for r in (native, rust, c))",
+    "jit.code > 0",
+    "'no_such_function' in jit.err"
+  ]
+}

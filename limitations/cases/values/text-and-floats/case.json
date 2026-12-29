@@ -1,0 +1,16 @@
+{
+  "title": "a text is the sum of its parts, and a number read from what was printed is the same",
+  "level": "consolidation",
+  "runs": {
+    "text": {
+      "source": "text.fg"
+    },
+    "numbers": {
+      "source": "numbers.fg"
+    }
+  },
+  "properties": [
+    "text.out == '0\\n'",
+    "numbers.out == '0\\n'"
+  ]
+}

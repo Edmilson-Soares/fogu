@@ -1,0 +1,16 @@
+{
+  "title": "when every task waits for another one, the program ends with an error",
+  "level": "blocker",
+  "repeat": 20,
+  "timeout": 10,
+  "runs": {
+    "one": { "source": "d.fg", "env": { "FOGU_CORES": "1" } },
+    "four": { "source": "d.fg", "env": { "FOGU_CORES": "4" } },
+    "worker": { "source": "worker.fg" }
+  },
+  "properties": [
+    "one.code == four.code == worker.code == 1",
+    "one.steady and four.steady and worker.steady",
+    "'deadlock' in one.err and 'deadlock' in four.err and 'deadlock' in worker.err"
+  ]
+}

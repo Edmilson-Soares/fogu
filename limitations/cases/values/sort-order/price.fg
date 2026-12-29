@@ -1,0 +1,11 @@
+struct Item {
+    name: String = ""
+    price: float = 0.0
+    new(name: str, price: float) { self.name = String(name) self.price = price }
+}
+
+fn main() {
+    const items = [new Item("b", 1.2), new Item("a", 1.9), new Item("c", 1.5), new Item("d", 1.1)]
+    const sorted = items.sort((x, y) => x.price - y.price)
+    print(sorted.map((i) => i.name).join(" "))
+}

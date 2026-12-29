@@ -1,0 +1,8 @@
+import * as sync from "fogu:sync"
+fn work(n: int): int { select { case <-timeout(1ms): } return n }
+fn main() {
+    const w = sync.Worker(work)
+    const c = chan<int>()
+    print(w.call(1)?)
+    <-c
+}

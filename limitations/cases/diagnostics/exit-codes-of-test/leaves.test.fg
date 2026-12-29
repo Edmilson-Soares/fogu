@@ -1,0 +1,4 @@
+import { test, expect } from "fogu:test"
+import { exit } from "fogu:process"
+test("leaves with 0", () => { exit(0) })
+test("the next one runs", () => { expect(1).toBe(1) })

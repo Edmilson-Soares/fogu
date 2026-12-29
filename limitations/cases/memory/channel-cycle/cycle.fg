@@ -1,0 +1,18 @@
+import process from "fogu:process"
+
+struct Request {
+    text: String = ""
+    reply: chan<Request> = chan<Request>(1)
+}
+
+fn turn() {
+    let r = new Request()
+    r.text = "x".repeat(1000)
+    let c = r.reply
+    c <- r                                         // the channel keeps the request, which keeps the channel
+}
+
+fn main() {
+    for i in 0..int(process.args[0]) { turn() }
+    print("done")
+}

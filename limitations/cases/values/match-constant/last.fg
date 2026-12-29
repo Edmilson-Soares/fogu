@@ -1,0 +1,9 @@
+fn name(x: int): String {
+    return match x {
+        n => `any ${n}`
+        2 => "two"
+        _ => "other"
+    }
+}
+
+fn main() { print(name(2)) }

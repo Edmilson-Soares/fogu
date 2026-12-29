@@ -1,0 +1,1 @@
+`memory(map) depends on the entries that it has, not on those that it had`: with 100 live keys, 1,000,000 insertions and removals take the same memory as 1,000. As in Rust. The holes that `remove` leaves are closed in `runtime/map.rs` (`close`). Nothing to do.

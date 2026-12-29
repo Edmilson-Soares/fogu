@@ -1,0 +1,16 @@
+{
+  "title": "a program can multiply and add modulo 2^64, as a hash needs",
+  "level": "later",
+  "runs": {
+    "fogu": { "shell": "\"$FOGU\" \"$CASE/fnv.fg\"" },
+    "direct": { "source": "direct.fg" },
+    "halves": { "source": "halves.fg" },
+    "rust": { "source": "fnv.rs" },
+    "c": { "source": "fnv.c" }
+  },
+  "properties": [
+    "rust.out == c.out == halves.out == '12638187200555641996\\n'",
+    "direct.code == 1 and 'integer overflow' in direct.err",
+    "fogu.out == rust.out"
+  ]
+}

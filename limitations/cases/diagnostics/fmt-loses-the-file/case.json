@@ -1,0 +1,34 @@
+{
+  "title": "a file that fmt cannot write keeps its text",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "cp \"$CASE/ugly.txt\" \"$WORK/a.fg\"; (ulimit -f 0; trap '' XFSZ; \"$FOGU\" fmt \"$WORK/a.fg\" >/dev/null 2>&1); echo $?; cat \"$WORK/a.fg\""
+    },
+    "rust": {
+      "source": "replace.rs",
+      "shell": "cp \"$CASE/ugly.txt\" \"$WORK/b.fg\"; (ulimit -f 0; trap '' XFSZ; \"$EXE\" \"$WORK/b.fg\" >/dev/null 2>&1); echo $?; cat \"$WORK/b.fg\""
+    },
+    "c": {
+      "source": "replace.c",
+      "shell": "cp \"$CASE/ugly.txt\" \"$WORK/c.fg\"; (ulimit -f 0; trap '' XFSZ; \"$EXE\" \"$WORK/c.fg\" >/dev/null 2>&1); echo $?; cat \"$WORK/c.fg\""
+    },
+    "good": {
+      "shell": "cp \"$CASE/ugly.txt\" \"$WORK/d.fg\"; \"$FOGU\" fmt \"$WORK/d.fg\" >/dev/null; echo $?; cat \"$WORK/d.fg\""
+    },
+    "locked": {
+      "shell": "cp \"$CASE/ugly.txt\" \"$WORK/l.fg\"; chmod 444 \"$WORK/l.fg\"; \"$FOGU\" fmt \"$WORK/l.fg\" >/dev/null 2>&1; cat \"$WORK/l.fg\""
+    },
+    "manifest": {
+      "shell": "mkdir -p \"$WORK/lib\" \"$WORK/p\"; echo '{\"name\": \"lib\"}' > \"$WORK/lib/fogu.json\"; echo '{\"name\": \"kept\"}' > \"$WORK/p/fogu.json\"; cd \"$WORK/p\"; (ulimit -f 0; trap '' XFSZ; \"$FOGU\" add file:../lib >/dev/null 2>&1); cat fogu.json"
+    }
+  },
+  "properties": [
+    "good.out == '0\\nfn main() {\\n    print(1)\\n}\\n'",
+    "rust.out == '1\\nfn main() {\\n  print( 1 )\\n}\\n' and c.out == rust.out",
+    "fogu.out.split('\\n')[0] != '0'",
+    "'print( 1 )' in fogu.out",
+    "'print( 1 )' in locked.out",
+    "manifest.out == '{\"name\": \"kept\"}\\n'"
+  ]
+}

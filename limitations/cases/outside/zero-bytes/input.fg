@@ -1,0 +1,2 @@
+import * as process from "fogu:process"
+fn main() { print(process.stdin.readAll().len()) }

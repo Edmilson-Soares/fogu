@@ -1,0 +1,8 @@
+# A channel that holds itself is never freed
+
+- **Property:** `memory(100000 calls) = memory(1000 calls)` when nothing of a call can be reached after it.
+- **0.9.2:** false. A request with the channel of its reply, sent through that channel and not received, leaves a cycle: 1.6 KB for each call, 160 MB after 100,000, and `FOGU_MEMCHECK` counts 3 values for each. No `any` and no `unsafe` in the program. `docs/DYNAMIC.md` documents it for the collector ("a cycle through the buffer of a channel is never freed"), but M2 says of typed code that each value "is freed deterministically", and nothing warns.
+- **Rust:** with `mpsc` it does not happen: the receiving end has one owner, and when it goes, what is waiting goes with it. With an `Arc` around both ends it does, as in any count of references. **C:** the program frees by hand.
+- **Solution:** first, say it in M2 and M4, with the way out: receive or empty the channel before leaving. Then, in the compiler, a warning when the type of a channel leads to itself (`chan<T>` with `T` that has a `chan<T>`; `Keepers::carries` in `cores.rs` already walks types in this way): only those can make the cycle, and there are few. The channels of such types could be given to the collector that `any` has; it would cost those programs the collector, so it is for later.
+- **Not known:** how often it happens in a real server. It needs a message that nobody received.
+- **Review:** `Arc<Mutex<VecDeque>>` in Rust keeps the cycle too (129 MB for 100 000 calls); the program here uses two ends, which Fôgu does not have. A line in the page and a warning do not make the property true: only the collector does.

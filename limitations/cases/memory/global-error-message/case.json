@@ -1,0 +1,27 @@
+{
+  "title": "the message of an error inside a top-level variable is not read after the error is replaced",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/m.fg\" -O2 -o \"$WORK/p\" || exit 97; \"$WORK/p\""
+    },
+    "guard": {
+      "shell": "\"$FOGU\" build \"$CASE/m.fg\" -O0 -o \"$WORK/g\" || exit 97; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/g\""
+    },
+    "rust": {
+      "source": "m.rs"
+    },
+    "c": {
+      "shell": "cc -std=c11 -O0 -w \"$CASE/m.c\" -o \"$WORK/c\" || exit 98; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/c\""
+    }
+  },
+  "properties": [
+    "rust.code == 0 and rust.out == 'first problem 1\\n'",
+    "c.code == 139",
+    "(fogu.code == 97 and 'cannot' in fogu.err) or (fogu.code == 0 and fogu.out == 'first problem 1\\n')",
+    "(guard.code == 97 and 'cannot' in guard.err) or (guard.code == 0 and guard.out == 'first problem 1\\n')"
+  ],
+  "about": [
+    "src/frontend/own.rs"
+  ]
+}

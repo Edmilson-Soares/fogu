@@ -1,0 +1,13 @@
+import * as process from "fogu:process"
+fn numbers(out: chan<int>) { for i in 0..3 { out <- i } }
+fn first(): int {
+    const c = chan<int>()
+    fg numbers(c)
+    return <-c ?? -1            // here `c` ends, and only the sender has it
+}
+fn main() {
+    let sum = 0
+    const n = process.args.len() == 1 ? 2000 : 22000
+    for i in 0..n { sum += first() }
+    print(sum)
+}

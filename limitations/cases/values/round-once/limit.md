@@ -1,0 +1,8 @@
+# A number is rounded twice, and is not the nearest
+
+- **Property:** `float32(x) = nearest32(x)` for every int and every text, and `roundTo(x, d)` is the float nearest to the decimal of `d` digits that is nearest to `x`; so `roundTo(x, d) == x` if `x` is whole.
+- **0.9.2:** false. `float32(9007199791611905)` is 9007199254740992, and the nearest is 9007200328482816: the int becomes a `float64`, which falls exactly in the middle, and then a `float32`. The same from a `u64` and from a text (`1.00000005960464477539062501`). `roundTo(1e300, 5)` is 1.0000000000000002e300, and `roundTo(2.675, 2)` is 2.68, though the float is 2.67499999999999982: `x * 100` rounds first.
+- **Rust and C:** `n as f32`, `(float)n`, `parse::<f32>`, `strtof` round once. `format!("{:.2}", x)` and `printf("%.2f")` round the exact value.
+- **Solution:** in `convert` of `src/frontend/lower.rs`, `sitofp`/`uitofp` directly to `float`, and a `fogu_str_to_float32` with `strtof`, instead of `__fogu_fround` after the `float64`. `roundTo` with digits >= 0: write with `format!("{:.*}")` and read it back in `crates/fogu-std/src/base/math.rs`. Cost: none for `float32`; `roundTo` goes from a few ns to some 200 (not measured).
+- **Not known:** Rust and C take a tie that is exact in binary (0.125) to even, and Fôgu away from zero; the case does not touch it. A literal typed `float32` has the same error (`1.00000005960464477539062501` gives 1.0), which the case does not check.
+- **Review:** to write the number with `format!` and read it back is not the solution: it takes 2.5 to 2, and `round` says that halves go away from zero. When `|x * 10^d| >= 2^52` there is nothing to round and `x` is the answer. `roundTo(2.675, 2)` is 2.68, that of who multiplies first: it is no longer a property.

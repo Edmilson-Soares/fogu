@@ -1,0 +1,5 @@
+import * as process from "fogu:process"
+fn main() {
+    const failures = 256
+    process.exit(failures)
+}

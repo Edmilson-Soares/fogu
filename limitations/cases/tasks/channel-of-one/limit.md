@@ -1,0 +1,9 @@
+# A task waits for ever on a channel that no other task has
+
+- **Property:** `a task waits on c, and nobody else has c  =>  the wait ends`. As a bound: `peak(22000 launches) < peak(2000) + 8 MB`.
+- **0.9.2:** false. The reader takes one value and leaves; the sender stays with the only reference, and its stack is never freed: about 4 KB each here, 91 MB against 9 MB. In the other direction, `for v in c` after the only sender ended without `close` never ends. Nothing is said, because the deadlock is only found when all the tasks wait.
+- **Rust:** `send` gives an error when the receiver is gone, and `for v in c` ends when the last sender is gone.
+- **C:** a condition variable has the same defect.
+- **Solution:** the channel already counts its references (`runtime/channel.rs`). Count also those held by the operations and variables of the tasks that wait on it; when both numbers are equal nobody can wake them. The runtime then writes one line to stderr, with the place of the `fg`, and frees the task. To run its `defer` it needs an error in `send`, which is a change of the language. First step, with little risk: the report and a count of the tasks that are blocked at the end of the program. Cost: one counter for each channel.
+- **Not known:** two channels in a circle, or a channel inside a value of a blocked task, are not found by a counter. That needs a search, as the one Go has for leaks.
+- **Review:** the reader without a `close` is an error of the program (`for v in c` is documented to go "until closed"). The task cannot be freed today: its values and a mutex that it has are only given back at the end of the program (`M4.md`), and that needs a design of its own. First step: tell the sender that nobody can wake, with the place of its `fg`, once for each place. It has to be looked at before `main` leaves its own channels, or each worker that waits for `jobs` would be told. An ordinary `fg f()` does not carry its place to the runtime yet.

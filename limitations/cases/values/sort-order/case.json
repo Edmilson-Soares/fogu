@@ -1,0 +1,26 @@
+{
+  "title": "sort gives the numbers in order, by a decimal key and with a NaN among them",
+  "level": "consolidation",
+  "runs": {
+    "price": {
+      "shell": "\"$FOGU\" \"$CASE/price.fg\""
+    },
+    "hint": {
+      "source": "hint.fg"
+    },
+    "nan": {
+      "source": "nan.fg"
+    },
+    "price_rust": {
+      "source": "price.rs"
+    },
+    "nan_rust": {
+      "source": "nan.rs"
+    }
+  },
+  "properties": [
+    "price_rust.out == 'd b c a\\n' and nan_rust.out == '0 0\\n'",
+    "nan.out == nan_rust.out",
+    "price.out == price_rust.out or (price.code != 0 and 'use int(' not in price.err)"
+  ]
+}

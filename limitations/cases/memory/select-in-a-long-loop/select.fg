@@ -1,0 +1,19 @@
+import process from "fogu:process"
+
+fn send(n: int, to: chan<int>) { for i in 0..n { to <- 1 } }
+
+fn main() {
+    const n = int(process.args[0])
+    let values = chan<int>()
+    let done = chan<int>()                         // nobody sends here
+    fg send(n, values)
+    let sum = 0
+    for i in 0..n {
+        select {
+            case v = <-values: sum += v ?? 0
+            case <-done: print("done")
+            case <-timeout(3600000): print("late")
+        }
+    }
+    print(sum)
+}

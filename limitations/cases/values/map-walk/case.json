@@ -1,0 +1,15 @@
+{
+  "title": "walking a map with its values does not look each key up again",
+  "level": "consolidation",
+  "repeat": 5,
+  "runs": {
+    "fogu": { "source": "w.fg", "args": ["1000000", "20"] },
+    "keys": { "source": "keys.fg", "args": ["1000000", "20"] },
+    "rust": { "source": "w.rs", "args": ["1000000", "20"] }
+  },
+  "properties": [
+    "fogu.out == keys.out == rust.out",
+    "fogu.cpu < 3 * keys.cpu",
+    "fogu.cpu < 3 * rust.cpu"
+  ]
+}

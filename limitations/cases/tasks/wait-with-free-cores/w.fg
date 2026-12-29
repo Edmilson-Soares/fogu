@@ -1,0 +1,16 @@
+fn compute(k: int): int {
+    let s = k
+    for i in 0..80000000 { s = (s * 31 + i) % 1000003 }
+    return s
+}
+fn main() {
+    let late = 0
+    for i in 0..10 {
+        const t = fg compute(i)
+        select {
+            case v = <-t: late += 1
+            case <-timeout(50ms): <-t
+        }
+    }
+    print(late)
+}

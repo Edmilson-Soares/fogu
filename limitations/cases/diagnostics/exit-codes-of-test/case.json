@@ -1,0 +1,18 @@
+{
+  "title": "fogu test ends with 0 only if every test ran and passed",
+  "level": "consolidation",
+  "runs": {
+    "good": { "shell": "\"$FOGU\" test \"$CASE/good.test.fg\"" },
+    "leaves": { "shell": "\"$FOGU\" test \"$CASE/leaves.test.fg\"" },
+    "task": { "shell": "\"$FOGU\" test \"$CASE/task.test.fg\"" },
+    "stack": { "shell": "\"$FOGU\" test \"$CASE/stack.test.fg\"" },
+    "none": { "shell": "\"$FOGU\" test \"$CASE/good.test.fg\" -t nothing-has-this-name" },
+    "folder": { "shell": "mkdir \"$WORK/empty\"; \"$FOGU\" test \"$WORK/empty\"" }
+  },
+  "properties": [
+    "good.code == 0 and '1 passed, 0 failed' in good.out",
+    "leaves.code == 1 and '1 passed, 1 failed' in leaves.out",
+    "task.code == 1 and stack.code == 1",
+    "none.code == 2 and folder.code == 2"
+  ]
+}

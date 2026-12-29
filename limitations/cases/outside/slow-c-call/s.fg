@@ -1,0 +1,28 @@
+// The longest time, in ms, that a task which wakes each 2 ms had to wait while a function in C takes 300 ms.
+import * as time from "fogu:time"
+extern fn usleep(us: u32): i32
+let longest = 0
+
+fn tick(stop: chan<int>) {
+    let last = time.now()
+    while true {
+        select {
+            case <-stop: return
+            case <-timeout(2ms): {}
+        }
+        const now = time.now()
+        if now - last > longest { longest = now - last }
+        last = now
+    }
+}
+fn call() { unsafe { usleep(300000) } }
+
+fn main() {
+    const stop = chan<int>()
+    fg tick(stop)
+    time.sleep(20)
+    const t = fg call()
+    <-t
+    time.sleep(20)
+    print(longest)
+}

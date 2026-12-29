@@ -1,0 +1,29 @@
+import { tcp } from "fogu:net"
+
+fn ask(address: str): (String, error) {
+    const c = tcp.connect(address)?
+    const line = c.readLine()?
+    if line == nil { return nil, error("no answer") }       // `c` leaves here, and is still open
+    c.close()
+    return line ?? "", nil
+}
+
+fn serve(server: tcp.Server) {
+    while true {
+        const c, err = server.accept()
+        if err { break }
+        c.close()                                           // without an answer
+    }
+}
+
+fn main() {
+    const server = tcp.server("127.0.0.1:0")?
+    const address = server.addr()
+    fg serve(server)
+    let made = 0
+    for i in 0..200 {
+        const _, err = ask(address)
+        if err { if err.message == "no answer" || err.code == "CONNECTION_RESET" { made += 1 } }
+    }
+    print(made)
+}

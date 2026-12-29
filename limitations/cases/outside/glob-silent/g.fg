@@ -1,0 +1,5 @@
+import * as fs from "fogu:fs"
+fn main() {
+    const found = fs.glob("data/**/*.txt")
+    for f in found { print(f) }
+}

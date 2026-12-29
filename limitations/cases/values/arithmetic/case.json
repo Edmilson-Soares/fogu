@@ -1,0 +1,23 @@
+{
+  "title": "integer arithmetic of every width is that of mathematics, or ends the program",
+  "level": "consolidation",
+  "runs": {
+    "native": {
+      "source": "a.fg"
+    },
+    "jit": {
+      "shell": "\"$FOGU\" \"$CASE/a.fg\""
+    },
+    "rust": {
+      "source": "a.rs"
+    },
+    "over": {
+      "source": "over.fg"
+    }
+  },
+  "properties": [
+    "native.out == jit.out == rust.out",
+    "native.out.split()[0] == '0'",
+    "over.code == 1 and over.out == '' and 'integer overflow' in over.err"
+  ]
+}

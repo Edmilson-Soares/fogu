@@ -1,0 +1,6 @@
+fn largest(): int { return 9223372036854775807 }
+
+fn main() {
+    const unused = largest() + 1   // no one reads it: the program ends all the same
+    print("not reached")
+}
