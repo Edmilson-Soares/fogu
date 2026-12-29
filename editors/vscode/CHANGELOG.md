@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- The extension is the one of 0.9.2, with the version of the Fôgu it is published with. With Fôgu 0.9.3, `fogu check` in the terminal shows the first error of each function; the editor still shows the first one of the file.
+
 ## 0.9.2
 
 - *Format Document* gives a file the layout of `fogu fmt`. A file with an error stays as it is.
