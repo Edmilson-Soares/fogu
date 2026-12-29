@@ -26,7 +26,6 @@ What the investigators saw in round 1 and did not write as a case. Each one is a
 
 ## Values
 
-- `fogu file.fg -- <argument that is not UTF-8>` ends in a panic of the compiler.
 - `for c in s.chars()` makes a text for each character: 0.95 s for 2 million.
 - `list<u8>` and `list<bool>` use 8 bytes for each element (`bytes` is compact).
 - There is no cheap way to take from the front of a list: `l = l.slice(1)` in a loop is quadratic.

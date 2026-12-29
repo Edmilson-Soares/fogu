@@ -11,9 +11,15 @@ per_thread! {
     static FAILED: bool = false;
 }
 
-/// The text of a program comes from outside too, and may not be UTF-8.
+/// The text of a program comes from outside too, and may not be UTF-8. A long one is looked at once: its `Head`
+/// keeps the answer, so a search that finds at the start does not read the rest.
 fn text<'a>(s: Str) -> std::borrow::Cow<'a, str> {
-    String::from_utf8_lossy(unsafe { bytes(s) })
+    let all: &'a [u8] = unsafe { bytes(s) };
+    match unsafe { Head::of(s) }.and_then(|head| head.count(all)) {
+        // `count` is of a text that `from_utf8` accepted, or of two of them together
+        Some(_) => unsafe { std::str::from_utf8_unchecked(all) }.into(),
+        None => String::from_utf8_lossy(all),
+    }
 }
 
 fn out(text: impl AsRef<[u8]>) {

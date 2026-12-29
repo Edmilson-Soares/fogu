@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # what they print depends on the moment, the process or the port
 VARY = {"tests/std/time.fg", "tests/std/process.fg", "tests/std/net.fg", "tests/std/http.fg", "tests/std/signal.fg", "tests/std/io.fg",
         "examples/http_api.fg",
+        "tests/m3/err_missing_c.fg",  # there is no executable: the linker ends the build
         "tests/m4/err_stack_print.fg"}  # how deep it gets: the frames of -O0 and -O2 are not the same size
 # their stderr has the seal of `http.problem`, as `fogu:http` writes it: \\u{1}http:<64 digits>\\u{1}
 SEALED = {"tests/std/http_problem.fg", "tests/std/http_forge.fg"}

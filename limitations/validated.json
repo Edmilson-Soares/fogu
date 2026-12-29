@@ -34,6 +34,11 @@
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
+ "0ff69b7a046ff3ca45e13bab7db98790671556da51bb340f915b9c7029621d1a": {
+  "case": "values/search-start",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
  "10a002039c9e8bcd4d7a0769ca451ae331af69945aa07c6435b10843e75757b1": {
   "case": "errors/lost-output",
   "date": "2026-12-29",
@@ -51,6 +56,11 @@
  },
  "15ae5bd32a3ca8f6b97c474540bc188a012a7c4bee7b71f468c5203a5ed82c8f": {
   "case": "memory/select-in-a-long-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "16541efadf4a4762128853ceed8b0e420954db938267cadedd33593d6a7689b9": {
+  "case": "values/text-and-floats",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
@@ -86,6 +96,11 @@
  },
  "24aaeaed58fad01a366d9fd6f583df491a98e2c7300b942105e141d7fde04b02": {
   "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "277af534585359738c51230f717ae0520624185ad579afa73c1612b86a944534": {
+  "case": "values/search-start",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
@@ -276,6 +291,11 @@
  },
  "a04fed8275e9b58a941d4cd0c844ea0ffc97e4da5c36e99e4ed378b5da147d06": {
   "case": "memory/deep-structures",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a26227674e6806c9d5aa3cef4b408468585655077400a524cf4f0180c19f881f": {
+  "case": "values/text-and-floats",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
