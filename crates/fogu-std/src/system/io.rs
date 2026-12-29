@@ -4,7 +4,7 @@ use super::{code, name, path_text, reason};
 use crate::buffer::Buffer;
 use crate::global::Global;
 use crate::runtime::{self, bytes::view};
-use crate::runtime::output::{finish_output, fogu_flush, Stream};
+use crate::runtime::output::{die, finish_output, fogu_flush, Stream};
 use crate::runtime::text::{bytes, Str};
 use crate::runtime::worker::{self, Effect, FILES};
 use std::ffi::{c_int, OsString};
@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-static TEXT: Global<Buffer> = Global::new(Buffer::new());
+pub(super) static TEXT: Global<Buffer> = Global::new(Buffer::new());
 static PROBLEM: Global<Buffer> = Global::new(Buffer::new());
 /// The code of the problem, or nothing.
 static CODE: Global<Buffer> = Global::new(Buffer::new());
@@ -266,61 +266,118 @@ pub unsafe extern "C" fn fogu_io_list(p: Str) -> i64 {
     tell(found.map(|names| ITEMS.get().extend(names.into_iter().map(Buffer))))
 }
 
-/// Does the name match, with `*` and `?`?
+/// Does the name match, with `*` and `?`? Only the last `*` is tried again, so the time does not grow with their number.
 fn matches(pattern: &[u8], name: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|n| matches(rest, &name[n..])),
-        Some((b'?', rest)) => {
-            let first = name.iter().skip(1).take_while(|c| **c & 0xC0 == 0x80).count() + 1;
-            name.get(first..).is_some_and(|name| matches(rest, name))
+    let (mut p, mut n) = (0, 0);
+    let mut star = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p + 1, n));
+                p += 1;
+                continue;
+            }
+            Some(b'?') => {
+                n += name[n + 1..].iter().take_while(|c| **c & 0xC0 == 0x80).count() + 1;
+                p += 1;
+                continue;
+            }
+            Some(c) if *c == name[n] => {
+                (p, n) = (p + 1, n + 1);
+                continue;
+            }
+            _ => {}
         }
-        Some((c, rest)) => name.first() == Some(c) && matches(rest, &name[1..]),
+        // the `*` takes one more byte
+        let Some((after, from)) = star else { return false };
+        star = Some((after, from + 1));
+        (p, n) = (after, from + 1);
     }
+    pattern[p..].iter().all(|c| *c == b'*')
 }
 
-/// Adds what matches the parts of the pattern, inside the folder `at` ("" or with its `/`).
-fn glob(at: &[u8], parts: &[&[u8]], found: &mut Vec<Vec<u8>>) {
-    let Some((part, rest)) = parts.split_first() else { return };
-    let mut go_on = |name: &[u8]| {
+/// What a search found, and the first place where it could not look.
+#[derive(Default)]
+struct Search {
+    found: Vec<Vec<u8>>,
+    problem: Option<Problem>,
+}
+
+/// Nothing is there, or no name can be that: it is not a problem of a search.
+fn is_absent(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let other = [libc::ELOOP, libc::ENAMETOOLONG];
+    #[cfg(not(unix))]
+    let other = [123, 206]; // ERROR_INVALID_NAME, ERROR_FILENAME_EXCED_RANGE
+    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) || e.raw_os_error().is_some_and(|c| other.contains(&c))
+}
+
+impl Search {
+    /// The answer about `p`, or nothing if it is not there or cannot be known; then the problem is kept.
+    fn look<T>(&mut self, p: &[u8], answer: io::Result<T>) -> Option<T> {
+        match answer {
+            Ok(v) => return Some(v),
+            Err(e) if is_absent(&e) => {}
+            Err(e) => {
+                self.problem.get_or_insert_with(|| Err::<(), _>(e).at(p).unwrap_err());
+            }
+        }
+        None
+    }
+
+    fn names(&mut self, p: &[u8]) -> Vec<Vec<u8>> {
+        let Some(entries) = self.look(p, fs::read_dir(path(p))) else { return Vec::new() };
+        let mut names: Vec<_> = entries.filter_map(|e| self.look(p, e)).map(|e| path_text(e.file_name())).collect();
+        names.sort();
+        names
+    }
+
+    /// Adds what matches the parts of the pattern, inside the folder `at` ("" or with its `/`).
+    fn glob(&mut self, at: &[u8], parts: &[&[u8]]) {
+        let Some((part, rest)) = parts.split_first() else { return };
+        if !part.iter().any(|c| matches!(c, b'*' | b'?')) {
+            return self.go_on(at, part, rest);
+        }
+        let names = self.names(if at.is_empty() { b"." } else { at });
+        let visible = |name: &&Vec<u8>| name[0] != b'.' || part[0] == b'.';
+        if *part != b"**" {
+            names.iter().filter(visible).filter(|n| matches(part, n)).for_each(|n| self.go_on(at, n, rest));
+            return;
+        }
+        // no folder, and then each one: links are not followed, or it might not end
+        self.glob(at, if rest.is_empty() { &[b"*"] } else { rest });
+        for name in names.iter().filter(visible) {
+            let full = [at, name].concat();
+            if self.look(&full, fs::symlink_metadata(path(&full))).is_some_and(|m| m.is_dir()) {
+                self.glob(&[&full, &b"/"[..]].concat(), parts);
+            }
+        }
+    }
+
+    fn go_on(&mut self, at: &[u8], name: &[u8], rest: &[&[u8]]) {
         let full = [at, name].concat();
         if !rest.is_empty() {
-            glob(&[&full, &b"/"[..]].concat(), rest, found);
-        } else if fs::symlink_metadata(path(&full)).is_ok() {
-            found.push(full);
-        }
-    };
-    if !part.iter().any(|c| matches!(c, b'*' | b'?')) {
-        return go_on(part);
-    }
-    let names = names(if at.is_empty() { b"." } else { at }).unwrap_or_default();
-    let visible = |name: &&Vec<u8>| name[0] != b'.' || part[0] == b'.';
-    if *part != b"**" {
-        names.iter().filter(visible).filter(|n| matches(part, n)).for_each(|n| go_on(n));
-        return;
-    }
-    // no folder, and then each one: links are not followed, or it might not end
-    glob(at, if rest.is_empty() { &[b"*"] } else { rest }, found);
-    for name in names.iter().filter(visible) {
-        let full = [at, name].concat();
-        if is_own_folder(&path(&full)) {
-            glob(&[&full, &b"/"[..]].concat(), parts, found);
+            self.glob(&[&full, &b"/"[..]].concat(), rest);
+        } else if self.look(&full, fs::symlink_metadata(path(&full))).is_some() {
+            self.found.push(full);
         }
     }
 }
-fn find(pattern: &[u8]) -> Vec<Vec<u8>> {
+fn find(pattern: &[u8]) -> Search {
     let (root, rest) = pattern.split_at(root_length(pattern));
     let parts: Vec<&[u8]> = rest.split(|c| is_slash(*c)).filter(|p| !p.is_empty() && *p != b".").collect();
-    let mut found = Vec::new();
-    glob(root, &parts, &mut found);
-    found.sort();
-    found.dedup();
-    found
+    let mut search = Search::default();
+    search.glob(root, &parts);
+    search.found.sort();
+    search.found.dedup();
+    search
 }
+/// The paths that match, in the items. 0 if the search could not look in some place: the problem says which.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_io_glob(pattern: Str) {
-    let found = FILES.run(Effect::Reads, &[bytes(pattern)], |a| find(a[0]));
-    *ITEMS.get() = found.into_iter().map(Buffer).collect();
+pub unsafe extern "C" fn fogu_io_glob(pattern: Str) -> i64 {
+    let search = FILES.run(Effect::Reads, &[bytes(pattern)], |a| find(a[0]));
+    *ITEMS.get() = search.found.into_iter().map(Buffer).collect();
+    tell(search.problem.map_or(Ok(()), Err))
 }
 
 fn make_folders(p: &[u8]) -> Done {
@@ -677,7 +734,7 @@ fn input_ready() -> bool {
     true
 }
 
-/// Takes from the input a part (0), a line (1) or everything (2) to `fogu_io_text`.
+/// Takes from the input a part (0), a line (1), everything (2) or everything with any bytes (3) to `fogu_io_text`.
 /// 0: not here yet, 1: done, 2: the input ended.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
@@ -695,6 +752,10 @@ pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
             .filter(|n| *n > 0),
             _ => None,
         };
+        // the text of the program could not have it, and without it would be another text
+        if what != 3 && held[seen..].contains(&0) {
+            die("the input is not text: it has a zero byte (stdin.readBytes takes any input)");
+        }
         seen = held.len();
         if let Some(n) = found.or((*ended && !held.is_empty()).then_some(held.len())) {
             let mut taken: Vec<u8> = held.drain(..n).collect();
@@ -706,7 +767,6 @@ pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
                     taken.pop();
                 }
             }
-            taken.retain(|c| *c != 0);
             set_text(taken);
             return 1;
         }
@@ -747,10 +807,13 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_io_exit(code: i64) {
     worker::finish();
-    if code & 255 == 0 {
+    // the system only keeps 8 bits, and what is not 0 never says that all went well
+    let code = if code != 0 && code & 255 == 0 { 255 } else { code };
+    if code == 0 {
         finish_output();
     }
     fogu_flush();
+    runtime::handle::report_pending();
     crate::base::test::exiting(code);
     unsafe { libc::exit((code & 255) as c_int) }
 }

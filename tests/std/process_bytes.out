@@ -1,0 +1,4 @@
+error: the output of the program is not text: it has a zero byte (runBytes takes any output)
+true 0 8 0 0
+false 4 0 3
+text

@@ -35,6 +35,9 @@ extern fn fogu_io_command_input(text: str)
 extern fn fogu_io_command_timeout(ms: int)
 extern fn fogu_io_command_start(capture: int): int
 extern fn fogu_io_child_done(id: int): int
+extern fn fogu_io_output_is_text(): int
+extern fn fogu_io_data(): u64
+extern fn fogu_io_stderr_data(): u64
 extern fn fogu_io_child_wait(id: int)
 extern fn fogu_io_child_result(id: int): int
 extern fn fogu_io_child_timed_out(id: int): int
@@ -115,6 +118,15 @@ export struct Output {
     timedOut: bool = false
 }
 
+// The same, for a program whose output may not be text.
+export struct BytesOutput {
+    ok: bool = false
+    code: int = 0
+    stdout: bytes = bytes("")
+    stderr: bytes = bytes("")
+    timedOut: bool = false
+}
+
 // A program that goes on by itself: it does not end with this one.
 export struct Process {
     id: int = 0
@@ -147,9 +159,23 @@ fn finished(capture: int): (Output, error) {
     let result = new Output()
     result.code = p.wait()
     // before anything that waits: the texts are of the last program to end
+    unsafe { check(fogu_io_output_is_text())? }
     result.stdout = text()
     unsafe {
         result.stderr = String(fogu_io_stderr())
+        result.timedOut = fogu_io_child_timed_out(p.id) != 0
+    }
+    result.ok = result.code == 0 && !result.timedOut
+    return result, nil
+}
+
+fn finishedBytes(): (BytesOutput, error) {
+    const p = started(1)?
+    let result = new BytesOutput()
+    result.code = p.wait()
+    unsafe {
+        result.stdout = fogu_own(fogu_io_data())
+        result.stderr = fogu_own(fogu_io_stderr_data())
         result.timedOut = fogu_io_child_timed_out(p.id) != 0
     }
     result.ok = result.code == 0 && !result.timedOut
@@ -189,6 +215,10 @@ export struct Command {
         self.prepare()
         return finished(1)?, nil
     }
+    runBytes(): (BytesOutput, error) {
+        self.prepare()
+        return finishedBytes()?, nil
+    }
     exec(): (Output, error) {
         self.prepare()
         return finished(0)?, nil
@@ -207,10 +237,16 @@ fn prepare(program: str, args) {
 }
 
 // Runs a program, waits for it and keeps what it writes; the other tasks go on. A code that is not 0
-// is not an error. No shell reads the arguments, a list of text: run("git", ["status", "-s"]).
+// is not an error; an output with a zero byte, that is not text, is one. No shell reads the arguments, a list of text: run("git", ["status", "-s"]).
 export fn run(program: str, args): (Output, error) {
     prepare(program, args)
     return finished(1)?, nil
+}
+
+// The same, with the output in bytes: for a picture, or for names divided by a zero.
+export fn runBytes(program: str, args): (BytesOutput, error) {
+    prepare(program, args)
+    return finishedBytes()?, nil
 }
 
 // The same, but what it writes goes to the terminal as it happens: `stdout` and `stderr` stay empty.

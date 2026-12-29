@@ -22,7 +22,7 @@ symbols!(
     fogu_opt_copy, fogu_str_maybe_copy, fogu_spawn, fogu_spawn_free, fogu_spawn_worker, fogu_count, fogu_tasks_end, fogu_chan_new, fogu_chan_retain, fogu_chan_release, fogu_chan_drain,
     fogu_chan_free, fogu_chan_send, fogu_chan_receive, fogu_chan_close, fogu_chan_len, fogu_select_new,
     fogu_select_receive, fogu_select_send, fogu_select_timeout, fogu_select_wait, fogu_select_received, fogu_select_free,
-    fogu_select_task, fogu_task_new, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
+    fogu_select_task, fogu_task_new, fogu_task_place, fogu_task_forget, fogu_main_leaves, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
     fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_new, fogu_error_code, fogu_error_copy, fogu_error_text, fogu_print_error, fogu_print_to_text, fogu_print_text, fogu_die_error, fogu_die_at,
     fogu_cell_new, fogu_cell_drop, fogu_str_from_ptr,
     fogu_struct_new, fogu_struct_drop, fogu_drop_deep, fogu_copy_deep, fogu_copy_later,
@@ -57,7 +57,7 @@ symbols!(
     fogu_math_sqrt, fogu_math_tan, fogu_math_tanh, fogu_math_trunc, fogu_math_ushr,
     // fogu:io
     fogu_io_arch, fogu_io_args, fogu_io_basename, fogu_io_chdir, fogu_io_command, fogu_io_command_argument, fogu_io_command_env, fogu_io_command_cwd, fogu_io_command_input,
-    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_wait, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
+    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_wait, fogu_io_child_result, fogu_io_output_is_text, fogu_io_stderr_data, fogu_io_child_timed_out, fogu_io_child_pid,
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
     fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_windows_name, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,

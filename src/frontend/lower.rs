@@ -380,7 +380,13 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
                 l.emit(Inst::Store { slot: k, val: Value::Param(k) });
             }
         }
-        l.stmts(&tf.body);
+        let own = tf.body.iter().rev().take_while(|s| matches!(s, TStmt::Drop { .. })).count();
+        let (work, end) = tf.body.split_at(tf.body.len() - own);
+        l.stmts(work);
+        if is_main {
+            l.rt("fogu_main_leaves", &[], Ty::Unit, vec![]);
+        }
+        l.stmts(end);
         if is_main {
             l.end_of_any();
             l.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
@@ -526,6 +532,10 @@ impl FnLower<'_> {
                     };
                     let old = self.read(*place);
                     self.free(t, old);
+                    if matches!((place, t), (Place::Local(_), Type::Chan(_))) {
+                        // it may be the parameter where the task has its channel
+                        self.rt("fogu_task_forget", &[], Ty::Unit, vec![]);
+                    }
                 }
                 self.write(*place, val);
             }
@@ -684,6 +694,8 @@ impl FnLower<'_> {
             }
             TStmt::Send(channel, value) => {
                 let mark = self.held.len();
+                // the report of a task that waits for ever counts this reference
+                debug_assert!(!is_place(channel), "a channel is read with a reference of its own");
                 let h = self.operand(channel);
                 let v = self.expr(value);
                 self.held.truncate(mark);
@@ -694,6 +706,9 @@ impl FnLower<'_> {
             TStmt::Select { cases, default } => self.select_statement(cases, default.as_ref()),
             TStmt::Return(e, places) => {
                 let v = e.as_ref().map(|e| self.expr(e));
+                if self.ret.is_none() {
+                    self.rt("fogu_main_leaves", &[], Ty::Unit, vec![]);
+                }
                 self.drop_places(places);
                 if self.ret.is_none() {
                     self.end_main();
@@ -724,6 +739,14 @@ impl FnLower<'_> {
         for (k, (a, v)) in exprs.iter().zip(args).enumerate() {
             let addr = self.field_addr(pack.clone(), k);
             self.poke(a.ty, addr, v);
+        }
+        // for the report of a task that waits for ever to send
+        let channels = exprs.iter().enumerate().filter(|(k, a)| *k < 63 && matches!(a.ty, Type::Chan(_)));
+        let which = channels.fold(0i64, |which, (k, _)| which | 1 << k);
+        if which != 0 {
+            let place = (self.place)(call.span);
+            let place = self.m.string(&place);
+            self.rt("fogu_task_place", &[Ty::Str, Ty::I64, Ty::I64], Ty::Unit, vec![place, pack.clone(), Value::ConstInt(which, Ty::I64)]);
         }
         let handle = kept.map(|name| {
             let free = self.result_free(call.ty);

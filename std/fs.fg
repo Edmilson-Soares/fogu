@@ -1,5 +1,7 @@
 // fogu:fs - files and folders. What can fail gives an error. Paths are written with '/', also on Windows.
 
+import * as stderr from "fogu:process/stderr"
+
 extern fn fogu_io_text(): *u8
 extern fn fogu_io_problem(): *u8
 extern fn fogu_io_code(): *u8
@@ -24,7 +26,7 @@ extern fn fogu_io_move(from: str, to: str): int
 extern fn fogu_io_cwd()
 extern fn fogu_io_temp_dir()
 extern fn fogu_io_real(path: str): int
-extern fn fogu_io_glob(pattern: str)
+extern fn fogu_io_glob(pattern: str): int
 
 fn text(): String { unsafe { return String(fogu_io_text()) } }
 
@@ -138,9 +140,19 @@ export fn list(path: str): (list<String>, error) {
 }
 
 // The paths that match, sorted: `*` and `?` inside a name, `**` any folders. Hidden names need their dot.
+// A folder where it could not look is told in `stderr`; `find` gives it as an error.
 export fn glob(pattern: str): list<String> {
-    unsafe { fogu_io_glob(pattern) }
-    return items()
+    let problem = ""
+    unsafe { if fogu_io_glob(pattern) == 0 { problem = String(fogu_io_problem()) } }
+    const found = items()
+    if problem != "" { stderr.writeLine("fogu:fs: glob left something out: " + problem) }
+    return found
+}
+
+// The same, and an error if it could not look in one of the folders.
+export fn find(pattern: str): (list<String>, error) {
+    unsafe { check(fogu_io_glob(pattern))? }
+    return items(), nil
 }
 
 // Creates the folder and those above it; nothing to do if it exists.

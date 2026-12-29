@@ -142,6 +142,7 @@ pub extern "C" fn fogu_flush() {
 pub fn die(message: impl AsRef<[u8]>) -> ! {
     worker::finish();
     fogu_flush();
+    super::handle::report_pending();
     // in a task, under `fogu test`: the error goes with the event
     if !crate::base::test::dying(Some(message.as_ref())) {
         // under `fogu test`, the message has a line of its own after what the test wrote

@@ -300,6 +300,7 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `readBytes(path)` `writeBytes(path, data)` | any file, such as an image. `data`, also in `append` and `writeAtomic`, can be `bytes` or text |
 | `stat(path)` | `(Stat, error)`: `size`, `isFile`, `isDir`, `modified` (ms since 1970) |
 | `list(path)` `glob(pattern)` | the names inside a folder, or the paths like `src/*.fg`, sorted |
+| `find(pattern)` | `(list<String>, error)`: as `glob`, and an error if it could not look in one of the folders. `glob` gives what it found, and tells the first problem in `stderr`. A folder that does not exist is not a problem |
 | `mkdir(path)` | and those above it; an existing folder is not an error |
 | `remove(path)` `removeAll(path)` | `remove`: a file or an empty folder. A link is removed, not what it points to |
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
@@ -324,14 +325,16 @@ On Windows `safeJoin` also refuses the names that do not open a file of that nam
 | | |
 |---|---|
 | `run(program, args)` | `(Output, error)`: `ok`, `code`, `stdout`, `stderr`, `timedOut`. A code that is not 0 is not an error. No shell reads the arguments; on Windows `.bat` and `.cmd` are refused, because they cannot receive any argument safely |
+| `runBytes(program, args)` | `(BytesOutput, error)`: the same, with `stdout` and `stderr` in `bytes`. A text has no zero byte, and `run` gives an error for an output that has one |
 | `exec(program, args)` | the same, but what the program writes goes to the terminal as it happens |
 | `spawn(program, args)` | `(Process, error)`, at once: `pid`, `isRunning()`, `wait()` (the code), `kill()` |
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
-| `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
+| `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `runBytes()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
 | `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
-| `cwd()` `chdir(path)` `execPath()` `exit(code)` | a program that ends, or calls `exit(0)`, when what it printed could not all be written ends with an error and the code 1 |
-| `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
+| `cwd()` `chdir(path)` `execPath()` `exit(code)` | a program that ends, or calls `exit(0)`, when what it printed could not all be written ends with an error and the code 1. The system keeps 8 bits of a code: one that is not 0 and would be 0 there, as 256, is 255 |
+| `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end. They read text: an input with a zero byte ends the program with an error |
+| `stdin.readBytes()` | all the input, with any bytes |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
 | `on(name, f)` `off(name)` `emit(name, data)` | signals and events: those of `fogu:signal` |
 | `stdin.isTerminal()` | and in `stdout` and `stderr`: to know if there is someone to ask, or if colours make sense |

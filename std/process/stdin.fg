@@ -2,10 +2,11 @@
 // (on Windows, they wait too).
 
 extern fn fogu_io_text(): *u8
+extern fn fogu_io_data(): u64
 extern fn fogu_io_stdin_take(what: int): int
 extern fn fogu_io_is_terminal(stream: int): int
 
-// 0, a part; 1, a line; 2, all. False at the end.
+// 0, a part; 1, a line; 2, all; 3, all, with any bytes. False at the end.
 fn take(what: int): bool {
     let pause = 1
     unsafe {
@@ -37,6 +38,12 @@ export fn read(): String? {
 export fn readAll(): String {
     take(2)
     return text()
+}
+
+// Until the end, with any bytes: the others only read text, and a zero byte ends the program with an error.
+export fn readBytes(): bytes {
+    take(3)
+    unsafe { return fogu_own(fogu_io_data()) }
 }
 
 // Is there a person writing, and not a file or another program?

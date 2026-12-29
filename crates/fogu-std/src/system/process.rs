@@ -1,7 +1,7 @@
 //! `fogu:process`: other programs. `fogu_io_command`, what it needs, `fogu_io_command_start`; then
 //! `fogu_io_child_wait`. While a program runs, the other tasks of this one go on.
 
-use super::io::{problem, set_text, tell, At, Done, STDERR};
+use super::io::{problem, set_text, tell, At, Done, STDERR, TEXT};
 use super::name;
 use crate::global::Global;
 use crate::runtime::output::fogu_flush;
@@ -68,11 +68,9 @@ impl Output {
         }
     }
 
-    /// It may not be text: the zero bytes are left out.
+    /// It may not be text: see `fogu_io_output_is_text`.
     fn take(&self) -> Vec<u8> {
-        let mut text = std::mem::take(&mut self.0 .0.lock().unwrap().0);
-        text.retain(|c| *c != 0);
-        text
+        std::mem::take(&mut self.0 .0.lock().unwrap().0)
     }
 }
 
@@ -258,6 +256,17 @@ pub unsafe extern "C" fn fogu_io_child_result(id: i64) -> i64 {
     let signal = None;
     // as the shells do for a program that a signal ended
     status.code().unwrap_or(128 + signal.unwrap_or(0)).into()
+}
+/// Can what the last program wrote be given as text? A text has no zero byte.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_output_is_text() -> i64 {
+    let zero = TEXT.get().0.contains(&0) || STDERR.get().0.contains(&0);
+    tell(if zero { Err(problem(b"the output of the program is not text", "it has a zero byte (runBytes takes any output)")) } else { Ok(()) })
+}
+/// What the last program wrote in its errors, as bytes; `fogu_io_data` gives the output.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_io_stderr_data() -> i64 {
+    crate::runtime::bytes::new(&std::mem::take(&mut STDERR.get().0))
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_child_timed_out(id: i64) -> i64 {
