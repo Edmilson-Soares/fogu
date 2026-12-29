@@ -1,0 +1,49 @@
+import * as excel from "fogu:excel"
+import * as fs from "fogu:fs"
+import * as json from "fogu:json"
+import { pid } from "fogu:process"
+
+fn told(where: str, e: error) { print(e == nil ? "no error" : e.message.replace(where, "").replace("The system cannot find the file specified", "No such file or directory")) }
+
+fn main() {
+    const where = fs.tempDir() + "/fogu-excel-" + String(pid)
+    fs.mkdir(where)?
+    const path = where + "/shop.xlsx"
+
+    // several sheets, in the order that they are given
+    const data = json.parse("{\"Products\": [{\"id\": 1, \"product\": \"Café\", \"price\": 4.5, \"stock\": true}, {\"id\": 2, \"product\": \"=1+1\", \"price\": 0.8, \"stock\": false, \"more\": [1, 2]}, {\"id\": 9007199254740993, \"product\": null}], \"A first\": [[\"total\", 5.3], [], [\"\", 7]]}")?
+    excel.writeAll(path, &data)?
+    print(excel.sheets(path)?)
+    const rows = excel.read(path)?
+    print(rows.stringify())
+    print(rows.text("[0].product")?, rows.float("[1].price")?)
+    print(excel.rows(path, "A first")?.stringify())
+    print(excel.rows(path)?.get("[0]")?.stringify())
+    print(excel.readAll(path)?.keys("")?)
+
+    // one sheet, and what is in one is not changed by the other
+    excel.write(where + "/one.xlsx", &json.parse("[{\"a\": 1, \"b\": 2}, {\"b\": 3}]")?)?
+    print(excel.sheets(where + "/one.xlsx")?, excel.read(where + "/one.xlsx")?.stringify())
+    excel.write(where + "/empty.xlsx", &json.array(), "Nothing")?
+    print(excel.sheets(where + "/empty.xlsx")?, excel.read(where + "/empty.xlsx")?.stringify())
+    // names that are missing, or that are there twice
+    excel.write(where + "/twice.xlsx", &json.parse("[[\"a\", \"a\", null, \"a_2\"], [1, 2, 3, 4]]")?)?
+    print(excel.read(where + "/twice.xlsx")?.stringify())
+
+    // problems
+    const _, sheet = excel.read(path, "Nope")
+    told(where, sheet)
+    const _, gone = excel.read(where + "/gone.xlsx")
+    told(where, gone)
+    fs.writeText(where + "/text.xlsx", "text")?
+    const _, not = excel.read(where + "/text.xlsx")
+    print(not != nil)
+    const _, e2 = excel.write(path, &json.array(), "a/b")
+    told(where, e2)
+    const _, e3 = excel.write(path, &json.ofInt(1))
+    told(where, e3)
+    const _, e4 = excel.writeAll(path, &json.object())
+    told(where, e4)
+    print(excel.sheets(path)?.len())
+    fs.removeAll(where)?
+}

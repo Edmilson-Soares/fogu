@@ -6,11 +6,12 @@ use super::task;
 use super::text::{bytes, encode, string, Str};
 use super::worker;
 use libc::FILE;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 #[cfg(windows)]
 extern "C" {
     fn __acrt_iob_func(index: u32) -> *mut FILE;
+    fn _errno() -> *mut libc::c_int;
 }
 #[cfg(not(windows))]
 extern "C" {
@@ -22,6 +23,44 @@ extern "C" {
 
 /// Did what the program wrote last, to either stream, end a line? (What the C functions write is not seen.)
 static AT_LINE_START: AtomicBool = AtomicBool::new(true);
+
+/// The `errno` of the first write of the output that failed: a full disk, for example. 0 if none did.
+static LOST: AtomicI32 = AtomicI32::new(0);
+
+fn output_failed() {
+    // the error of the C library, which on Windows is not the last one of the system
+    #[cfg(windows)]
+    let code = unsafe { *_errno() };
+    #[cfg(not(windows))]
+    let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    let code = if code == 0 { libc::EIO } else { code };
+    let _ = LOST.compare_exchange(0, code, Relaxed, Relaxed);
+}
+
+/// To a stream of the process: the C library may keep the text and write it later.
+fn put(stream: Stream, text: &[u8]) {
+    let written = unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), stream.file()) };
+    if written < text.len() && matches!(stream, Stream::Out) {
+        output_failed();
+    }
+    wrote(text);
+}
+
+/// What the program printed did not reach its place. An output that was closed before the program began, or that a
+/// program of windows does not have, is of who started it: nothing was lost.
+fn lost_output() -> Option<String> {
+    let code = LOST.load(Relaxed);
+    let why = unsafe { std::ffi::CStr::from_ptr(libc::strerror(code)) }.to_string_lossy();
+    (code != 0 && code != libc::EBADF).then(|| format!("the output could not be written: {why}"))
+}
+
+/// The end of a program that did its work: all that it printed is written, or it ends with an error.
+pub fn finish_output() {
+    Stream::Out.flush();
+    if let Some(why) = lost_output() {
+        die(why);
+    }
+}
 
 fn wrote(text: &[u8]) {
     if let Some(&last) = text.last() {
@@ -72,16 +111,14 @@ impl Stream {
             // each core has its own line, so that those of two tasks do not mix
             return unsafe { (*task::core()).line.extend_from_slice(text) };
         }
-        unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), self.file()) };
-        wrote(text);
+        put(self, text);
     }
 
     /// What this core wrote goes to the stream of the process.
     pub fn end_line() {
         if task::several() {
             let line = unsafe { &mut (*task::core()).line };
-            unsafe { libc::fwrite(line.as_ptr().cast(), 1, line.len(), Stream::Out.file()) };
-            wrote(line);
+            put(Stream::Out, line);
             line.clear();
         }
     }
@@ -90,7 +127,9 @@ impl Stream {
         if matches!(self, Stream::Out) {
             Stream::end_line();
         }
-        unsafe { libc::fflush(self.file()) };
+        if unsafe { libc::fflush(self.file()) } != 0 && matches!(self, Stream::Out) {
+            output_failed();
+        }
     }
 }
 

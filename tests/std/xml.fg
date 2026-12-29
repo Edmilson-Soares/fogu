@@ -1,0 +1,50 @@
+import * as json from "fogu:json"
+import * as xml from "fogu:xml"
+
+fn show(text: str) {
+    const d, err = xml.parse(text)
+    if err { print(err) } else { print(d.stringify()) }
+}
+
+fn main() {
+    const d = xml.parse("<?xml version='1.0'?>\n<!DOCTYPE feed>\n<feed lang=\"pt\">\n  <item id=\"1\">Olá &amp; adeus</item>\n  <item id=\"2\"/>\n</feed>\n")?
+    print(d.text("name")?, d.text("attrs.lang")?, d.text("children[0].text")?, d.text("children[1].attrs.id")?)
+    print(xml.stringify(&d)?)
+    print(xml.pretty(&d)?)
+
+    // the space: between elements it is not a value, next to text it is
+    show("<a>\n  <b/>\n</a>")
+    show("<a> <b/> x</a>")
+    show("<a> </a>")
+    show("<a>&#32;<b/></a>")
+    show("<p>one <b>two</b> three</p>")
+    // the other ways to write a text
+    show("<a><![CDATA[1 < 2 && ]]]]><![CDATA[> x]]>&lt;&#x41;&#66;</a>")
+    show("<a>one\r\ntwo\rthree</a>")
+    show("<a k='1\n2&#10;3' x:y=\"&quot;'\"/>")
+    show("<!-- before --><a><!-- in -->t<?php x ?></a><!-- after -->")
+
+    // the errors, with their place
+    for bad in ["", "text", "<a>", "<a></b>", "<a/><b/>", "<a/>x", "<a b='1' b='2'/>", "<a b=1/>", "<a>&nbsp;</a>", "<a>&#0;</a>", "<a>\n &#1;</a>",
+        "<1a/>", "<a>]]></a>", "<a b='<'/>", "<!DOCTYPE a [<!ENTITY e SYSTEM \"file:///etc/passwd\">]><a>&e;</a>", "<a", "</a>", "<a>x</a><?xml version='1.0'?>", "<a><!-- -- --></a>"] {
+        const _, err = xml.parse(bad)
+        print(err == nil ? "ACCEPTED " + bad : err.message)
+    }
+    const _, deep = xml.parse("<a>".repeat(201) + "</a>".repeat(201))
+    print(deep)
+    print(xml.parse("<a>".repeat(200) + "</a>".repeat(200))?.text("name")?)
+
+    // written by hand
+    let note = xml.element("note", "")
+    note.set("attrs", json.parse("{\"to\": \"Ana \\\"A\\\"\\n\", \"n\": 3, \"ok\": true, \"none\": null}")?)
+    let list = json.array()
+    list.push(xml.element("body", "1 < 2 & 3\r"))
+    note.set("children", list)
+    const text = xml.stringify(&note)?
+    print(text)
+    print(xml.stringify(&xml.parse(text)?)? == text)
+    for wrong in ["1", "{}", "{\"name\": \"a b\"}", "{\"name\": \"a\", \"attrs\": {\"<\": 1}}", "{\"name\": \"a\", \"attrs\": {\"k\": []}}", "{\"name\": \"a\", \"text\": \"\\u0001\"}", "{\"name\": \"a\", \"children\": [[1]]}"] {
+        const _, err = xml.stringify(&json.parse(wrong)?)
+        print(err)
+    }
+}

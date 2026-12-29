@@ -3,7 +3,9 @@
 pub mod io;
 pub mod log;
 pub mod process;
+pub mod shell;
 pub mod signal;
+pub mod zip;
 
 use std::ffi::OsString;
 use std::io::Error;

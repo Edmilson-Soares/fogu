@@ -1,0 +1,82 @@
+// fogu:shell - lines of a shell that do the same on every system: pipes, `&&`, `||`, `;`, `>`, `<`, `$NAME`, `$(...)`,
+// quotes, `*` and `~`. The usual commands (ls, cat, grep, sort...) are inside; the others are programs of the system.
+// A value goes in `env`, and is never read as part of the line. For one program, `fogu:process` is enough.
+// What runs the line is in Rust (`system/shell`).
+
+import * as json from "fogu:json"
+
+extern fn fogu_shell_env(name: str, value: str)
+extern fn fogu_shell_run(line: str, cwd: str, input: str, ms: int, flags: int): int
+extern fn fogu_shell_code(): int
+extern fn fogu_shell_text(which: int): *u8
+extern fn fogu_shell_quote(text: str): *u8
+extern fn fogu_shell_which(name: str): *u8
+
+export struct Options {
+    cwd: String = ""                // empty, the current folder
+    env: map<str, String> = {}      // besides the variables of this program
+    input: String? = nil            // for the first command
+    timeout: int = 0                // milliseconds, and then the code is 124; 0, no limit
+    native: bool = true             // false: also `ls` and the others are those of the system
+}
+
+export struct Output {
+    code: int = 0
+    stdout: String = ""
+    stderr: String = ""
+
+    ok(): bool { return self.code == 0 }
+}
+
+fn done(line: str, options: &Options, terminal: bool): (Output, error) {
+    unsafe {
+        for name, value in options.env { fogu_shell_env(name, value) }
+        const flags = (options.input != nil ? 1 : 0) + (options.native ? 0 : 2) + (terminal ? 4 : 0)
+        if fogu_shell_run(line, options.cwd, options.input ?? "", options.timeout, flags) == 0 {
+            return nil, error("shell: " + String(fogu_shell_text(2)))
+        }
+        let out = new Output()
+        out.code = fogu_shell_code()
+        out.stdout = String(fogu_shell_text(0))
+        out.stderr = String(fogu_shell_text(1))
+        return out, nil
+    }
+}
+
+// Runs a line and keeps what it writes. A code that is not 0 is not an error; a line that is badly written is.
+export fn run(line: str, options: Options = new Options()): (Output, error) { return done(line, &options, false)?, nil }
+
+// The same, but what it writes goes to the terminal as it happens: `stdout` and `stderr` stay empty.
+export fn exec(line: str, options: Options = new Options()): (Output, error) { return done(line, &options, true)?, nil }
+
+// The output of a line that has to end with 0, without the ends of line at its end.
+export fn text(line: str, options: Options = new Options()): (String, error) {
+    const out = done(line, &options, false)?
+    if out.code != 0 {
+        const why = out.stderr.trim()
+        return nil, error("shell: the code is " + String(out.code) + (why == "" ? "" : ": " + why))
+    }
+    unsafe { return String(fogu_shell_text(3)), nil }
+}
+
+// The lines of its output, without the empty ones.
+export fn lines(line: str, options: Options = new Options()): (list<String>, error) {
+    const all = text(line, options)?
+    let found: list<String> = []
+    for l in all.lines() { if l.trim() != "" { found.push(String(l)) } }
+    return found, nil
+}
+
+export fn parse(line: str, options: Options = new Options()): (json.Json, error) { return json.parse(text(line, options)?)?, nil }
+
+// A text as one word of a line. A variable is better.
+export fn quote(text: str): String { unsafe { return String(fogu_shell_quote(text)) } }
+
+// Where a program is, or nil.
+export fn which(name: str): String? {
+    unsafe {
+        const found = String(fogu_shell_which(name))
+        if found == "" { return nil }
+        return found
+    }
+}

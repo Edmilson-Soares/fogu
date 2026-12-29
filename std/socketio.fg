@@ -1,0 +1,971 @@
+// fogu:socketio - named events in both directions, with rooms and answers, for the clients of Socket.IO (protocol 5, that
+// is, version 3 of its library or later). A server lives in one of `fogu:http`, and speaks with long polling and with
+// WebSocket, going from the first to the second as the clients do. The client of here only uses WebSocket.
+// The state of all of them is in this module, and a `Socket` only has its name: a copy is the same one, any task can use
+// it, and every task that does stays on the first core.
+
+import * as crypto from "fogu:crypto"
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as stderr from "fogu:process/stderr"
+import * as time from "fogu:time"
+import * as websocket from "fogu:websocket"
+
+const LARGEST = 1000000                 // bytes of one message that arrives
+const WAITING = 16777216                // bytes, and messages, that wait for a side that does not take them, before it is lost
+const QUEUE = 16384
+const INBOX = 1024                      // events that wait for the functions of a socket
+const FILES = 100                       // of one event
+const MARK = "\u{1}"                    // between the names of `lists`
+
+// What goes in a message: text, or the bytes that go with an event.
+struct Packet {
+    text: String = ""
+    data: bytes = bytes("")
+    binary: bool = false
+}
+
+export struct Event {
+    name: String = ""
+    args: list<json.Json> = []
+    // The bytes that came with it. In `args`, each one is {"_placeholder": true, "num": 0}, and `num` is its place here.
+    files: list<bytes> = []
+    socket: String = ""
+    number: String = ""                 // of the answer that it wants
+
+    // Who sent it.
+    from(): Socket { return socketOf(self.socket) }
+    // The argument in that place, or null.
+    json(at: int = 0): json.Json { return at >= 0 && at < self.args.len() ? self.args[at].clone() : json.ofNull() }
+    text(at: int = 0): (String, error) { return self.json(at).text("")?, nil }
+    asks(): bool { return self.number != "" }
+    // For who sent it with `ask`, or with a function. Nothing, if it does not want one.
+    reply(value: &json.Json) {
+        if self.number == "" { return nil, nil }
+        if !homes.has(self.socket) { return nil, gone() }
+        pass(self.socket, "43" + inSpace(spaces[self.socket]) + self.number + "[" + value.stringify() + "]")?
+        return nil, nil
+    }
+}
+
+// ---- the state: one value of each for a session, which is the connection of a client ----
+
+let apps: map<String, int> = {}                 // the server, or 0 on the side of the client
+let outs: map<String, chan<Packet>> = {}        // what waits to be sent
+let sizes: map<String, int> = {}
+let polling: map<String, bool> = {}
+let asking: map<String, bool> = {}              // a request of polling is waiting
+let alive: map<String, bool> = {}               // something arrived after the last ping
+let seen: map<String, int> = {}                 // when something arrived
+let halves: map<String, String> = {}            // an event with bytes that did not come yet,
+let missing: map<String, int> = {}              // how many,
+let parts: map<String, chan<bytes>> = {}        // and those that came
+let doors: map<String, chan<String>> = {}       // a client that waits to know if it can enter: "" if it can
+
+// For a socket: a session has one in each namespace.
+let homes: map<String, String> = {}             // its session
+let spaces: map<String, String> = {}
+let auths: map<String, String> = {}
+let inboxes: map<String, chan<Event>> = {}
+let held: map<String, chan<Packet>> = {}        // what waits until the client knows that it is in
+let counts: map<String, int> = {}               // the questions that it made
+let places: map<String, String> = {}            // the socket of "session namespace"
+
+// For "socket name".
+let calls: map<String, fn(&Event): error> = {}
+let ends: map<String, fn(str)> = {}
+let answers: map<String, chan<json.Json>> = {}
+let notes: map<String, String> = {}
+
+// For "server namespace".
+let joins: map<String, fn(&Socket): error> = {}
+
+// The names that there are of each of the ones above, and the sockets of each room.
+let lists: map<String, String> = {}
+
+fn enlist(key: str, name: str) {
+    if !lists.has(key) { lists[key] = String(MARK) }
+    if !listed(key, name) { lists[key] = lists[key] + name + MARK }
+}
+fn listed(key: str, name: str): bool { return lists.has(key) && lists[key].contains(MARK + name + MARK) }
+fn delist(key: str, name: str) {
+    if !lists.has(key) { return }
+    const left = lists[key].replace(MARK + name + MARK, MARK)
+    if left == MARK { lists.remove(key) } else { lists[key] = left }
+}
+fn listOf(key: str): list<String> {
+    let all: list<String> = []
+    if lists.has(key) { for name in lists[key].split(MARK) { if name != "" { all.push(String(name)) } } }
+    return all
+}
+
+fn roomOf(app: int, space: str, name: str): String { return "room " + String(app) + " " + space + " " + name }
+fn gone(): error { return error("socketio: the socket is closed", "CLOSED") }
+
+// ---- one side of a conversation ----
+
+export struct Socket {
+    id: String = ""
+
+    // What to do when that event arrives. They run in order, one at a time; an error of one goes to the errors of the
+    // program, and the next one runs.
+    on(name: str, call: fn(&Event): error) {
+        if !homes.has(self.id) { return }
+        calls[self.id + " " + name] = call
+        enlist("calls " + self.id, name)
+    }
+    // When it ends, with why.
+    onDisconnect(call: fn(str)) {
+        if !homes.has(self.id) {
+            call("closed")
+            return
+        }
+        const n = String(listOf("ends " + self.id).len())
+        ends[self.id + " " + n] = call
+        enlist("ends " + self.id, n)
+    }
+    emit(name: str, value: &json.Json) {
+        send(self.id, withFiles(name, value, 0), &none())?
+        return nil, nil
+    }
+    // With more than one argument, or none.
+    emitAll(name: str, args: &list<json.Json>) {
+        send(self.id, written(name, args), &none())?
+        return nil, nil
+    }
+    // With bytes: in the other side, each one is an argument after `value`.
+    emitFiles(name: str, value: &json.Json, files: &list<bytes>) {
+        send(self.id, withFiles(name, value, files.len()), files)?
+        return nil, nil
+    }
+    // Waits for what the other side answers: null, if it is nothing.
+    ask(name: str, value: &json.Json, limit: int = 10000): (json.Json, error) {
+        if !homes.has(self.id) { return nil, gone() }
+        counts[self.id] += 1
+        const number = String(counts[self.id])
+        const key = self.id + " " + number
+        const answer = chan<json.Json>(1)
+        answers[key] = answer
+        enlist("answers " + self.id, number)
+        const _, bad = pass(self.id, "42" + inSpace(spaces[self.id]) + number + withFiles(name, value, 0))
+        if bad != nil {
+            forget(self.id, number)
+            return nil, bad
+        }
+        select {
+            case v = <-answer:
+                forget(self.id, number)
+                if v == nil { return nil, error("socketio: the socket was closed before it answered", "CLOSED") }
+                return v, nil
+            case <-timeout(limit):
+        }
+        forget(self.id, number)
+        return nil, error("socketio: '" + name + "' was not answered in " + String(limit) + " ms", "TIMED_OUT")
+    }
+
+    isConnected(): bool { return homes.has(self.id) }
+    // What the client gave to connect, as {"token": "…"}.
+    auth(): json.Json {
+        if !auths.has(self.id) { return json.ofNull() }
+        const value, bad = json.parse(auths[self.id])
+        if bad != nil { return json.ofNull() }
+        return value
+    }
+    // A text of the program that stays with the socket.
+    set(key: str, value: str) {
+        if !homes.has(self.id) { return }
+        notes[self.id + " " + key] = String(value)
+        enlist("notes " + self.id, key)
+    }
+    get(key: str): String? {
+        const at = self.id + " " + key
+        if !notes.has(at) { return nil }
+        return String(notes[at])
+    }
+
+    // ---- rooms, in the server
+    join(name: str) {
+        if !homes.has(self.id) || name == "" || name.contains(MARK) { return }
+        enlist("rooms " + self.id, name)
+        enlist(roomOf(apps[homes[self.id]], spaces[self.id], name), self.id)
+    }
+    leave(name: str) {
+        if !homes.has(self.id) || name == "" { return }
+        delist("rooms " + self.id, name)
+        delist(roomOf(apps[homes[self.id]], spaces[self.id], name), self.id)
+    }
+    rooms(): list<String> { return listOf("rooms " + self.id) }
+    // The others of that room, or all the others.
+    to(room: str): Group { return others(self.id, room) }
+    broadcast(): Group { return others(self.id, "") }
+    // All of that room, or of the server, and this one too: the same as `to` of the server.
+    room(name: str = ""): Group {
+        let g = others(self.id, name)
+        g.but = ""
+        return g
+    }
+
+    disconnect() {
+        if !homes.has(self.id) { return }
+        const session = String(homes[self.id])
+        const _, _ = put(session, "41" + inSpace(spaces[self.id]))
+        end(self.id, "disconnected here")
+        // a client has only this one
+        if apps.has(session) && apps[session] == 0 { lose(session, "disconnected here") }
+    }
+    share(): Socket { return socketOf(self.id) }
+}
+
+fn socketOf(id: str): Socket {
+    let s = new Socket()
+    s.id = String(id)
+    return s
+}
+
+fn others(id: str, room: str): Group {
+    let g = new Group()
+    if !homes.has(id) { return g }
+    g.app = apps[homes[id]]
+    g.space = String(spaces[id])
+    g.room = String(room)
+    g.but = String(id)
+    return g
+}
+
+fn forget(id: str, number: str) {
+    answers.remove(id + " " + number)
+    delist("answers " + id, number)
+}
+
+// ---- to many ----
+
+export struct Group {
+    app: int = 0
+    space: String = "/"
+    room: String = ""                   // "": all
+    but: String = ""
+
+    // How many it was sent to. One that is lost at that moment does not count.
+    emit(name: str, value: &json.Json): int { return sendMany(self, withFiles(name, value, 0), &none()) }
+    emitAll(name: str, args: &list<json.Json>): int { return sendMany(self, written(name, args), &none()) }
+    emitFiles(name: str, value: &json.Json, files: &list<bytes>): int { return sendMany(self, withFiles(name, value, files.len()), files) }
+    sockets(): list<Socket> {
+        let all: list<Socket> = []
+        for id in listOf(roomOf(self.app, self.space, self.room)) { if id != self.but { all.push(socketOf(id)) } }
+        return all
+    }
+}
+
+fn sendMany(g: &Group, text: str, files: &list<bytes>): int {
+    let n = 0
+    for s in g.sockets() {
+        const _, bad = send(s.id, text, files)
+        if bad == nil { n += 1 }
+    }
+    return n
+}
+
+// ---- server ----
+
+export struct Options {
+    path: String = "/socket.io"
+    // The pages that can connect, such as "https://example.com"; "*" is any. Without one, only those of this same host.
+    origins: list<String> = []
+    pingInterval: int = 25000           // ms
+    pingTimeout: int = 20000
+    maxMessage: int = LARGEST
+}
+
+let lastApp = 0
+let closed: map<String, bool> = {}
+
+export struct Server {
+    app: int = 0
+    options: Options = new Options()
+
+    // Runs for each client that connects. With an error, it is refused, and the client has its message.
+    onConnect(call: fn(&Socket): error, namespace: str = "/") { joins[String(self.app) + " " + namespace] = call }
+    emit(name: str, value: &json.Json): int { return self.to("").emit(name, value) }
+    to(room: str, namespace: str = "/"): Group {
+        let g = new Group()
+        g.app = self.app
+        g.space = String(namespace)
+        g.room = String(room)
+        return g
+    }
+    sockets(namespace: str = "/"): list<Socket> { return self.to("", namespace).sockets() }
+    // Answers in its path of this server.
+    attach(to: &http.Server) {
+        const app = self.app
+        const o = self.options.clone()
+        to.all(self.options.path, fn(req) { return answer(app, req, o)?, nil })
+    }
+    // Ends all its connections, and takes no more. The server of HTTP goes on.
+    close() {
+        closed[String(self.app)] = true
+        for id in apps.keys() { if apps.has(id) && apps[id] == self.app { lose(id, "the server closed") } }
+    }
+    share(): Server {
+        let s = new Server()
+        s.app = self.app
+        s.options = self.options.clone()
+        return s
+    }
+}
+
+export fn server(options: Options = new Options()): Server {
+    lastApp += 1
+    let s = new Server()
+    s.app = lastApp
+    s.options = options
+    return s
+}
+
+fn refused(code: int, message: str): http.Response { return http.reply(400, "application/json", "{\"code\":" + String(code) + ",\"message\":\"" + message + "\"}") }
+
+fn same(origin: str, host: str): bool {
+    const at = origin.index_of("://")
+    return at > 0 && origin.slice(at + 3).lower() == host.lower()
+}
+
+fn answer(app: int, req: &http.Request, o: &Options): (http.Response, error) {
+    const origin = req.header("origin") ?? ""
+    const crossed = origin != "" && !same(origin, req.header("host") ?? "")
+    if crossed && !o.origins.contains("*") && !o.origins.contains(origin) { return nil, http.problem(403, "the origin is not allowed") }
+    let r = reached(app, req, o)?
+    // of a page of another place, that this one accepts
+    if crossed && r.status != 101 {
+        r.headers["access-control-allow-origin"] = String(origin)
+        r.headers["access-control-allow-credentials"] = "true"
+        r.headers["vary"] = "origin"
+        if req.method == "OPTIONS" {
+            r.headers["access-control-allow-methods"] = "GET, POST"
+            r.headers["access-control-allow-headers"] = "content-type"
+        }
+    }
+    return r, nil
+}
+
+fn asked(req: &http.Request, name: str): String { return req.query.has(name) ? String(req.query[name]) : "" }
+
+fn reached(app: int, req: &http.Request, o: &Options): (http.Response, error) {
+    if req.method == "OPTIONS" { return http.empty(204), nil }
+    if closed.has(String(app)) { return refused(4, "Forbidden"), nil }
+    if asked(req, "EIO") != "4" { return refused(5, "Unsupported protocol version"), nil }
+    const how = asked(req, "transport")
+    if how != "polling" && how != "websocket" { return refused(0, "Transport unknown"), nil }
+    const sid = asked(req, "sid")
+    if sid != "" && !(apps.has(sid) && apps[sid] == app) { return refused(1, "Session ID unknown"), nil }
+
+    if how == "websocket" {
+        let w = new websocket.ServerOptions()
+        w.maxMessage = o.maxMessage
+        w.origins.push("*")             // seen before
+        const mine = o.clone()
+        const talk = fn(ws: &mut websocket.Socket): error {
+            speak(ws, app, sid, mine)?
+            return nil
+        }
+        return websocket.upgrade(req, talk, w)?, nil
+    }
+    if sid == "" {
+        if req.method != "GET" { return refused(2, "Bad handshake method"), nil }
+        const id = begin(app, true, o)?
+        return http.text(hello(id, o, true)), nil
+    }
+    if !polling[sid] { return refused(3, "Bad request"), nil }
+    if req.method == "POST" { return received(sid, req, o)?, nil }
+    if req.method != "GET" { return refused(3, "Bad request"), nil }
+    // two at the same time are of someone who does not follow the protocol
+    if asking[sid] {
+        lose(sid, "two requests at the same time")
+        return refused(3, "Bad request"), nil
+    }
+    asking[sid] = true
+    const out = outs[sid]
+    let words: list<String> = []
+    let size = 0
+    const first = <-out
+    if first == nil { return refused(1, "Session ID unknown"), nil }
+    let p: Packet = first
+    while true {
+        words.push(p.binary ? "b" + p.data.base64() : String(p.text))
+        size += p.text.len() + p.data.len()
+        if size >= o.maxMessage { break }
+        select {
+            case next = <-out:
+                if next == nil { break }
+                p = next
+                continue
+            default:
+        }
+        break
+    }
+    if apps.has(sid) {
+        asking[sid] = false
+        sizes[sid] -= size
+    }
+    return http.text(words.join("\u{1e}")), nil
+}
+
+// The messages of a request of polling: each one is after the byte 1e.
+fn received(sid: str, req: &http.Request, o: &Options): (http.Response, error) {
+    if req.body.len() > o.maxMessage { return nil, http.problem(413, "the message is too large") }
+    for part in req.body.split("\u{1e}") {
+        if !apps.has(sid) { break }
+        let p = new Packet()
+        if part.starts_with("b") {
+            const data, bad = bytes(part.slice(1), "base64")
+            if bad != nil {
+                lose(sid, "a message that is not valid")
+                return refused(3, "Bad request"), nil
+            }
+            p.binary = true
+            p.data = data
+        } else {
+            p.text = String(part)
+        }
+        take(sid, &p)
+    }
+    return http.text("ok"), nil
+}
+
+fn hello(id: str, o: &Options, more: bool): String {
+    return "0{\"sid\":\"" + id + "\",\"upgrades\":[" + (more ? "\"websocket\"" : "") + "],\"pingInterval\":" + String(o.pingInterval) + ",\"pingTimeout\":" + String(o.pingTimeout) + ",\"maxPayload\":" + String(o.maxMessage) + "}"
+}
+
+fn begin(app: int, poll: bool, o: &Options): (String, error) {
+    const id = crypto.randomHex(16)?
+    apps[id] = app
+    outs[id] = chan<Packet>(QUEUE)
+    sizes[id] = 0
+    polling[id] = poll
+    asking[id] = false
+    alive[id] = true
+    seen[id] = time.now()
+    halves[id] = ""
+    missing[id] = 0
+    parts[id] = chan<bytes>(FILES)
+    if app > 0 { fg beat(String(id), o.pingInterval, o.pingTimeout) }
+    return id, nil
+}
+
+// The server asks if the client is there, and it has a time to say it.
+fn beat(id: String, interval: int, limit: int) {
+    while true {
+        time.sleep(interval)
+        if !apps.has(id) { return }
+        alive[id] = false
+        const _, bad = put(id, "2")
+        if bad != nil { return }
+        // the next one is after the answer to this one
+        let waited = 0
+        while waited < limit && apps.has(id) && !alive[id] {
+            const step = waited < 10 ? 10 : waited < 500 ? waited : 500
+            time.sleep(step)
+            waited += step
+        }
+        if !apps.has(id) { return }
+        if !alive[id] {
+            lose(id, "ping timeout")
+            return
+        }
+    }
+}
+
+// A connection of WebSocket: a new one, or one that takes the place of the polling of `sid`.
+fn speak(ws: &mut websocket.Socket, app: int, sid: str, o: &Options) {
+    let id = String(sid)
+    if sid == "" {
+        id = begin(app, false, o)?
+        const _, bad = ws.send(hello(id, o, false))
+        if bad != nil {
+            lose(id, "transport error")
+            return nil, bad
+        }
+    } else {
+        const first = ws.next()?
+        if first == nil || !apps.has(id) || !polling[id] { return nil, nil }
+        if first.text != "2probe" { return nil, nil }
+        ws.send("3probe")?
+        // the request that is waiting ends, and the client goes on here
+        const _, over = put(id, "6")
+        if over != nil { return nil, nil }
+        const second = ws.next()?
+        if second == nil || !apps.has(id) || !polling[id] { return nil, nil }
+        if second.text != "5" { return nil, nil }
+        polling[id] = false
+    }
+    fg pump(String(id), outs[id], ws.share())
+    listen(ws, id)
+    return nil, nil
+}
+
+fn listen(ws: &mut websocket.Socket, id: str) {
+    let why = "transport close"
+    while apps.has(id) {
+        const m, bad = ws.next()
+        if bad != nil {
+            why = "transport error"
+            break
+        }
+        if m == nil { break }
+        let p = new Packet()
+        p.binary = m.binary
+        if m.binary { p.data = m.data.clone() } else { p.text = String(m.text) }
+        take(id, &p)
+    }
+    lose(id, why)
+}
+
+// Sends what there is to send, until the session ends and nothing is left.
+fn pump(id: String, out: chan<Packet>, conn: websocket.Socket) {
+    let ws = conn
+    while true {
+        const next = <-out
+        if next == nil { break }
+        if apps.has(id) { sizes[id] -= next.text.len() + next.data.len() }
+        const failed = write(&ws, &next.data, next.text, next.binary)
+        if failed {
+            lose(id, "transport error")
+            break
+        }
+    }
+    ws.close()
+    // the other side can be lost, and never answer
+    ws.conn.close()
+}
+
+fn write(ws: &websocket.Socket, data: &bytes, text: str, binary: bool): bool {
+    if binary {
+        const _, bad = ws.sendBytes(data)
+        return bad != nil
+    }
+    const _, bad = ws.send(text)
+    return bad != nil
+}
+
+// ---- both sides ----
+
+fn push(id: str, p: Packet) {
+    if !apps.has(id) { return nil, gone() }
+    const size = p.text.len() + p.data.len()
+    const out = outs[id]
+    if sizes[id] + size <= WAITING {
+        sizes[id] += size
+        select {
+            case out <- p: return nil, nil
+            default:
+        }
+    }
+    lose(id, "the other side does not take what is sent")
+    return nil, error("socketio: the other side does not take what is sent", "CLOSED")
+}
+
+fn put(id: str, text: str) {
+    let p = new Packet()
+    p.text = String(text)
+    push(id, p)?
+    return nil, nil
+}
+
+// Of a socket: what is sent before the client knows that it is in goes after that.
+fn passed(id: str, p: Packet) {
+    if !homes.has(id) { return nil, gone() }
+    if !held.has(id) {
+        push(homes[id], p)?
+        return nil, nil
+    }
+    const wait = held[id]
+    select {
+        case wait <- p: return nil, nil
+        default:
+    }
+    return nil, error("socketio: too many messages before the client is in")
+}
+
+fn pass(id: str, text: str) {
+    let p = new Packet()
+    p.text = String(text)
+    passed(id, p)?
+    return nil, nil
+}
+
+fn inSpace(space: str): String { return space == "/" ? "" : space + "," }
+
+fn written(name: str, args: &list<json.Json>): String {
+    let all: list<String> = [json.ofText(name).stringify()]
+    for a in args { all.push(a.stringify()) }
+    return "[" + all.join(",") + "]"
+}
+
+fn withFiles(name: str, value: &json.Json, files: int): String {
+    let all: list<String> = [json.ofText(name).stringify(), value.stringify()]
+    for i in 0..files { all.push("{\"_placeholder\":true,\"num\":" + String(i) + "}") }
+    return "[" + all.join(",") + "]"
+}
+
+fn none(): list<bytes> { return [] }
+
+fn send(id: str, text: str, files: &list<bytes>) {
+    if !homes.has(id) { return nil, gone() }
+    const space = inSpace(spaces[id])
+    if files.len() == 0 {
+        pass(id, "42" + space + text)?
+        return nil, nil
+    }
+    if files.len() > FILES { return nil, error("socketio: an event has at most " + String(FILES) + " files") }
+    pass(id, "45" + String(files.len()) + "-" + space + text)?
+    for f in files {
+        let p = new Packet()
+        p.binary = true
+        p.data = f.clone()
+        passed(id, p)?
+    }
+    return nil, nil
+}
+
+// The end of a session, and of the sockets that it has. What waits to be sent is still sent, if it can be.
+fn lose(id: str, why: str) {
+    if !apps.has(id) { return }
+    for space in listOf("session " + id) { end(places[id + " " + space], why) }
+    if !apps.has(id) { return }         // the functions of `onDisconnect` ran
+    close(outs[id])
+    close(parts[id])
+    apps.remove(id)
+    outs.remove(id)
+    sizes.remove(id)
+    polling.remove(id)
+    asking.remove(id)
+    alive.remove(id)
+    seen.remove(id)
+    halves.remove(id)
+    missing.remove(id)
+    parts.remove(id)
+    if doors.has(id) {
+        const door = doors[id]
+        select {
+            case door <- String(why):
+            default:
+        }
+    }
+}
+
+fn end(link: str, why: str) {
+    if !homes.has(link) { return }
+    const id = String(link)             // the caller may have it from what is removed here
+    const session = String(homes[id])
+    const space = String(spaces[id])
+    const app = apps[session]
+    for name in listOf("rooms " + id) { delist(roomOf(app, space, name), id) }
+    delist(roomOf(app, space, ""), id)
+    delist("session " + session, space)
+    places.remove(session + " " + space)
+    for name in listOf("calls " + id) { calls.remove(id + " " + name) }
+    for name in listOf("notes " + id) { notes.remove(id + " " + name) }
+    for number in listOf("answers " + id) {
+        close(answers[id + " " + number])
+        answers.remove(id + " " + number)
+    }
+    close(inboxes[id])
+    if held.has(id) { held.remove(id) }
+    homes.remove(id)
+    spaces.remove(id)
+    auths.remove(id)
+    inboxes.remove(id)
+    counts.remove(id)
+    const last = listOf("ends " + id)
+    for kind in ["rooms ", "calls ", "notes ", "answers ", "ends "] { lists.remove(kind + id) }
+    for n in last {
+        const call = ends[id + " " + n]
+        ends.remove(id + " " + n)
+        call(why)
+    }
+}
+
+fn open(session: str, space: str, id: str, auth: str) {
+    homes[id] = String(session)
+    spaces[id] = String(space)
+    auths[id] = String(auth)
+    inboxes[id] = chan<Event>(INBOX)
+    counts[id] = 0
+    places[session + " " + space] = String(id)
+    enlist("session " + session, space)
+    enlist(roomOf(apps[session], space, ""), id)
+}
+
+// The functions of a socket, in the order in which the events came.
+fn work(id: String, inbox: chan<Event>) {
+    while true {
+        const next = <-inbox
+        if next == nil { return }
+        const e: Event = next
+        const key = id + " " + e.name
+        if !homes.has(id) || !calls.has(key) { continue }
+        const call = calls[key]
+        const bad = call(&e)
+        if bad != nil { stderr.writeLine("socketio: '" + e.name + "': " + bad.message) }
+    }
+}
+
+// A message of Engine.IO.
+fn take(id: str, p: &Packet) {
+    if !apps.has(id) { return }
+    alive[id] = true
+    seen[id] = time.now()
+    if p.binary {
+        if missing[id] == 0 {
+            lose(id, "bytes that no event has")
+            return
+        }
+        const got = parts[id]
+        got <- p.data.clone()           // it has place for all that an event can have
+        missing[id] -= 1
+        if missing[id] == 0 {
+            const half = String(halves[id])
+            halves[id] = ""
+            understand(id, half)
+        }
+        return
+    }
+    const kind = p.text.slice(0, 1)
+    if kind == "4" {
+        if missing[id] > 0 { lose(id, "an event without its bytes") } else { understand(id, p.text.slice(1)) }
+    }
+    if kind == "2" { const _, _ = put(id, "3" + p.text.slice(1)) }
+    if kind == "1" { lose(id, "transport close") }
+}
+
+fn understand(id: str, text: str) { if !read(id, text) { lose(id, "a message that is not valid") } }
+
+fn digits(text: str, from: int): String {
+    let to = from
+    while to < text.len() && "0123456789".contains(text.slice(to, to + 1)) { to += 1 }
+    return text.slice(from, to)
+}
+
+// One of Socket.IO: type, how many bytes it has, namespace, number and JSON, as `2/admin,12["name",{}]`.
+fn read(id: str, text: str): bool {
+    const kind = text.slice(0, 1)
+    let number = digits(text, 1)
+    let at = 1 + number.len()
+    let files: list<bytes> = []
+    if kind == "5" || kind == "6" {
+        const n, bad = parseInt(number)
+        if bad != nil { return false }
+        if n > FILES || text.slice(at, at + 1) != "-" { return false }
+        const got = parts[id]
+        for _ in 0..n {
+            select {
+                case f = <-got: if f != nil { files.push(f) }
+                default:
+            }
+        }
+        if files.len() < n {
+            // it is read again when they are here
+            missing[id] = n
+            halves[id] = String(text)
+            return true
+        }
+        number = ""
+        at += 1
+    }
+    let space = "/"
+    if number == "" && text.slice(at, at + 1) == "/" {
+        const comma = text.index_of(",")
+        space = comma < 0 ? text.slice(at) : text.slice(at, comma)
+        at = comma < 0 ? text.len() : comma + 1
+        // of `/admin?token=1`, only the name
+        const mark = space.index_of("?")
+        if mark >= 0 { space = space.slice(0, mark) }
+        if space.contains(MARK) { return false }
+    }
+    if number == "" {
+        number = digits(text, at)
+        at += number.len()
+    }
+    let value = json.ofNull()
+    if at < text.len() {
+        const v, bad = json.parse(text.slice(at))
+        if bad != nil { return false }
+        value = v
+    }
+    const server = apps[id] > 0
+    if kind == "0" {
+        if server { join(id, space, value.stringify()) } else { welcomed(id, space, &value) }
+        return true
+    }
+    if kind == "4" {
+        if server { return false }
+        refusal(id, value.kind("message") == "text" ? String(value.fields["message"].words) : value.stringify())
+        return true
+    }
+    // of a namespace that it is not in: it can be one that has just ended
+    if !places.has(id + " " + space) { return true }
+    const link = String(places[id + " " + space])
+    if kind == "1" {
+        if server { end(link, "the client left") } else { lose(id, "the server disconnected it") }
+        return true
+    }
+    if value.kind("") != "array" { return false }
+    if kind == "3" || kind == "6" {
+        const key = link + " " + number
+        if answers.has(key) {
+            const answer = answers[key]
+            forget(link, number)
+            answer <- value.items.len() > 0 ? value.items[0].clone() : json.ofNull()
+        }
+        return true
+    }
+    if (kind != "2" && kind != "5") || value.items.len() == 0 { return false }
+    let e = new Event()
+    // the names can also be numbers
+    e.name = value.items[0].kind("") == "text" ? String(value.items[0].words) : value.items[0].stringify()
+    for i in 1..value.items.len() { e.args.push(value.items[i].clone()) }
+    e.files = files
+    e.socket = String(link)
+    e.number = number
+    const inbox = inboxes[link]
+    inbox <- e
+    return true
+}
+
+// A client that asks to be in a namespace.
+fn join(id: str, space: str, auth: str) {
+    const key = String(apps[id]) + " " + space
+    if places.has(id + " " + space) { return }
+    if !joins.has(key) {
+        const _, _ = put(id, "44" + inSpace(space) + "{\"message\":\"Invalid namespace\"}")
+        return
+    }
+    const link, bad = crypto.randomHex(10)
+    if bad != nil {
+        lose(id, bad.message)
+        return
+    }
+    open(id, space, link, auth)
+    held[link] = chan<Packet>(INBOX)
+    fg admit(String(id), String(space), String(link), joins[key])
+}
+
+// Beside what reads the connection, that goes on: what comes for this socket waits.
+fn admit(id: String, space: String, link: String, call: fn(&Socket): error) {
+    const no = call(&socketOf(link))
+    if !homes.has(link) { return }
+    if no != nil {
+        let why = json.object()
+        why.setText("message", no.message)
+        const _, _ = put(id, "44" + inSpace(space) + why.stringify())
+        end(link, "refused")
+        return
+    }
+    const _, bad = put(id, "40" + inSpace(space) + "{\"sid\":\"" + link + "\"}")
+    if bad != nil || !homes.has(link) { return }
+    const wait = held[link]
+    held.remove(link)
+    close(wait)
+    while true {
+        const p = <-wait
+        if p == nil { break }
+        const _, _ = push(id, p)
+    }
+    if homes.has(link) { work(String(link), inboxes[link]) }
+}
+
+// ---- client ----
+
+export struct ClientOptions {
+    path: String = "/socket.io"
+    namespace: String = "/"
+    auth: json.Json = json.ofNull()     // an object, that the server sees in `auth()`
+    headers: map<String, String> = {}
+    timeout: int = 20000                // ms, to connect
+    ca: String = ""                     // for https, as in `websocket.Options`
+    insecure: bool = false
+}
+
+// "http://host:port", or https. It does not connect again by itself: `onDisconnect` says when it ends.
+export fn connect(url: str, options: ClientOptions = new ClientOptions()): (Socket, error) {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return nil, error("socketio: '" + url + "' does not start with http:// or https://") }
+    let base = "ws" + url.slice(4)
+    while base.ends_with("/") { base = base.slice(0, base.len() - 1) }
+    let o = new websocket.Options()
+    o.headers = options.headers.clone()
+    o.timeout = options.timeout
+    o.maxMessage = WAITING
+    o.ca = String(options.ca)
+    o.insecure = options.insecure
+    let ws = websocket.connect(base + options.path + "/?EIO=4&transport=websocket", o)?
+    ws.timeout = options.timeout
+    const first, lost = ws.next()
+    if lost != nil {
+        ws.close()
+        return nil, lost
+    }
+    const words = first == nil ? "" : String(first.text)
+    const said, bad = json.parse(words.slice(1))
+    if bad != nil || !words.starts_with("0") {
+        ws.close()
+        return nil, error("socketio: " + url + " is not a server of Socket.IO (protocol 5)")
+    }
+    const interval = said.kind("pingInterval") == "int" ? said.fields["pingInterval"].whole : 25000
+    const limit = said.kind("pingTimeout") == "int" ? said.fields["pingTimeout"].whole : 20000
+    ws.timeout = 0
+    const id = begin(0, false, &new Options())?
+    const door = chan<String>(1)
+    doors[id] = door
+    fg pump(String(id), outs[id], ws.share())
+    fg hear(String(id), ws)
+    fg watch(String(id), interval + limit)
+    const _, over = put(id, "40" + inSpace(options.namespace) + (options.auth.kind("") == "object" ? options.auth.stringify() : ""))
+    let why = "it did not answer in " + String(options.timeout) + " ms"
+    if over != nil { why = String(over.message) } else {
+        select {
+            case word = <-door: why = word ?? "the connection was lost"
+            case <-timeout(options.timeout):
+        }
+    }
+    doors.remove(id)
+    const key = id + " " + options.namespace
+    if why == "" && !places.has(key) { why = "the connection was lost" }
+    if why != "" {
+        lose(id, why)
+        return nil, error("socketio: " + url + ": " + why)
+    }
+    return socketOf(places[key]), nil
+}
+
+fn hear(id: String, conn: websocket.Socket) {
+    let ws = conn
+    listen(&mut ws, id)
+}
+
+// A server that says nothing for longer than it promised is lost.
+fn watch(id: String, limit: int) {
+    while apps.has(id) {
+        const left = seen[id] + limit - time.now()
+        if left <= 0 {
+            lose(id, "ping timeout")
+            return
+        }
+        time.sleep(left < 1000 ? left : 1000)
+    }
+}
+
+fn welcomed(id: str, space: str, value: &json.Json) {
+    if places.has(id + " " + space) || value.kind("sid") != "text" { return }
+    // with the session before: two servers can give the same name
+    const link = id + "." + value.fields["sid"].words
+    open(id, space, link, "null")
+    fg work(String(link), inboxes[link])
+    refusal(id, "")
+}
+
+fn refusal(id: str, why: str) {
+    if !doors.has(id) { return }
+    const door = doors[id]
+    select {
+        case door <- String(why):
+        default:
+    }
+}

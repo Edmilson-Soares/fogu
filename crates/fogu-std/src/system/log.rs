@@ -10,7 +10,7 @@ use crate::runtime::text::{bytes, Str};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
@@ -223,7 +223,15 @@ pub unsafe extern "C" fn fogu_log_write(level: i64, message: Str) {
             stream.write(&line.0);
             stream.flush();
         }
-        // a program does not stop because its log could not be written
-        Output::File(file) => drop(file.write_all(&line.0)),
+        // a program does not stop because its log could not be written, but who runs it is told, once
+        Output::File(file) => {
+            static TOLD: AtomicBool = AtomicBool::new(false);
+            if let Err(why) = file.write_all(&line.0) {
+                if !TOLD.swap(true, Ordering::Relaxed) {
+                    Stream::Error.write(format!("fogu:log: lines are being lost, the file could not be written: {why}\n"));
+                    Stream::Error.flush();
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,16 @@
+import * as m from "./m.fg"
+import { Channel } from "./m.fg"
+import * as sync from "fogu:sync"
+
+fn show(c: &m.Channel) { print(c.label, c.double()) }
+
+fn main() {
+    const a = m.made("a")?
+    show(&a)
+    let b: Channel = new m.Channel()
+    b.count = 4
+    show(&b)
+    const real = sync.Channel<int>(1)
+    real <- 7
+    print(<-real)
+}

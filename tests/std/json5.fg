@@ -1,0 +1,59 @@
+import { json, json5 } from "fogu:std"
+
+fn show(text: str) {
+    const v, err = json5.parse(text)
+    if err { print(err) } else { print(json5.stringify(&v)) }
+}
+
+fn main() {
+    // the text of the test of Fogu 0.8
+    const text = "// app config\n{\n  name: 'demo',\n  port: 0x1F90,\n  ratio: .5,\n  big: +1e3,\n  tags: ['a', \"b\",],\n  'quoted key': \"multi\\\n line\",\n  nested: { on: true, off: null, },\n  /* block */ low: -Infinity,\n}\n"
+    const cfg = json5.parse(text)?
+    print(cfg.text("name")?, cfg.int("port")?, cfg.float("ratio")?, cfg.float("big")?, cfg.text("tags[1]")?)
+    print(cfg.text("[\"quoted key\"]")?, cfg.bool("nested.on")?, cfg.kind("nested.off"), cfg.float("low")?)
+    print(json5.stringify(&cfg))
+    print(json5.pretty(&cfg))
+    // written and read again it is the same
+    print(json5.stringify(&json5.parse(json5.pretty(&cfg))?) == json5.stringify(&cfg))
+    // what JSON has is JSON5 too
+    show("{\"a\":[1,-2.5,true,null,\"x\\u00e9\\ud83d\\ude00\"],\"b\":{}}")
+    show("[NaN, +NaN, Infinity, -Infinity, 5., 0x7fffffffffffffff, -0x8000000000000000, 0xffffffffffffffff, 9223372036854775808, -9223372036854775808]")
+    show("'\\x41\\u00e9\\v\\q\\\r\n\\\n|\"'")
+    show("\"it's\"")
+    show("{ação: 1, $a_1: 2, \\u0061b: 3, 'a-b': 4, '': 5, a: 1, a: 2}")
+    show("\u{feff}/**/1//")
+    // errors, with their place
+    show("{\n  a: 1,\n  b: x\n}")
+    show("[1, 2")
+    show("{ a: 'x\n' }")
+    show("[1,,2]")
+    show("[,]")
+    show("{,}")
+    show("{a 1}")
+    show("{1: 2}")
+    show("")
+    show("  // only\n")
+    show("1 2")
+    show("01")
+    show("0x")
+    show(".")
+    show("1e")
+    show("5a")
+    show("1e999")
+    show("'\\1'")
+    show("'\\0'")
+    show("'\\xZZ'")
+    show("'\\ud800'")
+    show("'abc")
+    show("/* abc")
+    show("{a: tru}")
+    const deep = "[".repeat(200) + "]".repeat(200)
+    print(json5.parse(deep)?.size("")?)
+    show("[" + deep + "]")
+    show("[".repeat(100000))
+    // a value of fogu:json
+    let o = json.object()
+    o.setText("a b", "1\n2")
+    o.setFloat("f", 2.0)
+    print(json5.stringify(&o), json5.pretty(&json.array()))
+}

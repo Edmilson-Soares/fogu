@@ -437,9 +437,9 @@ fn parse(sources: &Sources, i: usize) -> R<Program> {
     }
 }
 
-/// The text of the type of a `shared struct`, from its symbol: `Channel<int>` is a `chan<int>`.
-fn shared_type(target: &str) -> &str {
-    if target.starts_with(CHANNEL) { "chan" } else { target }
+/// The text of a type, from its symbol: `Channel<int>`, of `fogu:sync`, is a `chan<int>`. A struct of a program may have the same name.
+fn type_text(s: &Symbol) -> &str {
+    if s.kind == Kind::Shared && s.target.starts_with(CHANNEL) { "chan" } else { &s.target }
 }
 
 /// `Channel`, of `fogu:sync`.
@@ -1051,13 +1051,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(type_text(&s)),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(type_text(&s)),
                     _ => out.push_str(word),
                 }
             }

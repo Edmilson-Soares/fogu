@@ -1,0 +1,476 @@
+// fogu:webrtc - channels of data straight between two programs, or a program and a browser, also when both are behind a
+// router. Before that, each side has to have the description of the other, by any way: here there is one with a room in a
+// WebSocket, one with a request of HTTP, and `offer`, `answer` and `take` for any other. There is no sound nor image.
+// A `Peer` or a `Channel` only has its number: a copy is the same one, and any task can use it.
+
+import * as crypto from "fogu:crypto"
+import * as http from "fogu:http"
+import * as data from "fogu:json"
+import * as stderr from "fogu:process/stderr"
+import * as websocket from "fogu:websocket"
+
+extern fn fogu_webrtc_text(): *u8
+extern fn fogu_webrtc_data(): u64
+extern fn fogu_webrtc_problem(): *u8
+extern fn fogu_webrtc_code(): *u8
+extern fn fogu_webrtc_client(): int
+extern fn fogu_webrtc_open(hosts: str, servers: str, port: int, patience: int): int
+extern fn fogu_webrtc_close(id: int)
+extern fn fogu_webrtc_state(id: int): int
+extern fn fogu_webrtc_why(id: int): int
+extern fn fogu_webrtc_candidates(id: int): int
+extern fn fogu_webrtc_channel(id: int, label: str, protocol: str, ordered: int, retransmits: int, lifetime: int): int
+extern fn fogu_webrtc_offer(id: int): int
+extern fn fogu_webrtc_answer(id: int, offer: str): int
+extern fn fogu_webrtc_take(id: int, answer: str): int
+extern fn fogu_webrtc_candidate(id: int, candidate: str): int
+extern fn fogu_webrtc_wait(id: int, ms: int): int
+extern fn fogu_webrtc_accept(id: int, ms: int): int
+extern fn fogu_webrtc_ready(id: int, channel: int, ms: int): int
+extern fn fogu_webrtc_send(id: int, channel: int, data: u64, binary: int, ms: int): int
+extern fn fogu_webrtc_next(id: int, channel: int, ms: int): int
+extern fn fogu_webrtc_is_open(id: int, channel: int): int
+extern fn fogu_webrtc_end(id: int, channel: int)
+
+const CONNECT = 15000                   // ms, for two sides that already have the description of the other
+const SIGNAL = 65536                    // bytes of a message in a room
+const QUEUE = 256                       // messages for one that does not take them, before it is out
+
+fn words(): String { unsafe { return String(fogu_webrtc_text()) } }
+
+fn check(status: int): (int, error) {
+    if status == -1 { unsafe { return 0, error(String(fogu_webrtc_problem()), String(fogu_webrtc_code())) } }
+    return status, nil
+}
+
+export struct Options {
+    hosts: list<String> = []            // its own addresses; with none, the one that goes to the network and 127.0.0.1
+    port: int = 0                       // of UDP; 0, any free one
+    stun: list<String> = []             // "stun:stun.example.com:3478": who says what address the internet sees
+    patience: int = 15000               // ms that a connection may be lost for, before the peer ends
+}
+
+export struct ChannelOptions {
+    ordered: bool = true
+    retransmits: int = -1               // how many times a lost message goes again; -1, until it arrives
+    lifetime: int = -1                  // or for how many ms
+    protocol: String = ""
+}
+
+export struct Message {
+    text: String = ""
+    data: bytes                         // of one that is not text
+    binary: bool = false
+
+    json(): (data.Json, error) { return data.parse(self.text)?, nil }
+}
+
+export struct Channel {
+    id: int = 0                         // of its peer
+    number: int = 0
+    label: String = ""
+
+    // Waits until the other side has it: before that, what is sent waits. 0 ms is without limit, here and below.
+    ready(timeout: int = 0) {
+        unsafe { check(fogu_webrtc_ready(self.id, self.number, timeout))? }
+        return nil, nil
+    }
+    // Up to 256 KiB. While 1 MiB waits to go, it waits too.
+    send(text: str, timeout: int = 0) {
+        put(self, &bytes(text), false, timeout)?
+        return nil, nil
+    }
+    sendBytes(data: &bytes, timeout: int = 0) {
+        put(self, data, true, timeout)?
+        return nil, nil
+    }
+    sendJson(value: &data.Json, timeout: int = 0) {
+        put(self, &bytes(value.stringify()), false, timeout)?
+        return nil, nil
+    }
+    // Waits for a message; nil when there will be no more. The code of the error is TIMED_OUT if the time was over.
+    next(timeout: int = 0): (Message?, error) {
+        let kind = 0
+        unsafe { kind = check(fogu_webrtc_next(self.id, self.number, timeout))? }
+        if kind == 0 { return nil, nil }
+        let m = new Message()
+        m.binary = kind == 2
+        if m.binary { unsafe { m.data = fogu_own(fogu_webrtc_data()) } } else { m.text = words() }
+        return m, nil
+    }
+    isOpen(): bool { unsafe { return fogu_webrtc_is_open(self.id, self.number) != 0 } }
+    // What was sent still goes.
+    close() { unsafe { fogu_webrtc_end(self.id, self.number) } }
+    peer(): Peer { return peerOf(self.id) }
+    share(): Channel { return channelOf(self.id, self.number, self.label) }
+}
+
+fn put(c: &Channel, data: &bytes, binary: bool, timeout: int) {
+    unsafe { check(fogu_webrtc_send(c.id, c.number, fogu_handle(data), binary ? 1 : 0, timeout))? }
+    return nil, nil
+}
+
+fn channelOf(id: int, number: int, label: str): Channel {
+    let c = new Channel()
+    c.id = id
+    c.number = number
+    c.label = String(label)
+    return c
+}
+
+fn peerOf(id: int): Peer {
+    let p = new Peer()
+    p.id = id
+    return p
+}
+
+export struct Peer {
+    id: int = 0
+
+    // "new", "connecting", "connected", "disconnected" (it may come back) or "closed".
+    state(): String {
+        unsafe { fogu_webrtc_state(self.id) }
+        return words()
+    }
+    // Why it ended, if it was not with `close`.
+    problem(): String {
+        unsafe { fogu_webrtc_why(self.id) }
+        return words()
+    }
+    // Where it is, as the descriptions have it.
+    candidates(): list<String> {
+        unsafe { fogu_webrtc_candidates(self.id) }
+        let all: list<String> = []
+        for line in words().split("\n") { if line != "" { all.push(String(line)) } }
+        return all
+    }
+
+    // A new channel. The other side receives it with `accept`.
+    channel(label: str, options: ChannelOptions = new ChannelOptions()): (Channel, error) {
+        let number = 0
+        unsafe { number = check(fogu_webrtc_channel(self.id, label, options.protocol, options.ordered ? 1 : 0, options.retransmits, options.lifetime))? }
+        return channelOf(self.id, number, label), nil
+    }
+    // The next channel that the other side opened.
+    accept(timeout: int = 0): (Channel, error) {
+        let number = 0
+        unsafe { number = check(fogu_webrtc_accept(self.id, timeout))? }
+        if number == 0 { return nil, error("webrtc: the peer is closed", "CLOSED") }
+        return channelOf(self.id, number, words()), nil
+    }
+
+    // The description of who calls, with a channel or more. It goes to the other side, whose `answer` comes to `take`.
+    offer(): (String, error) {
+        unsafe { check(fogu_webrtc_offer(self.id))? }
+        return words(), nil
+    }
+    answer(offer: str): (String, error) {
+        unsafe { check(fogu_webrtc_answer(self.id, offer))? }
+        return words(), nil
+    }
+    take(answer: str) {
+        unsafe { check(fogu_webrtc_take(self.id, answer))? }
+        return nil, nil
+    }
+    // Another address of the other side; false if it is a name that only its browser knows, which does no harm.
+    candidate(text: str): (bool, error) {
+        let used = 0
+        unsafe { used = check(fogu_webrtc_candidate(self.id, text))? }
+        return used == 1, nil
+    }
+    // Until the two sides are connected.
+    wait(timeout: int = 0) {
+        unsafe { check(fogu_webrtc_wait(self.id, timeout))? }
+        return nil, nil
+    }
+
+    // Waits up to 2 s for what was sent to arrive. It has to be called: a peer goes on until then.
+    close() { unsafe { fogu_webrtc_close(self.id) } }
+    share(): Peer { return peerOf(self.id) }
+}
+
+export fn peer(options: Options = new Options()): (Peer, error) { return open(&options)?, nil }
+
+fn open(options: &Options): (Peer, error) {
+    let id = 0
+    unsafe { id = check(fogu_webrtc_open(options.hosts.join("\n"), options.stun.join("\n"), options.port, options.patience))? }
+    return peerOf(id), nil
+}
+
+// The side of the browser, in JavaScript: `FoguRTC.connect(url, room)` and `FoguRTC.connectHttp(url)`.
+export fn client(): String {
+    unsafe { fogu_webrtc_client() }
+    return words()
+}
+
+// ---- rooms in a WebSocket: each one gives to the others of its room what they send ----
+//   from the client: { type: "join", room }, and any other object, with `to` for only one
+//   to the client: { type: "joined", id, room, peers }, { type: "peer", id }, { type: "leave", id }, and the ones of the others, with `from`
+
+let outs: map<String, chan<String>> = {}        // what waits to go to each one
+let rooms: map<String, String> = {}             // where each one is
+let members: map<String, String> = {}           // who is in each one, with a space before each
+
+export struct SignalOptions {
+    origins: list<String> = []          // of the pages that may use it, besides those of this server: as in `websocket.upgrade`
+}
+
+// In that path of a server, and the JavaScript for the browsers in `<path>/client.js`.
+export fn signaling(app: &http.Server, path: str, options: SignalOptions = new SignalOptions()) {
+    const origins = options.origins.clone()
+    app.get(path + "/client.js", fn(req) { return http.reply(200, "text/javascript; charset=utf-8", client()), nil })
+    app.get(path, fn(req) {
+        let o = new websocket.ServerOptions()
+        o.origins = origins.clone()
+        o.maxMessage = SIGNAL
+        return websocket.upgrade(req, attend, o)?, nil
+    })
+}
+
+fn attend(ws: &mut websocket.Socket): error {
+    const id = crypto.randomHex(8)?
+    outs[id] = chan<String>(QUEUE)
+    fg pump(outs[id], ws.share())
+    while true {
+        const m, bad = ws.next()
+        if bad != nil || m == nil { break }
+        let value, wrong = data.parse(m.text)
+        if wrong != nil { continue }
+        if value.kind("type") != "text" { continue }
+        if value.text("type")? == "join" {
+            if rooms.has(id) || value.kind("room") != "text" { continue }
+            enter(id, value.text("room")?)
+            continue
+        }
+        if !rooms.has(id) { continue }
+        value.setText("from", id)
+        const only = value.kind("to") == "text" ? value.text("to")? : ""
+        for other in members[rooms[id]].split(" ") { if other != "" && other != id && (only == "" || other == only) { give(other, value.stringify()) } }
+    }
+    leave(id)
+    return nil
+}
+
+fn note(kind: str, id: str): String {
+    let value = data.object()
+    value.setText("type", kind)
+    value.setText("id", id)
+    return value.stringify()
+}
+
+fn enter(id: str, room: str) {
+    let others = data.array()
+    const there = members.has(room) ? String(members[room]) : ""
+    for other in there.split(" ") { if other != "" { others.push(data.ofText(other)) } }
+    let hello = data.object()
+    hello.setText("type", "joined")
+    hello.setText("id", id)
+    hello.setText("room", room)
+    hello.set("peers", others)
+    rooms[id] = String(room)
+    members[room] = there + " " + id
+    give(id, hello.stringify())
+    for other in there.split(" ") { if other != "" { give(other, note("peer", id)) } }
+}
+
+fn leave(id: str) {
+    if rooms.has(id) {
+        const room = String(rooms[id])
+        const left = members[room].replace(" " + id, "")
+        rooms.remove(id)
+        if left == "" { members.remove(room) } else { members[room] = String(left) }
+        for other in left.split(" ") { if other != "" { give(other, note("leave", id)) } }
+    }
+    if outs.has(id) {
+        close(outs[id])
+        outs.remove(id)
+    }
+}
+
+// One that does not take its messages does not hold the others: it is out.
+fn give(id: str, text: String) {
+    if !outs.has(id) { return }
+    const out = outs[id]
+    select {
+        case out <- text:
+        default:
+            close(out)
+            outs.remove(id)
+    }
+}
+
+fn pump(out: chan<String>, ws: websocket.Socket) {
+    while true {
+        const text = <-out
+        if text == nil { break }
+        const _, bad = ws.send(text)
+        if bad != nil { break }
+    }
+    ws.close()
+}
+
+// ---- who calls, and who is called ----
+
+export struct ConnectOptions {
+    peer: Options = new Options()
+    channel: ChannelOptions = new ChannelOptions()
+    label: String = "data"
+    wait: int = 0                       // ms, for the other one to come to the room; 0, no limit
+    timeout: int = 30000                // ms, for its answer
+}
+
+// The channel with the other one that goes to the same room: the first to come waits for the second. `peer()` has its peer,
+// which `close` ends. The server is a `signaling`, and is no longer needed after this.
+export fn connect(url: str, room: str, options: ConnectOptions = new ConnectOptions()): (Channel, error) {
+    let ws = websocket.connect(url)?
+    const p, bad = open(&options.peer)
+    if bad != nil {
+        ws.close()
+        return nil, bad
+    }
+    const c, failed = meet(&mut ws, &p, room, &options)
+    ws.close()
+    if failed != nil {
+        p.close()
+        return nil, failed
+    }
+    return c, nil
+}
+
+fn meet(ws: &mut websocket.Socket, p: &Peer, room: str, o: &ConnectOptions): (Channel, error) {
+    let join = data.object()
+    join.setText("type", "join")
+    join.setText("room", room)
+    ws.sendJson(&join)?
+    ws.timeout = o.timeout
+    const joined = signal(ws, "joined", "")?
+    let reply = data.object()
+    if joined.has("peers[0]") {
+        const other = joined.text("peers[0]")?
+        const c = p.channel(o.label, { ordered: o.channel.ordered, retransmits: o.channel.retransmits, lifetime: o.channel.lifetime, protocol: String(o.channel.protocol) })?
+        reply.setText("type", "offer")
+        reply.setText("to", other)
+        reply.setText("sdp", p.offer()?)
+        ws.sendJson(&reply)?
+        while true {
+            const m = signal(ws, "", other)?
+            const kind = m.text("type")?
+            if kind == "leave" { return nil, error("webrtc: the other side left the room") }
+            if kind == "candidate" { hear(p, &m) }
+            if kind == "answer" {
+                p.take(m.text("sdp")?)?
+                break
+            }
+        }
+        fg trickle(ws.share(), p.share(), String(other))
+        p.wait(CONNECT)?
+        c.ready(CONNECT)?
+        return c, nil
+    }
+    ws.timeout = o.wait
+    const m = signal(ws, "offer", "")?
+    const other = m.text("from")?
+    reply.setText("type", "answer")
+    reply.setText("to", other)
+    reply.setText("sdp", p.answer(m.text("sdp")?)?)
+    ws.sendJson(&reply)?
+    fg trickle(ws.share(), p.share(), String(other))
+    p.wait(CONNECT)?
+    const c = p.accept(CONNECT)?
+    c.ready(CONNECT)?
+    return c, nil
+}
+
+// The next message of that type (with "", any) from that one.
+fn signal(ws: &mut websocket.Socket, kind: str, from: str): (data.Json, error) {
+    while true {
+        const m, bad = ws.next()
+        if bad != nil {
+            if bad.code == "TIMED_OUT" { return nil, error("webrtc: nobody answered in the room", "TIMED_OUT") }
+            return nil, bad
+        }
+        if m == nil { return nil, error("webrtc: the server of the room ended the connection", "CLOSED") }
+        const value, wrong = data.parse(m.text)
+        if wrong != nil { continue }
+        if value.kind("type") != "text" { continue }
+        const own = value.text("type")?
+        const who = value.kind("from") == "text" ? value.text("from")? : value.kind("id") == "text" ? value.text("id")? : ""
+        if (kind == "" || own == kind) && (from == "" || who == from) { return value, nil }
+    }
+    return nil, error("")
+}
+
+fn hear(p: &Peer, m: &data.Json) {
+    if m.kind("candidate") != "text" { return }
+    const line, bad = m.text("candidate")
+    if bad != nil { return }
+    // one that cannot be used is not needed: there are others
+    const _, _ = p.candidate(line)
+}
+
+// The addresses that the other side finds later, until the WebSocket ends.
+fn trickle(given: websocket.Socket, p: Peer, other: String) {
+    let ws = given
+    ws.timeout = 0
+    while true {
+        const m, bad = signal(&mut ws, "candidate", other)
+        if bad != nil { return }
+        hear(&p, &m)
+    }
+}
+
+// Who calls sends the offer in a POST to that path, and the answer comes back: each one that comes has a peer of its own, and
+// `call` receives, in a task, the first channel that it opened. When `call` ends, so does the peer.
+export fn serve(app: &http.Server, path: str, call: fn(&Channel): error, options: Options = new Options()) {
+    app.post(path, fn(req) {
+        const p = open(options)?
+        const answer, bad = p.answer(req.body)
+        if bad != nil {
+            p.close()
+            return nil, http.problem(400, bad.message)
+        }
+        fg attendOne(p, call)
+        return http.reply(201, "application/sdp", answer), nil
+    })
+}
+
+fn attendOne(p: Peer, call: fn(&Channel): error) {
+    const c, bad = first(&p)
+    if bad == nil {
+        // nobody waits for this one
+        const failed = call(&c)
+        if failed != nil { stderr.writeLine("webrtc: " + failed.message) }
+    }
+    p.close()
+}
+
+fn first(p: &Peer): (Channel, error) {
+    p.wait(CONNECT)?
+    const c = p.accept(CONNECT)?
+    c.ready(CONNECT)?
+    return c, nil
+}
+
+// The channel with a `serve`.
+export fn connectHttp(url: str, options: ConnectOptions = new ConnectOptions()): (Channel, error) {
+    const p = open(&options.peer)?
+    const c, bad = post(&p, url, &options)
+    if bad != nil {
+        p.close()
+        return nil, bad
+    }
+    return c, nil
+}
+
+fn post(p: &Peer, url: str, o: &ConnectOptions): (Channel, error) {
+    const c = p.channel(o.label, { ordered: o.channel.ordered, retransmits: o.channel.retransmits, lifetime: o.channel.lifetime, protocol: String(o.channel.protocol) })?
+    let ask = http.request("POST", url)
+    ask.headers["content-type"] = "application/sdp"
+    ask.body = p.offer()?
+    const r = http.send(ask)?
+    if r.status >= 300 { return nil, error("webrtc: " + url + " answered " + String(r.status) + ": " + r.body) }
+    p.take(r.body)?
+    p.wait(CONNECT)?
+    c.ready(CONNECT)?
+    return c, nil
+}

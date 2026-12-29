@@ -1,0 +1,63 @@
+{"title":"Hello","tags":["a","b"]} true
+{"title":"T"} body
+{} just text
+{}
+true
+1 Intro intro
+2 Install install
+2 Install install-1
+- [Intro](#intro)
+  - [Install](#install)
+  - [Install](#install-1)
+- [Install](#install)
+- [Install](#install-1)
+- [a](#a)
+- [\[b\]\\](#b)
+hello-world-2026 olá-mundo
+<h1 id="hi">Hi</h1>
+<p>Some <em>text</em> <del>x</del> and <code>c</code>.</p>
+<ul>
+<li><input disabled="" type="checkbox" checked=""/>
+done</li>
+<li><input disabled="" type="checkbox"/>
+todo</li>
+</ul>
+<pre><code class="language-fogu">print(1 &lt; 2)
+</code></pre>
+<h1 id="hi-1">Hi</h1>
+
+<h1>No ids</h1>
+&lt;script&gt;x&lt;/script&gt;
+<p><a href="#">a</a> &lt;b&gt;b&lt;/b&gt; [c](JaVa	Script:x) <img src="#" alt="d" /> <img src="data:image/png;base64,AA==" alt="e" /> <a href="#">javascript:x</a> <a href="https://a.b">f</a></p>
+
+<p>~~x~~</p>
+<p>“a” – b</p>
+Intro
+
+Some emphasis, bold, gone and code.
+
+Install
+
+- [x] done
+- [ ] todo
+  1. nested
+
+print(1)
+
+a | b
+1 | 2
+
+A note[1] and logo.
+
+[1]: The footnote.
+
+Install
+{"type":"heading","level":1,"id":"hi-there","children":[{"type":"text","text":"Hi "},{"type":"emphasis","children":[{"type":"text","text":"there"}]}]}
+{"type":"list","ordered":false,"start":1,"children":[{"type":"item","children":[{"type":"text","text":"a"}]},{"type":"item","children":[{"type":"link","url":"/x","title":"T","children":[{"type":"text","text":"b"}]}]}]}
+{"type":"codeBlock","lang":"py","text":"x = 1"}
+{"type":"blockquote","kind":"note","children":[{"type":"paragraph","children":[{"type":"text","text":"n"}]}]}
+{"type":"rule"}
+{"type":"paragraph","children":[{"type":"text","text":"a"},{"type":"break"},{"type":"text","text":"b "},{"type":"html","text":"<i>"},{"type":"text","text":"c"},{"type":"html","text":"</i>"}]}
+["left","right"] true 2
+deep true 1
+20000 true []

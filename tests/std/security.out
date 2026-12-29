@@ -1,0 +1,43 @@
+127.0.0.1 true
+127.1 true
+0x7f000001 true
+169.254.169.254 true
+::ffff:10.0.0.1 true
+64:ff9b::7f00:1 true
+8.8.8.8 false
+2606:4700:4700::1111 false
+error: security: 'example.com' is not an IP address
+true true false true
+error: security: '10.0.0.0/33' is not a range of addresses
+192.168.1.72 192.168.1.79 255.255.255.248 192.168.1.73 192.168.1.78 4 29 8
+2001:db8:: 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff -1 4294967296
+[192.168.1.73, 192.168.1.74, 192.168.1.75, 192.168.1.76, 192.168.1.77, 192.168.1.78] [10.0.0.1, 10.0.0.2] [10.0.0.9]
+true true true false true true true
+true
+94287082
+07081804
+89005924
+65353130
+true false
+true
+false
+32 true
+otpauth://totp/My%20App:ana%40x.io?secret=ABC&issuer=My%20App otpauth://totp/%C3%A3?secret=ABC
+error: security: the secret is not base32
+0
+2
+4
+true This is a top-10 common password. 1
+aws-access-key 2 9 AKIA…LE
+url-password 3 6 post…db
+generic-secret 4 1 pass…j"
+0
+aws-access-key /a.env
+1
+A+
+F 1 5 [the site is not in HTTPS, 'server' says the version: x/1.2, the cookie 'insecure' does not have HttpOnly, SameSite]
+true TLSv1.3 [localhost] true
+false true true
+1 0
+2 true
+error: security: '80-20' is not a port, nor two with '-'

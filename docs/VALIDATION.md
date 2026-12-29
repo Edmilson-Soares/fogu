@@ -34,7 +34,8 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | Tests of the compiler | `scripts/bazel.sh test //:compiler_tests`, or `cargo test --test compiler` | 133 tests in the 12 files of `tests/compiler`: 113 functions with `#[test]`, and 20 that a macro of `lowering.rs` makes, one for each of its programs. On Windows 131: two are only for Unix |
 | The examples | `scripts/smoke.sh [fogu]` | the 20 programs of `examples/`, in `run` and `build run`, both at `-O2` |
 | `link` with Rust and C | `scripts/native.sh [fogu]` | `examples/native` in 4 modes, then `fogu test` |
-| Programs for another system | `scripts/cross.sh build <target> <folder>`, then `scripts/cross.sh run <folder>` on that system | 10 programs of `tests/std`, each at `-O0` and `-O2` |
+| Programs for another system | `scripts/cross.sh build <target> <folder>`, then `scripts/cross.sh run <folder>` on that system | the programs of `tests/std` that the script names, each at `-O0` and `-O2` |
+| `link` with Rust and C, for another system | `scripts/cross.sh native <target> <folder>`, then `scripts/cross.sh run-native <folder>` on that system | `examples/native` at `-O0` and `-O2` |
 | The same failure in every mode | `FOGU=bin/fogu scripts/err-modes.sh [m1 m3 ...]` | section 3. Not in the CI |
 | The same program in memory and as an executable | `scripts/same.py [--fogu bin/fogu] [program.fg]...` | exit code, output, errors and the files left behind, `fogu run` against executables at `-O0` and `-O2`. Not in the CI |
 | Several cores, again and again | `scripts/repeat.sh [--times 20] [--limit 60] [program ...]` | 5 programs of `tests/m4`, each N times with each of 1 to 16 cores. It prints the commit, the system and the load, and keeps a timeout apart from a failure. Not in the CI |
@@ -73,11 +74,11 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 
 | Job | Machine | What it runs |
 |---|---|---|
-| `std` | ubuntu-24.04 | `scripts/std.sh --all`: the runtime for the 10 targets; `scripts/licenses.py --check` |
+| `std` | ubuntu-24.04 | `scripts/std.sh --all`: the runtime for the 10 targets; the unit tests of `crates/std-pack`; `scripts/licenses.py --check` |
 | `build` (4 jobs) | ubuntu-22.04 (x86_64), ubuntu-22.04-arm (arm64), macos-15-intel (x86_64), macos-15 (arm64) | `scripts/bazel.sh test //...` with Zig and Go required for `link`; `scripts/package.sh`; `scripts/native.sh`. On Linux, that the compiler needs no glibc newer than 2.35. On macOS arm64, programs for `x86_64-apple-darwin` are built and run |
 | `windows / build` | windows-2022 | With Cargo, as Bazel is not set up there: `cargo build --release`; `scripts/smoke.sh` with gcc and with clang; `cargo test --release --no-fail-fast`; `tests/std/run.sh`; `scripts/native.sh` with gcc and with clang; the package |
-| `cross` | ubuntu-24.04 | `scripts/cross.sh build` for `x86_64-pc-windows-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-musleabihf` and `arm-unknown-linux-musleabihf` |
-| `cross-run` (4 jobs) | windows-2022; ubuntu-24.04-arm; ubuntu-24.04 with `qemu-arm -cpu cortex-a7`; ubuntu-24.04 with `qemu-arm -cpu arm1176` | `scripts/cross.sh run`: the output of each program is compared with its `.out` |
+| `cross` | ubuntu-24.04 | `scripts/cross.sh build` for `x86_64-pc-windows-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-musleabihf` and `arm-unknown-linux-musleabihf`; `scripts/cross.sh native` for these and for `x86_64-unknown-linux-musl` (which it also runs) and `aarch64-unknown-linux-musl` |
+| `cross-run` (4 jobs) | windows-2022; ubuntu-24.04-arm; ubuntu-24.04 with `qemu-arm -cpu cortex-a7`; ubuntu-24.04 with `qemu-arm -cpu arm1176` | `scripts/cross.sh run`: the output of each program is compared with its `.out`; `scripts/cross.sh run-native` |
 | `vscode` | ubuntu-24.04 | `npm ci`, `npm run package`: types, the 26 tests, the build and the `.vsix` |
 
 `install.yml` tries `install.sh` (ubuntu-22.04, ubuntu-24.04-arm, macos-15-intel) and `install.ps1` (windows-2022, with `powershell` and with `pwsh`) against the latest release. It runs only when one of those files changes, when a release is published, or by hand.
@@ -85,9 +86,9 @@ What the suites of programs hold (files `*.fg`; in `m5` each program is a folder
 What follows from the files above:
 
 - Linux and Windows are tested only in the CI. What is run by hand, as section 3, is run on one macOS x86_64 machine.
-- The unit tests of `crates/fogu-std` do not run on Windows (`cargo test` there is only the compiler's package; the log of the run named in [Evidence](#evidence) shows it). The one unit test of `crates/std-pack` is run by no job.
+- The unit tests of `crates/fogu-std` do not run on Windows (`cargo test` there is only the compiler's package; the log of the run named in [Evidence](#evidence) shows it).
 - `scripts/smoke.sh` runs on every system of the `build` jobs, with the compiler of the package (`scripts/package.sh` calls it), and on Windows also with each C compiler. The examples also run inside the tests of the compiler (`tests/compiler/integration.rs`).
-- On 32-bit ARM only the 10 programs of `scripts/cross.sh` run, under QEMU. No program of `m1` to `m5` runs for a target that is not the machine of the job.
+- On 32-bit ARM only the programs of `scripts/cross.sh` run, under QEMU. No program of `m1` to `m5` runs for a target that is not the machine of the job.
 - Bazel keeps results in a cache that the CI restores, and a target whose inputs did not change is not run again. In the run of `main` named in [Evidence](#evidence) 8 of the 10 targets were executed; the 2 of `crates/fogu-std` came from the cache, from the CI of a pull request with the same sources. The target `std` runs alone (`exclusive`), since it measures times.
 
 ## 2. Property → what checks it → what is not checked
@@ -341,7 +342,8 @@ Several were found on 16–17 December on a branch named `v09-validation`, and r
 | Serious | A program with more than 100 functions that call one another in a row, or more than 2000 in all, was refused: `error: too many function instances: annotate the parameter types`, also when every type was annotated | the limits, which are there for a function that calls itself with a new type each time, counted every function. Now that count is per function | 8ec77f4 (#34) | `programs_may_have_many_functions` in `tests/compiler/robust.rs`, with 900 in a row and 3000 in one program |
 | Serious | **B07.** `+=` on text copied the whole text each time; `slice` counted characters from the start; `map.remove` moved everything after the key. The cost grew with the square of the size | a text did not know its size, nor a map that a key had gone. Now a `String` of 128 bytes or more keeps its size, its capacity and the last position that was looked for; a removed key leaves a hole, and the holes are closed together | 4173124, 7111ca0 (#35) | `tests/std/growth` and, with limits of time, `growth_time`; unit tests `appended_texts`, `positions_of_characters`, `texts_from_elsewhere`, `a_large_map_is_emptied`, `removed_keys_leave_the_others`, `keys_that_are_text`; the times are in section 10 |
 | Serious | Windows, 4 cores: after a failed TLS handshake the client sometimes saw a reset instead of the alert of the server | the socket was closed right after the alert | 4a7d5ed | `tests/std/tls` with several cores, which failed at times before; no new test |
-| Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`), which no CI job runs; the cross jobs link and run `tls` and `https` |
+| Serious | No program with TLS linked for `windows-gnu` | a symbol that two objects share was made local | 2b3c430, d6e7f8f | unit test `the_names_of_a_comdat_stay_for_others` (`crates/std-pack`); the cross jobs link and run `tls` and `https` |
+| Serious | A program with a Rust library in `link` did not link for 32-bit ARM (`multiple definition of rust_eh_personality`) | `std-pack` keeps the names of the runtime for itself, and did not know the 32-bit ELF, nor an object with more than about 65,000 sections, and said nothing | with the 16 modules | unit tests `elf_of_any_size`, `coff_with_many_sections`, `a_variable_is_never_shared` (`crates/std-pack`); `scripts/cross.sh native` for every target of Linux |
 | Minor | A list, a struct or a channel in a template was an internal error of the compiler | templates did not look at the type | 8b76fd2 | `tests/m3/cerr_template_list`, `cerr_template_opt` |
 | Serious | `make().err.message`, with the error inside a struct that no variable has, read memory that was already freed: 0.9.1 prints an empty text. `f().message` and `f().code` gave the right text and never freed the error, so a program that does it many times grows | the text of an error is inside it, and the compiler did not keep the error until the text was used | in 0.9.2 | `tests/m3/error_temporary` |
 | Minor | `app.close()` of `fogu:http` came back before the port was free: to listen again at once in the same place could fail | the task that accepts connections still had it | in 0.9.2 | `tests/std/http_serve` |

@@ -1,0 +1,66 @@
+import * as http from "fogu:http"
+import * as webview from "fogu:webview"
+
+// With no browser in the system there is nothing to try: what it says is the same.
+fn main() {
+    const _, none = webview.launch({ path: "/no/such/browser" })
+    print(none != nil)
+    if webview.find() == nil {
+        print("ok")
+        return
+    }
+    const _, bad = drive()
+    print(bad == nil ? "ok" : bad.message)
+}
+
+fn need(good: bool, what: str) {
+    if !good { return nil, error("not good: " + what) }
+    return nil, nil
+}
+
+fn drive() {
+    const app = http.server()
+    app.get("/", fn(req) {
+        return http.html("<title>One</title><h1>Olá</h1><input id=a value=old><button onclick=\"document.querySelector('h1').textContent = 'Hi ' + document.querySelector('#a').value\">go</button><div style='height:3000px'></div><script>setTimeout(() => { const p = document.createElement('p'); p.id = 'late'; p.textContent = 'late'; document.body.append(p) }, 200)</script>"), nil
+    })
+    app.listen("127.0.0.1:0")?
+    const at = "http://" + app.addr() + "/"
+    let b = webview.launch({ width: 600, height: 400, args: ["--no-sandbox"] })?
+    const _, bad = see(&mut b, at)
+    const profile = String(b.profile)
+    b.close()
+    app.close()
+    if bad != nil { return nil, bad }
+    const _, closed = b.page()
+    need(closed != nil, "a page of a browser that is closed")?
+    return nil, nil
+}
+
+fn see(b: &mut webview.Browser, at: str) {
+    let p = b.page(at)?
+    need(p.title()? == "One" && p.url()? == at && p.text("h1")? == "Olá", "title, address and text")?
+    p.waitFor("#late")?
+    need(p.html()?.contains("id=\"late\""), "html")?
+    p.fill("#a", "\"Ana\"")?
+    p.click("button")?
+    need(p.text("h1")? == "Hi \"Ana\"", "click")?
+    need(p.eval("Promise.resolve({ a: [1, 2] })")?.int("a[1]")? == 2, "eval")?
+    const _, thrown = p.eval("nope.x")
+    need(thrown != nil && thrown.message.contains("ReferenceError"), "an error of JavaScript")?
+    const _, gone = p.text("#none")
+    need(gone != nil && gone.code == "NOT_FOUND", "an element that is not there")?
+    const _, late = p.waitFor("#none", 100)
+    need(late != nil && late.code == "TIMED_OUT", "waiting for one")?
+    const shot = p.screenshot()?
+    const full = p.screenshot({ fullPage: true })?
+    need(shot.slice(1, 4).text() == "PNG" && full.len() > 0, "image")?
+    // the height that a PNG says
+    need(int(full[22]) * 256 + int(full[23]) > 3000, "the full page")?
+    need(p.pdf()?.slice(0, 4).text() == "%PDF", "pdf")?
+    p.setHtml("<b>mine</b>")?
+    need(p.text()? == "mine", "a page of the program")?
+    const _, refused = p.goto("http://127.0.0.1:1/")
+    need(refused != nil, "a server that is not there")?
+    p.close()
+    return nil, nil
+}
