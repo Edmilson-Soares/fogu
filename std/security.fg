@@ -461,6 +461,5 @@ export fn openPorts(host: str, ports: str, timeout: int = 500): (list<int>, erro
         const p = <-open ?? 0
         if p != 0 { all.push(p) }
     }
-    all.sort()
-    return all, nil
+    return all.sort(), nil
 }

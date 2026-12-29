@@ -39,4 +39,5 @@ F 1 5 [the site is not in HTTPS, 'server' says the version: x/1.2, the cookie 'i
 true TLSv1.3 [localhost] true
 false true true
 1 0
+2 true
 error: security: '80-20' is not a port, nor two with '-'

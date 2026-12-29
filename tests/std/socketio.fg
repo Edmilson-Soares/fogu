@@ -1,0 +1,139 @@
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as socketio from "fogu:socketio"
+import * as time from "fogu:time"
+
+fn client(at: str, token: str): (socketio.Socket, error) {
+    let auth = json.object()
+    auth.setText("token", token)
+    return socketio.connect(at, { auth: auth })?, nil
+}
+
+fn main() {
+    const io = socketio.server({ pingInterval: 200, pingTimeout: 200 })
+    const ended = chan<String>(10)
+    io.onConnect(fn(s) {
+        const token = s.auth().kind("token") == "text" ? s.auth().text("token")? : ""
+        if token == "bad" { return error("who are you?") }
+        s.join("lobby")
+        s.set("name", token)
+        s.on("chat", fn(e) {
+            e.from().room("lobby").emit("chat", &json.ofText((e.from().get("name") ?? "") + ": " + e.text()?))
+            e.reply(&json.ofBool(true))?
+            return nil
+        })
+        s.on("others", fn(e) {
+            e.from().to("lobby").emit("note", &e.json())
+            e.from().broadcast().emit("note", &json.ofText("all"))
+            return nil
+        })
+        s.on("pair", fn(e) { e.reply(&json.ofText(String(e.args.len()) + e.json(1).stringify()))? return nil })
+        s.on("file", fn(e) {
+            e.from().emitFiles("file", &e.json(0), &[e.files[0].clone(), bytes("two")])?
+            return nil
+        })
+        s.on("question", fn(e) {
+            const a, late = e.from().ask("yours", &json.ofInt(2), 500)
+            if late != nil { e.reply(&json.ofText(late.code))? } else { e.reply(&a)? }
+            return nil
+        })
+        s.on("kick", fn(e) {
+            e.from().disconnect()
+            return nil
+        })
+        s.onDisconnect(fn(why) { ended <- token + " " + why })
+        s.emit("welcome", &json.ofText(token))?
+        return nil
+    })
+    io.onConnect(fn(s) {
+        s.emit("admin", &json.ofInt(1))?
+        return nil
+    }, "/admin")
+    const app = http.server()
+    io.attach(&app)
+    app.listen("127.0.0.1:0")?
+    const at = "http://" + app.addr()
+
+    // two clients: events, answers, rooms
+    const said = chan<String>(100)
+    const a = client(at, "ana")?
+    a.on("welcome", fn(e) { said <- "welcome " + e.text()? return nil })
+    a.on("chat", fn(e) { said <- "ana got " + e.text()? return nil })
+    a.on("note", fn(e) { said <- "ana noted " + e.text()? return nil })
+    const b = client(at, "bob")?
+    b.on("chat", fn(e) { said <- "bob got " + e.text()? return nil })
+    print(a.ask("chat", &json.ofText("olá"))?.stringify())
+    let got: list<String> = []
+    for _ in 0..3 { got.push(<-said ?? "") }
+    print(got.sort())
+    b.emit("others", &json.ofText("psst"))?
+    const noted = [<-said ?? "", <-said ?? ""]
+    print(noted.sort())
+    print(a.ask("pair", &json.ofInt(1))?.stringify(), io.sockets().len(), io.to("lobby").sockets().len(), io.to("nobody").emit("x", &json.ofNull()))
+
+    // bytes, and an answer that the server asks for
+    a.on("file", fn(e) {
+        said <- e.json(0).stringify() + " " + e.files[0].hex() + " " + e.files[1].text() + " " + String(e.args.len())
+        return nil
+    })
+    a.emitFiles("file", &json.ofText("name"), &[bytes("00ff", "hex")?])?
+    print(<-said)
+    a.on("yours", fn(e) { e.reply(&json.ofInt(e.json().whole * 21))? return nil })
+    print(a.ask("question", &json.ofNull())?.stringify(), b.ask("question", &json.ofNull())?.stringify())
+    const _, late = a.ask("nothing", &json.ofNull(), 50)
+    print(late, late.code)
+
+    // longer than the time of a ping
+    time.sleep(700)
+    print(a.isConnected(), a.ask("chat", &json.ofText("still"))?.stringify())
+
+    // refused, and the ends
+    const _, no = client(at, "bad")
+    print(no.message.replace(at, ""))
+    const _, where = socketio.connect(at, { namespace: "/nope" })
+    print(where.message.replace(at, ""))
+    const admin = socketio.connect(at, { namespace: "/admin" })?
+    print(io.sockets("/admin").len(), io.sockets().len())
+    admin.disconnect()
+    b.onDisconnect(fn(why) { said <- "bob ended: " + why })
+    b.emit("kick", &json.ofNull())?
+    print(<-ended)
+    while true {
+        const m = <-said ?? ""
+        if m.starts_with("bob ended") { print(m) break }
+    }
+    const _, gone = b.emit("x", &json.ofNull())
+    print(gone, b.isConnected())
+    a.disconnect()
+    print(<-ended, a.isConnected())
+
+    // long polling, as a client of the browser begins
+    const base = at + "/socket.io/?EIO=4&transport=polling"
+    const open = http.get(base)?
+    const sid = json.parse(open.body.slice(1))?.text("sid")?
+    print(open.status, open.body.starts_with("0{"), open.body.contains("\"upgrades\":[\"websocket\"]"))
+    let post = http.request("POST", base + "&sid=" + sid)
+    post.body = "40{\"token\":\"poll\"}"
+    print(http.send(post)?.body)
+    let all = ""
+    while !all.contains("welcome") { all += http.get(base + "&sid=" + sid)?.body }
+    print(all.contains("40{\"sid\":"), all.contains("42[\"welcome\",\"poll\"]"))
+    let two = http.request("POST", base + "&sid=" + sid)
+    two.body = "427[\"pair\",1,{\"a\":2}]\u{1e}3"
+    print(http.send(two)?.body)
+    all = ""
+    while !all.contains("43") { all += http.get(base + "&sid=" + sid)?.body }
+    print(all.contains("437[\"2{\\\"a\\\":2}\"]"))
+    let wrong = http.request("POST", base + "&sid=" + sid)
+    wrong.body = "42{not json"
+    print(http.send(wrong)?.body, http.get(base + "&sid=" + sid)?.body)
+    print(<-ended)
+    print(http.get(at + "/socket.io/?EIO=3&transport=polling")?.status, http.get(at + "/socket.io/?EIO=4&transport=x")?.status)
+    let crossed = http.request("GET", base)
+    crossed.headers["origin"] = "https://other.example"
+    print(http.send(crossed)?.status)
+
+    io.close()
+    app.close()
+    print(io.sockets().len())
+}

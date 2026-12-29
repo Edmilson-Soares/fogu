@@ -1,0 +1,351 @@
+// fogu:webview - a browser that a program drives: pages that need JavaScript, what they show, clicks, images and PDF.
+// It uses the Chrome, Edge or Chromium that the system has, with a profile that is new and that goes away at the end,
+// and speaks with it by its DevTools protocol, only on this machine.
+
+import * as crypto from "fogu:crypto"
+import * as fs from "fogu:fs"
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as process from "fogu:process"
+import * as time from "fogu:time"
+import * as websocket from "fogu:websocket"
+
+export struct Options {
+    path: String = ""                   // of the browser: with none, `FOGU_CHROME`, and then the usual places
+    headless: bool = true               // with no window
+    width: int = 1280
+    height: int = 800
+    args: list<String> = []             // more, for the browser
+    timeout: int = 30000                // ms, for it to start and for each thing that a page does
+}
+
+fn places(): list<String> {
+    if process.os == "macos" {
+        let all: list<String> = []
+        const home = process.env("HOME") ?? ""
+        for name in ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"] {
+            for base in ["", String(home)] { all.push(base + "/Applications/" + name + ".app/Contents/MacOS/" + name) }
+        }
+        return all
+    }
+    if process.os == "windows" {
+        let all: list<String> = []
+        for base in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+            const at = process.env(base) ?? ""
+            if at == "" { continue }
+            for name in ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe", "Chromium/Application/chrome.exe"] { all.push(at.replace("\\", "/") + "/" + name) }
+        }
+        return all
+    }
+    let all: list<String> = []
+    for base in (process.env("PATH") ?? "").split(":") {
+        if base == "" { continue }
+        for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable"] { all.push(base + "/" + name) }
+    }
+    return all
+}
+
+// The browser that `launch` uses when nothing is said, if there is one.
+export fn find(): String? {
+    const own = process.env("FOGU_CHROME") ?? ""
+    if own != "" { return own }
+    for path in places() { if fs.isFile(path) { return String(path) } }
+    return nil
+}
+
+export struct Browser {
+    child: process.Process = new process.Process()
+    profile: String = ""
+    address: String = ""                // of its DevTools: whoever has it on this machine can drive the browser
+    timeout: int = 0
+    open: bool = false
+
+    // A new page, already in that address.
+    page(url: str = "about:blank"): (Page, error) {
+        if !self.open { return nil, error("webview: the browser is closed", "CLOSED") }
+        const made = http.send(http.request("PUT", "http://" + self.address + "/json/new?about:blank"))?
+        const about = made.json()?
+        let o = new websocket.Options()
+        o.maxMessage = 1073741824       // a picture of a long page
+        o.timeout = self.timeout
+        let p = new Page()
+        p.id = about.text("id")?
+        p.address = String(self.address)
+        p.timeout = self.timeout
+        p.ws = websocket.connect(about.text("webSocketDebuggerUrl")?, o)?
+        p.call("Page.enable", &json.object())?
+        if url != "about:blank" {
+            const _, bad = p.goto(url)
+            if bad != nil {
+                p.close()
+                return nil, bad
+            }
+        }
+        return p, nil
+    }
+
+    // Ends it, and takes its profile away.
+    close() {
+        if !self.open { return }
+        self.open = false
+        self.child.kill()
+        self.child.wait()
+        // its other programs end a moment later, and still write there
+        for i in 0..50 {
+            const _, bad = fs.removeAll(self.profile)
+            if bad == nil && !fs.exists(self.profile) { return }
+            time.sleep(100)
+        }
+    }
+}
+
+export fn launch(options: Options = new Options()): (Browser, error) {
+    const path = options.path == "" ? find() ?? "" : String(options.path)
+    if path == "" { return nil, error("webview: this system has no Chrome, Edge nor Chromium: `path` or FOGU_CHROME says where one is", "NOT_FOUND") }
+    if options.width < 1 || options.height < 1 { return nil, error("webview: a window has at least one pixel") }
+    let b = new Browser()
+    b.profile = fs.tempDir() + "/fogu-webview-" + crypto.randomHex(8)?
+    b.timeout = options.timeout
+    fs.mkdir(b.profile)?
+    let args = ["--remote-debugging-port=0", "--user-data-dir=" + b.profile, "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions", "--password-store=basic", "--use-mock-keychain", "--mute-audio", "--window-size=" + String(options.width) + "," + String(options.height)]
+    if options.headless { args.push("--headless=new") }
+    for a in options.args { args.push(String(a)) }
+    args.push("about:blank")
+    // what the browser writes about itself is not of the program; `exec` keeps the number of the process
+    let program = String(path)
+    let all: list<String> = []
+    if process.os != "windows" {
+        program = "/bin/sh"
+        for a in ["-c", "exec \"$0\" \"$@\" >/dev/null 2>&1", String(path)] { all.push(String(a)) }
+    }
+    for a in args { all.push(String(a)) }
+    const child, bad = process.spawn(program, all)
+    if bad != nil {
+        fs.removeAll(b.profile)?
+        return nil, bad
+    }
+    b.child = child
+    b.open = true
+    // the browser writes there the port that it has
+    const start = time.now()
+    while time.now() - start < options.timeout {
+        const said, missing = fs.readLines(b.profile + "/DevToolsActivePort")
+        if missing == nil {
+            if said.len() > 1 {
+                b.address = "127.0.0.1:" + said[0]
+                return b, nil
+            }
+        }
+        if !b.child.isRunning() { break }
+        time.sleep(20)
+    }
+    const ended = !b.child.isRunning()
+    b.close()
+    return nil, error(ended ? "webview: " + path + " ended when it started" : "webview: " + path + " did not start in " + String(options.timeout) + " ms")
+}
+
+export struct Shot {
+    selector: String = ""               // only that element
+    fullPage: bool = false              // also what the window does not show
+    format: String = "png"              // or "jpeg", "webp"
+}
+
+// One task uses it at a time.
+export struct Page {
+    id: String = ""
+    address: String = ""
+    timeout: int = 0
+    ws: websocket.Socket = new websocket.Socket()
+    last: int = 0
+    loads: int = 0                      // how many times it finished to load
+
+    // A command of the DevTools protocol, and its result.
+    call(method: str, params: &json.Json): (json.Json, error) {
+        self.last += 1
+        let c = json.object()
+        c.setInt("id", self.last)
+        c.setText("method", method)
+        c.set("params", params.clone())
+        self.ws.sendJson(&c)?
+        const start = time.now()
+        while true {
+            const m = self.next(start)?
+            if m.kind("id") != "int" { continue }
+            if m.fields["id"].whole != self.last { continue }
+            if m.has("error") { return nil, error("webview: " + method + ": " + (m.kind("error.message") == "text" ? m.text("error.message")? : m.stringify())) }
+            return m.get("result")?, nil
+        }
+        return nil, error("")
+    }
+    next(start: int): (json.Json, error) {
+        const left = start + self.timeout - time.now()
+        if left <= 0 { return nil, error("webview: the page did not answer in " + String(self.timeout) + " ms", "TIMED_OUT") }
+        self.ws.timeout = left
+        const m, bad = self.ws.next()
+        if bad != nil {
+            if bad.code == "TIMED_OUT" { return nil, error("webview: the page did not answer in " + String(self.timeout) + " ms", "TIMED_OUT") }
+            return nil, bad
+        }
+        if m == nil { return nil, error("webview: the page is closed", "CLOSED") }
+        const value = json.parse(m.text)?
+        if value.kind("method") == "text" { if value.fields["method"].words == "Page.loadEventFired" { self.loads += 1 } }
+        return value, nil
+    }
+
+    // Goes there, and waits until all of it is loaded.
+    goto(url: str) {
+        const before = self.loads
+        let p = json.object()
+        p.setText("url", url)
+        const start = time.now()
+        const r = self.call("Page.navigate", &p)?
+        if r.kind("errorText") == "text" { return nil, error("webview: " + url + ": " + r.text("errorText")?) }
+        // another place of the same page does not load again
+        if !r.has("loaderId") { return nil, nil }
+        while self.loads == before { self.next(start)? }
+        return nil, nil
+    }
+    // A page that the program has.
+    setHtml(source: str) {
+        const tree = self.call("Page.getFrameTree", &json.object())?
+        let p = json.object()
+        p.setText("frameId", tree.text("frameTree.frame.id")?)
+        p.setText("html", source)
+        self.call("Page.setDocumentContent", &p)?
+        return nil, nil
+    }
+
+    // The value of an expression in JavaScript; if it is a promise, what comes from it. What has no JSON is null.
+    eval(code: str): (json.Json, error) {
+        let p = json.object()
+        p.setText("expression", code)
+        p.setBool("awaitPromise", true)
+        p.setBool("returnByValue", true)
+        p.setBool("userGesture", true)
+        const r = self.call("Runtime.evaluate", &p)?
+        if r.has("exceptionDetails") {
+            const what = r.kind("exceptionDetails.exception.description") == "text" ? r.text("exceptionDetails.exception.description")? : r.kind("exceptionDetails.text") == "text" ? r.text("exceptionDetails.text")? : "an error"
+            return nil, error("webview: " + what.split("\n")[0])
+        }
+        if !r.has("result.value") { return json.ofNull(), nil }
+        return r.get("result.value")?, nil
+    }
+
+    title(): (String, error) { return self.eval("document.title")?.text("")?, nil }
+    url(): (String, error) { return self.eval("location.href")?.text("")?, nil }
+    // As it is now, and not as it came.
+    html(): (String, error) { return self.eval("document.documentElement.outerHTML")?.text("")?, nil }
+    // What the first element of that CSS selector shows.
+    text(selector: str = "body"): (String, error) { return self.on(selector, "e.innerText")?.text("")?, nil }
+    // An expression in JavaScript with the element in `e`.
+    on(selector: str, code: str): (json.Json, error) {
+        const s = json.ofText(selector).stringify()
+        const r = self.eval("(() => { const e = document.querySelector(" + s + "); return e ? [" + code + "] : null })()")?
+        if r.kind("") != "array" { return nil, error("webview: there is no '" + selector + "'", "NOT_FOUND") }
+        return r.get("[0]")?, nil
+    }
+
+    // Until it is in the page.
+    waitFor(selector: str, limit: int = 0) {
+        const most = limit > 0 ? limit : self.timeout
+        const start = time.now()
+        while true {
+            const there = self.eval("document.querySelector(" + json.ofText(selector).stringify() + ") !== null")?
+            if there.whole == 1 { return nil, nil }
+            if time.now() - start >= most { return nil, error("webview: '" + selector + "' did not appear in " + String(most) + " ms", "TIMED_OUT") }
+            time.sleep(50)
+        }
+        return nil, nil
+    }
+    // With the mouse, in its middle.
+    click(selector: str) {
+        const at = self.on(selector, "(e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }), (r => [r.left + r.width / 2, r.top + r.height / 2, r.width * r.height])(e.getBoundingClientRect()))")?
+        if at.float("[2]")? == 0.0 { return nil, error("webview: '" + selector + "' is not seen") }
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            let p = json.object()
+            p.setText("type", kind)
+            p.setFloat("x", at.float("[0]")?)
+            p.setFloat("y", at.float("[1]")?)
+            if kind != "mouseMoved" {
+                p.setText("button", "left")
+                p.setInt("clickCount", 1)
+            }
+            self.call("Input.dispatchMouseEvent", &p)?
+        }
+        return nil, nil
+    }
+    // Writes in a field, in the place of what it has.
+    fill(selector: str, value: str) {
+        self.on(selector, "(e.focus(), e.select ? e.select() : getSelection().selectAllChildren(e), 0)")?
+        let p = json.object()
+        p.setText("text", value)
+        if value == "" { self.press("Backspace")? } else { self.call("Input.insertText", &p)? }
+        return nil, nil
+    }
+    // A key, by its name: "Enter", "Tab", "Escape", "Backspace", "ArrowDown"…
+    press(key: str) {
+        const codes = { "Enter": 13, "Tab": 9, "Escape": 27, "Backspace": 8, "Delete": 46, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35, "PageUp": 33, "PageDown": 34 }
+        if !codes.has(key) { return nil, error("webview: there is no key '" + key + "'") }
+        for kind in ["keyDown", "keyUp"] {
+            let p = json.object()
+            p.setText("type", kind)
+            p.setText("key", key)
+            p.setText("code", key)
+            p.setInt("windowsVirtualKeyCode", codes[key])
+            if key == "Enter" && kind == "keyDown" { p.setText("text", "\r") }
+            self.call("Input.dispatchKeyEvent", &p)?
+        }
+        return nil, nil
+    }
+
+    // `fogu:image` opens it, and `fogu:fs` writes it.
+    screenshot(options: Shot = new Shot()): (bytes, error) {
+        let p = json.object()
+        p.setText("format", options.format)
+        if options.selector != "" {
+            const at = self.on(options.selector, "(r => ({ x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, scale: 1 }))(e.getBoundingClientRect())")?
+            if at.float("width")? == 0.0 || at.float("height")? == 0.0 { return nil, error("webview: '" + options.selector + "' is not seen") }
+            p.set("clip", at)
+        }
+        p.setBool("captureBeyondViewport", options.fullPage || options.selector != "")
+        if options.fullPage && options.selector == "" {
+            const m = self.call("Page.getLayoutMetrics", &json.object())?
+            let clip = json.object()
+            clip.setInt("x", 0)
+            clip.setInt("y", 0)
+            clip.setFloat("width", m.float("cssContentSize.width")?)
+            clip.setFloat("height", m.float("cssContentSize.height")?)
+            clip.setInt("scale", 1)
+            p.set("clip", clip)
+        }
+        return bytes(self.call("Page.captureScreenshot", &p)?.text("data")?, "base64")?, nil
+    }
+    // As it is printed, in A4. A browser with a window does not do it.
+    pdf(landscape: bool = false): (bytes, error) {
+        let p = json.object()
+        p.setBool("printBackground", true)
+        p.setBool("landscape", landscape)
+        p.setFloat("paperWidth", 8.27)
+        p.setFloat("paperHeight", 11.69)
+        return bytes(self.call("Page.printToPDF", &p)?.text("data")?, "base64")?, nil
+    }
+
+    close() {
+        if self.ws.isOpen() { const _, _ = http.get("http://" + self.address + "/json/close/" + self.id) }
+        self.ws.close()
+    }
+}
+
+// The HTML of a page after its JavaScript ran, with a browser only for it.
+export fn render(url: str, options: Options = new Options()): (String, error) {
+    let b = launch(options)?
+    const source, bad = rendered(&mut b, url)
+    b.close()
+    if bad != nil { return nil, bad }
+    return source, nil
+}
+
+fn rendered(b: &mut Browser, url: str): (String, error) {
+    let p = b.page(url)?
+    return p.html()?, nil
+}

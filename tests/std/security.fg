@@ -81,6 +81,11 @@ fn main() {
     const listener = net.tcp.server("127.0.0.1:0")?
     const port = String(listener.addr().split(":")[1])
     print(security.openPorts("127.0.0.1", port + "," + port + "-" + port)?.len(), security.openPorts("127.0.0.1", "1")?.len())
+    const more = net.tcp.server("127.0.0.1:0")?
+    const other = String(more.addr().split(":")[1])
+    const both = security.openPorts("127.0.0.1", port + "," + other)?
+    print(both.len(), both[0] < both[1])
+    more.close()
     listener.close()
     const _, ports = security.openPorts("127.0.0.1", "80-20")
     print(ports)

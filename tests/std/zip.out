@@ -1,0 +1,52 @@
+3
+site/ 0 true true false 19
+site/css/ 0 true true false 19
+site/css/a.css 30000 true false false 19
+site/empty/ 0 true true false 19
+site/index.html 11 true false false 19
+note.txt 4 true false false 19
+<p>olá</p>
+3 30000 true
+1 false
+/a.zip: 'nope' is not there
+/a.zip: 'nope' is not there
+2
+1 4 00ff three
+/w.zip: 'a.txt' is there twice
+one 6
+/s.zip: it needs a password
+/s.zip: the password is not the one of the archive
+hidden true
+/a.zip: it has more than `maxSize`
+/a.zip: it has more than `maxSize`
+/missing: No such file or directory
+6
+zip: the level goes from 0 to 9
+2 2
+2 2 <p>olá</p> true
+2 2 <p>olá</p> false
+site/ 0 true
+site/css/ 0 true
+site/css/a.css 30000 false
+site/empty/ 0 true
+site/index.html 11 false
+/t.tar.gz: it has more than `maxSize`
+true 6000 0
+error: gunzip: it has more than `maxSize`
+error: gunzip: it is not gzip
+true
+note
+/note.txt: it is not gzip
+note
+/dotdot.tmp.zip: '../escape.txt' would be outside of the folder
+/abs.tmp.zip: '/tmp/abs.txt' would be outside of the folder
+/linkout.tmp.zip: the link 'link' points outside of the folder, to '../../outside'
+/linkabs.tmp.zip: the link 'link' points outside of the folder, to '/etc'
+/chain.tmp.zip: the link 's/x' points outside of the folder, to '../y'
+/tarout.tmp.tar.gz: the link 'link' points outside of the folder, to '../../outside'
+/tarabs.tmp.tar.gz: the link 'link' points outside of the folder, to '/etc'
+false false
+4 real true true
+2
+true
+/gone.zip: No such file or directory

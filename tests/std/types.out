@@ -1,0 +1,22 @@
+{"name":"João","email":"ana@x.io","tags":[],"role":"user","site":null}
+error: types: name: needs 1 character or more, and has 0; age: is 200, and the most is 150; email: is not an e-mail; tags: has at most 3 values, and not 4; tags[1]: is an int, and not a text; role: is none of: admin, user; site: is not an address of http or https
+error: types: name: is missing; age: is a number, and not an int; email: is missing; site: is missing
+error: types: is a list, and not an object
+error: types: extra: is not expected
+error: types: users[1].id: is a text, and not an int; users[1].at: is not a date, as 2026-12-29
+- users[0].id: is missing
+- users[1]: is null, and not an object
+7 true
+0 false
+"x" false
+"123e4567-e89b-12d3-a456-426614174000" true
+{"a":1,"b":0.25}
+error: types: a: is 1.5, and the most is 1.0
+error: types: needs 1 value or more, and has 0
+{"a":[null,true]}
+false true
+true false true
+{"page":2,"size":20,"debug":true,"ratio":0.5,"ids":[1,2],"q":"7"}
+error: types: page: is a text, and not an int; debug: is a text, and not true or false; ratio: is a text, and not a number; ids[0]: is a text, and not an int; ids[1]: is a text, and not an int
+error: types: page: is a text, and not an int; size: is 500, and the most is 100; debug: is a text, and not true or false NOT_VALID
+true

@@ -1,0 +1,57 @@
+import * as json from "fogu:json"
+import * as types from "fogu:types"
+
+fn show(s: &types.Schema, text: str) {
+    const value, bad = json.parse(text)
+    if bad != nil { print(bad) return }
+    const out, wrong = s.parse(&value)
+    if wrong != nil { print(wrong) } else { print(out.stringify()) }
+}
+
+fn main() {
+    const signup = types.object({
+        "name": types.text().min(1).max(5),
+        "age": types.integer().min(0).max(150).optional(),
+        "email": types.text().email(),
+        "tags": types.listOf(types.text()).max(3).orElse(json.array()),
+        "role": types.oneOf(["admin", "user"]).orElse(json.ofText("user")),
+        "site": types.text().url().nullable()
+    })
+    show(&signup, "{\"name\": \"João\", \"email\": \"ana@x.io\", \"site\": null, \"extra\": 1}")
+    show(&signup, "{\"name\": \"\", \"age\": 200, \"email\": \"nope\", \"tags\": [\"a\", 2, \"c\", \"d\"], \"role\": \"root\", \"site\": \"ftp://x\"}")
+    show(&signup, "{\"age\": 1.5}")
+    show(&signup, "[1]")
+    show(&signup.strict(), "{\"name\": \"a\", \"email\": \"a@b.c\", \"site\": \"https://a.b/c?d\", \"extra\": 1}")
+
+    // places
+    const users = types.object({ "users": types.listOf(types.object({ "id": types.integer(), "at": types.text().date().optional() })) })
+    show(&users, "{\"users\": [{\"id\": 1, \"at\": \"2026-12-29\"}, {\"id\": \"2\", \"at\": \"2026-13-29\"}]}")
+    for p in users.problems(&json.parse("{\"users\": [{}, null]}")?) { print("-", p) }
+
+    // either, maps, anything, numbers
+    const id = types.either([types.integer().min(1), types.text().uuid()])
+    for t in ["7", "0", "\"x\"", "\"123e4567-e89b-12d3-a456-426614174000\""] { print(t, id.accepts(&json.parse(t)?)) }
+    const rates = types.mapOf(types.number().between(0.0, 1.0)).min(1)
+    show(&rates, "{\"a\": 1, \"b\": 0.25}")
+    show(&rates, "{\"a\": 1.5}")
+    show(&rates, "{}")
+    show(&types.anything(), "{\"a\": [null, true]}")
+    print(types.boolean().accepts(&json.ofInt(1)), types.boolean().nullable().accepts(&json.ofNull()))
+
+    // a schema that is used for another one does not change
+    const base = types.text()
+    const short = base.max(3)
+    print(base.accepts(&json.ofText("hello")), short.accepts(&json.ofText("hello")), short.accepts(&json.ofText("olá")))
+
+    // all in text
+    const query = types.object({ "page": types.integer().min(1).orElse(json.ofInt(1)), "size": types.integer().max(100).orElse(json.ofInt(20)), "debug": types.boolean().optional(), "ratio": types.number().optional(), "ids": types.listOf(types.integer()).optional(), "q": types.text().optional() })
+    const given = json.parse("{\"page\": \"2\", \"debug\": \"true\", \"ratio\": \"0.5\", \"ids\": [\"1\", \"2\"], \"q\": \"7\"}")?
+    print(query.parseTexts(&given)?.stringify())
+    const _, asIs = query.parse(&given)
+    print(asIs)
+    const _, notInt = query.parseTexts(&json.parse("{\"page\": \"2x\", \"size\": \"500\", \"debug\": \"yes\"}")?)
+    print(notInt, notInt.code)
+
+    const _, badForm = types.text().matches("(").parse(&json.ofText("a"))
+    print(badForm != nil)
+}

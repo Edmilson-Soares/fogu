@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `grpc` `http` `io` `json` `json5` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` `xml` `yaml` |
+| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `sync` `time` `tls` `toml` `types` `websocket` `webview` `xml` `yaml` `zip` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:zip` `fogu:excel` `fogu:image` `fogu:plot` `fogu:types` `fogu:socketio` `fogu:webview` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -1258,6 +1258,276 @@ true
 - A grade, a score or a search with no result does not say that something is safe. `scanSecrets` knows the usual forms, and not every secret.
 - There are no DNS questions by kind of record, as MX or TXT. `net.resolve` gives the addresses of a name.
 - Hashes, signatures and comparisons are in `fogu:crypto`, passwords in `fogu:password`, and certificates for development in `fogu:tls`.
+
+## `fogu:zip`
+
+```
+import * as fs from "fogu:fs"
+import * as zip from "fogu:zip"
+
+fn main() {
+    zip.write("notes.zip", &{ "a.txt": bytes("one"), "more/b.txt": bytes("two") })?
+    for e in zip.list("notes.zip")? { print(e.name, e.size) }
+    print(zip.read("notes.zip", "more/b.txt")?.text())
+    print(zip.unzip("notes.zip", "notes")?.len(), fs.exists("notes/more/b.txt"))
+}
+```
+
+```
+a.txt 3
+more/b.txt 3
+two
+2 true
+```
+
+| | |
+|---|---|
+| `zip.zip(dest, sources, options?)` | `(int, error)`: files, and folders with all that they have; how many files |
+| `zip.write(dest, &files, options?)`, `zip.add(dest, &files, options?)` | the same from a `map<String, bytes>`, in a new archive or in one that exists. A name that ends with `/` is a folder |
+| `zip.unzip(src, dest = ".", options?)` | `(list<String>, error)`: the files that it wrote. `Extract` has `only`, `password` and `maxSize` |
+| `zip.list(src)`, `zip.read(src, name, password = "", maxSize = 1 GiB)` | `(list<Entry>, error)`, `(bytes, error)` |
+| `zip.tar(dest, sources)`, `zip.untar(src, dest = ".", maxSize = 1 GiB)`, `zip.listTar(src)` | tar, in gzip if the name ends with `.gz` or `.tgz` |
+| `zip.gzip(&data, level = 6)`, `zip.gunzip(&data, maxSize = 1 GiB)` | `(bytes, error)` |
+| `zip.gzipFile(src, dest, level = 6)`, `zip.gunzipFile(src, dest, maxSize = 1 GiB)` | an error |
+
+- `Options` has `level`, from 0 to 9, and `password`: AES-256. With a password, the names of the files can still be read.
+- An archive that is made takes the place of the old one only when it is whole.
+- An archive that is opened writes nothing outside of `dest`: a name with `..`, a complete path or a link that leaves the folder is an error. It replaces the files that have the same name.
+- `maxSize` is of all the files together: a small archive can hold a lot. If an archive ends with an error in the middle, the files that came before stay.
+
+## `fogu:excel`
+
+```
+import * as excel from "fogu:excel"
+import * as json from "fogu:json"
+
+fn main() {
+    const rows = json.parse("[{\"product\": \"Café\", \"price\": 4.5}, {\"product\": \"Pão\", \"price\": 0.8}]")?
+    excel.write("shop.xlsx", &rows, "Products")?
+    print(excel.sheets("shop.xlsx")?)
+    print(excel.read("shop.xlsx")?.text("[1].product")?)
+}
+```
+
+```
+[Products]
+Pão
+```
+
+| | |
+|---|---|
+| `excel.sheets(path)` | `(list<String>, error)` |
+| `excel.read(path, sheet = "")` | `(Json, error)`: a list with a map for each row, with the names of the first one. With no name, the first sheet |
+| `excel.rows(path, sheet = "")` | a list with a list for each row |
+| `excel.readAll(path)` | a map with each sheet |
+| `excel.write(path, &rows, sheet = "Sheet1")`, `excel.writeAll(path, &sheets)` | an error. `.xlsx` |
+
+- It reads `.xlsx`, `.xlsm`, `.xlsb`, `.xls` and `.ods`. Rows with nothing are left out.
+- A date is text: `"2026-12-29"`, `"2026-12-29T10:30:00"`, or `"10:30:00"` for a time. When it writes, text stays text, and it is never a formula nor a date.
+- Of a formula, it gives the value that the program that wrote the file kept there. It does not calculate.
+- An int with more than 53 bits is written as text, because Excel would round it.
+
+## `fogu:image`
+
+```
+import * as image from "fogu:image"
+
+fn main() {
+    let img = image.create(320, 200, "#1e293b")?
+    let style = new image.Style()
+    style.fill = "#f97316"
+    style.radius = 12.0
+    img.rect(20.0, 20.0, 120.0, 80.0, style)?
+    img.save("card.png")?
+    const small = image.open("card.png")?.resize(160)?.grayscale()?
+    print(small.width, small.height)
+    small.save("small.webp")?
+}
+```
+
+```
+160 100
+```
+
+| | |
+|---|---|
+| `image.create(width, height, background = "transparent")`, `image.open(path)`, `image.decode(&data)`, `image.fromSvg(source, options?)` | `(Image, error)` |
+| `image.info(path)`, `image.rgba(color)`, `image.measure(words, letters?)` | `(Info, error)`, `(list<int>, error)`, `(Size, error)` |
+| `resize(width, height = 0, options?)`, `crop(x, y, width, height)`, `rotate(degrees, background = "")`, `flipH()`, `flipV()` | another image |
+| `grayscale()`, `invert()`, `blur(radius)`, `sharpen(radius, threshold)`, `brightness(n)`, `contrast(n)`, `hue(degrees)`, `saturate(times)`, `opacity(n)` | another image |
+| `fill(color)`, `rect`, `circle`, `ellipse`, `polygon` with a `Style`; `line`, `path` with a color and a width | draw on this one |
+| `text(words, x, y, letters?)`, `paste(&top, x, y, opacity = 1.0)`, `getPixel(x, y)`, `setPixel(x, y, color)` | |
+| `save(path, quality = 85, background = "white")`, `encode(format = "png", …)`, `dataUrl(format = "png")` | png, jpg, webp, gif, bmp, ico, tiff |
+| `image.gif(&frames, loops = 0)`, `image.frames(&data)` | a GIF with movement, from and to a list of `Frame` |
+
+- A color is `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"rgb(1, 2, 3)"`, `"rgba(1, 2, 3, 0.5)"` or a name, as `"orange"`.
+- `width`, `height` and `pixels` are of the program: the pixels are `bytes`, with red, green, blue and alpha.
+- WebP is written without loss, and `quality` is only for jpg.
+- Letters come from the fonts of the system, so an image with words can be different in another machine. `font` can be the file of one.
+- An SVG does not read other files. An image has at most 268,435,456 pixels.
+
+## `fogu:plot`
+
+```
+import * as plot from "fogu:plot"
+
+fn main() {
+    let fig = new plot.Figure()
+    fig.title = "Sales"
+    let year = new plot.Options()
+    year.label = "2026"
+    fig.line([1.0, 2.0, 3.0], [10.0, 14.0, 9.0], year)?
+    fig.save("sales.svg")?
+    fig.save("sales.png")?
+    print(fig.series)
+}
+```
+
+```
+1
+```
+
+| | |
+|---|---|
+| `new plot.Figure()` | `title`, `xlabel`, `ylabel`, `width`, `height`, `dark`, `grid`, `legend`, `background`, `xmin`, `xmax`, `ymin`, `ymax` |
+| `line(x, y, options?)`, `scatter(…)`, `area(…)` | an error, if `x` and `y` do not have the same size |
+| `bar(names, values, options?)`, `hist(values, bins = 10, options?)`, `pie(names, values, donut = false)` | the same |
+| `hline(y, color)`, `vline(x, color)`, `text(x, y, words)` | |
+| `svg()`, `image(scale = 1.0)`, `save(path, scale = 2.0)` | `String`, `(Image, error)`, an error |
+
+- `Options` has `label`, `color`, `width`, `dash`, `marker`, `size` and `opacity`.
+- A value that is not finite is not drawn. A histogram does not take one.
+
+## `fogu:types`
+
+```
+import * as json from "fogu:json"
+import * as types from "fogu:types"
+
+fn main() {
+    const signup = types.object({
+        "name": types.text().min(1).max(40),
+        "age": types.integer().min(0).optional(),
+        "role": types.oneOf(["admin", "user"]).orElse(json.ofText("user"))
+    })
+    print(signup.parse(&json.parse("{\"name\": \"Ana\"}")?)?.stringify())
+    const _, bad = signup.parse(&json.parse("{\"name\": \"\", \"age\": \"x\"}")?)
+    print(bad)
+}
+```
+
+```
+{"name":"Ana","role":"user"}
+error: types: name: needs 1 character or more, and has 0; age: is a text, and not an int
+```
+
+| | |
+|---|---|
+| `types.text()`, `types.integer()`, `types.number()`, `types.boolean()`, `types.anything()` | a `Schema` |
+| `types.listOf(schema)`, `types.mapOf(schema)`, `types.object(fields)`, `types.oneOf(texts)`, `types.either(schemas)` | of other ones |
+| `min(n)`, `max(n)` | the value of an int; how many characters or values of a text, a list or a map |
+| `between(least, most)` | of a number |
+| `matches(pattern, name = "")`, `email()`, `url()`, `uuid()`, `date()` | the form of the whole text |
+| `optional()`, `nullable()`, `orElse(json)`, `strict()` | it can be missing; it can be null; what it is when it is missing; no other fields |
+| `schema.parse(&json)` | `(Json, error)`: only the fields of the schema, or an error with the code `NOT_VALID` and every problem |
+| `schema.parseTexts(&json)` | the same when all the values are text, as in a query or a form |
+| `schema.problems(&json)`, `schema.accepts(&json)` | `list<String>`, `bool` |
+
+- Each method gives another schema, and the one that it is called on does not change.
+- `email()` and `url()` only see the form.
+
+## `fogu:socketio`
+
+```
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as socketio from "fogu:socketio"
+
+fn main() {
+    const io = socketio.server()
+    io.onConnect(fn(socket) {
+        socket.join("lobby")
+        socket.on("chat", fn(e) {
+            e.from().room("lobby").emit("chat", &e.json())
+            e.reply(&json.ofText("sent"))?
+            return nil
+        })
+        return nil
+    })
+    const app = http.server()
+    io.attach(&app)
+    app.listen("127.0.0.1:0")?
+
+    const said = chan<String>(1)
+    const client = socketio.connect("http://" + app.addr())?
+    client.on("chat", fn(e) { said <- e.text()? return nil })
+    print(client.ask("chat", &json.ofText("hello"))?.stringify(), <-said)
+}
+```
+
+```
+"sent" hello
+```
+
+| | |
+|---|---|
+| `socketio.server(options?)` | `onConnect(call, namespace = "/")`, `attach(&app)`, `to(room)`, `emit(name, &json)`, `sockets()`, `close()` |
+| `socketio.connect(url, options?)` | `(Socket, error)`: a client. `ClientOptions` has `path`, `namespace`, `auth`, `headers`, `timeout`, `ca` and `insecure` |
+| `on(name, call)`, `onDisconnect(call)` | what to do when an event arrives, and when it ends |
+| `emit(name, &json)`, `emitAll(name, &list)`, `emitFiles(name, &json, &files)` | an error, if the socket is closed |
+| `ask(name, &json, limit = 10000)` | `(Json, error)`: waits for the answer |
+| `join(room)`, `leave(room)`, `rooms()`, `room(name)`, `to(room)`, `broadcast()` | in the server. `room` is all of them, `to` all but this one |
+| `auth()`, `set(key, text)`, `get(key)`, `isConnected()`, `disconnect()` | |
+| `Event` | `name`, `args`, `files`, `from()`, `json(at = 0)`, `text(at = 0)`, `reply(&json)` |
+
+- It is for the clients and the servers of protocol 5, that is, of versions 3 and 4 of the library. The server speaks with long polling and with WebSocket; the client only with WebSocket.
+- A page of another host connects only if its address is in `origins`.
+- The functions of a socket run one at a time, in the order in which the events came. The error of one goes to the errors of the program.
+- With an error from `onConnect`, the client is refused, and it has the message. Do not wait there for an answer of the client: it is not in yet.
+- The client does not connect again by itself, and a server does not share its rooms with another process.
+- All of it runs on the first core.
+
+## `fogu:webview`
+
+A browser that the program drives: pages that need JavaScript, what they show, clicks, images and PDF. It uses the Chrome, Edge or Chromium of the system, and the language brings none: `find()` says which one there is.
+
+```ts
+import * as fs from "fogu:fs"
+import * as webview from "fogu:webview"
+
+fn main() {
+    let browser = webview.launch()?
+    defer browser.close()
+    let page = browser.page("https://example.com")?
+    print(page.title()?, page.text("h1")?)
+    fs.writeBytes("page.png", page.screenshot({ fullPage: true })?)?
+    fs.writeBytes("page.pdf", page.pdf()?)?
+}
+```
+
+| Function | What it does |
+|---|---|
+| `webview.launch(options?)` | `(Browser, error)`: starts a browser. `options`: `path`, `headless` (true), `width` (1280), `height` (800), `args`, `timeout` (30000 ms, for the start and for each thing that a page does) |
+| `webview.find()` | `String?`: the browser that `launch` uses: `FOGU_CHROME`, or the first one in the usual places |
+| `webview.render(url, options?)` | `(String, error)`: the HTML after the JavaScript ran, with a browser only for it |
+| `browser.page(url?)` | `(Page, error)`: a new page, loaded |
+| `browser.close()` | ends it and takes its profile away |
+| `page.goto(url)` `page.setHtml(source)` | goes there and waits until it is loaded; shows a page of the program |
+| `page.title()` `page.url()` `page.html()` `page.text(selector?)` | `(String, error)`: as they are now |
+| `page.eval(code)` | `(json.Json, error)`: the value of an expression in JavaScript; of a promise, what comes from it |
+| `page.on(selector, code)` | the same, with the element in `e` |
+| `page.waitFor(selector, ms?)` | until it is in the page |
+| `page.click(selector)` `page.fill(selector, text)` `page.press(key)` | with the mouse and the keyboard, as a person does |
+| `page.screenshot(options?)` | `(bytes, error)`: `selector`, `fullPage`, `format` (`png`, `jpeg`, `webp`) |
+| `page.pdf(landscape?)` | `(bytes, error)`: in A4 |
+| `page.call(method, params)` | any other command of the DevTools protocol |
+
+- A selector that is not in the page is an error with the code `NOT_FOUND`; what takes longer than `timeout` is one with `TIMED_OUT`.
+- **`eval` and `on` run what they receive**: a text from outside goes there with `json.ofText(text).stringify()`, never joined to the code. `text`, `click`, `fill` and `waitFor` do it for their selectors.
+- Each browser has a profile of its own, new, in the temporary folder: it has nothing of the browser of the user, and goes away with `close()`. A program that ends without `close()` leaves the browser running.
+- While it runs, the browser listens to commands on a port of `127.0.0.1`: another program of the same machine that finds the port can drive it.
+- As root on Linux, as in many containers, Chrome only starts with `args: ["--no-sandbox"]`, which takes away its protection from the pages: only for pages of the program.
+- One task uses a page at a time. It is a tool to read and test pages, and not a window for an application.
 
 ## `fogu:regex`
 
