@@ -1,0 +1,104 @@
+// `fogu:ssh` with a program that only seems to be `ssh`: what it receives, and what is refused before it starts.
+// With a real server: scripts/ssh.sh.
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+import * as ssh from "fogu:ssh"
+
+const fake = `#!/bin/sh
+for a; do last=$a; done
+case " $* " in
+  *" -R 127.0.0.1:0:"*) echo 'debug1: Authenticated' >&2; echo 'Allocated port 43210 for remote forward to localhost:3000' >&2; exec sleep 30 ;;
+  *" -R "*) echo 'debug1: remote forward failure for: listen 2222' >&2; echo 'Error: remote port forwarding failed for listen port 2222' >&2; exit 255 ;;
+  *" -L 127.0.0.1:1:"*) echo 'bind [127.0.0.1]:1: Address already in use' >&2; exit 255 ;;
+  *" -L "*) echo 'debug1: Local forwarding listening on 127.0.0.1 port 2.' >&2; exec sleep 30 ;;
+esac
+case $last in
+  args) for a; do echo "$a"; done ;;
+  input) cat ;;
+  lost) echo 'debug1: hidden' >&2; echo 'ssh: connect to host h port 22: Connection refused' >&2; exit 255 ;;
+  silent) exit 255 ;;
+esac
+exit 0
+`
+
+fn show(e: error) { print(e, "[" + (e != nil ? e.code : "") + "]") }
+
+fn refused(target: str, o: ssh.Options) {
+    const _, e = ssh.connect(target, o)
+    print(e)
+}
+
+fn main() {
+    print(ssh.quote("it's $x"), ssh.quote(""))
+    const none = new ssh.Options()
+    for t in ["", "-oProxyCommand=x", "a@-b", "-l@host", "ho st", "host\n", "a;b", "$(x)", "x@h:0", "h:70000", "h:p", "[::1", "[::1]x", "@h"] {
+        refused(t, none.clone())
+    }
+    let o = new ssh.Options()
+    o.user = "a b"
+    refused("h", o)
+    o = new ssh.Options()
+    o.jump = "-x"
+    refused("h", o)
+    o = new ssh.Options()
+    o.key = "-i"
+    refused("h", o)
+    o = new ssh.Options()
+    o.key = "/no such/key"
+    refused("h", o)
+    o = new ssh.Options()
+    o.timeout = 0
+    refused("h", o)
+
+    // in a folder of this test
+    const where = fs.tempDir() + "/fogu-ssh-" + String(process.pid)
+    fs.mkdir(where)?
+    const program = where + "/fake ssh"
+    fs.writeText(program, fake)?
+    fs.writeText(where + "/50% \"known\"", "")?
+    process.run("chmod", ["+x", String(program)])?
+    o = new ssh.Options()
+    o.program = String(program)
+    o.knownHosts = where + "/50% \"known\""
+    o.key = String(program)
+    o.config = "none"
+    o.jump = "ana@gate:2200"
+    const s = ssh.connect("ana@[fe80::1%en0]:2222", o)?
+    print(s.user, s.host, s.port)
+    print(s.run("args")?.stdout.replace(where, "<dir>").trim())
+    let given = new ssh.RunOptions()
+    given.input = "what it reads"
+    print(s.run("input", given)?.stdout)
+    for c in ["lost", "silent", " ", ""] {
+        const _, e = s.run(c)
+        show(e)
+    }
+
+    // tunnels
+    const _, busy = s.forward(1, "localhost", 80)
+    show(busy)
+    const _, failed = s.reverse(2222, "localhost", 80)
+    print(failed)
+    const t = s.forward(2, "::1", 80)?
+    print(t.port, t.target, t.isOpen())
+    t.close()
+    print(t.isOpen())
+    const back = s.reverse(0, "localhost", 3000)?
+    print(back.port, back.target, back.isOpen())
+    back.close()
+    print(back.isOpen())
+    const _, a = s.forward(70000, "h", 1)
+    const _, b = s.forward(1, "-h", 1)
+    const _, c = s.forward(1, "h", 1, "a b")
+    print(a); print(b); print(c)
+
+    // copies are refused before `sftp` starts
+    for path in ["", "-x", "a\nrm b"] {
+        const _, e = s.upload(program, path)
+        const _, e2 = s.download(path, "x")
+        print(e, e2 != nil)
+    }
+    const _, missing = s.upload(where + "/nothing", "x")
+    print(missing != nil ? missing.code : "copied")
+    fs.removeAll(where)?
+}

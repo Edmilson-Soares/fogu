@@ -68,11 +68,11 @@ Requested: `ssh`, `tls`, `password`, `oidc`, `jwt` and others. The API follows t
 | `fogu:tls` | client and server over `fogu:net`, with the certificates of the system | `fogu:net` with bytes, a library |
 | `fogu:http` with HTTPS, `fogu:websocket` | like the equivalent `fogu:*` | `fogu:tls` |
 | `fogu:oidc` | OpenID Connect client: discovery, code flow with PKCE, verification of the ID token | HTTPS, `fogu:jwt` with public keys |
-| `fogu:ssh` | commands, files (SFTP) and tunnels, with keys and `known_hosts` | `fogu:net` with bytes, a library |
+| `fogu:ssh` | commands, files (SFTP) and tunnels, with keys and `known_hosts` | **done** in 0.9.3, experimental, over the OpenSSH client of the system (`docs/STDLIB.md`) |
 
 - Protocols and public-key algorithms are not written here: they come from audited libraries.
 - These libraries link native code in the way that `link` already does for projects (`docs/PACKAGES.md`).
-- A value of bytes is needed before `fogu:tls` and `fogu:ssh`: today the data of `fogu:net` is text.
+- A value of bytes is needed before `fogu:tls`: today the data of `fogu:net` is text.
 
 ### The libraries are a set
 

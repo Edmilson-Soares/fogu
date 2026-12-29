@@ -42,6 +42,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:cron", source: include_str!("../../std/cron.fg"), prefix: "fogu_cron_" },
     Module { name: "fogu:security", source: include_str!("../../std/security.fg"), prefix: "fogu_security_" },
     Module { name: "fogu:shell", source: include_str!("../../std/shell.fg"), prefix: "fogu_shell_" },
+    Module { name: "fogu:ssh", source: include_str!("../../std/ssh.fg"), prefix: "fogu_ssh_" },
     Module { name: EMBEDDED, source: include_str!("../../std/embedded.fg"), prefix: "fogu_embedded_" },
     Module { name: "fogu:html", source: include_str!("../../std/html.fg"), prefix: "fogu_html_" },
     Module { name: "fogu:markdown", source: include_str!("../../std/markdown.fg"), prefix: "fogu_markdown_" },

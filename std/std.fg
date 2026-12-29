@@ -27,6 +27,7 @@ import * as security from "fogu:security"
 import * as shell from "fogu:shell"
 import * as signal from "fogu:signal"
 import * as socketio from "fogu:socketio"
+import * as ssh from "fogu:ssh"
 import * as sync from "fogu:sync"
 import * as time from "fogu:time"
 import * as tls from "fogu:tls"
@@ -39,4 +40,4 @@ import * as xml from "fogu:xml"
 import * as yaml from "fogu:yaml"
 import * as zip from "fogu:zip"
 
-export { cli, cron, crypto, csv, events, excel, grpc, html, http, image, io, json, json5, jwt, log, markdown, math, net, password, plot, protobuf, regex, security, shell, signal, socketio, sync, time, tls, toml, types, webrtc, websocket, webview, xml, yaml, zip }
+export { cli, cron, crypto, csv, events, excel, grpc, html, http, image, io, json, json5, jwt, log, markdown, math, net, password, plot, protobuf, regex, security, shell, signal, socketio, ssh, sync, time, tls, toml, types, webrtc, websocket, webview, xml, yaml, zip }

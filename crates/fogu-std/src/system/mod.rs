@@ -5,6 +5,7 @@ pub mod log;
 pub mod process;
 pub mod shell;
 pub mod signal;
+pub mod ssh;
 pub mod zip;
 
 use std::ffi::OsString;
