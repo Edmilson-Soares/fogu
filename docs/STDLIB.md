@@ -654,7 +654,7 @@ There is no `fogu:web`: a web application is an `http.server()`.
 | `web.json` `web.text` `web.html` `web.redirect` | `http.json` `http.text` `http.html` `http.redirect` |
 | `app.listen(address)` | `app.listen(address)`, and `app.listenTls` for HTTPS |
 
-Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, and events from the server. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
+Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, and files in a form. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
 
 ## `fogu:websocket`
 

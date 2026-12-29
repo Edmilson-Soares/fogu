@@ -37,6 +37,7 @@ What the investigators saw in round 1 and did not write as a case. Each one is a
 - An unterminated `"` is told at the last quote of the file, and a missing `}` at its end, without the place where they open.
 - A type error inside a function without types points at its body, and not at the call.
 - 400 early exits (`?`) with owned values make 2.4 MB of IR: it grows with the square.
+- A command of `fogu` whose output is closed early ends with a panic of Rust, such as `fogu build --targets | head -3` ("failed printing to stdout: Broken pipe").
 - Not tried: two builds at once whose outputs have the same name with other extensions (both use `app.o`).
 
 ## Found by an accident
