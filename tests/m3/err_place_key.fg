@@ -1,0 +1,8 @@
+fn main() {
+    const ages = { "ana": 30 }
+    print(ages["ana"])
+    const names = ["ana", "rui"]
+    for name in names {
+        if ages[name] > 40 { print(name) }
+    }
+}

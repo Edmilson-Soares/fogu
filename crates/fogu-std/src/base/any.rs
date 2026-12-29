@@ -123,7 +123,14 @@ fn int(i: i64) -> Any {
 unsafe fn of_text(s: Str, method: &str, args: &Args) -> Option<Any> {
     // what the functions of `base/text.rs` leave there
     let out = || new_text(text::bytes(methods::fogu_text_out()));
-    let parts = |n: i64| new_list(&(0..n).map(|i| new_text(text::bytes(methods::fogu_text_item(i)))).collect::<Vec<_>>());
+    // each text of the list goes to its value
+    let parts = |fill: &dyn Fn(i64)| {
+        let list = list::fogu_list_new(0);
+        fill(list);
+        let all: Vec<Any> = items(list).iter().map(|s| fogu_any_text(*s as Str)).collect();
+        list::fogu_list_free(list);
+        new_list(&all)
+    };
     Some(match method {
         "len" => int(text::fogu_str_len(s)),
         "upper" | "lower" => {
@@ -134,9 +141,9 @@ unsafe fn of_text(s: Str, method: &str, args: &Args) -> Option<Any> {
             methods::fogu_text_trim(s, (method != "trim_end").into(), (method != "trim_start").into());
             out()
         }
-        "split" => parts(methods::fogu_text_split(s, args.text(0))),
-        "lines" => parts(methods::fogu_text_lines(s)),
-        "chars" => parts(methods::fogu_text_chars(s)),
+        "split" => parts(&|to| methods::fogu_text_split(s, args.text(0), to)),
+        "lines" => parts(&|to| methods::fogu_text_lines(s, to)),
+        "chars" => parts(&|to| methods::fogu_text_chars(s, to)),
         "contains" => bool(methods::fogu_text_find(s, args.text(0)) >= 0),
         "starts_with" => bool(methods::fogu_text_starts(s, args.text(0)) != 0),
         "ends_with" => bool(methods::fogu_text_ends(s, args.text(0)) != 0),

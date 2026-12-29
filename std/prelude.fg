@@ -4,12 +4,14 @@
 // Positions are of characters; a negative one counts from the end.
 
 extern fn fogu_text_out(): *u8
-extern fn fogu_text_item(i: int): *u8
 extern fn fogu_text_case(s: str, up: int)
 extern fn fogu_text_trim(s: str, start: int, end: int)
-extern fn fogu_text_split(s: str, by: str): int
-extern fn fogu_text_lines(s: str): int
-extern fn fogu_text_chars(s: str): int
+// Each part goes to the end of the list.
+extern fn fogu_text_split(s: str, by: str, to: u64)
+extern fn fogu_text_lines(s: str, to: u64)
+extern fn fogu_text_chars(s: str, to: u64)
+extern fn fogu_text_walk(s: str, by: str, kind: int, l: u64)
+extern fn fogu_text_next(l: u64): bool
 extern fn fogu_text_find(s: str, part: str): int
 extern fn fogu_text_find_last(s: str, part: str): int
 extern fn fogu_text_starts(s: str, part: str): int
@@ -18,6 +20,7 @@ extern fn fogu_text_replace(s: str, old: str, by: str)
 extern fn fogu_text_repeat(s: str, n: int)
 extern fn fogu_text_slice(s: str, from: int, to: int)
 extern fn fogu_text_pad(s: str, n: int, by: str, start: int)
+extern fn fogu_text_sort(l: u64, kind: int)
 extern fn fogu_bytes_problem(): *u8
 extern fn fogu_bytes_decode(s: str, encoding: str): u64
 extern fn fogu_bytes_text(b: u64, encoding: str): *u8
@@ -38,12 +41,6 @@ extern fn fogu_text_begin()
 extern fn fogu_text_add(s: str)
 
 fn out(): String { unsafe { return String(fogu_text_out()) } }
-
-fn items(n: int): list<String> {
-    let all: list<String> = []
-    unsafe { for i in 0..n { all.push(String(fogu_text_item(i))) } }
-    return all
-}
 
 fn text_upper(s: str): String {
     unsafe { fogu_text_case(s, 1) }
@@ -66,9 +63,30 @@ fn text_trim_end(s: str): String {
     return out()
 }
 // With an empty `by`, the characters.
-fn text_split(s: str, by: str): list<String> { unsafe { return items(fogu_text_split(s, by)) } }
-fn text_lines(s: str): list<String> { unsafe { return items(fogu_text_lines(s)) } }
-fn text_chars(s: str): list<String> { unsafe { return items(fogu_text_chars(s)) } }
+fn text_split(s: str, by: str): list<String> {
+    let all: list<String> = []
+    unsafe { fogu_text_split(s, by, fogu_handle(all)) }
+    return all
+}
+// `for w in s.split(by)` calls these: the list has no elements, and the loop asks for one part after the other.
+fn parts_split(s: str, by: str): list<String> { return parts(s, by, 0) }
+fn parts_lines(s: str): list<String> { return parts(s, "", 1) }
+fn parts_chars(s: str): list<String> { return parts(s, "", 2) }
+fn parts(s: str, by: str, kind: int): list<String> {
+    let all: list<String> = []
+    unsafe { fogu_text_walk(s, by, kind, fogu_handle(all)) }
+    return all
+}
+fn text_lines(s: str): list<String> {
+    let all: list<String> = []
+    unsafe { fogu_text_lines(s, fogu_handle(all)) }
+    return all
+}
+fn text_chars(s: str): list<String> {
+    let all: list<String> = []
+    unsafe { fogu_text_chars(s, fogu_handle(all)) }
+    return all
+}
 fn text_contains(s: str, part: str): bool { unsafe { return fogu_text_find(s, part) >= 0 } }
 fn text_starts_with(s: str, part: str): bool { unsafe { return fogu_text_starts(s, part) != 0 } }
 fn text_ends_with(s: str, part: str): bool { unsafe { return fogu_text_ends(s, part) != 0 } }
@@ -208,47 +226,19 @@ fn list_slice_to(l, from: int, to: int) {
     return all
 }
 
-// A merge sort of the positions: equal elements keep their order, and each one is copied once.
-fn list_sort(l) {
-    let order: list<int> = []
-    let other: list<int> = []
-    const n = len(l)
-    for i in 0..n { order.push(i) other.push(0) }
-    let width = 1
-    while width < n {
-        let from = 0
-        while from < n {
-            const middle = from + width < n ? from + width : n
-            const end = middle + width < n ? middle + width : n
-            let a = from
-            let b = middle
-            for k in from..end {
-                if a < middle && (b >= end || !(l[order[b]] < l[order[a]])) {
-                    other[k] = order[a]
-                    a += 1
-                } else {
-                    other[k] = order[b]
-                    b += 1
-                }
-            }
-            from = end
-        }
-        for k in 0..n { order[k] = other[k] }
-        width *= 2
-    }
-    let all = fogu_list_like(l)
-    for i in order { all.push(fogu_copy(l[i])) }
-    return all
-}
+// Numbers, `char`, durations and text: the runtime orders a copy. The kinds are those of `fogu_text_sort`.
+fn list_sort(l) { return list_sorted(l, 0) }
+fn list_sort_unsigned(l) { return list_sorted(l, 1) }
 // A NaN has no order with the others: they are the last ones.
-fn list_sort_floats(l) {
-    let good = fogu_list_like(l)
-    let odd = fogu_list_like(l)
-    for x in l { if x == x { good.push(x) } else { odd.push(x) } }
-    let all = list_sort(good)
-    for x in odd { all.push(x) }
+fn list_sort_floats(l) { return list_sorted(l, 2) }
+fn list_sort_texts(l) { return list_sorted(l, 3) }
+fn list_sorted(l, kind: int) {
+    let all = fogu_list_like(l)
+    for x in l { all.push(fogu_copy(x)) }
+    unsafe { fogu_text_sort(fogu_handle(all), kind) }
     return all
 }
+// A merge sort of the positions: equal elements keep their order, and each one is copied once.
 fn list_sort_by(l, f) {
     let order: list<int> = []
     let other: list<int> = []

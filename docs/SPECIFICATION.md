@@ -148,7 +148,7 @@ fn total(prices: list<float>): float {
 - An error has a `message` and a `code`, both text: `error("only 7 left", "NO_FUNDS")`. Without a code, `err.code` is `""`. The code is for the program and the message for people: `if err.code == "NOT_FOUND"` still works when the message changes.
 - `print(err)` shows only the message. An error made from the message of another one, `error("reading: " + err.message)`, has no code unless it is given: `error("reading: " + err.message, err.code)`.
 - An error that reaches the end of `main` through `?` ends the program with the message and a second line, `at bank.fg:12`: where `error(...)` was called or, for an error of the library, the `?` in `main`.
-- An index out of range, a division by zero and the like are not errors of this kind: they end the program, also from a task, and do not show the line yet.
+- An index out of range, a division by zero and the like are not errors of this kind: they end the program, also from a task. Arithmetic, conversions, indexes and keys show the line in the same way, `at bank.fg:12`. What fails in the value of an `any`, or in a module of the library, does not show it yet.
 
 ## Concurrency and library
 

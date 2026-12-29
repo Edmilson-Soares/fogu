@@ -252,6 +252,8 @@ mod tests {
         Func {
             name: "h".into(),
             external: false,
+            fallible: false,
+                live: Vec::new(),
             params: vec![Ty::Bool],
             ret: Ty::I32,
             slots: vec![],

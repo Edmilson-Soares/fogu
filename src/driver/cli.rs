@@ -571,6 +571,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     if opts.passes != Passes::NONE {
         let t = std::time::Instant::now();
         report = run_passes(&mut module, &opts.passes)?;
+        crate::driver::check_once(&mut module, &opts.passes, opts.opt)?;
         t_opt = Some(t.elapsed());
     }
     if opts.stats {

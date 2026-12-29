@@ -1,0 +1,8 @@
+fn main() {
+    let l = [1, 2, 3]
+    l[2] = 7
+    print(l[-1])
+    for i in 0..5 {
+        l[i] = i
+    }
+}

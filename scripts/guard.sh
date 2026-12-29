@@ -5,10 +5,10 @@
 here=$(cd "$(dirname "$0")/.." && pwd)
 fogu=${FOGU:-$here/bin/fogu}
 case "$(uname -s)" in
-  Darwin) guard() { DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib "$@"; } ;;
+  Darwin) guard() { FOGU_MALLOC=system DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib "$@"; } ;;
   Linux)
     command -v valgrind >/dev/null || { echo "guard: valgrind is not installed"; exit 2; }
-    guard() { valgrind -q --error-exitcode=97 "$@"; } ;;
+    guard() { FOGU_MALLOC=system valgrind -q --error-exitcode=97 "$@"; } ;;
   *) echo "guard: only on macOS and Linux"; exit 2 ;;
 esac
 [ $# -gt 0 ] || set -- "$here"/tests/m[1-4]/*.fg "$here"/tests/m5/*/main.fg "$here"/tests/any/*.fg "$here"/tests/std/*.fg

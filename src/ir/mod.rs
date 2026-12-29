@@ -21,6 +21,7 @@ pub mod cfg;
 pub mod gvn;
 pub mod sccp;
 pub mod metrics;
+pub mod once;
 pub mod opt;
 pub mod ssa;
 pub mod verify;
@@ -65,6 +66,19 @@ pub enum CmpKind {
     Ge,
 }
 
+impl CmpKind {
+    /// The same question about `b` and `a`.
+    pub fn swapped(self) -> CmpKind {
+        match self {
+            CmpKind::Lt => CmpKind::Gt,
+            CmpKind::Le => CmpKind::Ge,
+            CmpKind::Gt => CmpKind::Lt,
+            CmpKind::Ge => CmpKind::Le,
+            same => same,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrapKind {
     DivByZero,
@@ -107,8 +121,13 @@ pub struct Func {
     pub name: String,
     /// `extern fn`: no blocks.
     pub external: bool,
+    /// It returns `(T, error)`: the generated function gives the error beside its value.
+    pub fallible: bool,
     pub params: Vec<Ty>,
     pub ret: Ty,
+    /// For the parameters that are the address of a value: how many bytes are there for sure. 0, or no entry, for the others.
+    /// After them, the same of what the function gives.
+    pub live: Vec<u32>,
     pub slots: Vec<Ty>,
     pub slot_names: Vec<String>,
     pub ntemps: usize,

@@ -499,6 +499,8 @@ mod tests {
         Func {
             name: name.into(),
             external: false,
+            live: Vec::new(),
+            fallible: false,
             params: params.to_vec(),
             ret: Ty::I32,
             slots: vec![Ty::I32; nslots],
@@ -639,6 +641,8 @@ mod tests {
         let putchar = Func {
             name: "putchar".into(),
             external: true,
+            live: Vec::new(),
+            fallible: false,
             params: vec![Ty::I32],
             ret: Ty::I32,
             slots: vec![],

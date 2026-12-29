@@ -1,0 +1,26 @@
+// a constant is its value in every function, also with others inside and in arithmetic
+const SIZE = 4096
+const HALF = SIZE - 2048
+const ALL = SIZE * HALF + 1
+const LOWEST = -9223372036854775807
+const RATE = 0.25
+const DOWN = -RATE
+const LOUD = true
+const NAME = "fogu"
+const LIST = [SIZE, HALF]
+let changes = SIZE
+
+fn rest(n: int): int { return n % SIZE }
+fn grow() { changes += HALF }
+fn say(): String { return LOUD ? NAME + "!" : String(NAME) }
+
+fn main() {
+    print(rest(9999), HALF, ALL, LOWEST)
+    print(RATE * 2.0, DOWN)
+    print(say(), NAME, len(NAME))
+    grow()
+    print(changes, SIZE)
+    print(LIST, LIST[1])
+    const SIZE = 3
+    print(SIZE, rest(4099))
+}

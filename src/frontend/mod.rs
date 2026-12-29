@@ -41,9 +41,16 @@ pub fn compile_file(src: &str, file: &str, start: Start) -> Result<(ir::Module, 
 
 fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
     let mut sources = modules::Sources::default();
-    let (typed, functions) = analyse(src, file, start, &mut sources, &mut Seen::default()).map_err(|d| sources.render(&d))?;
+    let mut seen = Seen::default();
+    let result = analyse(src, file, start, &mut sources, &mut seen);
+    let (typed, functions) = result.map_err(|first| {
+        let mut more = seen.more.take();
+        more.sort_by_key(|d| d.span.start);
+        more.insert(0, first);
+        sources.render(&more)
+    })?;
     let names = sources.public_names();
-    let module = lower::lower(&typed, &|span| sources.place_in(span, |i| &names[i]));
+    let module = lower::lower(&typed, &sources.places(&names));
     crate::driver::check_ir(&module, "lowering")?;
     Ok((module, functions))
 }
@@ -64,7 +71,12 @@ pub struct Seen {
     /// Each variable where it is used, with its type.
     pub types: std::cell::RefCell<Vec<(String, crate::diag::Span, String)>>,
     modules: Vec<String>,
+    /// The errors of a program besides the first: at most one for each function.
+    pub more: std::cell::RefCell<Vec<crate::diag::Diagnostic>>,
 }
+
+/// How many errors are shown besides the first.
+const ERRORS: usize = 19;
 
 /// The functions at the top level of a file that compiles.
 pub fn function_names(src: &str) -> Vec<String> {
@@ -86,7 +98,13 @@ fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, 
     let program = modules::load(src, file, start, &|name| crate::driver::packages::locate(dir, name), sources)?;
     seen.modules = program.modules.clone();
     let mut typed = check::check(&program, seen)?;
-    unread::check(&typed)?;
-    own::check(&mut typed)?;
+    for found in [unread::check(&typed), own::check(&mut typed)] {
+        let mut found = found.into_iter();
+        let Some(first) = found.next() else { continue };
+        // a function without types is checked for each use, and the error is the same
+        let mut places = std::collections::HashSet::from([first.span]);
+        seen.more.replace(found.filter(|d| places.insert(d.span)).take(ERRORS).collect());
+        return Err(first);
+    }
     Ok((typed, program.functions.len()))
 }

@@ -40,8 +40,8 @@ fn main_accepts(cases: &[&str]) {
 /// The types of the variables of `main`, in order.
 fn types(src: &str) -> String {
     let mut sources = modules::Sources::default();
-    let p = modules::load(src, "t.fg", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
-    let t = check::check(&p, &fogu::frontend::Seen::default()).unwrap_or_else(|d| panic!("{}", sources.render(&d)));
+    let p = modules::load(src, "t.fg", modules::Start::Main, &|name| Err(format!("no package {name}")), &mut sources).unwrap_or_else(|d| panic!("{}", sources.render(&[d])));
+    let t = check::check(&p, &fogu::frontend::Seen::default()).unwrap_or_else(|d| panic!("{}", sources.render(&[d])));
     t.main.locals.iter().map(|(name, ty)| format!("{name}:{}", ty.name())).collect::<Vec<_>>().join(" ")
 }
 
@@ -364,4 +364,25 @@ fn the_first_error_is_the_one_reported() {
     let e = fogu::frontend::compile(&format!("fn main() {{\n    {body}}}"), "t.fg").unwrap_err();
     assert_eq!(e.matches("error: ").count(), 1, "{e}");
     assert!(e.contains("cannot assign to the constant 'a'") && e.contains("t.fg:3:5"), "{e}");
+}
+
+#[test]
+fn each_function_shows_its_first_error() {
+    let places = |src: &str| -> Vec<String> {
+        let shown = fogu::frontend::compile(src, "t.fg").unwrap_err();
+        let found: Vec<String> = shown.lines().filter_map(|l| l.trim_start().strip_prefix("--> t.fg:")).map(String::from).collect();
+        let errors = if found.len() == 1 { "error" } else { "errors" };
+        assert!(shown.ends_with(&format!("aborting due to {} {errors}\n", found.len())), "{shown}");
+        found
+    };
+    // `main` stops at the error of `one`, which is shown once
+    let two = "fn one(x: int): int { return x + a }\nfn two(x: int): int { return x + b }\nfn main() { print(one(1), two(2)) }";
+    assert_eq!(places(two), ["1:34", "2:34"]);
+    // a variable of the top level that was not reached is not an error of who uses it
+    assert_eq!(places("fn late(): int { return total }\nconst wrong: int = true\nconst total = 3\nprint(late(), wrong)"), ["2:20"]);
+    // who calls a function that has an error has none
+    assert_eq!(places("fn low(): int { return true }\nfn high(): int { return low() + 1 }\nfn main() { print(high()) }"), ["1:24"]);
+    // those of ownership too, and a function without types that is checked twice has one
+    let owned = "fn take(l: list<int>) { }\nfn one() { const l = [1] take(l) print(l) }\nfn any(x) { const l = [1] take(l) print(l, x) }\nfn main() { one() any(1) any(2.5) }";
+    assert_eq!(places(owned).len(), 2);
 }

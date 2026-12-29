@@ -699,9 +699,9 @@ fn cannot_convert(v: Any, to: &str) -> ! {
 pub unsafe extern "C" fn fogu_any_convert_int(v: Any) -> i64 {
     match read(v) {
         Value::Int(i) => i,
-        Value::Float(f) => number::fogu_float_to_int(f),
+        Value::Float(f) => number::fogu_float_to_int(f, null()),
         Value::Bool(b) => b.into(),
-        Value::Text(s) => number::fogu_str_to_int(s),
+        Value::Text(s) => number::fogu_str_to_int(s, null()),
         _ => cannot_convert(v, "int"),
     }
 }
@@ -710,7 +710,7 @@ pub unsafe extern "C" fn fogu_any_convert_float(v: Any) -> f64 {
     match read(v) {
         Value::Int(i) => i as f64,
         Value::Float(f) => f,
-        Value::Text(s) => number::fogu_str_to_float(s),
+        Value::Text(s) => number::fogu_str_to_float(s, null()),
         _ => cannot_convert(v, "float"),
     }
 }
@@ -996,9 +996,9 @@ pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
         (Duration(a), Duration(b)) if symbol == '/' => (a as f64, b as f64),
         (Duration(a), Int(b)) if matches!(symbol, '*' | '/') => return make(Duration(whole(symbol, a, b))),
         (Int(a), Duration(b)) if symbol == '*' => return make(Duration(whole(symbol, a, b))),
-        (Duration(a), Float(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a as f64 * b))),
-        (Duration(a), Float(b)) if symbol == '/' => return make(Duration(number::fogu_float_to_int(a as f64 / b))),
-        (Float(a), Duration(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a * b as f64))),
+        (Duration(a), Float(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a as f64 * b, null()))),
+        (Duration(a), Float(b)) if symbol == '/' => return make(Duration(number::fogu_float_to_int(a as f64 / b, null()))),
+        (Float(a), Duration(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a * b as f64, null()))),
         (Text(a), Text(b)) if symbol == '+' => return make(Text(text::fogu_str_concat(a, b))),
         (List(a), List(b)) if symbol == '+' => {
             let all: Vec<Any> = items(a).iter().chain(items(b)).map(|v| retain(*v)).collect();
@@ -1021,7 +1021,7 @@ pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
 
 fn whole(symbol: char, a: i64, b: i64) -> i64 {
     if matches!(symbol, '/' | '%') && b == 0 {
-        fogu_panic(0);
+        fogu_panic(0, null());
     }
     let result = match symbol {
         '+' => a.checked_add(b),
@@ -1029,10 +1029,10 @@ fn whole(symbol: char, a: i64, b: i64) -> i64 {
         '*' => a.checked_mul(b),
         '/' => a.checked_div(b),
         '%' => Some(a.wrapping_rem(b)),
-        _ => Some(number::fogu_ipow(a, b)),
+        _ => Some(number::fogu_ipow(a, b, null())),
     };
     result.unwrap_or_else(|| {
-        fogu_panic(1);
+        fogu_panic(1, null());
         0
     })
 }
@@ -1182,7 +1182,7 @@ pub unsafe extern "C" fn fogu_any_index(v: Any, key: Any) -> Any {
     match (read(v), read(key)) {
         (Value::Map(_), Value::Text(name)) => fogu_any_field(v, name),
         (Value::List(l) | Value::Pair(l), Value::Int(i)) => retain(items(l)[position(i, items(l).len())]),
-        (Value::Bytes(b), Value::Int(i)) => make(Value::Int(bytes::fogu_bytes_get(b, i))),
+        (Value::Bytes(b), Value::Int(i)) => make(Value::Int(bytes::fogu_bytes_get(b, i, null()))),
         (Value::Text(s), Value::Int(i)) => {
             let all: Vec<char> = String::from_utf8_lossy(text::bytes(s)).chars().collect();
             new_text(all[position(i, all.len())].to_string())
@@ -1202,7 +1202,7 @@ pub unsafe extern "C" fn fogu_any_set_index(v: Any, key: Any, x: Any) {
         }
         (Value::Bytes(b), Value::Int(i)) => {
             change(v);
-            bytes::fogu_bytes_set(b, i, fogu_any_to_int(x, 0, 255, c"a byte".as_ptr()));
+            bytes::fogu_bytes_set(b, i, fogu_any_to_int(x, 0, 255, c"a byte".as_ptr()), null());
         }
         (v, key) => die(format!("cannot set an index '{}' of '{}'", key.name(), v.name())),
     }

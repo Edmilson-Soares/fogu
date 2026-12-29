@@ -1,6 +1,6 @@
 //! Numbers: as text, from text, conversions and powers.
 
-use super::output::{fogu_panic, die};
+use super::output::{die_in, fogu_panic};
 use super::text::{bytes, shown, Str};
 use std::ffi::c_char;
 use std::fmt::{self, Display, Write};
@@ -102,13 +102,13 @@ pub fn float(v: f64) -> Digits {
 }
 
 /// `int(text)` and `float(text)` end the program: `parseInt` and `parseFloat` are for text from outside.
-fn cannot_convert(s: &[u8], to: &str) -> ! {
+fn cannot_convert(s: &[u8], to: &str, place: Str) -> ! {
     let instead: &[u8] = match to {
         "int" => b" (parseInt gives an error instead)",
         "float" => b" (parseFloat gives an error instead)",
         _ => b"",
     };
-    die([b"cannot convert '", shown(s, 180), b"' to ", to.as_bytes(), instead].concat())
+    die_in(place, [b"cannot convert '", shown(s, 180), b"' to ", to.as_bytes(), instead].concat())
 }
 
 /// The spaces that C accepts before a number.
@@ -123,15 +123,15 @@ fn parse<T: std::str::FromStr>(s: &[u8]) -> Option<T> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn fogu_str_to_int(s: Str) -> i64 {
+pub unsafe extern "C" fn fogu_str_to_int(s: Str, place: Str) -> i64 {
     let s = bytes(s);
-    parse(after_spaces(s)).unwrap_or_else(|| cannot_convert(s, "int"))
+    parse(after_spaces(s)).unwrap_or_else(|| cannot_convert(s, "int", place))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn fogu_str_to_uint(s: Str) -> i64 {
+pub unsafe extern "C" fn fogu_str_to_uint(s: Str, place: Str) -> i64 {
     let s = bytes(s);
-    parse::<u64>(after_spaces(s)).unwrap_or_else(|| cannot_convert(s, "u64")) as i64
+    parse::<u64>(after_spaces(s)).unwrap_or_else(|| cannot_convert(s, "u64", place)) as i64
 }
 
 extern "C" {
@@ -140,74 +140,74 @@ extern "C" {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn fogu_str_to_float(s: Str) -> f64 {
+pub unsafe extern "C" fn fogu_str_to_float(s: Str, place: Str) -> f64 {
     let mut end = std::ptr::null_mut();
     let v = strtod(s, &mut end);
     if end.cast_const() == s || bytes(end).iter().any(|c| *c != b' ') {
-        cannot_convert(bytes(s), "float");
+        cannot_convert(bytes(s), "float", place);
     }
     v
 }
 
 /// Rounded once, and not first to 64 bits.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_str_to_float32(s: Str) -> f64 {
+pub unsafe extern "C" fn fogu_str_to_float32(s: Str, place: Str) -> f64 {
     let mut end = std::ptr::null_mut();
     let v = strtof(s, &mut end);
     if end.cast_const() == s || bytes(end).iter().any(|c| *c != b' ') {
-        cannot_convert(bytes(s), "float");
+        cannot_convert(bytes(s), "float", place);
     }
     v.into()
 }
 
 #[no_mangle]
-pub extern "C" fn fogu_float_to_int(v: f64) -> i64 {
+pub extern "C" fn fogu_float_to_int(v: f64, place: Str) -> i64 {
     if !(-9223372036854775808.0..9223372036854775808.0).contains(&v) {
-        die("float out of int range");
+        die_in(place, "float out of int range");
     }
     v as i64
 }
 
 #[no_mangle]
-pub extern "C" fn fogu_float_to_uint(v: f64) -> i64 {
+pub extern "C" fn fogu_float_to_uint(v: f64, place: Str) -> i64 {
     if !(v > -1.0 && v < 18446744073709551616.0) {
-        die("float out of u64 range");
+        die_in(place, "float out of u64 range");
     }
     v as u64 as i64
 }
 
 macro_rules! power {
-    ($base:expr, $exponent:expr, $one:expr) => {{
+    ($base:expr, $exponent:expr, $one:expr, $place:expr) => {{
         let (mut base, mut exponent, mut result) = ($base, $exponent, $one);
         while exponent > 0 {
             if exponent & 1 == 1 {
-                result = result.checked_mul(base).unwrap_or_else(|| overflow());
+                result = result.checked_mul(base).unwrap_or_else(|| overflow($place));
             }
             exponent >>= 1;
             if exponent > 0 {
-                base = base.checked_mul(base).unwrap_or_else(|| overflow());
+                base = base.checked_mul(base).unwrap_or_else(|| overflow($place));
             }
         }
         result
     }};
 }
 
-pub fn overflow() -> ! {
-    fogu_panic(1);
+pub fn overflow(place: Str) -> ! {
+    fogu_panic(1, place);
     unreachable!()
 }
 
 #[no_mangle]
-pub extern "C" fn fogu_ipow(base: i64, exponent: i64) -> i64 {
+pub extern "C" fn fogu_ipow(base: i64, exponent: i64, place: Str) -> i64 {
     if exponent < 0 {
-        fogu_panic(2);
+        fogu_panic(2, place);
     }
-    power!(base, exponent, 1i64)
+    power!(base, exponent, 1i64, place)
 }
 
 #[no_mangle]
-pub extern "C" fn fogu_upow(base: i64, exponent: i64) -> i64 {
-    power!(base as u64, exponent as u64, 1u64) as i64
+pub extern "C" fn fogu_upow(base: i64, exponent: i64, place: Str) -> i64 {
+    power!(base as u64, exponent as u64, 1u64, place) as i64
 }
 
 mod c {

@@ -2,13 +2,15 @@
 //! program, like a list. Here 0, which is the `nil` of a `bytes?`, has no bytes.
 
 use super::memory::{drop_value, raw_free, raw_resize, value};
-use super::output::{die, Stream};
+use super::output::{die, die_in, Stream};
 use super::text::{self, Str};
 use crate::buffer::Buffer;
 use crate::per_thread;
 use std::fmt::Write;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
+/// The generated code reads the three fields: see `__fogu_bytes_get` in `src/codegen/helpers.rs`.
+#[repr(C)]
 struct Bytes {
     length: usize,
     capacity: usize,
@@ -65,8 +67,8 @@ pub unsafe fn view_mut<'a>(h: i64) -> &'a mut [u8] {
     std::slice::from_raw_parts_mut((*b).data, (*b).length)
 }
 
-fn byte(v: i64) -> u8 {
-    u8::try_from(v).unwrap_or_else(|_| die(format!("{v} is not a byte (0 to 255)")))
+fn byte(v: i64, place: Str) -> u8 {
+    u8::try_from(v).unwrap_or_else(|_| die_in(place, format!("{v} is not a byte (0 to 255)")))
 }
 
 #[no_mangle]
@@ -89,7 +91,7 @@ pub unsafe extern "C" fn fogu_bytes_from_text(s: Str) -> i64 {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_from_list(list: i64) -> i64 {
-    let data: Vec<u8> = super::list::items(list).iter().map(|v| byte(*v)).collect();
+    let data: Vec<u8> = super::list::items(list).iter().map(|v| byte(*v, null())).collect();
     new(&data)
 }
 #[no_mangle]
@@ -110,28 +112,28 @@ pub unsafe extern "C" fn fogu_bytes_len(h: i64) -> i64 {
     view(h).len() as i64
 }
 
-unsafe fn at<'a>(h: i64, i: i64) -> &'a mut u8 {
+unsafe fn at<'a>(h: i64, i: i64, place: Str) -> &'a mut u8 {
     let all = view_mut(h);
     let length = all.len() as i64;
     let k = if i < 0 { i + length } else { i };
     if k as u64 >= length as u64 {
-        die(format!("index {i} out of bounds (length {length})"));
+        die_in(place, format!("index {i} out of bounds (length {length})"));
     }
     &mut all[k as usize]
 }
 /// Negative indices count from the end.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_bytes_get(h: i64, i: i64) -> i64 {
-    i64::from(*at(h, i))
+pub unsafe extern "C" fn fogu_bytes_get(h: i64, i: i64, place: Str) -> i64 {
+    i64::from(*at(h, i, place))
 }
 #[no_mangle]
-pub unsafe extern "C" fn fogu_bytes_set(h: i64, i: i64, v: i64) {
-    *at(h, i) = byte(v);
+pub unsafe extern "C" fn fogu_bytes_set(h: i64, i: i64, v: i64, place: Str) {
+    *at(h, i, place) = byte(v, place);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_push(h: i64, v: i64) {
-    add(h as *mut Bytes, &[byte(v)]);
+    add(h as *mut Bytes, &[byte(v, null())]);
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_append(h: i64, other: i64) {
@@ -149,7 +151,7 @@ pub unsafe extern "C" fn fogu_bytes_clear(h: i64) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn fogu_bytes_fill(h: i64, v: i64) {
-    view_mut(h).fill(byte(v));
+    view_mut(h).fill(byte(v, null()));
 }
 
 #[no_mangle]

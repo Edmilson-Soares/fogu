@@ -1,0 +1,70 @@
+// every way in which a value and an error leave a function together
+fn half(n: int): (int, error) {
+    if n % 2 != 0 { return nil, error("odd: " + String(n)) }
+    return n / 2, nil
+}
+fn quarter(n: int): (int, error) { return half(half(n)?)?, nil }
+fn name(n: int): (String, error) {
+    if n < 0 { return nil, error("no name") }
+    return "n" + String(n), nil
+}
+fn share(n: int): (float, error) {
+    if n == 0 { return nil, error("by nothing") }
+    return 1.0 / float(n), nil
+}
+fn positive(n: int): (bool, error) {
+    if n < 0 { return nil, error("negative") }
+    return n > 0, nil
+}
+fn apply(f: fn(int): (int, error), n: int): (int, error) { return f(n)?, nil }
+// an error that is not used does not go out with the next result
+fn forgets(n: int): (int, error) {
+    const v, _ = half(n)
+    return v + 1, nil
+}
+fn at(l: &list<int>, i: int): int { return l[i] }
+
+fn main() {
+    for n in [8, 6, 3] {
+        const v, err = quarter(n)
+        if err != nil { print(err) } else { print(v) }
+    }
+    const s, e1 = name(4)
+    print(s)
+    print(e1 == nil)
+    const _, e2 = name(-1)
+    print(e2)
+    const x, e3 = share(4)
+    print(x)
+    print(e3 == nil)
+    const _, e4 = share(0)
+    print(e4)
+    const p, e5 = positive(5)
+    print(p)
+    print(e5 == nil)
+    const by = 3
+    const times = fn(n: int): (int, error) {
+        if n > 9 { return nil, error("too big") }
+        return n * by, nil
+    }
+    const a, e6 = apply(times, 5)
+    print(a)
+    print(e6 == nil)
+    const _, e7 = apply(times, 10)
+    print(e7)
+    const b, e8 = apply(half, 7)
+    print(e8)
+    const c, e9 = forgets(5)
+    print(c)
+    print(e9 == nil)
+    const task = fg half(9)
+    const _, e10 = <-task
+    print(e10)
+    const good = fg half(12)
+    const g, e11 = <-good
+    print(g)
+    print(e11 == nil)
+    const l = [10, 20, 30]
+    print(at(&l, 0) + at(&l, -1))
+    print(at(&l, 2) + at(&l, -3))
+}

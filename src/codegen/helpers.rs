@@ -7,8 +7,8 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
-use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
-use inkwell::{FloatPredicate, IntPredicate};
+use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, InstructionValue, IntValue, MetadataValue, PointerValue};
+use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
 impl<'ctx> LlvmBackend<'ctx> {
     pub(super) fn define_helper(&self, f: &ir::Func, fv: FunctionValue<'ctx>) -> Result<(), String> {
@@ -19,10 +19,22 @@ impl<'ctx> LlvmBackend<'ctx> {
         fv.add_attribute(AttributeLoc::Function, attr);
         b.position_at_end(ctx.append_basic_block(fv, "entry"));
         let arg = |i| fv.get_nth_param(i).expect("helper parameter");
-        let int = |i| arg(i).into_int_value();
-        let flt = |i| arg(i).into_float_value();
         let i64t = ctx.i64_type();
-        let ret = |v: &dyn BasicValue<'ctx>| b.build_return(Some(v)).map(|_| ()).map_err(failed);
+        // an address comes as a pointer (`takes_address`), and goes through here as the number that it is
+        let first = match fv.get_nth_param(0) {
+            Some(BasicValueEnum::PointerValue(p)) if f.params[0] == crate::types::Ty::I64 => Some(b.build_ptr_to_int(p, i64t, "at").map_err(failed)?),
+            _ => None,
+        };
+        let int = |i: u32| first.filter(|_| i == 0).unwrap_or_else(|| arg(i).into_int_value());
+        let flt = |i| arg(i).into_float_value();
+        let gives_address = self.gives_address(f);
+        let ret = |v: &dyn BasicValue<'ctx>| {
+            if gives_address {
+                let p = self.address(v.as_basic_value_enum().into_int_value())?;
+                return b.build_return(Some(&p)).map(|_| ()).map_err(failed);
+            }
+            b.build_return(Some(v)).map(|_| ()).map_err(failed)
+        };
 
         if let Some(n) = f.name.strip_prefix("__fogu_gload.") {
             let g = self.global(n, f.ret);
@@ -35,16 +47,31 @@ impl<'ctx> LlvmBackend<'ctx> {
             b.build_return(None).map_err(failed)?;
             return Ok(());
         }
-        if let Some(code) = f.name.strip_prefix("__fogu_peek.") {
+        if let Some((code, what)) = f.name.strip_prefix("__fogu_peek.").and_then(|n| n.split_once('.')) {
             let addr = self.address(int(0))?;
-            let (t, signed) = self.c_type(code);
+            let (mut t, signed) = self.c_type(code);
+            let (what, size) = what.split_once(':').map_or((what, None), |(what, size)| (what, size.parse::<u64>().ok()));
+            // with 64 bits a handle is the address itself
+            let live = size.filter(|_| self.word_bits == 64);
+            if live.is_some() {
+                t = ctx.ptr_type(Default::default()).into();
+            }
             let v = b.build_load(t, addr, "v").map_err(failed)?;
+            self.tag(v.as_instruction_value(), what);
+            if let (Some(size), Some(i)) = (live, v.as_instruction_value()) {
+                let size = ctx.metadata_node(&[i64t.const_int(size, false).into()]);
+                i.set_metadata(size, ctx.get_kind_id("dereferenceable")).expect("a load takes metadata");
+                i.set_metadata(ctx.metadata_node(&[]), ctx.get_kind_id("nonnull")).expect("a load takes metadata");
+                let eight = ctx.metadata_node(&[i64t.const_int(8, false).into()]);
+                i.set_metadata(eight, ctx.get_kind_id("align")).expect("a load takes metadata");
+                return ret(&b.build_ptr_to_int(v.into_pointer_value(), i64t, "handle").map_err(failed)?);
+            }
             return ret(&self.widen(v, code, signed)?);
         }
-        if let Some(code) = f.name.strip_prefix("__fogu_poke.") {
+        if let Some((code, what)) = f.name.strip_prefix("__fogu_poke.").and_then(|n| n.split_once('.')) {
             let addr = self.address(int(0))?;
             let v = self.narrow(arg(1), code)?;
-            b.build_store(addr, v).map_err(failed)?;
+            self.tag(Some(b.build_store(addr, v).map_err(failed)?), what);
             b.build_return(None).map_err(failed)?;
             return Ok(());
         }
@@ -55,7 +82,7 @@ impl<'ctx> LlvmBackend<'ctx> {
                 n => i64t.const_int(n.parse().map_err(|_| "bad offset".to_string())?, false),
             };
             let bytes = b.build_int_mul(int(1), size, "bytes").map_err(failed)?;
-            return ret(&b.build_int_add(int(0), bytes, "addr").map_err(failed)?);
+            return ret(&self.after(int(0), bytes)?);
         }
         if let Some(target) = f.name.strip_prefix("__fogu_fnaddr.") {
             // the address of a function (a task's entry point)
@@ -176,6 +203,78 @@ impl<'ctx> LlvmBackend<'ctx> {
                 let small = if op == "i2s" { b.build_signed_int_to_float(int(0), ctx.f32_type(), "s") } else { b.build_unsigned_int_to_float(int(0), ctx.f32_type(), "s") };
                 ret(&b.build_float_ext(small.map_err(failed)?, ctx.f64_type(), "d").map_err(failed)?)
             }
+            // as `struct List` of crates/fogu-std/src/runtime/list.rs: length, capacity, items
+            "list_len" => ret(&self.header(int(0), 0)?),
+            "list_at" => {
+                let (list, k) = (int(0), self.inside(fv, int(0), int(1), "fogu_list_at", &[int(0).into(), int(1).into()])?);
+                let bytes = b.build_int_mul(k, i64t.const_int(8, false), "bytes").map_err(failed)?;
+                ret(&self.after(self.header(list, 16)?, bytes)?)
+            }
+            // when `src/ir/once.rs` already knows that the position is inside
+            "list_item" => {
+                let bytes = b.build_int_mul(int(1), i64t.const_int(8, false), "bytes").map_err(failed)?;
+                ret(&self.after(self.header(int(0), 16)?, bytes)?)
+            }
+            "bytes_item" => {
+                let addr = self.address(self.after(self.header(int(0), 16)?, int(1))?)?;
+                let v = b.build_load(ctx.i8_type(), addr, "v").map_err(failed)?;
+                self.tag(v.as_instruction_value(), "byte");
+                ret(&b.build_int_z_extend(v.into_int_value(), i64t, "w").map_err(failed)?)
+            }
+            // the place of a new element: the runtime makes room when there is none
+            "list_grow" => {
+                let list = int(0);
+                let (length, capacity) = (self.header(list, 0)?, self.header(list, 8)?);
+                let room = b.build_int_compare(IntPredicate::SLT, length, capacity, "room").map_err(failed)?;
+                let (full, ok) = (ctx.append_basic_block(fv, "full"), ctx.append_basic_block(fv, "ok"));
+                b.build_conditional_branch(room, ok, full).map_err(failed)?;
+                b.position_at_end(full);
+                let grow = self.module.get_function("fogu_list_grow").unwrap_or_else(|| {
+                    let f = self.module.add_function("fogu_list_grow", i64t.fn_type(&[i64t.into()], false), None);
+                    for name in ["cold", "nounwind"] {
+                        f.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0));
+                    }
+                    f
+                });
+                let addr = b.build_call(grow, &[list.into()], "addr").map_err(failed)?.try_as_basic_value().unwrap_basic();
+                ret(&addr)?;
+                b.position_at_end(ok);
+                let bytes = b.build_int_mul(length, i64t.const_int(8, false), "bytes").map_err(failed)?;
+                let addr = self.after(self.header(list, 16)?, bytes)?;
+                b.build_store(self.address(addr)?, i64t.const_zero()).map_err(failed)?;
+                let more = b.build_int_add(length, i64t.const_int(1, false), "more").map_err(failed)?;
+                self.tag(Some(b.build_store(self.address(list)?, more).map_err(failed)?), "header");
+                ret(&addr)
+            }
+            // as `struct Bytes` of crates/fogu-std/src/runtime/bytes.rs: length, capacity, data
+            "bytes_len" => ret(&self.header(int(0), 0)?),
+            "bytes_get" => {
+                let k = self.inside(fv, int(0), int(1), "fogu_bytes_get", &[int(0).into(), int(1).into()])?;
+                let addr = self.address(self.after(self.header(int(0), 16)?, k)?)?;
+                let v = b.build_load(ctx.i8_type(), addr, "v").map_err(failed)?;
+                self.tag(v.as_instruction_value(), "byte");
+                ret(&b.build_int_z_extend(v.into_int_value(), i64t, "w").map_err(failed)?)
+            }
+            "bytes_set" => {
+                let (h, i, v) = (int(0), int(1), int(2));
+                // the runtime says which of the two is wrong
+                let big = b.build_int_compare(IntPredicate::UGT, v, i64t.const_int(255, false), "big").map_err(failed)?;
+                let i = b.build_select(big, i64t.const_int(i64::MAX as u64, false), i, "i").map_err(failed)?.into_int_value();
+                let k = self.inside(fv, h, i, "fogu_bytes_set", &[h.into(), int(1).into(), v.into()])?;
+                let addr = self.address(self.after(self.header(h, 16)?, k)?)?;
+                let v = b.build_int_truncate(v, ctx.i8_type(), "cut").map_err(failed)?;
+                self.tag(Some(b.build_store(addr, v).map_err(failed)?), "byte");
+                b.build_return(None).map_err(failed)?;
+                Ok(())
+            }
+            // of an index and a value already seen to be right (`ir/once.rs`)
+            "bytes_put" => {
+                let addr = self.address(self.after(self.header(int(0), 16)?, int(1))?)?;
+                let v = b.build_int_truncate(int(2), ctx.i8_type(), "cut").map_err(failed)?;
+                self.tag(Some(b.build_store(addr, v).map_err(failed)?), "byte");
+                b.build_return(None).map_err(failed)?;
+                Ok(())
+            }
             "b2i" => ret(&b.build_int_z_extend(int(0), i64t, "z").map_err(failed)?),
             other => Err(format!("unknown helper __fogu_{other}")),
         }
@@ -202,6 +301,81 @@ impl<'ctx> LlvmBackend<'ctx> {
     /// `size_t`.
     fn word(&self) -> inkwell::types::IntType<'ctx> {
         self.context.custom_width_int_type(std::num::NonZeroU32::new(self.word_bits).expect("a pointer has bits")).expect("32 or 64")
+    }
+
+    /// What memory this instruction uses, for LLVM: a write to one kind is never a write to another. `header` is the
+    /// length and the place of a list or of a `bytes`; the others are what the program keeps, by its type (`kept_as` in
+    /// `src/frontend/lower.rs`), and `contents` may be any of those.
+    pub(super) fn tag(&self, i: Option<InstructionValue<'ctx>>, what: &str) {
+        let ctx = self.context;
+        let node = |name: &str, parent: MetadataValue<'ctx>| {
+            ctx.metadata_node(&[ctx.metadata_string(name).into(), parent.into(), ctx.i64_type().const_zero().into()])
+        };
+        let root = ctx.metadata_node(&[ctx.metadata_string("fogu").into()]);
+        let ty = match what {
+            "header" | "contents" => node(what, root),
+            kind => node(kind, node("contents", root)),
+        };
+        let tag = ctx.metadata_node(&[ty.into(), ty.into(), ctx.i64_type().const_zero().into()]);
+        if let Some(i) = i {
+            i.set_metadata(tag, ctx.get_kind_id("tbaa")).expect("an instruction takes metadata");
+        }
+    }
+
+    /// The word at `offset` of a list or of a `bytes`.
+    fn header(&self, h: IntValue<'ctx>, offset: u64) -> Result<IntValue<'ctx>, String> {
+        let (b, i64t) = (&self.builder, self.context.i64_type());
+        let field = self.after(h, i64t.const_int(offset, false))?;
+        let v = b.build_load(i64t, self.address(field)?, "word").map_err(failed)?;
+        self.tag(v.as_instruction_value(), "header");
+        if let (true, Some(i)) = (offset < 16, v.as_instruction_value()) {
+            // a length and a capacity are not negative
+            let range = self.context.metadata_node(&[i64t.const_zero().into(), i64t.const_int(1 << 63, false).into()]);
+            i.set_metadata(range, self.context.get_kind_id("range")).expect("a load takes metadata");
+        }
+        Ok(v.into_int_value())
+    }
+
+    /// The address `bytes` after another one. With 64 bits LLVM is told that it is a place in the same memory.
+    fn after(&self, address: IntValue<'ctx>, bytes: IntValue<'ctx>) -> Result<IntValue<'ctx>, String> {
+        let (b, ctx) = (&self.builder, self.context);
+        if self.word_bits != 64 {
+            return b.build_int_add(address, bytes, "addr").map_err(failed);
+        }
+        let from = self.address(address)?;
+        let to = unsafe { b.build_gep(ctx.i8_type(), from, &[bytes], "place") }.map_err(failed)?;
+        b.build_ptr_to_int(to, ctx.i64_type(), "addr").map_err(failed)
+    }
+
+    /// The position of `i` in the list or `bytes` `h`: a negative one counts from the end. Outside, `ends`, a function
+    /// of the runtime, looks again and ends the program with its message.
+    fn inside(&self, fv: FunctionValue<'ctx>, h: IntValue<'ctx>, i: IntValue<'ctx>, ends: &str, args: &[BasicMetadataValueEnum<'ctx>]) -> Result<IntValue<'ctx>, String> {
+        let (ctx, b, i64t) = (self.context, &self.builder, self.context.i64_type());
+        let length = self.header(h, 0)?;
+        let negative = b.build_int_compare(IntPredicate::SLT, i, i64t.const_zero(), "neg").map_err(failed)?;
+        let from_end = b.build_int_add(i, length, "end").map_err(failed)?;
+        let k = b.build_select(negative, from_end, i, "k").map_err(failed)?.into_int_value();
+        let out = b.build_int_compare(IntPredicate::UGE, k, length, "out").map_err(failed)?;
+        let (fail, ok) = (ctx.append_basic_block(fv, "fail"), ctx.append_basic_block(fv, "ok"));
+        b.build_conditional_branch(out, fail, ok).map_err(failed)?;
+        b.position_at_end(fail);
+        let place = fv.get_last_param().expect("the place of the check");
+        let args = [args, &[place.into()]].concat();
+        let ends = self.module.get_function(ends).unwrap_or_else(|| {
+            let mut params: Vec<BasicMetadataTypeEnum> = fv.get_type().get_param_types();
+            // the runtime takes the handle as a number
+            params[0] = i64t.into();
+            let t = ctx.void_type().fn_type(&params, false);
+            let f = self.module.add_function(ends, t, None);
+            for name in ["cold", "noreturn", "nounwind"] {
+                f.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0));
+            }
+            f
+        });
+        b.build_call(ends, &args, "").map_err(failed)?;
+        b.build_unreachable().map_err(failed)?;
+        b.position_at_end(ok);
+        Ok(k)
     }
 
     fn address(&self, v: IntValue<'ctx>) -> Result<PointerValue<'ctx>, String> {
@@ -251,6 +425,18 @@ impl<'ctx> LlvmBackend<'ctx> {
             "v" => self.context.void_type().fn_type(&params, false),
             r => self.c_type(r).0.fn_type(&params, false),
         };
+        // an instruction of the processor, or a function of the numbers it receives: the memory stays as it is
+        if let Some(op) = name.strip_prefix("fogu_math_") {
+            if let "sqrt" | "floor" | "ceil" | "trunc" = op {
+                let f64t = self.context.f64_type();
+                let decl = Intrinsic::find(&format!("llvm.{op}")).and_then(|i| i.get_declaration(&self.module, &[f64t.into()]));
+                let decl = decl.ok_or_else(|| format!("missing intrinsic llvm.{op}"))?;
+                let x = fv.get_first_param().ok_or("missing ffi parameter")?;
+                let v = b.build_call(decl, &[x.into()], "v").map_err(failed)?.try_as_basic_value().unwrap_basic();
+                b.build_return(Some(&v)).map_err(failed)?;
+                return Ok(());
+            }
+        }
         let target = match self.module.get_function(name) {
             Some(f) if f.get_type() == ty => f,
             Some(_) => return Err(format!("'{name}' is already used by the runtime with another signature")),
@@ -297,19 +483,25 @@ impl<'ctx> LlvmBackend<'ctx> {
         g.as_pointer_value()
     }
 
-    /// If `bad`, calls `fogu_panic(code)`; continues in a new block.
+    /// If `bad`, calls `fogu_panic(code, place)`, where the place is the last parameter; continues in a new block.
     fn guard(&self, fv: FunctionValue<'ctx>, bad: IntValue<'ctx>, code: u64) -> Result<(), String> {
         let ctx = self.context;
         let b = &self.builder;
         let panic = self.module.get_function("fogu_panic").unwrap_or_else(|| {
-            let t = ctx.void_type().fn_type(&[ctx.i64_type().into()], false);
-            self.module.add_function("fogu_panic", t, None)
+            let t = ctx.void_type().fn_type(&[ctx.i64_type().into(), ctx.ptr_type(AddressSpace::default()).into()], false);
+            let panic = self.module.add_function("fogu_panic", t, None);
+            for name in ["cold", "noreturn", "nounwind"] {
+                let attr = ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0);
+                panic.add_attribute(AttributeLoc::Function, attr);
+            }
+            panic
         });
+        let place = fv.get_last_param().expect("the place of the check");
         let fail = ctx.append_basic_block(fv, "fail");
         let ok = ctx.append_basic_block(fv, "ok");
         b.build_conditional_branch(bad, fail, ok).map_err(failed)?;
         b.position_at_end(fail);
-        b.build_call(panic, &[ctx.i64_type().const_int(code, false).into()], "").map_err(failed)?;
+        b.build_call(panic, &[ctx.i64_type().const_int(code, false).into(), place.into()], "").map_err(failed)?;
         b.build_unreachable().map_err(failed)?;
         b.position_at_end(ok);
         Ok(())

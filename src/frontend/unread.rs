@@ -36,13 +36,15 @@ struct Walk<'a> {
     loops: Vec<Loop>,
 }
 
-pub fn check(p: &TProgram) -> R<()> {
+/// The first error of each function.
+pub fn check(p: &TProgram) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
     for f in p.functions.iter().chain(std::iter::once(&p.main)) {
         if f.locals.iter().any(|l| l.1 == Type::Error) {
-            Walk { f, loops: Vec::new() }.stmts(&f.body, Some(HashMap::new()))?;
+            found.extend(Walk { f, loops: Vec::new() }.stmts(&f.body, Some(HashMap::new())).err());
         }
     }
-    Ok(())
+    found
 }
 
 impl Walk<'_> {

@@ -1,0 +1,11 @@
+fn run(l: &mut list<int>, z: &mut bytes, n: int) {
+    let j = 0  while j <= n { z[j] = 1 j += 2 }
+    print("not here")
+}
+
+fn main() {
+    let l = [1, 2, 3]
+    let z = bytes(4)
+    print("before")
+    run(&mut l, &mut z, 4)
+}

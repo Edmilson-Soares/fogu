@@ -6,6 +6,7 @@
 //! (`fogu_spawn_free`) go to a queue, and whichever core has nothing to do starts them.
 
 use super::memory::{raw, raw_free};
+use super::small;
 use super::output::{fogu_flush, die, Stream};
 use super::system::{self, Bell, Stack};
 use super::text::Str;
@@ -128,6 +129,10 @@ pub struct Core {
     /// may even be below 0: only the sum of all means something). Only this core writes it, other cores read
     /// it (`held`), so it is atomic, but needs no read-modify-write.
     pub held: AtomicIsize,
+    /// The small blocks that this core made.
+    pub heap: small::Heap,
+    /// Do small blocks come from `heap`, and not from `malloc`?
+    pub small: bool,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
     /// Where the text begins that is being made in `line`.
@@ -201,6 +206,8 @@ fn new_core(number: usize) -> *mut Core {
         live: 0,
         made: 0,
         held: AtomicIsize::new(0),
+        heap: small::Heap::new(),
+        small: small::wanted(),
         line: Vec::new(),
         text: 0,
         end: None,
@@ -587,6 +594,12 @@ pub unsafe fn held() -> isize {
         }
     }
     all
+}
+
+/// The bytes of the small blocks, which `malloc` does not know.
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+pub unsafe fn held_small() -> isize {
+    CORES.iter().take(COUNT.load(Acquire).max(1)).map(|c| c.load(Acquire)).filter(|c| !c.is_null()).map(|c| (*c).heap.used()).sum()
 }
 
 /// Those who wait with this key, on any core: it was closed.

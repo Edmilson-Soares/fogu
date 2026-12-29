@@ -567,7 +567,7 @@ fn what_is_compiled_is_what_was_verified() {
     let file = w.dir.path("app/main.fg").display().to_string();
     let mut sources = modules::Sources::default();
     let program = modules::load(src, &file, modules::Start::Main, &|_| Ok(package.clone()), &mut sources);
-    let program = format!("{:?}", program.unwrap_or_else(|d| panic!("{}", sources.render(&d))));
+    let program = format!("{:?}", program.unwrap_or_else(|d| panic!("{}", sources.render(&[d]))));
     assert!(program.contains("original") && !program.contains("changed!"), "the compiler read the folder again: {program}");
     // a process reads a package once, however many files it compiles (`fogu test`): the answer is the first one
     let again = fogu::driver::packages::locate(&w.dir.path("app"), "greet").unwrap();

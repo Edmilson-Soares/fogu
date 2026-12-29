@@ -1,0 +1,101 @@
+// Loops whose checks are made before them: what is at the edge, and what cannot be known before.
+struct Box { items: list<int> size: int }
+
+fn at(l: &list<int>, i: int): int { return l[i] }
+
+fn sum(l: &list<int>, n: int): int {
+    let s = 0
+    for i in 0..n { s += l[i] }
+    return s
+}
+
+fn steps(b: &mut bytes, from: int, by: int): int {
+    let j = from
+    let n = 0
+    while j < b.len() {
+        b[j] = n % 256
+        j += by
+        n += 1
+    }
+    return n
+}
+
+fn turned(l: &mut list<int>, k: int) {
+    let i = 0
+    let j = k
+    while i < j {
+        const t = l[i]
+        l[i] = l[j]
+        l[j] = t
+        i += 1
+        j -= 1
+    }
+}
+
+fn down(l: &list<int>, from: int, to: int): int {
+    let s = 0
+    let r = from
+    while r != to {
+        r -= 1
+        s = s * 2 + l[r]
+    }
+    return s
+}
+
+// the list gets longer while it is read
+fn grows(l: &mut list<int>): int {
+    let i = 0
+    while i < l.len() {
+        if l[i] > 1 { l.push(l[i] / 2) }
+        i += 1
+    }
+    return i
+}
+
+// the last position that a loop reads is that of the last pass, also when it leaves before
+fn first(l: &list<int>, wanted: int, n: int): int {
+    for i in 0..n { if l[i] == wanted { return i } }
+    return -1
+}
+
+fn triangle(n: int): int {
+    let rows: list<list<int>> = []
+    for i in 0..n {
+        let row: list<int> = []
+        for j in 0..i + 1 { row.push(i * j) }
+        rows.push(row)
+    }
+    let s = 0
+    for i in 0..n { for j in 0..i + 1 { s += rows[i][j] * at(&rows[n - 1 - (n - 1 - i)], i - j) } }
+    return s
+}
+
+fn main() {
+    let l = [5, 6, 7, 8, 9]
+    print(sum(&l, 5), sum(&l, 0), sum(&l, -3), sum(&l, 1))
+    let b = bytes(10)
+    print(steps(&mut b, 0, 3), steps(&mut b, 1, 1000000000000), steps(&mut b, 10, 1), b)
+    print(steps(&mut b, -10, 4), b) // from the end, as an index below 0 says
+    turned(&mut l, 4)
+    turned(&mut l, 0)
+    turned(&mut l, -7)
+    turned(&mut l, 1)
+    print(l, down(&l, 5, 0), down(&l, 2, 2))
+    let more = [9]
+    print(grows(&mut more), more)
+    print(first(&l, 9, 5), first(&l, 9, 1000), first(&l, 1, 5), first(&l, 1, 0))
+    print(triangle(0), triangle(1), triangle(7))
+    // the numbers of these loops do not fit in what is checked before: they are checked as they come
+    const far = 4611686018427387904
+    let s = 0
+    for i in far..far + 3 { s = s ^ (i - far + l[i - far]) }
+    let k = far
+    while k > 0 { k = k / 2 s += 1 }
+    print(s)
+    const box: Box = { items: [1, 2, 3], size: 3 }
+    let t = 0
+    for i in 0..box.size { for j in 0..box.size { t += box.items[i] * box.items[(i + j) % 3] } }
+    print(t)
+    for i in 0..3 { l[-1 - i] = i }
+    print(l)
+}

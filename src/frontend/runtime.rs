@@ -26,7 +26,7 @@ symbols!(
     fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_new, fogu_error_code, fogu_error_copy, fogu_error_text, fogu_print_error, fogu_print_to_text, fogu_print_text, fogu_die_error, fogu_die_at,
     fogu_cell_new, fogu_cell_drop, fogu_str_from_ptr,
     fogu_struct_new, fogu_struct_drop, fogu_drop_deep, fogu_copy_deep, fogu_copy_later,
-    fogu_list_new, fogu_list_grow, fogu_list_at, fogu_list_pop, fogu_list_len, fogu_list_free,
+    fogu_list_new, fogu_list_grow, fogu_list_at, fogu_text_sort, fogu_list_pop, fogu_list_len, fogu_list_free,
     fogu_map_new, fogu_map_find, fogu_map_at, fogu_map_put, fogu_map_remove, fogu_map_len,
     fogu_map_key_addr, fogu_map_value_addr, fogu_map_free,
     fogu_bytes_zeros, fogu_bytes_from_text, fogu_bytes_from_list, fogu_bytes_copy, fogu_bytes_free, fogu_bytes_len, fogu_bytes_get,
@@ -112,7 +112,7 @@ symbols!(
     fogu_sync_add, fogu_sync_change, fogu_sync_count, fogu_sync_fail, fogu_sync_give, fogu_sync_size, fogu_sync_start, fogu_sync_take, fogu_sync_wait,
     fogu_sync_worker_begin, fogu_sync_worker_close, fogu_sync_worker_waiting,
     // the methods of text
-    fogu_text_out, fogu_text_item, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_lines,
+    fogu_text_out, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_walk, fogu_text_next, fogu_text_this, fogu_text_lines,
     fogu_text_chars, fogu_text_find, fogu_text_find_last, fogu_text_starts, fogu_text_ends, fogu_text_replace,
     fogu_text_repeat, fogu_text_slice, fogu_text_pad, fogu_text_begin, fogu_text_add,
     fogu_text_parse_int, fogu_text_parse_float, fogu_text_failed,

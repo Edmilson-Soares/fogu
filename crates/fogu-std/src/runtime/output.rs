@@ -162,10 +162,20 @@ pub fn out_of_memory() -> ! {
     die("out of memory")
 }
 
+/// The same, with the place in the source if there is one: the library, and what is in an `any`, have none.
+#[cold]
+pub fn die_in(place: Str, message: impl AsRef<[u8]>) -> ! {
+    let place = if place.is_null() { b"" } else { unsafe { bytes(place) } };
+    if place.is_empty() {
+        die(message)
+    }
+    die([message.as_ref(), b"\n  at ", place].concat())
+}
+
 /// 0 division by zero, 1 overflow, 2 negative exponent
 #[no_mangle]
-pub extern "C" fn fogu_panic(code: i64) {
-    die(match code {
+pub extern "C" fn fogu_panic(code: i64, place: Str) {
+    die_in(place, match code {
         0 => "division by zero",
         1 => "integer overflow",
         3 => "negative number of places in a shift",

@@ -89,15 +89,21 @@ impl Sources {
 
     /// `file:line`.
     pub fn place(&self, span: Span) -> String {
-        self.place_in(span, |i| &self.0[i].path)
-    }
-
-    /// The same, with the name that `name` gives to each file.
-    pub fn place_in<'a>(&'a self, span: Span, name: impl Fn(usize) -> &'a str) -> String {
         let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
         let s = &self.0[i];
         let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
-        format!("{}:{}", name(i), before.iter().filter(|b| **b == b'\n').count() + 1)
+        format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
+    }
+
+    /// The same for who asks for many, with these names of the files: the lines of each file are counted once.
+    pub fn places<'a>(&'a self, names: &'a [String]) -> impl Fn(Span) -> String + 'a {
+        let ends = |s: &Source| s.src.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i).collect();
+        let lines: Vec<Vec<usize>> = self.0.iter().map(ends).collect();
+        move |span| {
+            let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
+            let at = span.start - self.0[i].base.min(span.start);
+            format!("{}:{}", names[i], lines[i].partition_point(|end| *end < at) + 1)
+        }
     }
 
     /// The names of the files that go into the program, for the place of an error. They travel with the
@@ -140,9 +146,13 @@ impl Sources {
         format!("{{\"types\":[{}],\"modules\":[{}]}}", names.join(","), modules.join(","))
     }
 
-    pub fn render(&self, d: &Diagnostic) -> String {
-        let (s, local) = self.localize(d);
-        crate::diag::render_all(&[local], &s.path, &s.src)
+    pub fn render(&self, found: &[Diagnostic]) -> String {
+        let one = |d| {
+            let (s, local) = self.localize(d);
+            local.render(&s.path, &s.src) + "\n"
+        };
+        let errors = if found.len() == 1 { "error" } else { "errors" };
+        found.iter().map(one).collect::<String>() + &format!("aborting due to {} {errors}\n", found.len())
     }
 
     pub fn report(&self, d: &Diagnostic) -> Report {

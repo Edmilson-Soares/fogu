@@ -604,7 +604,7 @@ pub enum TKind {
     Copy(Box<TExpr>),
     Keys(Box<TExpr>),
     Values(Box<TExpr>),
-    /// Key at the given position (for `for`).
+    /// Key at the given position (for `for`), or, of a list, the part of a text where the loop is (`walks`).
     KeyAt(Box<TExpr>, Box<TExpr>),
     /// `nil` of type `error`.
     Nil,
@@ -1150,7 +1150,10 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 (promoted, changed) = (c.promoted, c.changed);
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                c.others(&e);
+                return Err(e);
+            }
         };
         let classes = c.classes(&main.body);
         let next: HashMap<_, _> = c.instances.iter().map(|(k, &i)| (k.clone(), c.functions[i].ret)).collect();
@@ -2334,6 +2337,39 @@ impl<'a> Checker<'a> {
         }
         let (locals, boxed) = (fr.locals, fr.boxed);
         Ok(TFunction { name: "main".into(), params: Vec::new(), ret: Type::Unit, locals, boxed, body })
+    }
+
+    /// After an error, those of the other functions, for who asked for them. Each function is checked as if the first
+    /// one was right, and what depends on that is left out.
+    fn others(&mut self, first: &Diagnostic) {
+        let prog = self.prog;
+        let declared = |s: &Stmt| match &s.kind {
+            StmtKind::Let { name, .. } => self.shared.contains(name) && !self.global_names.contains_key(name),
+            StmtKind::LetPair { value, error, .. } => [value, error].iter().any(|n| self.shared.contains(*n) && !self.global_names.contains_key(*n)),
+            _ => false,
+        };
+        // the top level stopped before a variable that functions use
+        if prog.main.iter().any(declared) {
+            return;
+        }
+        let known = (self.promoted.len(), self.changed.len());
+        let mut found: Vec<Diagnostic> = Vec::new();
+        for (i, f) in prog.functions.iter().enumerate() {
+            if found.len() == super::ERRORS {
+                break;
+            }
+            let types = f.params.iter().map(|p| p.ty.as_ref().and_then(|t| annotation(t, &self.names).ok())).collect::<Option<Vec<_>>>();
+            let Some(types) = types else { continue };
+            self.inside.clear();
+            let Err(e) = self.instantiate(i, types, f.span) else { continue };
+            if (self.promoted.len(), self.changed.len()) != known {
+                return; // it could be right in the next attempt
+            }
+            if e.span != first.span && found.iter().all(|d| d.span != e.span) {
+                found.push(e);
+                self.seen.more.replace(found.clone());
+            }
+        }
     }
 
     /// A value of the type `ty` is where the interface in `needs` is.
@@ -5038,6 +5074,8 @@ impl<'a> Checker<'a> {
         let suffix = match name {
             "sort" if !args.is_empty() => "_by",
             "sort" if elem.is_float() => "_floats",
+            "sort" if elem.is_text() => "_texts",
+            "sort" if matches!(elem, Type::Sized(IntKind::U64 | IntKind::Usize)) => "_unsigned",
             _ => "",
         };
         let function = format!("list_{name}{suffix}$m{module}");
@@ -5148,6 +5186,20 @@ impl<'a> Checker<'a> {
         r
     }
 
+    /// `for w in text.split(",")`: no one else sees the list, and the loop can take the parts one by one. The function
+    /// that prepares it, if there is one for this call.
+    fn walks(&mut self, id: usize, span: Span) -> R<Option<usize>> {
+        let Some(module) = self.prog.prelude else { return Ok(None) };
+        let Some((idx, types)) = self.instances.iter().find(|(_, i)| **i == id).map(|(key, _)| key.clone()) else { return Ok(None) };
+        let function = self.prog.functions.get(idx).and_then(|f| f.name.strip_prefix("text_"));
+        let Some(function) = function.filter(|f| f.ends_with(&format!("$m{module}"))) else { return Ok(None) };
+        let name = format!("parts_{function}");
+        match self.prog.functions.iter().position(|f| f.name == name) {
+            Some(idx) => Ok(Some(self.instantiate(idx, types, span)?.0)),
+            None => Ok(None),
+        }
+    }
+
     /// `for x in g[i]`: each pass reads the list again, but which list it is, is decided once. Each index goes to
     /// a hidden local before the list is checked, so that a `?` in a later one frees the earlier ones.
     fn settle_indices(&mut self, fr: &mut Frame, e: &Expr, out: &mut Vec<TStmt>) -> R<Expr> {
@@ -5247,6 +5299,7 @@ impl<'a> Checker<'a> {
         if l.ty == Type::Any && index.is_none() {
             return self.for_any(fr, var, l, body, span, out);
         }
+        let mut walk = false;
         // of an `any`, lists with what it has now: the values, and the positions or keys
         let mut keys = None;
         if l.ty == Type::Any {
@@ -5261,6 +5314,12 @@ impl<'a> Checker<'a> {
             };
         }
         if !matches!(l.ty, Type::Ref(..)) && !is_place(&l) && l.ty.element().is_some() {
+            if let TKind::Call(f, _) = &mut l.kind {
+                if let Some(walks) = self.walks(*f, span)? {
+                    *f = walks;
+                    walk = true;
+                }
+            }
             l = hold(fr, "$list", l);
         }
         let is_map = matches!(l.ty, Type::Map(..)) || matches!(l.ty, Type::Ref(_, t) if matches!(*t, Type::Map(..)));
@@ -5276,7 +5335,12 @@ impl<'a> Checker<'a> {
         out.push(TStmt::Store(first_len, len.clone()));
         let test = |kind| TExpr { kind, ty: Type::Bool, span };
         let below = |n| test(TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(n)));
-        let cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
+        let mut cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
+        if walk {
+            let next = self.externs.iter().position(|f| f.name == "fogu_text_next").expect("in the prelude");
+            let list = TExpr { kind: TKind::Convert(Box::new(l.clone())), ty: HANDLE, span };
+            cond = test(TKind::Extern(next, vec![list]));
+        }
         let next = int(TKind::Binary(BinOp::Add, Box::new(int(TKind::Load(counter))), Box::new(int(TKind::Int(1)))));
 
         fr.scopes.push(HashMap::new());
@@ -5319,7 +5383,8 @@ impl<'a> Checker<'a> {
         }
         if var != "_" {
             let position = if is_map { at_key } else { int(TKind::Load(counter)) };
-            let at = TExpr { kind: TKind::Index(Box::new(l.clone()), Box::new(position)), ty: elem, span };
+            let kind = if walk { TKind::KeyAt } else { TKind::Index };
+            let at = TExpr { kind: kind(Box::new(l.clone()), Box::new(position)), ty: elem, span };
             // owned elements are viewed, neither copied nor removed
             let item = if elem == Type::String {
                 if global_root(&l) {

@@ -175,7 +175,7 @@ impl FnLower<'_> {
             Type::Union(members) => {
                 let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
                     let slot = l.slot(Ty::I64, "$any");
-                    let tag = l.peek(Type::Int, Value::Param(0));
+                    let tag = l.peek_raw(Value::Param(0));
                     l.switch(tag, members, |l, m| {
                         let at = l.field_addr(Value::Param(0), 1);
                         let v = l.peek(m, at);
@@ -284,13 +284,13 @@ impl FnLower<'_> {
 
     /// A new list with each element as `body` gives it.
     fn elements(&mut self, from: Value, item: Type, to: Type, body: impl FnOnce(&mut FnLower, Value) -> Value) -> Value {
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
         let new = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
         let list = new.clone();
         self.each(from, |l, _, addr| {
             let v = l.peek(item, addr);
             let v = body(l, v);
-            let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+            let addr = l.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
             l.poke(to, addr, v);
         });
         new
@@ -394,7 +394,7 @@ impl FnLower<'_> {
                 let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(3, Ty::I64)]);
                 for (k, v) in [Value::ConstInt(DYNAMIC, Ty::I64), Value::ConstInt(1, Ty::I64), f].into_iter().enumerate() {
                     let addr = self.field_addr(object.clone(), k);
-                    self.poke(Type::Int, addr, v);
+                    self.poke_raw(addr, v);
                 }
                 object
             }
@@ -595,7 +595,7 @@ impl FnLower<'_> {
         let args = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
         for (k, &p) in signature.params.iter().enumerate() {
             let v = self.wrap(p, Value::Param(k + 1));
-            let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![args.clone()]);
+            let addr = self.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![args.clone()]);
             self.poke(Type::Any, addr, v);
         }
         let given = self.rt("fogu_any_call", &[Ty::I64, Ty::I64], Ty::I64, vec![f, args.clone()]);
@@ -645,7 +645,7 @@ impl FnLower<'_> {
         self.generate(SEE, |l| {
             l.if_some(|l| {
                 let at = l.field_addr(Value::Param(0), 0);
-                let number = l.peek(Type::Int, at);
+                let number = l.peek_raw(at);
                 let keepers: Vec<_> = l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| l.holds_any(*t))).collect();
                 for c in keepers {
                     let next = l.when(number.clone(), c.function as i64);
@@ -714,14 +714,14 @@ impl FnLower<'_> {
                 self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);
             }
             Type::Optional(inner) if t.is_boxed_optional() => {
-                let cell = self.peek(Type::Int, at);
+                let cell = self.peek_raw(at);
                 nonzero(self, cell, &mut |l, cell| l.show_inside(*inner, cell));
             }
             Type::Optional(inner) => self.show_inside(*inner, at),
             Type::Union(members) => {
-                let cell = self.peek(Type::Int, at);
+                let cell = self.peek_raw(at);
                 nonzero(self, cell, &mut |l, cell| {
-                    let tag = l.peek(Type::Int, cell.clone());
+                    let tag = l.peek_raw(cell.clone());
                     l.switch(tag, members, |l, m| {
                         let at = l.field_addr(cell.clone(), 1);
                         l.show_inside(m, at);
@@ -729,11 +729,11 @@ impl FnLower<'_> {
                 });
             }
             Type::List(item) | Type::Array(item, _) => {
-                let list = self.peek(Type::Int, at);
+                let list = self.peek_raw(at);
                 nonzero(self, list, &mut |l, list| l.each(list, |l, _, addr| l.show_inside(*item, addr)));
             }
             Type::Map(_, item) => {
-                let map = self.peek(Type::Int, at);
+                let map = self.peek_raw(at);
                 nonzero(self, map, &mut |l, map| {
                     l.count("fogu_map_len", map.clone(), |l, i| {
                         let addr = l.map_value_at(map, i);
@@ -742,7 +742,7 @@ impl FnLower<'_> {
                 });
             }
             Type::Struct(id, _) => {
-                let handle = self.peek(Type::Int, at);
+                let handle = self.peek_raw(at);
                 nonzero(self, handle, &mut |l, handle| {
                     let see = l.struct_see(id, t);
                     l.call_conversion(see, handle);
@@ -750,7 +750,7 @@ impl FnLower<'_> {
             }
             Type::Fn(_) => {
                 self.closure_see();
-                let object = self.peek(Type::Int, at);
+                let object = self.peek_raw(at);
                 let see = self.address(SEE);
                 self.rt("fogu_any_seen_closure", &[Ty::I64, Ty::I64], Ty::Unit, vec![object, see]);
             }

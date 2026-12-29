@@ -103,7 +103,9 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     let file = input.display().to_string();
     let source = std::fs::read_to_string(&input).map_err(|e| format!("{file}: {e}"))?;
     let (mut module, _) = crate::frontend::compile_file(&source, &file, Start::Main)?;
-    run_passes(&mut module, &Passes { opt: true, ssa: true, gvn: false, sccp: false })?;
+    let passes = Passes { opt: true, ssa: true, gvn: false, sccp: false };
+    run_passes(&mut module, &passes)?;
+    super::check_once(&mut module, &passes, options.opt)?;
     std::fs::create_dir_all(&options.folder).map_err(|e| format!("{}: {e}", options.folder.display()))?;
 
     // (what to compile for, the name of the executable)

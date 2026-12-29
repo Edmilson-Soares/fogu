@@ -196,13 +196,23 @@ pub fn run_passes(m: &mut ir::Module, p: &Passes) -> Result<PassReport, String> 
     Ok(r)
 }
 
-/// Generates, verifies and optimises the LLVM module and hands it to the callback.
+/// With `-O2`: the checks of a loop that can be made before it (`src/ir/once.rs`). Needs SSA.
+pub fn check_once(m: &mut ir::Module, p: &Passes, opt: u8) -> Result<(), String> {
+    if opt < 2 || !p.opt || !p.ssa || ir::once::check_once(m) == 0 {
+        return Ok(());
+    }
+    // takes away the loops that are not used any more, and the phi that have one value left
+    ir::opt::optimize(m);
+    check_promoted(m, "fogu-opt (after once)")
+}
+
+/// Generates, verifies and optimises the LLVM module, to run here, and hands it to the callback.
 pub fn with_llvm<R>(
     ir: &ir::Module,
     opt: u8,
     f: impl FnOnce(&Module<'_>, &TargetMachine) -> Result<R, String>,
 ) -> Result<R, String> {
-    with_llvm_for(ir, opt, None, f)
+    with_machine(ir, opt, None, true, f)
 }
 
 /// For another target than the default one of LLVM (`Toolchain::triple`).
@@ -212,10 +222,23 @@ pub fn with_llvm_for<R>(
     triple: Option<&str>,
     f: impl FnOnce(&Module<'_>, &TargetMachine) -> Result<R, String>,
 ) -> Result<R, String> {
+    with_machine(ir, opt, triple, false, f)
+}
+
+fn with_machine<R>(
+    ir: &ir::Module,
+    opt: u8,
+    triple: Option<&str>,
+    here: bool,
+    f: impl FnOnce(&Module<'_>, &TargetMachine) -> Result<R, String>,
+) -> Result<R, String> {
     let ctx = Context::create();
     let machine = llvm::target_machine(opt, triple)?;
-    let backend = LlvmBackend::new(&ctx, "fogu", &machine);
+    let backend = LlvmBackend::new(&ctx, "fogu", &machine, opt);
     backend.lower_module(ir)?;
+    if here && opt > 1 {
+        llvm::for_this_processor(&backend.module);
+    }
     llvm::prepare_module(&backend.module, &machine, opt)?;
     f(&backend.module, &machine)
 }
@@ -252,6 +275,7 @@ pub fn jit_run_full(src: &str, opt: u8, fogu_opt: bool, ssa: bool, gvn: bool) ->
 pub fn jit_run_passes(src: &str, opt: u8, p: &Passes) -> Result<i32, String> {
     let (mut module, _) = crate::frontend::compile(src, "<jit>")?;
     run_passes(&mut module, p)?;
+    check_once(&mut module, p, opt)?;
     with_llvm(&module, opt, |m, _| llvm::jit_main(m, opt))
 }
 

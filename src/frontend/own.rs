@@ -112,7 +112,9 @@ struct Func<'a> {
     loops: Vec<Loop>,
 }
 
-pub fn check(p: &mut TProgram) -> R<()> {
+/// The first error of each function.
+pub fn check(p: &mut TProgram) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
     // reading a global `String` always gives a copy: it is never borrowed
     let volatile: HashSet<usize> = (0..p.globals.len()).filter(|&g| p.globals[g] == Type::String).collect();
@@ -152,9 +154,9 @@ pub fn check(p: &mut TProgram) -> R<()> {
             state: State::default(),
             loops: Vec::new(),
         };
-        c.stmts(&mut f.body)?;
+        found.extend(c.stmts(&mut f.body).err());
     }
-    Ok(())
+    found
 }
 
 impl Func<'_> {
