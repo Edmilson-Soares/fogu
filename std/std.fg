@@ -32,10 +32,11 @@ import * as time from "fogu:time"
 import * as tls from "fogu:tls"
 import * as toml from "fogu:toml"
 import * as types from "fogu:types"
+import * as webrtc from "fogu:webrtc"
 import * as websocket from "fogu:websocket"
 import * as webview from "fogu:webview"
 import * as xml from "fogu:xml"
 import * as yaml from "fogu:yaml"
 import * as zip from "fogu:zip"
 
-export { cli, cron, crypto, csv, events, excel, grpc, html, http, image, io, json, json5, jwt, log, markdown, math, net, password, plot, protobuf, regex, security, shell, signal, socketio, sync, time, tls, toml, types, websocket, webview, xml, yaml, zip }
+export { cli, cron, crypto, csv, events, excel, grpc, html, http, image, io, json, json5, jwt, log, markdown, math, net, password, plot, protobuf, regex, security, shell, signal, socketio, sync, time, tls, toml, types, webrtc, websocket, webview, xml, yaml, zip }

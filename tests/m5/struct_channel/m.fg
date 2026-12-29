@@ -1,0 +1,13 @@
+// A struct with the name of the channel of `fogu:sync`: they are not the same.
+export struct Channel {
+    label: String = ""
+    count: int = 1
+
+    double(): int { return self.count * 2 }
+}
+
+export fn made(label: str): (Channel, error) {
+    let c = new Channel()
+    c.label = String(label)
+    return c, nil
+}

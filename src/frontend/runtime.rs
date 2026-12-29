@@ -87,6 +87,7 @@ symbols!(
     fogu_excel_make, fogu_excel_read, fogu_excel_sheets,
     fogu_image_change, fogu_image_clear, fogu_image_color, fogu_image_create, fogu_image_data, fogu_image_decode, fogu_image_draw, fogu_image_encode, fogu_image_frame, fogu_image_frames, fogu_image_gif, fogu_image_height, fogu_image_info, fogu_image_measure, fogu_image_next, fogu_image_paste, fogu_image_pixels, fogu_image_point, fogu_image_svg, fogu_image_text, fogu_image_width,
     fogu_plot_svg, fogu_plot_tick,
+    fogu_webrtc_accept, fogu_webrtc_answer, fogu_webrtc_candidate, fogu_webrtc_candidates, fogu_webrtc_channel, fogu_webrtc_client, fogu_webrtc_close, fogu_webrtc_code, fogu_webrtc_data, fogu_webrtc_end, fogu_webrtc_is_open, fogu_webrtc_next, fogu_webrtc_offer, fogu_webrtc_open, fogu_webrtc_problem, fogu_webrtc_ready, fogu_webrtc_send, fogu_webrtc_state, fogu_webrtc_take, fogu_webrtc_text, fogu_webrtc_wait, fogu_webrtc_why,
     fogu_zip_data, fogu_zip_file, fogu_zip_gunzip, fogu_zip_gzip, fogu_zip_list, fogu_zip_name, fogu_zip_put, fogu_zip_read, fogu_zip_tar, fogu_zip_untar, fogu_zip_unzip, fogu_zip_write,
     fogu_shell_code, fogu_shell_env, fogu_shell_quote, fogu_shell_run, fogu_shell_text, fogu_shell_which,
     fogu_html_check, fogu_html_children, fogu_html_element, fogu_html_escape, fogu_html_found, fogu_html_out, fogu_html_parent, fogu_html_part, fogu_html_problem, fogu_html_render,

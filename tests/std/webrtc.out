@@ -1,0 +1,30 @@
+new 1 true
+error: webrtc: an offer has one channel or more: `channel` comes before `offer`
+chat false
+true true
+true
+error: webrtc: this peer has no offer that waits for an answer
+connected connected true
+chat before
+true true
+olá
+bytes 00ff10
+error: webrtc: a message cannot be empty
+error: webrtc: timed out true
+true
+error: webrtc: a message has at most 262144 bytes, and this one has 262145
+400 nil
+late quick
+error: webrtc: a channel has `retransmits` or `lifetime`, and not both
+last (end) false
+error: webrtc: the channel is closed
+connected
+bye (end) closed
+true
+error: webrtc: the peer is closed
+true
+echo one echo two
+400
+back
+there
+error: webrtc: nobody answered in the room true

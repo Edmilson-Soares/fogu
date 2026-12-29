@@ -66,6 +66,9 @@ rust_xlsxwriter = "0.102"
 ab_glyph = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 resvg = "0.48"
+# fogu:webrtc, without the cryptography that they choose, which is in C: network/webrtc_crypto.rs
+dimpl = { version = "0.9", default-features = false, features = ["rust-crypto"] }
+str0m = { version = "0.25", default-features = false }
 
 [lints.rust]
 # scripts/tsan.sh: the runtime with the race detector

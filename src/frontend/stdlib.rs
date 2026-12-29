@@ -37,6 +37,7 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:types", source: include_str!("../../std/types.fg"), prefix: "fogu_types_" },
     Module { name: "fogu:socketio", source: include_str!("../../std/socketio.fg"), prefix: "fogu_socketio_" },
     Module { name: "fogu:webview", source: include_str!("../../std/webview.fg"), prefix: "fogu_webview_" },
+    Module { name: "fogu:webrtc", source: include_str!("../../std/webrtc.fg"), prefix: "fogu_webrtc_" },
     Module { name: "fogu:zip", source: include_str!("../../std/zip.fg"), prefix: "fogu_zip_" },
     Module { name: "fogu:cron", source: include_str!("../../std/cron.fg"), prefix: "fogu_cron_" },
     Module { name: "fogu:security", source: include_str!("../../std/security.fg"), prefix: "fogu_security_" },

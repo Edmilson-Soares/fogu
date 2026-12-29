@@ -94,8 +94,8 @@ mod system {
     pub use libc::{poll, pollfd, POLLIN, POLLOUT};
     pub type Count = libc::nfds_t;
     pub type Handle = std::os::fd::RawFd;
-    pub fn handle(s: &socket2::Socket) -> i64 {
-        std::os::fd::AsRawFd::as_raw_fd(s).into()
+    pub fn handle(s: &impl std::os::fd::AsRawFd) -> i64 {
+        s.as_raw_fd().into()
     }
 }
 #[cfg(windows)]
@@ -115,13 +115,14 @@ mod system {
         #[link_name = "WSAPoll"]
         pub fn poll(items: *mut pollfd, count: Count, ms: i32) -> i32;
     }
-    pub fn handle(s: &socket2::Socket) -> i64 {
-        std::os::windows::io::AsRawSocket::as_raw_socket(s) as i64
+    pub fn handle(s: &impl std::os::windows::io::AsRawSocket) -> i64 {
+        s.as_raw_socket() as i64
     }
 }
-use system::{handle, pollfd};
+pub(super) use system::handle;
+use system::pollfd;
 
-fn poll(items: &mut [Poll], time: Option<Duration>) {
+pub(super) fn poll(items: &mut [Poll], time: Option<Duration>) {
     per_thread! { static ASKED: Vec<pollfd> = Vec::new(); }
     let asked = unsafe { ASKED.get() };
     asked.clear();

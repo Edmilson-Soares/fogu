@@ -1,0 +1,166 @@
+import * as http from "fogu:http"
+import * as webrtc from "fogu:webrtc"
+
+fn here(): webrtc.Options {
+    let o = new webrtc.Options()
+    o.hosts = ["127.0.0.1"]
+    return o
+}
+
+fn there(): webrtc.ConnectOptions {
+    let o = new webrtc.ConnectOptions()
+    o.peer = here()
+    return o
+}
+
+fn words(c: &webrtc.Channel): (String, error) {
+    const m = c.next(5000)?
+    if m == nil { return "(end)", nil }
+    return m.binary ? "bytes " + m.data.hex() : String(m.text), nil
+}
+
+fn alone() {
+    const a = webrtc.peer(here())?
+    const b = webrtc.peer(here())?
+    print(a.state(), a.candidates().len(), a.candidates()[0].contains("typ host"))
+    const _, e1 = a.offer()
+    print(e1)
+    const c = a.channel("chat")?
+    print(c.label, c.isOpen())
+    c.send("before")?
+    const offer = a.offer()?
+    print(offer.contains("m=application"), offer.contains("a=candidate"))
+    const _, e2 = b.answer("nothing")
+    print(e2 != nil)
+    const answer = b.answer(offer)?
+    const _, e3 = b.take(answer)
+    print(e3)
+    a.take(answer)?
+    a.wait(5000)?
+    b.wait(5000)?
+    print(a.state(), b.state(), a.problem() == "")
+
+    const d = b.accept(5000)?
+    print(d.label, words(&d)?)
+    c.ready(5000)?
+    print(c.isOpen(), d.isOpen())
+    d.send("olá")?
+    print(words(&c)?)
+    const three = bytes("00ff10", "hex")?
+    c.sendBytes(&three)?
+    print(words(&d)?)
+    const _, e9 = c.send("")
+    print(e9)
+    const _, late = d.next(50)
+    print(late, late != nil && late.code == "TIMED_OUT")
+
+    // the largest one, and one more
+    const big = "y".repeat(262144)
+    c.send(big)?
+    const got = d.next(5000)?
+    print(got != nil && got.text == big)
+    const _, e4 = c.send(big + "y")
+    print(e4)
+
+    // many, from a task, and in order: who sends waits when there are too many
+    const sender = fg many(c.share())
+    let good = 0
+    for i in 0..400 {
+        const m = d.next(10000)?
+        if m != nil && m.text.starts_with(String(i) + " ") && m.text.len() > 20000 { good += 1 }
+    }
+    const _, unsent = <-sender
+    print(good, unsent)
+
+    // a channel after they are connected, from the other side and without order
+    const e = b.channel("late", { ordered: false, retransmits: 0 })?
+    e.ready(5000)?
+    e.send("quick")?
+    const f = a.accept(5000)?
+    print(f.label, words(&f)?)
+    const _, e5 = b.channel("x", { retransmits: 1, lifetime: 1 })
+    print(e5)
+
+    // the end of a channel, after what was sent
+    d.send("last")?
+    d.close()
+    print(words(&c)?, words(&c)?, c.isOpen())
+    const _, e6 = c.send("x")
+    print(e6)
+    print(a.state())
+    // and of the peer: what was sent arrives
+    e.send("bye")?
+    b.close()
+    print(words(&f)?, words(&f)?, b.state())
+    const _, e7 = a.wait()
+    print(e7 != nil && e7.code == "CLOSED")
+    const _, e8 = b.channel("x")
+    print(e8)
+    a.close()
+    a.close()
+    return nil, nil
+}
+
+fn many(c: webrtc.Channel) {
+    for i in 0..400 { c.send(String(i) + " " + "z".repeat(20000))? }
+    return nil, nil
+}
+
+fn echo(c: &webrtc.Channel): error {
+    while true {
+        const m = c.next(5000)?
+        if m == nil { break }
+        c.send("echo " + m.text)?
+    }
+    return nil
+}
+
+fn wait(url: String, room: String, out: chan<String>) {
+    const c, bad = webrtc.connect(url, room, there())
+    if bad != nil {
+        out <- String(bad.message)
+        return
+    }
+    const m, _ = c.next(5000)
+    const _, _ = c.send("back")
+    out <- m != nil ? String(m.text) : "nothing"
+    c.peer().close()
+}
+
+fn together() {
+    const app = http.server()
+    webrtc.signaling(&app, "/rtc")
+    webrtc.serve(&app, "/call", echo, here())
+    app.listen("127.0.0.1:0")?
+    const at = app.addr()
+    print(http.get("http://" + at + "/rtc/client.js")?.body.contains("FoguRTC"))
+
+    const c = webrtc.connectHttp("http://" + at + "/call", there())?
+    c.send("one")?
+    c.send("two")?
+    print(words(&c)?, words(&c)?)
+    c.peer().close()
+    let wrong = http.request("POST", "http://" + at + "/call")
+    wrong.body = "nothing"
+    print(http.send(wrong)?.status)
+
+    const out = chan<String>(2)
+    fg wait("ws://" + at + "/rtc", "a room", out)
+    const d = webrtc.connect("ws://" + at + "/rtc", "a room", there())?
+    d.send("there")?
+    print(words(&d)?)
+    print(<-out)
+    d.peer().close()
+
+    let o = there()
+    o.wait = 50
+    const _, nobody = webrtc.connect("ws://" + at + "/rtc", "empty", o)
+    print(nobody, nobody != nil && nobody.code == "TIMED_OUT")
+    app.close()
+    return nil, nil
+}
+
+fn main() {
+    alone()?
+    together()?
+}

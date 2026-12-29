@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `sync` `time` `tls` `toml` `types` `websocket` `webview` `xml` `yaml` `zip` |
+| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `sync` `time` `tls` `toml` `types` `webrtc` `websocket` `webview` `xml` `yaml` `zip` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -32,7 +32,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:cli` | the newest one, with no use yet outside its tests. No prompts, colours, bars or tables, no list of accepted values, no values from the environment | functions are added |
 | `fogu:crypto` `fogu:password` `fogu:jwt` | new, but for `randomBytes`. No agreement of keys, no streams: what is encrypted is all in memory | — |
 | `fogu:csv` `fogu:log` | new | functions are added |
-| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:zip` `fogu:excel` `fogu:image` `fogu:plot` `fogu:types` `fogu:socketio` `fogu:webview` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
+| `fogu:cron` `fogu:toml` `fogu:json5` `fogu:yaml` `fogu:xml` `fogu:markdown` `fogu:html` `fogu:shell` `fogu:security` `fogu:zip` `fogu:excel` `fogu:image` `fogu:plot` `fogu:types` `fogu:socketio` `fogu:webview` `fogu:webrtc` `fogu:regex` `fogu:events` `fogu:sync` | new | functions are added |
 | `fogu:fs` `fogu:path` | permissions of files, watching a folder, reading a file in parts | functions are added |
 | `fogu:process` `fogu:system` | talking to a program while it runs: its output comes at its end | functions are added |
 | `fogu:websocket` `fogu:protobuf` `fogu:grpc` | new, with no use yet outside their tests ([what is missing](#fogugrpc)) | functions are added |
@@ -1528,6 +1528,85 @@ fn main() {
 - While it runs, the browser listens to commands on a port of `127.0.0.1`: another program of the same machine that finds the port can drive it.
 - As root on Linux, as in many containers, Chrome only starts with `args: ["--no-sandbox"]`, which takes away its protection from the pages: only for pages of the program.
 - One task uses a page at a time. It is a tool to read and test pages, and not a window for an application.
+
+## `fogu:webrtc`
+
+Channels of data straight between two programs, or a program and a browser, also when each one is behind a router. There is no sound nor image. The two sides first have to exchange a description, by any way that they have; two ways are here: a room in a WebSocket, and a request of HTTP.
+
+```ts
+import * as webrtc from "fogu:webrtc"
+
+fn main() {
+    const a = webrtc.peer()?
+    const b = webrtc.peer()?
+    const chat = a.channel("chat")?
+    a.take(b.answer(a.offer()?)?)?      // each description goes to the other side
+    const other = b.accept(5000)?
+    chat.send("hello")?
+    const m = other.next(5000)?
+    if m != nil { print(other.label, m.text) }
+    a.close()
+    b.close()
+}
+```
+
+With a server between them, and a browser:
+
+```ts
+import * as http from "fogu:http"
+import * as signal from "fogu:signal"
+import * as webrtc from "fogu:webrtc"
+
+fn echo(c: &webrtc.Channel): error {
+    while true {
+        const m = c.next()?
+        if m == nil { break }
+        c.send("echo: " + m.text)?
+    }
+    return nil
+}
+
+fn main() {
+    const app = http.server()
+    webrtc.signaling(&app, "/rtc")          // rooms, and /rtc/client.js
+    webrtc.serve(&app, "/call", echo)       // each POST with an offer has a channel with `echo`
+    app.listen("127.0.0.1:8080")?
+    signal.wait()
+}
+```
+
+```html
+<script src="/rtc/client.js"></script>
+<script type="module">
+    const call = await FoguRTC.connectHttp("/call")         // or FoguRTC.connect("/rtc", "room")
+    call.channel.onmessage = e => console.log(e.data)
+    call.send("hello")
+</script>
+```
+
+| Function | What it does |
+|---|---|
+| `webrtc.peer(options?)` | `(Peer, error)`. `options`: `hosts` (its own addresses), `port` (of UDP), `stun` (servers that say what address the internet sees), `patience` (15000 ms that a connection may be lost for) |
+| `peer.channel(label, options?)` | `(Channel, error)`: a new channel, before or after the two are connected. `options`: `ordered` (true), `retransmits` or `lifetime` (for messages that may be lost), `protocol` |
+| `peer.accept(ms?)` | `(Channel, error)`: the next one that the other side opened |
+| `peer.offer()` `peer.answer(offer)` `peer.take(answer)` | who calls makes an offer, the other one answers it, and the answer comes back |
+| `peer.candidate(text)` | another address of the other side |
+| `peer.wait(ms?)` `peer.state()` `peer.problem()` | until they are connected; `new`, `connecting`, `connected`, `disconnected` or `closed`; why it ended |
+| `peer.close()` | waits up to 2 s for what was sent to arrive, and ends |
+| `channel.send(text)` `sendBytes` `sendJson` | from 1 byte to 256 KiB; waits while 1 MiB has not arrived. An empty message is an error, but one from a browser arrives |
+| `channel.next(ms?)` | `(Message?, error)`, as in `fogu:websocket`; `nil` at the end |
+| `channel.ready(ms?)` `channel.isOpen()` `channel.close()` `channel.peer()` | until the other side has it; whether it does; ends it after what was sent; its peer |
+| `webrtc.signaling(app, path, options?)` | rooms in a WebSocket. `options.origins` as in `websocket.upgrade` |
+| `webrtc.connect(url, room, options?)` | `(Channel, error)`: with the other one that goes to the same room |
+| `webrtc.serve(app, path, call, options?)` `webrtc.connectHttp(url, options?)` | the same with a POST: `call` receives the channel in a task, and the peer ends with it |
+| `webrtc.client()` | the JavaScript for the browser |
+
+- **Every peer has to be closed**: it goes on until then, also when nothing in the program has it. `connect` and `connectHttp` give a channel, and `channel.peer().close()` ends all of it.
+- With no `stun`, only two sides that reach each other's addresses connect: the same machine, the same network, or one with a public address. A server of STUN sees the address of who asks, so none is used unless the program says which.
+- There is no TURN: two sides behind routers that change the port for each destination do not connect.
+- The channels are encrypted, and each description has the print of its side. **So who carries the descriptions can put itself in the middle**: `signaling` and `serve` belong behind HTTPS, and a room has no password. Who may enter one is for the program to check before.
+- What arrives and is not read is kept, up to 64 MiB for each peer; with more, the peer ends. A peer has at most 1024 channels.
+- `Peer` and `Channel` only have a number: `share()` gives the same one to another task.
 
 ## `fogu:regex`
 
