@@ -2,6 +2,7 @@
 """Checks the cases of this folder, and skips what was already validated with the same bytes.
 
 usage: check.py --fogu /path/to/fogu [--force] [--show] [area | area/case]...
+       check.py --fogu /path/to/fogu --limits                  every case, and writes LIMITS.md with what each one gave
        check.py --judge confirmed|rejected|holds area/case     the conclusion was reviewed: it gets an identifier
        check.py --state                                        what was reviewed, and what changed since then
 exit code: 0 every property holds (--state: every review is current), 1 not so, 2 a case could not be run
@@ -155,6 +156,26 @@ def state():
     return 1 if bad else 0
 
 
+def limits(now, compiler):
+    """LIMITS.md: every case by what it gave now, and by what the review said."""
+    reviews = read(REVIEWS)
+    rows = {"open": [], "solved": [], "kept": [], "unknown": []}
+    for name, holds in now.items():
+        case = json.loads((ROOT / "cases" / name / "case.json").read_text())
+        r = reviews.get(name, {})
+        where = "unknown" if holds is None or not r else "open" if not holds else "solved" if r["verdict"] == "confirmed" else "kept"
+        rows[where].append((sorted(LEVELS).index(case["level"]), f"| {r.get('id', '-')} | {case['level']} | [{name}](cases/{name}/limit.md) | {case['title']} |"))
+    parts = [("open", "Open", "What is right is not so yet. `blocker` is what keeps a version from being published."),
+             ("solved", "Solved", "They were true of 0.9.2, and the case shows that they are not any more."),
+             ("kept", "Promises that hold", "Nothing was wrong: the case is there so that it stays so."),
+             ("unknown", "Without a conclusion", "They were not reviewed, or could not be run here.")]
+    out = f"# Limits\n\nWritten by `check.py --limits` on {time.strftime('%Y-%m-%d')}, {platform.system()} {platform.machine()}, with a compiler that says `{compiler}`; it is not edited by hand. Each title says what is **right**.\n"
+    for key, title, about in parts:
+        if rows[key]:
+            out += f"\n## {title} ({len(rows[key])})\n\n{about}\n\n| | level | case | what is right |\n|---|---|---|---|\n" + "\n".join(row for _, row in sorted(rows[key])) + "\n"
+    return out
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--fogu", type=Path)
@@ -162,6 +183,7 @@ def main():
     a.add_argument("--show", action="store_true", help="what each run gave")
     a.add_argument("--judge", choices=["confirmed", "rejected", "holds"])
     a.add_argument("--state", action="store_true")
+    a.add_argument("--limits", action="store_true", help="writes LIMITS.md; with every case")
     a.add_argument("only", nargs="*")
     a = a.parse_args()
     if a.state:
@@ -170,6 +192,9 @@ def main():
         for name in a.only:
             judge(name.strip("/"), a.judge)
         return 0
+    if a.limits and a.only:
+        sys.exit("--limits is about every case")
+    now = {}                                         # does it hold? None if it could not be run
     fogu = a.fogu.resolve()
     compiler = sha(fogu.read_bytes())
     outside = sha(version("rustc"), version("cc"), platform.platform(), Path(__file__).read_bytes())
@@ -182,6 +207,7 @@ def main():
         files = sha(outside, *bytes_of(folder, ["limit.md"]))
         quick = sha("compiler", files, compiler)
         ledger = read(LEDGER)
+        now[name] = True
         if quick in ledger and not a.force:
             count["skipped"] += 1
             print(f"SKIPPED {name}: validated on {ledger[quick]['date']}, the same compiler")
@@ -206,10 +232,12 @@ def main():
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         except Exception as why:
+            now[name] = None
             count["broken"] += 1
             print(f"BROKEN  {name}: {type(why).__name__}: {why}")
             continue
         bad = [p for p, holds in results if not holds]
+        now[name] = not bad
         print(f"{'FAILS  ' if bad else 'HOLDS  '} {name} [{case['level']}]: {case['title']}")
         for p in bad:
             print(f"          not true: {p}")
@@ -222,6 +250,8 @@ def main():
             entry = {"case": name, "date": time.strftime("%Y-%m-%d"), "fogu": version(str(fogu)).strip()}
             for k in filter(None, (quick, exact)):
                 keep(LEDGER, k, entry)
+    if a.limits:
+        (ROOT / "LIMITS.md").write_text(limits(now, version(str(fogu)).strip()))
     print(", ".join(f"{k} {v}" for k, v in count.items()))
     return 2 if count["broken"] else 1 if count["fails"] else 0
 

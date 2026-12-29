@@ -21,6 +21,6 @@
   "properties": [
     "price_rust.out == 'd b c a\\n' and nan_rust.out == '0 0\\n'",
     "nan.out == nan_rust.out",
-    "price.out == price_rust.out or (price.code != 0 and 'use int(' not in price.err)"
+    "price.out == price_rust.out"
   ]
 }

@@ -2,11 +2,16 @@
 
 Each limit is a case that a program checks, with the same thing in Rust and C beside it. An opinion is not a result.
 
+- [LIMITS.md](LIMITS.md): what was found, what is solved and what is open.
+- [COMPARISON.md](COMPARISON.md): architecture, memory, concurrency, compilation and libraries beside Rust and C.
+- [SEEN.md](SEEN.md): seen, and not a case yet.
+
 ```
 python3 check.py --fogu /path/to/fogu            every case; what was validated is skipped
 python3 check.py --fogu /path/to/fogu errors     one area, or area/case
 python3 check.py --fogu ... --show area/case     what each run gave
 python3 check.py --fogu ... --force              also what was validated
+python3 check.py --fogu ... --limits             every case, and writes LIMITS.md
 python3 check.py --judge confirmed area/case     after the review: gives it an identifier
 python3 check.py --state                         which conclusions are current
 ```
@@ -46,10 +51,10 @@ A hash proves that the contents are the same. It does not prove that the propert
 1. **Understand** what the documents promise.
 2. **Imagine** how that promise could break.
 3. **Run** it: a case for each one that breaks, and for a promise worth keeping.
-4. **Judge**: someone else tries to show that the case is wrong. Only then does it enter `LIMITS.md`.
+4. **Judge**: someone else tries to show that the case is wrong. Only then does it have a place in `LIMITS.md`.
 
 The rounds repeat, and stop when one ends with no new limit confirmed.
 
 ## Who does what
 
-One investigator for each area, so that no two look at the same thing; a reviewer who did not write the case; and one coordinator, who gives the identifiers, joins what is repeated and writes `LIMITS.md`. Investigators do not change Fôgu. What is corrected, and in which version, is decided after the review.
+One investigator for each area, so that no two look at the same thing; a reviewer who did not write the case; and one coordinator, who gives the identifiers and joins what is repeated. Investigators do not change Fôgu. What is corrected, and in which version, is decided after the review.

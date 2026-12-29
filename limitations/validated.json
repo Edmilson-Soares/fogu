@@ -24,6 +24,11 @@
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
+ "0d0d734230c7f72ecc1250b95acd648dbb2aad7569fa6d2bca2e4d3619619766": {
+  "case": "values/round-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
  "0f5cdab7895e98f5f91dd442286b4531484f418e2034ab8d40418753c7cf6896": {
   "case": "tasks/wait-with-free-cores",
   "date": "2026-12-29",
@@ -31,6 +36,11 @@
  },
  "10a002039c9e8bcd4d7a0769ca451ae331af69945aa07c6435b10843e75757b1": {
   "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "10c4a133b2a5ba8445deb445cf864f757aa6e577d5b5db0f0854d3d33bf9d2cc": {
+  "case": "values/map-walk",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
@@ -64,6 +74,11 @@
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
+ "1fefcdb97d771b37fec79b0fadf35bcc00c8e47ab8bdf90db86c3a681af8906a": {
+  "case": "diagnostics/native-stack-overflow",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
  "2367f1fd166041a6067e7c3ef1dc8b01af092859175502f14eeea069c72a9475": {
   "case": "outside/zero-bytes",
   "date": "2026-12-29",
@@ -84,8 +99,23 @@
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
+ "3779e2c03088d75fe3a58d7d4932b4b193f57464078b3379ff7548b0a77f81dd": {
+  "case": "values/map-walk",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
  "38dfaba18793d2bb9539164735cd534db874887581170f8426266e8bdb8c8935": {
   "case": "tasks/wait-with-free-cores",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3a2d85b46ef30e4a9d0a1c9da1ec790d7365140d206b38c213c909cc2ea15c7f": {
+  "case": "outside/atomic-link",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3d7d8b150d46aef7042b47fecf48723ddadcef9c004adec4beae05d52bc09c32": {
+  "case": "diagnostics/missing-c-function",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
@@ -156,6 +186,21 @@
  },
  "7b355b65cf78308fb55086d5d911ec5593bf6332f0cf92114c21e2ade60c555f": {
   "case": "tasks/deadlock-found",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "821b88b41d2d3dd3cfa4637c71612f16a5936060d9a65b8e4d7fe87a77c268a5": {
+  "case": "values/sort-order",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "828ae6393106994bfdb41fc4083d19d6d95fd9d1f2cbc0981d777b39e93bcc15": {
+  "case": "values/sort-order",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "832f72fc6db133e37eaf6ae218f3d7c1c740f494b99aa9e7b7f43a34c1be90c0": {
+  "case": "outside/atomic-link",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
@@ -236,6 +281,11 @@
  },
  "a4fb4e0580d2e225261495b0d6a18d816803fb258cedf7b3ecff7c2e566be30f": {
   "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a58d1de04520d3d52f5a690a59973b54b46558fe89eef21c86dc6efdbe04efb6": {
+  "case": "values/round-once",
   "date": "2026-12-29",
   "fogu": "fogu 0.9.2"
  },
