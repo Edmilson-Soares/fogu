@@ -1,0 +1,48 @@
+// fogu:embedded: files inside the program. The tests of fogu.json and --embed are in tests/compiler/embedded.rs.
+import * as embedded from "fogu:embedded"
+import { text, folder } from "fogu:embedded"
+import fs from "fogu:fs"
+
+const NOTE = embedded.text("embedded/note.txt")
+
+fn main() {
+    print(NOTE.trim(), text("embedded/note.txt") == NOTE)
+    let data = embedded.bytes("./embedded/data.bin")
+    print(data.hex(), len(data))
+    data[0] = 9                       // a copy: the program keeps its own
+    print(data[0], embedded.bytes("embedded/data.bin")[0])
+
+    const site = folder("embedded")
+    print(site.files())
+    print(site.list()?, site.list("css/")?)
+    print(site.readText("index.html")?, site.readBytes("data.bin")?.hex(), site.size("/css//a.css")?)
+    print(site.exists("css"), site.isDir("css"), site.isFile("css"), site.isFile("css/a.css"), site.exists("no"), site.isDir("cs"))
+    // hidden files stay out, unless one is named
+    print(site.exists(".env"), site.exists(".hidden"), embedded.text("embedded/.env"))
+    const _, missing = site.readText("../embedded.fg")
+    if missing != nil { print(missing.message, missing.code) }
+    const _, binary = site.readText("data.bin")
+    print(binary)
+    const _, none = site.list("nothing")
+    print(none)
+    const css = site.sub("css")?
+    print(css.files(), css.readText("b.css")?, site.sub("")?.files().len())
+    const _, wrong = site.sub("index.html")
+    print(wrong)
+
+    // on the disk, for what only takes a path
+    const page = embedded.asset("embedded/index.html")?
+    print(page.ends_with("/index.html"), fs.readText(page)?, embedded.asset("embedded/index.html")? == page)
+    const whole = embedded.asset("embedded")?
+    print(fs.list(whole)?, fs.readBytes(whole + "/data.bin")?.hex())
+    print(fs.readText(site.asset("css/b.css")?)?, fs.isDir(css.asset()?))
+    const _, lost = site.asset("no.txt")
+    print(lost)
+
+    // from many tasks
+    const done = chan<int>(20)
+    for i in 0..20 { fg fn(i: int) { done <- embedded.bytes("embedded/data.bin").len() + embedded.folder("embedded").files().len() + i }(i) }
+    let sum = 0
+    for i in 0..20 { sum += (<-done) ?? 0 }
+    print(sum)
+}

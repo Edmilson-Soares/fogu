@@ -512,7 +512,7 @@ mod tests {
 
     /// Optimises a module whose first function is `f`; the IR is verified before and after.
     fn optimized_with(f: Func, others: Vec<Func>) -> (Func, Stats) {
-        let mut m = Module { funcs: std::iter::once(f).chain(others).collect(), strings: vec![] };
+        let mut m = Module { funcs: std::iter::once(f).chain(others).collect(), strings: vec![], files: vec![] };
         verify(&m).unwrap_or_else(|e| panic!("the test built invalid IR: {e}\n{m}"));
         let st = optimize(&mut m);
         verify(&m).unwrap_or_else(|e| panic!("{e}\n{m}"));

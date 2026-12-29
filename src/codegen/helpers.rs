@@ -471,6 +471,24 @@ impl<'ctx> LlvmBackend<'ctx> {
         Ok(())
     }
 
+    /// Where the files of `fogu:embedded` are: a constant, that is there once.
+    pub(super) fn define_files(&self, f: &ir::Func, fv: FunctionValue<'ctx>, files: &[u8]) -> Result<(), String> {
+        let b = &self.builder;
+        fv.set_linkage(Linkage::Internal);
+        b.position_at_end(self.context.append_basic_block(fv, "entry"));
+        let content = self.context.const_string(files, false);
+        let g = self.module.add_global(content.get_type(), None, ".fg.files");
+        g.set_initializer(&content);
+        g.set_constant(true);
+        g.set_linkage(Linkage::Private);
+        let at = g.as_pointer_value();
+        if f.ret == crate::types::Ty::I64 && !self.gives_address(f) {
+            let n = b.build_ptr_to_int(at, self.context.i64_type(), "at").map_err(failed)?;
+            return b.build_return(Some(&n)).map(|_| ()).map_err(failed);
+        }
+        b.build_return(Some(&at)).map(|_| ()).map_err(failed)
+    }
+
     fn global(&self, n: &str, ty: crate::types::Ty) -> inkwell::values::PointerValue<'ctx> {
         let name = format!(".fg.global.{n}");
         let g = self.module.get_global(&name).unwrap_or_else(|| {

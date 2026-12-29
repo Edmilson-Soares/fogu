@@ -1156,6 +1156,54 @@ Notes
 - **For text that is not yours, use `sanitize`.** Markdown lets HTML through: with it, that HTML is shown as text, and a link that runs something (`javascript:`) goes nowhere.
 - The block on top is YAML between `---`, or TOML between `+++`. The other functions leave it out.
 
+## `fogu:embedded`
+
+Experimental. Files that travel inside the program: the executable needs nothing beside it.
+
+```fogu
+import * as embedded from "fogu:embedded"
+
+fn main() {
+    print(embedded.text("notes.txt"))
+    const logo = embedded.bytes("logo.png")
+    const site = embedded.folder("public")
+    print(len(logo), site.files(), site.readText("index.html")?)
+}
+```
+
+| Function | What it gives |
+|---|---|
+| `text(path)` | a file of text (UTF-8), as `String` |
+| `bytes(path)` | any file, as `bytes` |
+| `folder(path)` | a `Folder` with every file below that folder |
+| `project()` | a `Folder` with the files that `"embed"` and `--embed` choose, from the folder of the project |
+| `asset(path)` | `(String, error)`: the path of the file or folder on the disk, for what only takes a path |
+
+The compiler reads the files, with `fogu run` and with `fogu build`. So the path is written in the call, between quotes; it starts at the folder of the source file; and a file that is not there is an error of the compiler. It cannot leave the project (the folder with `fogu.json`) or the package, neither with `..` nor through a link.
+
+A `Folder` is read from memory, with paths that the program may work out: `readText(path)`, `readBytes(path)`, `size(path)`, `exists(path)`, `isFile(path)`, `isDir(path)`, `files()` (every file), `list(path)` (the names in one folder), `sub(path)` (a folder in it) and `asset(path)`.
+
+### Which files
+
+`folder`, and a folder or a pattern in `"embed"`, leave out the names that start with `.` (such as `.env`), `node_modules`, `fogu_modules` and `target`. A file with its own name always goes in. In `fogu.json`, or once for each `--embed` of `fogu --compile`:
+
+```json
+{ "embed": ["public", "templates/*.html", "data/**"] }
+```
+
+`*` and `?` are part of a name, and `**` any number of folders. Anybody with the executable can read what is inside: no passwords or keys.
+
+### Limits
+
+- 256 MiB in all. The same file, asked twice, is there once.
+- `text`, `bytes` and `readBytes` give a copy, which uses memory.
+- `asset` writes in a folder of this run, in the temporary folder of the system, which only this user can open. It goes away when the program ends; if the system kills the program, it stays.
+- `--watch` does not see a change in an embedded file that is not `.fg`.
+
+### Differences from Fogu 0.8
+
+`Fogu.asset(path)` is `embedded.project().asset(path)`, and gives `(String, error)`. There, every file was written to the disk when the program started; here only what `asset` is asked for. `"exclude"` does not exist, and tests and examples inside a chosen folder are not left out.
+
 ## `fogu:html`
 
 *Experimental: it may change in a later 0.9.x.*

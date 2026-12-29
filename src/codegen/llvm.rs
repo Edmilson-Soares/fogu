@@ -221,7 +221,9 @@ impl<'ctx> LlvmBackend<'ctx> {
             fns.push(fv);
         }
         for (f, fv) in m.funcs.iter().zip(&fns) {
-            if f.external && f.name.starts_with("__fogu_") {
+            if f.external && f.name == "__fogu_embedded" {
+                self.define_files(f, *fv, &m.files)?;
+            } else if f.external && f.name.starts_with("__fogu_") {
                 self.define_helper(f, *fv)?;
             } else if !f.external {
                 // A small function that calls itself calls a copy, which calls the function, or one more copy: LLVM puts

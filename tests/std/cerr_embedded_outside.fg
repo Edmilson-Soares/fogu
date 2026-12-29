@@ -1,0 +1,2 @@
+import * as embedded from "fogu:embedded"
+fn main() { print(embedded.text("../../../../../../../etc/hosts")) }

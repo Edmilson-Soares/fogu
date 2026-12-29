@@ -225,10 +225,10 @@ fn compile() {
     fails(&["--compile", "main.fg", "--target", "wasm"], "unknown target `wasm`");
     fails(&["--compile", "main.fg", "--target"], "`--target` needs a value");
     fails(&["--compile", "main.fg", "--emit", "asm"], "unknown option `--emit`");
-    fails(&["--compile", "main.fg", "--embed", "x"], "do not exist yet");
+    fails(&["--compile", "main.fg", "--embed"], "`--embed` needs a value");
     fails(&["--compile", "main.fg", "--start-type", "never"], "unknown start type");
-    dir.write("fogu.json", "{ \"embed\": [\"public\"] }");
-    fails(&["--compile"], "do not exist yet");
+    dir.write("fogu.json", "{ \"embed\": [1] }");
+    fails(&["--compile"], "\"embed\" must be a list of files");
     dir.write("fogu.json", "{ \"service\": { \"nam\": 1 } }");
     fails(&["--compile"], "fogu.json: \"nam\", in \"service\"");
     dir.write("fogu.json", "{ \"entry\": \"lib.fg\" }");

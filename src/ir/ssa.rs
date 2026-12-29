@@ -430,7 +430,7 @@ mod tests {
 
     /// `mem2reg` over a module with just this function, verified before and after.
     fn promoted(f: Func) -> (Func, SsaStats) {
-        let mut m = Module { funcs: vec![f], strings: vec![] };
+        let mut m = Module { funcs: vec![f], strings: vec![], files: vec![] };
         verify(&m).unwrap_or_else(|e| panic!("the test built invalid IR: {e}\n{m}"));
         let st = mem2reg(&mut m).unwrap();
         verify_promoted(&m).unwrap_or_else(|e| panic!("{e}\n{m}"));
@@ -563,7 +563,7 @@ mod tests {
         ));
         // `a` and `b` in the header, `b` again after the `if`
         assert_eq!(phis(&f), 3, "{f}");
-        let m = Module { funcs: vec![f], strings: vec![] };
+        let m = Module { funcs: vec![f], strings: vec![], files: vec![] };
         verify(&m).unwrap();
     }
 
