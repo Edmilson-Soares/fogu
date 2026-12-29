@@ -441,7 +441,7 @@ fn main() {
 - The memory of all of them together is limited to 2 GiB, or 256 MiB in a 32-bit system. `limitMemory` makes it less: a machine with little memory, or a container, needs it, because a hash that comes from outside may ask for all that the limit allows. Also refused: `memory * time` above 8 GiB, scrypt with `n` = 1, `p` above 64 or 8 GiB of work, a bcrypt cost above 20, and more than 20 million iterations.
 - bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
 
-Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
+`strength` of Fogu 0.8, which estimates how long a password resists, is `security.passwordStrength` here.
 
 ## `fogu:http`
 
