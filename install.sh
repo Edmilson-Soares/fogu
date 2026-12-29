@@ -7,6 +7,8 @@
 #   sh install.sh --no-path             does not change the files of the shell
 #   sh install.sh --uninstall
 #
+# In a Unix shell of Windows, such as Git Bash, it runs install.ps1, the installer for Windows.
+#
 # It writes only to that folder (fogu, and its notices fogu-LICENSE and fogu-THIRD_PARTY_LICENSES) and, for the PATH, one line in the files of your shell. To update, run it again.
 set -eu
 
@@ -16,19 +18,30 @@ VERSION=${FOGU_VERSION:-latest}
 MARK="# added by the Fogu installer"
 set_path=1
 uninstall=0
+windows=
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --dir) [ $# -gt 1 ] || die "--dir needs a folder"; DIR=$2; shift ;;
-    --no-path) set_path=0 ;;
-    --uninstall) uninstall=1 ;;
+    --dir) [ $# -gt 1 ] || die "--dir needs a folder"; DIR=$2; windows="$windows -Dir"; shift ;;
+    --no-path) set_path=0; windows="$windows -NoPath" ;;
+    --uninstall) uninstall=1; windows="$windows -Uninstall" ;;
     *) die "unknown option: $1 (--dir <folder>, --no-path, --uninstall)" ;;
   esac
   shift
 done
 case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
+
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*)
+    command -v powershell.exe >/dev/null 2>&1 || die "PowerShell is needed to install Fogu on Windows"
+    # what the options say, in the words of install.ps1 (FOGU_VERSION and FOGU_INSTALL pass by themselves)
+    case $windows in *" -Dir"*) windows=$(printf '%s' "$windows" | sed 's/ -Dir//g'); FOGU_INSTALL=$(cygpath -w "$DIR"); export FOGU_INSTALL ;; esac
+    # the script comes by the input of this shell: what runs here must not read it
+    powershell.exe -NoProfile -Command "\$ErrorActionPreference = 'Stop'; & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/$REPO/main/install.ps1' -UseBasicParsing)))$windows" </dev/null
+    exit $? ;;
+esac
 
 profiles() {
   for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile"; do
