@@ -47,7 +47,7 @@ In every 0.9.x the functions of this page keep their name, their types and their
 
 ### Experimental modules
 
-These 16 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:cron`, `fogu:shell`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
+These 17 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:embedded`, `fogu:cron`, `fogu:shell`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
 
 They work and have tests, but no program outside the project has used them yet. A later 0.9.x may change the name, the types or the meaning of their functions, and its notes will say so. If a program depends on one, keep to one version of Fogu until you have read the notes of the next.
 
@@ -1158,7 +1158,9 @@ Notes
 
 ## `fogu:embedded`
 
-Experimental. Files that travel inside the program: the executable needs nothing beside it.
+*Experimental: it may change in a later 0.9.x.*
+
+Files that travel inside the program: the executable needs nothing beside it.
 
 ```fogu
 import * as embedded from "fogu:embedded"
