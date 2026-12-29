@@ -4,7 +4,7 @@ use super::{code, name, path_text, reason};
 use crate::buffer::Buffer;
 use crate::global::Global;
 use crate::runtime::{self, bytes::view};
-use crate::runtime::output::{fogu_flush, Stream};
+use crate::runtime::output::{finish_output, fogu_flush, Stream};
 use crate::runtime::text::{bytes, Str};
 use crate::runtime::worker::{self, Effect, FILES};
 use std::ffi::{c_int, OsString};
@@ -747,6 +747,9 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_io_exit(code: i64) {
     worker::finish();
+    if code & 255 == 0 {
+        finish_output();
+    }
     fogu_flush();
     crate::base::test::exiting(code);
     unsafe { libc::exit((code & 255) as c_int) }

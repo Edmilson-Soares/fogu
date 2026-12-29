@@ -214,7 +214,7 @@ fn main() {
 | `child(&fields)` | a `Logger` with the same functions, also `child`, which adds the fields (`map<String, String>`) to each line, in the order of their names |
 | `setLevel(level)` `level()` | `trace` `debug` `info` `warn` `error` `off`. Until a program says it, that of `FOGU_LOG`, or `info` |
 | `setFormat(format)` | `text` or `json`, an object in each line. Until a program says it, `json` if `FOGU_LOG_FORMAT` is `json` |
-| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
+| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail. A line that later cannot be written to the file, for example with the disk full, does not stop the program: it is lost, and the first time a message goes to stderr |
 | `setTime(show)` | whether the lines start with the date, in UTC |
 
 - What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`, and so are the marks that change the order of the text.
@@ -330,7 +330,7 @@ On Windows `safeJoin` also refuses the names that do not open a file of that nam
 | `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
 | `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
-| `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
+| `cwd()` `chdir(path)` `execPath()` `exit(code)` | a program that ends, or calls `exit(0)`, when what it printed could not all be written ends with an error and the code 1 |
 | `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
 | `on(name, f)` `off(name)` `emit(name, data)` | signals and events: those of `fogu:signal` |

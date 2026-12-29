@@ -67,3 +67,39 @@ fn run_reads_the_arguments_of_the_program() {
         }
     }
 }
+
+/// What was printed and could not be written is an error of the program, not a silence. A limit on the size of the
+/// files stands for a full disk.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_not_written_is_an_error() {
+    let folder = std::env::temp_dir().join(format!("fogu-lost-output-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let programs = [
+        ("plain", "fn main() { print(\"text\") }", 1),
+        ("tasks", "fn work(): int { return 1 }\nfn main() { const t = fg work() print(<-t) }", 1),
+        ("exit", "import { exit } from \"fogu:process\"\nfn main() { print(\"text\") exit(0) }", 1),
+        ("silent", "fn main() { let n = 1 n += 1 }", 0),
+    ];
+    for (name, source, expected) in programs {
+        let file = folder.join(format!("{name}.fg"));
+        let exe = folder.join(name);
+        std::fs::write(&file, source).unwrap();
+        let fogu = env!("CARGO_BIN_EXE_fogu");
+        let built = std::process::Command::new(fogu).arg("build").arg(&file).arg("-o").arg(&exe).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let (jit, native) = (format!("'{fogu}' '{}'", file.display()), format!("'{}'", exe.display()));
+        for command in [jit, native] {
+            for cores in ["1", "4"] {
+                let run = |script: String| std::process::Command::new("sh").arg("-c").arg(script).env("FOGU_CORES", cores).output().unwrap();
+                let full = run(format!("ulimit -f 0; trap '' XFSZ; exec {command} > '{}/out'", folder.display()));
+                let errors = String::from_utf8_lossy(&full.stderr);
+                assert_eq!(full.status.code(), Some(expected), "{name}, {cores} cores: {errors}");
+                assert_eq!(errors.starts_with("error: the output could not be written: "), expected == 1, "{errors}");
+                // who closes the output does not want it
+                assert_eq!(run(format!("exec {command} >&-")).status.code(), Some(0), "{name}, closed");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}

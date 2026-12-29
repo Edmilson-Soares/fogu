@@ -229,9 +229,9 @@ pub unsafe extern "C" fn fogu_mem_report() {
         }
         report(format!("fogu: {live} strings live\n"));
     }
+    super::output::finish_output();
     if end.running {
         // a task is still computing: nothing of the program can be freed under it
-        Stream::Out.flush();
         libc::_exit(0);
     }
 }
