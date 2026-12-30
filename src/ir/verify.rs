@@ -1,8 +1,11 @@
-//! Fogu IR verifier, in three independent levels:
+//! Fogu IR verifier, in independent levels:
 //!
 //! * **cfg**  - blocks, terminators, jump targets, predecessors, reachability;
 //! * **type** - types of operands and results, slots, calls, returns;
-//! * **ssa**  - unique definition of temporaries, dominance of definitions over uses, phi.
+//! * **ssa**  - unique definition of temporaries, dominance of definitions over uses, phi;
+//! * **promoted** - what `mem2reg` leaves no more of;
+//! * **owned** - promoted IR: each value is freed once, and not used after that (`owned.rs`). It is apart, as it costs
+//!   more than the others together: only the debug build and the tests run it.
 //!
 //! The slot rules (several `load`/`store` on the same slot) are valid; the SSA ones
 //! apply to temporaries, which are SSA from lowering onwards, and to `phi` when they exist.
@@ -19,6 +22,8 @@ pub enum Level {
     Ssa,
     /// IR after `mem2reg`: no slots, no load/store, no undef, no trivial or dead phi.
     Promoted,
+    /// Promoted IR: each value is freed once on every path, and not used after that (`owned.rs`).
+    Owned,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +41,7 @@ impl fmt::Display for IrError {
             Level::Type => "type",
             Level::Ssa => "ssa",
             Level::Promoted => "promoted",
+            Level::Owned => "owned",
         };
         match self.block {
             Some(b) => write!(f, "[{lvl}] fn `{}` bb{b}: {}", self.func, self.msg),
@@ -71,7 +77,31 @@ pub fn verify(m: &Module) -> Result<(), String> {
 
 pub fn verify_module(m: &Module) -> Vec<IrError> {
     let sigs = sigs(m);
-    m.funcs.iter().flat_map(|f| verify_func(f, &sigs, m.strings.len())).collect()
+    let mut errs = verify_names(m);
+    errs.extend(m.funcs.iter().flat_map(|f| verify_func(f, &sigs, m.strings.len())));
+    errs
+}
+
+/// The functions are found by their names in LLVM, which gives another name to the second one that has the same; and
+/// `main` is called as `int main(void)`.
+fn verify_names(m: &Module) -> Vec<IrError> {
+    let program: HashSet<&str> = m.funcs.iter().filter(|f| !f.external).map(|f| f.name.as_str()).collect();
+    let mut seen = HashSet::new();
+    let mut errs = Vec::new();
+    for f in &m.funcs {
+        let mut e = Errs::new(f, Level::Type);
+        if !seen.insert(f.name.as_str()) {
+            e.func("there is another function with this name");
+        }
+        if f.name == "main" && (f.external || f.fallible || !f.params.is_empty() || f.ret != Ty::I32) {
+            e.func("`main` must take nothing and return `i32`");
+        }
+        if f.name.strip_prefix("__fogu_fnaddr.").is_some_and(|target| !program.contains(target)) {
+            e.func("address of a function that the program does not have");
+        }
+        errs.extend(e.v);
+    }
+    errs
 }
 
 /// Runs the three levels; the type and SSA ones only run if the CFG is well formed.
@@ -97,7 +127,9 @@ pub fn verify_promoted(m: &Module) -> Result<(), String> {
 
 pub fn verify_promoted_module(m: &Module) -> Vec<IrError> {
     let sigs = sigs(m);
-    m.funcs.iter().flat_map(|f| verify_promoted_func(f, &sigs, m.strings.len())).collect()
+    let mut errs = verify_names(m);
+    errs.extend(m.funcs.iter().flat_map(|f| verify_promoted_func(f, &sigs, m.strings.len())));
+    errs
 }
 
 pub fn verify_promoted_func(f: &Func, sigs: &[Sig], nstrings: usize) -> Vec<IrError> {
@@ -182,6 +214,9 @@ pub fn verify_cfg(f: &Func) -> Vec<IrError> {
         if !f.blocks.is_empty() || !f.slots.is_empty() {
             e.func("external function must have no blocks or slots");
         }
+        if f.fallible {
+            e.func("external function cannot give an error beside its value");
+        }
         return e.v;
     }
     if f.blocks.is_empty() {
@@ -246,6 +281,13 @@ pub fn verify_types(f: &Func, sigs: &[Sig], nstrings: usize) -> Vec<IrError> {
     let mut e = Errs::new(f, Level::Type);
     if f.params.contains(&Ty::Unit) {
         e.func("parameter of type `()`");
+    }
+    // the backend makes a pointer of them, that LLVM may read
+    for (i, bytes) in f.live.iter().enumerate().filter(|(_, bytes)| **bytes > 0) {
+        let t = if i == f.params.len() { Some(&f.ret) } else { f.params.get(i) };
+        if t != Some(&Ty::I64) {
+            e.func(format!("{bytes} live bytes at %p{i}, which is not an address"));
+        }
     }
     for (i, t) in f.slots.iter().enumerate() {
         if *t == Ty::Unit {
@@ -314,7 +356,7 @@ pub fn verify_types(f: &Func, sigs: &[Sig], nstrings: usize) -> Vec<IrError> {
                 }
                 Inst::Not { val, .. } => expect(&mut e, val, Ty::Bool, "operand"),
                 Inst::Cast { from, to, val, .. } => {
-                    if !from.is_int() || !to.is_int() {
+                    if !from.is_int() || !to.is_int() || from == to {
                         e.block(bi, format!("cast from `{from}` to `{to}`"));
                     }
                     expect(&mut e, val, *from, "cast operand");
@@ -408,6 +450,9 @@ pub fn verify_ssa(f: &Func) -> Vec<IrError> {
                 Inst::Phi { dst, incoming, .. } => {
                     if seen_non_phi {
                         e.block(bi, format!("phi %t{dst} is not at the start of the block"));
+                    }
+                    if incoming.is_empty() {
+                        e.block(bi, format!("phi %t{dst} has no incoming value"));
                     }
                     let want: HashSet<BlockId> = cfg.preds[bi].iter().copied().collect();
                     let got: Vec<BlockId> = incoming.iter().map(|(p, _)| *p).collect();

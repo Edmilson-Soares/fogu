@@ -20,6 +20,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
+/// Functions of the runtime whose first parameter is the address of a function: a pointer in C, which with 32 bits is not
+/// a number of 64.
+const TAKES_FUNCTION: [&str; 6] = ["fogu_spawn", "fogu_spawn_free", "fogu_spawn_worker", "fogu_drop_deep", "fogu_copy_deep", "fogu_copy_later"];
+
 /// Functions of the runtime after which `fogu_err_take` gives an error.
 const LEAVES_AN_ERROR: [&str; 2] = ["fogu_task_wait", "fogu_any_split"];
 
@@ -89,7 +93,8 @@ impl<'ctx> LlvmBackend<'ctx> {
     fn takes_address(&self, f: &ir::Func, param: usize) -> bool {
         let helper = f.name.strip_prefix("__fogu_").filter(|_| f.external && self.word_bits == 64 && param == 0);
         let of_address = |op: &str| ["peek.", "poke.", "offset.", "list_", "bytes_"].iter().any(|start| op.starts_with(start));
-        self.live(f, param) > 0 || helper.is_some_and(of_address)
+        let function = param == 0 && f.external && TAKES_FUNCTION.contains(&f.name.as_str());
+        self.live(f, param) > 0 || function || helper.is_some_and(of_address)
     }
 
     /// The same, of what it gives.

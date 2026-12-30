@@ -38,7 +38,9 @@ therefore find nothing. They work on comparisons, `bool` values and constants th
 | SCCP | promoted SSA | same; only removes unreachable edges/blocks, substitutes proven constants, resolves phis; never removes traps or calls |
 | GVN | promoted SSA | same; only replaces with an equivalent dominating value; calls, loads and stores are never numbered; `div`/`rem` only by another identical dominating division |
 | once | promoted SSA | same; the original loop is still there, unless nothing had to be checked; no check is dropped without a condition in front that implies it |
-| backend | verified IR | LLVM IR verified by `module.verify()`; phis in two passes |
+| backend | verified IR | LLVM IR verified by `module.verify()`; phis in two passes; each `fogu_*` of the runtime is declared with the types that it has there (`tests/compiler/abi.rs`, with pointers of 64 and of 32 bits) |
+
+`check_owned` looks at ownership (`src/ir/owned.rs`), after the same phases as `verify_promoted`, in a debug build and in `tests/compiler`; a release build does not run it, because it takes up to 4% of a compilation with `-O0` each time. On every path a value is freed at most once and not used after that, and one that a function made and kept in its temporary is not forgotten at a `ret` nor in a loop. It follows values through `phi` and calls. It does not follow a value that is in the memory of another one, nor those that count references (channels, functions, `any`). It needs SSA.
 
 Global invariants: determinism (same input, same textual IR), idempotence of the optimizer, no pass
 invents `undef`, one CFG edge corresponds to exactly one phi entry.

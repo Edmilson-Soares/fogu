@@ -10,8 +10,8 @@ use std::fmt::Write;
 use std::mem::offset_of;
 use std::ptr::{null, null_mut};
 
-/// The generated code reads the three fields, at 0, 8 and 16 in every system: see `__fogu_bytes_get` in
-/// `src/codegen/helpers.rs`.
+/// The generated code reads the three fields: see `__fogu_bytes_get` in `src/codegen/helpers.rs`. The numbers have 64
+/// bits also where a pointer has 32.
 #[repr(C)]
 struct Bytes {
     length: u64,
@@ -25,7 +25,7 @@ per_thread! { static OUT: Buffer = Buffer::new(); }
 per_thread! { static PROBLEM: Buffer = Buffer::new(); }
 
 unsafe fn reserve(b: *mut Bytes, capacity: usize) {
-    if capacity > (*b).capacity as usize {
+    if capacity as u64 > (*b).capacity {
         (*b).data = raw_resize((*b).data, capacity);
         (*b).capacity = capacity as u64;
     }
@@ -40,14 +40,15 @@ pub unsafe fn new(data: &[u8]) -> i64 {
 }
 
 unsafe fn add(b: *mut Bytes, data: &[u8]) {
-    let length = (*b).length as usize + data.len();
-    if length > (*b).capacity as usize {
+    let (old, capacity) = ((*b).length as usize, (*b).capacity as usize);
+    let length = old + data.len();
+    if length > capacity {
         // what is made once has the right size; what grows, room for more
-        let more = if (*b).capacity == 0 { length } else { length.max((*b).capacity as usize * 2).max(16) };
+        let more = if capacity == 0 { length } else { length.max(capacity * 2).max(16) };
         reserve(b, more);
     }
     if !data.is_empty() {
-        (*b).data.add((*b).length as usize).copy_from_nonoverlapping(data.as_ptr(), data.len());
+        (*b).data.add(old).copy_from_nonoverlapping(data.as_ptr(), data.len());
     }
     (*b).length = length as u64;
 }

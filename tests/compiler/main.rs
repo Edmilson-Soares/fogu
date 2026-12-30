@@ -1,6 +1,7 @@
 //! Tests of the compiler: lexer, parser, checks, lowering, Fogu IR passes, command line, examples and
 //! generated programs. The programs in `tests/m1` to `tests/m5` cover each feature of the language.
 
+mod abi;
 mod fogu_test;
 mod check;
 mod cli;
@@ -99,6 +100,9 @@ pub fn stderr(o: &Output) -> String {
 pub fn compile(src: &str, passes: &Passes) -> fogu::ir::Module {
     let (mut m, _) = fogu::frontend::compile(src, "t.fg").unwrap_or_else(|e| panic!("should compile: {e}\n{src}"));
     fogu::driver::run_passes(&mut m, passes).unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
+    if passes.ssa {
+        fogu::driver::check_owned(&m, "the passes").unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
+    }
     m
 }
 
