@@ -26,13 +26,19 @@ unsafe fn report(t: &Handle) {
     Stream::Error.write([b"error in ", bytes(t.origin), b": ", bytes(t.error), b"\n"].concat());
 }
 
-/// The program ends here: the errors of the tasks that ended and that nobody received. It does not wait for a lock,
-/// because a fatal error may be inside it.
+/// The program ends here: the errors of the tasks that ended and that nobody received. Another core has the lock only
+/// for a moment; it is not waited for without end, because a fatal error may be inside it.
 pub fn report_pending() {
-    let mut all = match PENDING.try_lock() {
-        Ok(all) => all,
-        Err(TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(TryLockError::WouldBlock) => return,
+    let mut tries = 0;
+    let mut all = loop {
+        match PENDING.try_lock() {
+            Ok(all) => break all,
+            Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(TryLockError::WouldBlock) if tries == 100 => return,
+            Err(TryLockError::WouldBlock) => {}
+        }
+        tries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(1));
     };
     for h in std::mem::take(&mut all.1).into_values() {
         // who frees the handle takes it out first, and learns there that it was reported

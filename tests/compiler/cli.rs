@@ -210,7 +210,7 @@ fn save(): error { return error(\"not saved\") }
 fn main() {
     const how = process.args[0]
     const t = fg save()
-    select { case <-timeout(20ms): }
+    select { case <-timeout(300ms): }       // a machine with much to do may take a while to start it
     if how == \"receive\" { const e = <-t if e != nil { print(\"received\") } }
     if how == \"exit\" { process.exit(0) }
     if how == \"256\" { process.exit(256) }
