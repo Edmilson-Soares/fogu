@@ -1,0 +1,9 @@
+import * as process from "fogu:process"
+fn save(): error { return error("not saved") }
+fn main() {
+    const wait = int(process.args[0])
+    const t = fg save()
+    select { case <-timeout(wait * 1ms): }
+    if wait < 0 { const e = <-t if e != nil { print("received") } }
+    process.exit(256)
+}
