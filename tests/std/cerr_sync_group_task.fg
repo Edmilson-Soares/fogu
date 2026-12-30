@@ -1,0 +1,9 @@
+import * as sync from "fogu:sync"
+fn later(g) { g.run(() => nil) }
+fn main() {
+    const e = sync.group(sync.Cancel(), (g) => {
+        fg later(g)
+        return nil
+    })
+    print(e)
+}

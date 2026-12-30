@@ -2126,13 +2126,14 @@ fn main() {
 | | |
 |---|---|
 | `WaitGroup()` | `add(n)` and `add()`, `done()`, `wait()` until the count is zero, `count` |
-| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served |
+| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served. `with(f)` runs `f` with the lock and always unlocks (below) |
 | `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
 | `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
 | `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
 | `Worker(f)` | runs `f` beside the program, one call at a time: `call(...)` waits for `(T, error)`; `close()` `closed` `queued` (`docs/WORKER.md`) |
 | `Channel<T>(n)` | the same as `chan<T>(n)` |
 | `Cancel()` | asks tasks to stop: `cancel()`, `cancelAfter(ms)`; in the task, `cancelled`, `sleep(ms)`, which is `false` if it was cancelled first, `wait()`, and `done`, a channel for `select` |
+| `group(stop, body)` | launches tasks, waits for all of them and gives their failures (below) |
 
 - They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
 - Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
@@ -2152,6 +2153,46 @@ const task = fg poll("https://example.com", stop)
 stop.cancelAfter(30s)
 <-task
 ```
+
+### A group of tasks
+
+*Since 0.9.3, and experimental, as `Mutex.with`: a later 0.9.x may change them.* The reasons and the limits are in `STRUCTURED.md`.
+
+```
+fn sizes(urls: list<String>): (int, error) {
+    const stop = sync.Cancel()
+    const total = sync.Atomic(0)
+    sync.group(stop, (g) => {
+        for url in urls {
+            g.run(() => {
+                if stop.cancelled { return nil }
+                total.add(size(url)?)
+                return nil
+            })
+        }
+        return nil
+    })?
+    return total.get(), nil
+}
+```
+
+- When `group` returns, every task of `g.run` has ended, also if the body left before with a `?` or an error.
+- The function of `g.run`, and the body, return `error`: `nil` if all went well. The first failure cancels `stop`, and the tasks that look at it return. Nothing is ended by force.
+- The error of `group` has the code of the first failure and the text of all: `disk full; no route`. As any error, it cannot be ignored.
+- `g` is only for the body and the functions that it calls: a task cannot have it. For a group inside another, a task calls `sync.group`, with the same `stop` or with its own.
+- A limit of time is `stop.cancelAfter(5s)`; a limit of tasks at a time, a `Semaphore`.
+
+`m.with(f)` is `lock`, `f` and `unlock`, also when `f` fails. `f` returns `error`, which is the result:
+
+```
+m.with(() => {
+    const text = read()?        // leaves with the mutex unlocked
+    total.set(text.len())
+    return nil
+})?
+```
+
+For a function that gives a value, `m.lock()` and `defer m.unlock()` do the same.
 
 ## `fogu:time`
 

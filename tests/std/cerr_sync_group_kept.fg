@@ -1,0 +1,12 @@
+import * as sync from "fogu:sync"
+// a task of the group cannot launch in it: it could do so after its end
+fn main() {
+    const e = sync.group(sync.Cancel(), (g) => {
+        g.run(() => {
+            g.run(() => nil)
+            return nil
+        })
+        return nil
+    })
+    print(e)
+}

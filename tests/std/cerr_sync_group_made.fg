@@ -1,0 +1,6 @@
+import * as sync from "fogu:sync"
+// only `sync.group` makes one, and it waits
+fn main() {
+    let g = new sync.Group()
+    g.run(() => nil)
+}
