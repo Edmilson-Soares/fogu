@@ -1,6 +1,6 @@
 //! Lists and arrays, with elements of 8 bytes.
 
-use super::memory::{drop_value, raw_free, raw_resize, value};
+use super::memory::{drop_value, raw_free, raw_resize, size, value};
 use super::output::die_in;
 use super::text::{bytes, Str};
 use std::mem::offset_of;
@@ -16,7 +16,7 @@ struct List {
 const _: () = assert!(offset_of!(List, length) == 0 && offset_of!(List, capacity) == 8 && offset_of!(List, items) == 16);
 
 unsafe fn reserve(l: *mut List, capacity: i64) {
-    (*l).items = raw_resize((*l).items, capacity as usize);
+    (*l).items = raw_resize((*l).items, size(capacity));
     (*l).capacity = capacity;
 }
 

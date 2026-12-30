@@ -183,7 +183,7 @@ fn sync(p: &[u8]) -> Done {
         }
         OpenOptions::new().write(true).open(path(p)).and_then(|f| f.sync_all()).at(p)
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     {
         use std::os::fd::AsRawFd;
         let f = File::open(path(p)).at(p)?;
@@ -320,9 +320,9 @@ struct Search {
 
 /// Nothing is there, or no name can be that: it is not a problem of a search.
 fn is_absent(e: &io::Error) -> bool {
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     let other = [libc::ELOOP, libc::ENAMETOOLONG];
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "wasi")))]
     let other = [123, 206]; // ERROR_INVALID_NAME, ERROR_FILENAME_EXCED_RANGE
     matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) || e.raw_os_error().is_some_and(|c| other.contains(&c))
 }
@@ -466,7 +466,7 @@ fn copy(from: &[u8], to: &[u8]) -> Done {
         let mut output = OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&target).at(to)?;
         io::copy(&mut &input, &mut output).at(to)?;
     }
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     {
         drop(input);
         fs::copy(&source, &target).at(from)?;
@@ -481,7 +481,16 @@ fn same_file(_a: &Path, _b: &Path) -> bool {
         let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
         id(_a).is_some() && id(_a) == id(_b)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "wasi")]
+    {
+        let id = |p: &Path| {
+            let p = std::ffi::CString::new(path_text(p)).ok()?;
+            let mut found: libc::stat = unsafe { std::mem::zeroed() };
+            (unsafe { libc::stat(p.as_ptr(), &mut found) } == 0).then_some((found.st_dev, found.st_ino))
+        };
+        id(_a).is_some() && id(_a) == id(_b)
+    }
+    #[cfg(not(any(unix, target_os = "wasi")))]
     false
 }
 #[no_mangle]
@@ -669,9 +678,9 @@ pub unsafe extern "C" fn fogu_io_env(key: Str) -> i64 {
     // the system has no names with these
     let value = if key.is_empty() || key.contains(&b'=') { None } else { std::env::var_os(name(key)) };
     let found = value.is_some();
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     set_text(value.map(path_text).unwrap_or_default());
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "wasi")))]
     set_text(value.unwrap_or_default().to_string_lossy().as_bytes());
     found.into()
 }
@@ -704,16 +713,24 @@ fn system_args() -> Vec<OsString> {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_args() {
     let args = GIVEN_ARGS.get().clone().unwrap_or_else(system_args);
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     let text = |a: OsString| path_text(a);
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "wasi")))]
     let text = |a: OsString| a.to_string_lossy().into_owned().into_bytes();
     *ITEMS.get() = args.into_iter().map(|a| Buffer(text(a))).collect();
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[no_mangle]
 pub extern "C" fn fogu_io_pid() -> i64 {
     std::process::id().into()
+}
+/// WASI gives no number to a program: this one is different each time that it runs, which is what names of files need.
+#[cfg(target_os = "wasi")]
+#[no_mangle]
+pub extern "C" fn fogu_io_pid() -> i64 {
+    static OWN: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OWN.get_or_init(|| getrandom::u32().map_or(1, |n| i64::from(n >> 1).max(1)))
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_cores() -> i64 {
@@ -721,7 +738,7 @@ pub extern "C" fn fogu_io_cores() -> i64 {
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_os() -> Str {
-    if cfg!(windows) { c"windows" } else if cfg!(target_os = "macos") { c"macos" } else { c"linux" }.as_ptr()
+    if cfg!(windows) { c"windows" } else if cfg!(target_os = "macos") { c"macos" } else if cfg!(target_family = "wasm") { c"wasi" } else { c"linux" }.as_ptr()
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_arch() -> Str {
@@ -729,6 +746,8 @@ pub extern "C" fn fogu_io_arch() -> Str {
         c"aarch64"
     } else if cfg!(target_arch = "arm") {
         c"arm"
+    } else if cfg!(target_arch = "wasm32") {
+        c"wasm32"
     } else {
         c"x86_64"
     }

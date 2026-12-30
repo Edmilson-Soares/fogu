@@ -18,6 +18,7 @@ mod parser;
 mod packages;
 mod project;
 mod robust;
+mod wasm;
 
 use fogu::driver::Passes;
 use std::path::{Path, PathBuf};

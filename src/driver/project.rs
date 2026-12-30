@@ -68,8 +68,10 @@ impl Project {
         let folder = self.root.join("build");
         let folder = target.map_or(folder.clone(), |t| folder.join(t.name));
         // the name may have a dot
-        let windows = target.map_or(super::target::host(), |t| t.system) == super::target::System::Windows;
-        folder.join(if windows { format!("{}.exe", self.name) } else { self.name.clone() })
+        folder.join(match target.map_or(super::target::host(), |t| t.system).extension() {
+            "" => self.name.clone(),
+            extension => format!("{}.{extension}", self.name),
+        })
     }
 }
 

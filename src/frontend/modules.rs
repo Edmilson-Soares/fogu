@@ -103,6 +103,12 @@ impl Sources {
         self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0)
     }
 
+    /// The standard module that has this place, or nothing if it is one of the program or of a package.
+    pub fn standard(&self, span: Span) -> Option<String> {
+        let s = self.0.iter().rev().find(|s| s.base <= span.start)?;
+        stdlib::find(&s.path).map(|m| m.name.to_string())
+    }
+
     /// `file:line`.
     pub fn place(&self, span: Span) -> String {
         let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);

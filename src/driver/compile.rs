@@ -55,7 +55,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         }
     }
     if o.all {
-        o.targets = TARGETS.iter().filter(|t| t.is_static || t.system != System::Linux).collect();
+        o.targets = TARGETS.iter().filter(|t| (t.is_static || t.system != System::Linux) && !t.is_wasm()).collect();
     }
     let mut seen = Vec::new();
     o.targets.retain(|t| !seen.contains(&t.name) && { seen.push(t.name); true });
@@ -98,7 +98,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 
     let file = input.display().to_string();
     let source = std::fs::read_to_string(&input).map_err(|e| format!("{file}: {e}"))?;
-    let (mut module, _) = crate::frontend::compile_file(&source, &file, Start::Main)?;
+    let (mut module, _) = crate::frontend::compile_for(&source, &file, Start::Main, options.targets.iter().any(|t| t.is_wasm()))?;
     let passes = Passes { opt: true, ssa: true, gvn: false, sccp: false };
     run_passes(&mut module, &passes)?;
     super::check_once(&mut module, &passes, options.opt)?;
@@ -126,8 +126,10 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     }
     for (target, name) in plan {
         // the name may have a dot, as `app-1.2`
-        let windows = target.map_or(target::host(), |t| t.system) == System::Windows;
-        let out = options.folder.join(if windows { format!("{name}.exe") } else { name });
+        let out = options.folder.join(match target.map_or(target::host(), |t| t.system).extension() {
+            "" => name,
+            extension => format!("{name}.{extension}"),
+        });
         super::app::note_if_ignored(project.as_ref(), target.map_or(target::host(), |t| t.system));
         build_executable_for(&module, options.opt, target, Some(&input), &out)?;
         let size = std::fs::metadata(&out).map_err(|e| format!("{}: {e}", out.display()))?.len();

@@ -96,6 +96,8 @@ TARGETS (--target):
     x86_64-apple-darwin        or macos-x64
     aarch64-apple-darwin       or macos-arm64
     x86_64-pc-windows-gnu      or windows-x64
+    wasm32-wasip1              or wasm32-wasi        experimental: WebAssembly, for node, wasmtime or a browser; without
+                                                     tasks, network, other programs or signals (docs/WASM.md)
 
 The C compiler that links the programs is the first of cc, clang and gcc, or the one in FOGU_CC.
 For another system it is the cross compiler of GCC (such as x86_64-w64-mingw32-gcc), or zig.
@@ -600,7 +602,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     }
     let triple = opts.target.filter(|t| !t.is_host()).map(|t| t.triple);
     let t0 = std::time::Instant::now();
-    let (mut module, nfunctions) = crate::frontend::compile_file(&src, &name, start)?;
+    let (mut module, nfunctions) = crate::frontend::compile_for(&src, &name, start, opts.target.is_some_and(|t| t.is_wasm()))?;
     let t_front = t0.elapsed();
     let before = crate::ir::metrics::Metrics::of(&module);
     let mut t_opt = None;

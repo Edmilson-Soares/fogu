@@ -86,8 +86,11 @@ impl<'ctx> LlvmBackend<'ctx> {
         }
         if let Some(target) = f.name.strip_prefix("__fogu_fnaddr.") {
             // the address of a function (a task's entry point)
-            let target = self.module.get_function(&super::llvm::symbol(target)).ok_or("unknown task entry")?;
-            let pointer = target.as_global_value().as_pointer_value();
+            let mut function = self.module.get_function(&super::llvm::symbol(target)).ok_or("unknown task entry")?;
+            if self.wasm && target.starts_with("$shown$") {
+                function = self.without_result(function)?;
+            }
+            let pointer = function.as_global_value().as_pointer_value();
             return ret(&b.build_ptr_to_int(pointer, i64t, "fn").map_err(failed)?);
         }
         if let Some(spec) = f.name.strip_prefix("__fogu_callback.") {
@@ -377,7 +380,8 @@ impl<'ctx> LlvmBackend<'ctx> {
             let mut params: Vec<BasicMetadataTypeEnum> = fv.get_type().get_param_types();
             // the runtime takes the handle as a number
             params[0] = i64t.into();
-            let t = ctx.void_type().fn_type(&params, false);
+            // WebAssembly wants its whole type, also here, where it does not return
+            let t = if self.wasm && ends != "fogu_bytes_set" { i64t.fn_type(&params, false) } else { ctx.void_type().fn_type(&params, false) };
             let f = self.module.add_function(ends, t, None);
             for name in ["cold", "noreturn", "nounwind"] {
                 f.add_attribute(AttributeLoc::Function, ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(name), 0));
@@ -388,6 +392,18 @@ impl<'ctx> LlvmBackend<'ctx> {
         b.build_unreachable().map_err(failed)?;
         b.position_at_end(ok);
         Ok(k)
+    }
+
+    /// A function that calls this one, which takes a number, and gives nothing. WebAssembly checks the type of a function
+    /// when its address is called, and the runtime wants nothing from it.
+    fn without_result(&self, f: FunctionValue<'ctx>) -> Result<FunctionValue<'ctx>, String> {
+        let t = self.context.void_type().fn_type(&[self.context.i64_type().into()], false);
+        let of = self.module.add_function(&format!("{}$void", f.get_name().to_string_lossy()), t, Some(Linkage::Internal));
+        let b = self.context.create_builder();
+        b.position_at_end(self.context.append_basic_block(of, "entry"));
+        b.build_call(f, &[of.get_nth_param(0).expect("one parameter").into()], "").map_err(failed)?;
+        b.build_return(None).map_err(failed)?;
+        Ok(of)
     }
 
     fn address(&self, v: IntValue<'ctx>) -> Result<PointerValue<'ctx>, String> {

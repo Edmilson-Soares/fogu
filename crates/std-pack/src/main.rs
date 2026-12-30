@@ -22,9 +22,10 @@ fn run() -> Result<(), String> {
     for arg in args {
         let (name, path) = arg.split_once('=').ok_or(format!("`{arg}` has no `=`"))?;
         let mut content = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        let quiet = archive::keep_exports(&mut content).map_err(|e| format!("{path}: {e}"))?;
-        // Mach-O stays as it is (archive.rs)
-        if quiet.is_none() && name.contains("/libfogu_std") && !name.contains("-apple-") {
+        // WebAssembly stays as it is, since `link` takes no library of Rust there, and Mach-O (archive.rs)
+        let wasm = name.starts_with("wasm32-");
+        let quiet = if wasm { None } else { archive::keep_exports(&mut content).map_err(|e| format!("{path}: {e}"))? };
+        if quiet.is_none() && !wasm && name.contains("/libfogu_std") && !name.contains("-apple-") {
             return Err(format!("{path}: no object has the functions `fogu_*`, and its other names would be seen by the programs"));
         }
         let compressed = compress(&content)?;

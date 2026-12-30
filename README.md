@@ -111,6 +111,8 @@ For a Raspberry Pi, compile on your computer and copy the executable, which need
 
 `uname -m` says which: `aarch64`, `armv7l` or `armv6l`. The 32-bit targets are linked with `zig`; in them, `int` still has 64 bits, `size_t` of C is `usize`, and dates of files after January 2038 are wrong. `fogu` itself does not run on a system of 32 bits.
 
+`fogu build app.fg --target wasm32-wasi` makes `app.wasm`, a program for WebAssembly, which node, wasmtime or a browser runs. It is experimental, and has no tasks and no network: [docs/WASM.md](docs/WASM.md).
+
 - between two Macs, the one of Apple already does it;
 - for Linux and Windows, the cross compiler of GCC (`x86_64-linux-gnu-gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`);
 - for any of them, if that one is missing, [zig](https://ziglang.org/download), or a C compiler in `FOGU_CC` that compiles for that system.

@@ -160,6 +160,7 @@ To measure before the design is closed:
 |---|---|
 | Windows x86 (32-bit) and arm64 | x86_64 is done (fibers, MinGW-w64 or clang to link); the others need an LLVM and a machine to test them |
 | Linux armv7 and armv6 | programs **done** (`--target linux-armv7`, `linux-armv6`), tested with QEMU; not yet on a real Raspberry Pi. `fogu` itself needs a 32-bit LLVM |
+| WebAssembly | programs **done**, experimental (`--target wasm32-wasi`), without tasks, network, other programs and signals: `docs/WASM.md` says what tasks need |
 
 ## Open decisions
 

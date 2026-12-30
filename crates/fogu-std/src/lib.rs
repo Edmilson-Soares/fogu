@@ -13,6 +13,7 @@
 pub mod base;
 pub mod buffer;
 pub mod global;
+#[cfg(not(target_family = "wasm"))]
 pub mod network;
 pub mod runtime;
 pub mod security;

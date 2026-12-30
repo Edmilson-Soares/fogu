@@ -61,7 +61,14 @@ unsafe fn outcome(r: Result<String, String>) -> i64 {
     }
 }
 
+/// WebAssembly has one stack, and what is too deep for it ends the program.
+#[cfg(target_family = "wasm")]
+fn roomy<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
 /// Runs on a large stack: what comes from outside may be deep, and the stack of a task is small.
+#[cfg(not(target_family = "wasm"))]
 fn roomy<T>(f: impl FnOnce() -> T) -> T {
     struct Carry<T>(T);
     // Safety: this thread waits for the other one, so only one of them uses what is carried.

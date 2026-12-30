@@ -175,6 +175,28 @@ jobs:
           path: cross
           if-no-files-found: error
 
+  # `fogu build --target wasm32-wasi`: the programs of the tests, with the WASI of node
+  wasm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: fogu-linux-x86_64
+          path: dist
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          tar -xzf dist/fogu-*-linux-x86_64.tar.gz
+          export FOGU=$(echo "$PWD"/fogu-*-linux-x86_64/fogu)
+          pip install --target zig ziglang==0.17.1
+          mkdir bin && printf '#!/bin/sh\nPYTHONPATH=%s exec python3 -m ziglang "$@"\n' "$PWD/zig" > bin/zig && chmod +x bin/zig
+          export PATH="$PWD/bin:$PATH"
+          scripts/wasm.sh
+
   cross-run:
     needs: cross
     strategy:

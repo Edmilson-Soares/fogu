@@ -109,7 +109,11 @@ pub(super) fn note_if_ignored(project: Option<&Project>, system: System) {
         return;
     }
     let what = if matches!(project.app.icon, IconSetting::File(_)) { "the icon" } else { "the name" };
-    let system = if system == System::MacOs { "a macOS executable" } else { "a Linux executable" };
+    let system = match system {
+        System::MacOs => "a macOS executable",
+        System::Wasi => "a WebAssembly module",
+        _ => "a Linux executable",
+    };
     eprintln!("note: {what} of \"app\" only goes into Windows executables: {system} has no place for it (see \"app\" in docs/PACKAGES.md)");
 }
 

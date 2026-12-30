@@ -107,6 +107,9 @@ fn windows_triple(machine: &str) -> Option<&'static str> {
     }
 }
 
+/// As the main stack of Rust there. The calls have another one, of the system that runs the program.
+const WASM_STACK: &str = "stack-size=1048576";
+
 impl Toolchain {
     pub fn link(&self, object: &Path, sources: &[PathBuf], out: &Path) -> Result<(), String> {
         self.link_with(object, sources, &[], out)
@@ -121,8 +124,24 @@ impl Toolchain {
         }
     }
 
+    /// The linker of LLVM, that of `zig` or `wasm-ld`, with the C library that is in `prebuilt`. The stack comes first
+    /// in the memory: what goes past its end is outside, and ends the program. A function that is called with other
+    /// types than its own is an error here, as it would be one when the program calls it.
+    fn link_wasm(&self, object: &Path, runtime: &[PathBuf], native: &[String], out: &Path) -> Result<(), String> {
+        let mut command = Command::new(if self.command == "zig" { "zig" } else { "wasm-ld" });
+        if self.command == "zig" {
+            command.arg("wasm-ld");
+        }
+        command.args(["--stack-first", "-z", WASM_STACK, "--fatal-warnings", "--gc-sections", "--strip-debug"]);
+        command.arg(object).args(native).args(runtime).arg("-o").arg(out);
+        self.run(command, "linker")
+    }
+
     /// `runtime`: the files of `prebuilt`; `native`: the arguments for the libraries of `link`.
     pub(super) fn link_with(&self, object: &Path, runtime: &[PathBuf], native: &[String], out: &Path) -> Result<(), String> {
+        if self.system == System::Wasi {
+            return self.link_wasm(object, runtime, native, out);
+        }
         let msvc = self.triple.is_some_and(|t| t.ends_with("msvc"));
         let mut command = Command::new(&self.command);
         command.args(&self.arguments).arg(object);
@@ -136,6 +155,7 @@ impl Toolchain {
                 System::Linux if self.command == "zig" => &["-pthread", "-ldl", "-lunwind"],
                 System::Linux => &["-pthread", "-ldl", "-static-libgcc"],
                 System::Windows => WINDOWS_LIBRARIES,
+                System::Wasi => &[],
             });
             if self.system == System::Windows && self.command == "zig" {
                 command.arg("-lunwind");
@@ -144,7 +164,7 @@ impl Toolchain {
             command.args(match self.system {
                 System::MacOs => &["-Wl,-dead_strip", "-Wl,-S"][..],
                 System::Windows if msvc => &["-Wl,/OPT:REF"],
-                System::Linux | System::Windows => &["-Wl,--gc-sections", "-Wl,-S"],
+                System::Linux | System::Windows | System::Wasi => &["-Wl,--gc-sections", "-Wl,-S"],
             });
         }
         if !msvc && !(runtime.is_empty() && native.is_empty()) {
@@ -191,7 +211,7 @@ impl Toolchain {
     pub(super) fn compile(&self, source: &Path, include: &Path, out: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.command);
         command.args(&self.arguments).args(["-O2", "-c"]).arg("-I").arg(include);
-        if self.system != System::Windows {
+        if !matches!(self.system, System::Windows | System::Wasi) {
             command.arg("-fPIC"); // `fogu jit` makes a shared library of it
         }
         command.arg(source).arg("-o").arg(out);
@@ -223,6 +243,11 @@ impl Toolchain {
             "\n  no library has a function that the program declares with `extern fn`: see \"link\" in docs/PACKAGES.md\n"
         } else {
             ""
+        };
+        let note = if text.contains("function signature mismatch") {
+            "\n  a function of C has other types than those of its `extern fn`: for WebAssembly they are the same, such as\n  `usize` for `size_t`, which has 4 bytes there\n"
+        } else {
+            note
         };
         Err(format!("{what} `{}` failed:\n{text}{note}", self.command))
     }

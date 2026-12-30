@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Functions of the runtime whose first parameter is the address of a function: a pointer in C, which with 32 bits is not
-/// a number of 64.
+/// a number of 64. WebAssembly also refuses a call with other types.
 const TAKES_FUNCTION: [&str; 6] = ["fogu_spawn", "fogu_spawn_free", "fogu_spawn_worker", "fogu_drop_deep", "fogu_copy_deep", "fogu_copy_later"];
 
 /// Functions of the runtime after which `fogu_err_take` gives an error.
@@ -45,6 +45,7 @@ pub struct LlvmBackend<'ctx> {
     traps: RefCell<HashMap<ir::TrapKind, FunctionValue<'ctx>>>,
     /// Of a pointer of the target.
     pub(super) word_bits: u32,
+    pub(super) wasm: bool,
     opt: u8,
     /// The parameters of the function that is being generated that are addresses in LLVM, as numbers.
     handles: RefCell<HashMap<usize, IntValue<'ctx>>>,
@@ -59,6 +60,7 @@ impl<'ctx> LlvmBackend<'ctx> {
             strings: RefCell::new(Vec::new()),
             traps: RefCell::new(HashMap::new()),
             word_bits: machine.get_target_data().get_pointer_byte_size(None) * 8,
+            wasm: machine.get_triple().as_str().to_bytes().starts_with(b"wasm"),
             opt,
             handles: RefCell::new(HashMap::new()),
         }
@@ -154,11 +156,13 @@ impl<'ctx> LlvmBackend<'ctx> {
         );
         let noreturn = self.context.create_enum_attribute(Attribute::get_named_enum_kind_id("noreturn"), 0);
         f.add_attribute(AttributeLoc::Function, noreturn);
-        // with 32 bits the length has 4 bytes: they are the low half of this one, in the same register
+        // with 32 bits the length has 4 bytes: they are the low half of this one, in the same register; WebAssembly has no
+        // registers, and there it is what C says
+        let size = if self.wasm { i32t } else { i64t };
         let write = self.module.get_function("write").unwrap_or_else(|| {
             self.module.add_function(
                 "write",
-                i64t.fn_type(&[i32t.into(), ptr.into(), i64t.into()], false),
+                size.fn_type(&[i32t.into(), ptr.into(), size.into()], false),
                 None,
             )
         });
@@ -174,7 +178,7 @@ impl<'ctx> LlvmBackend<'ctx> {
             &[
                 i32t.const_int(2, false).into(),
                 text.as_pointer_value().into(),
-                i64t.const_int(msg.len() as u64, false).into(),
+                size.const_int(msg.len() as u64, false).into(),
             ],
             "",
         );
@@ -623,11 +627,14 @@ pub fn target_machine(opt: u8, triple: Option<&str>) -> Result<TargetMachine, St
     Target::initialize_x86(&InitializationConfig::default());
     Target::initialize_aarch64(&InitializationConfig::default());
     Target::initialize_arm(&InitializationConfig::default());
+    Target::initialize_webassembly(&InitializationConfig::default());
     let features = crate::driver::target::TARGETS.iter().find(|t| Some(t.triple) == triple).map_or("", |t| t.features);
+    // a module of WebAssembly stays where the linker puts it
+    let reloc = if triple.is_some_and(|t| t.starts_with("wasm")) { RelocMode::Static } else { RelocMode::PIC };
     let triple = triple.map_or_else(TargetMachine::get_default_triple, TargetTriple::create);
     let target = Target::from_triple(&triple).map_err(|e| e.to_string())?;
     target
-        .create_target_machine(&triple, "generic", features, opt_level(opt), RelocMode::PIC, CodeModel::Default)
+        .create_target_machine(&triple, "generic", features, opt_level(opt), reloc, CodeModel::Default)
         .ok_or_else(|| "could not create LLVM target machine".to_string())
 }
 
@@ -681,6 +688,16 @@ pub fn reached<'ctx>(module: &Module<'ctx>, machine: &TargetMachine, by_name: bo
     let preserve: Vec<String> = keep.iter().map(|n| format!("preserve-gv={n}")).collect();
     let passes = format!("internalize<{}>,globaldce", preserve.join(";"));
     rest.run_passes(&passes, machine, PassBuilderOptions::create()).map_err(|e| e.to_string())?;
+    Ok(rest)
+}
+
+/// What `main` and the functions with a name for C get to. The C library there calls `main` by the name that C gives to
+/// one without arguments.
+pub fn for_wasm<'ctx>(module: &Module<'ctx>, machine: &TargetMachine) -> Result<Module<'ctx>, String> {
+    let rest = reached(module, machine, true)?;
+    if let Some(main) = rest.get_function("main") {
+        main.as_global_value().set_name("__main_void");
+    }
     Ok(rest)
 }
 

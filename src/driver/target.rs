@@ -5,6 +5,8 @@ pub enum System {
     Linux,
     MacOs,
     Windows,
+    /// WebAssembly with WASI preview 1.
+    Wasi,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -31,7 +33,7 @@ pub struct Target {
     pub features: &'static str,
 }
 
-pub static TARGETS: [Target; 9] = [
+pub static TARGETS: [Target; 10] = [
     Target {
         name: "x86_64-unknown-linux-musl",
         short: "linux-x86_64",
@@ -151,6 +153,20 @@ pub static TARGETS: [Target; 9] = [
         cpu: "",
         features: "",
     },
+    // experimental: without tasks, see docs/WASM.md
+    Target {
+        name: "wasm32-wasip1",
+        short: "wasm32-wasi",
+        others: &["wasm32-wasi", "wasm", "wasi"],
+        triple: "wasm32-unknown-wasip1",
+        zig: "wasm32-wasi",
+        gcc: None,
+        system: System::Wasi,
+        arch: "wasm32",
+        is_static: false,
+        cpu: "",
+        features: "",
+    },
 ];
 
 pub fn parse(name: &str) -> Result<&'static Target, String> {
@@ -165,7 +181,22 @@ pub fn own() -> Option<&'static Target> {
     TARGETS.iter().find(|t| t.system == host() && t.arch == std::env::consts::ARCH && (t.is_static || t.system != System::Linux))
 }
 
+impl System {
+    /// What the name of an executable ends in.
+    pub fn extension(self) -> &'static str {
+        match self {
+            System::Windows => "exe",
+            System::Wasi => "wasm",
+            System::Linux | System::MacOs => "",
+        }
+    }
+}
+
 impl Target {
+    pub fn is_wasm(&self) -> bool {
+        self.system == System::Wasi
+    }
+
     pub fn platform(&self) -> &'static str {
         self.others[0]
     }
@@ -196,6 +227,7 @@ impl Target {
             System::Linux => machine.contains("linux") && machine.contains("musl") == self.is_static && !machine.contains("android"),
             System::MacOs => machine.contains("darwin") || machine.contains("macos"),
             System::Windows => machine.contains("mingw") || machine.contains("windows-gnu"),
+            System::Wasi => machine.contains("wasi") && !machine.contains("threads"),
         };
         arch == own && system
     }
@@ -242,6 +274,7 @@ mod tests {
         assert_eq!(only("x86_64-w64-mingw32"), ["x86_64-pc-windows-gnu"]);
         assert_eq!(only("armv7l-linux-musleabihf"), ["armv7-unknown-linux-musleabihf"]);
         assert_eq!(only("armv6-linux-musleabihf"), ["arm-unknown-linux-musleabihf"]);
+        assert_eq!(only("wasm32-unknown-wasi"), ["wasm32-wasip1"]);
         for other in ["arm-linux-gnueabihf", "i686-w64-mingw32", "x86_64-pc-cygwin", ""] {
             assert!(only(other).is_empty(), "{other}");
         }

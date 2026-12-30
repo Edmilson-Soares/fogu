@@ -1,7 +1,7 @@
 //! `bytes`: one block with the bytes, which may be any, and their number. Each has one owner in the
 //! program, like a list. Here 0, which is the `nil` of a `bytes?`, has no bytes.
 
-use super::memory::{drop_value, raw_free, raw_resize, value};
+use super::memory::{drop_value, raw_free, raw_resize, size, value};
 use super::output::{die, die_in, Stream};
 use super::text::{self, Str};
 use crate::buffer::Buffer;
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn fogu_bytes_zeros(n: i64) -> i64 {
     }
     let h = new(&[]);
     let b = h as *mut Bytes;
-    reserve(b, n as usize);
+    reserve(b, size(n));
     if n > 0 {
         (*b).data.write_bytes(0, n as usize);
         (*b).length = n as u64;

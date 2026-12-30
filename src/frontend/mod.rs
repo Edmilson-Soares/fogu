@@ -14,6 +14,7 @@ pub mod parser;
 pub mod runtime;
 pub mod stdlib;
 mod unread;
+mod wasm;
 
 use crate::ir;
 use modules::Start;
@@ -37,10 +38,15 @@ pub fn compile(src: &str, file: &str) -> Result<(ir::Module, usize), String> {
 
 /// The same, for a file that may not be a program.
 pub fn compile_file(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
-    on_large_stack(|| pipeline(src, file, start))
+    compile_for(src, file, start, false)
 }
 
-fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), String> {
+/// `wasm`: for WebAssembly, which does not have everything.
+pub fn compile_for(src: &str, file: &str, start: Start, wasm: bool) -> Result<(ir::Module, usize), String> {
+    on_large_stack(|| pipeline(src, file, start, wasm))
+}
+
+fn pipeline(src: &str, file: &str, start: Start, wasm: bool) -> Result<(ir::Module, usize), String> {
     let mut sources = modules::Sources::default();
     let mut seen = Seen::default();
     let result = analyse(src, file, start, &mut sources, &mut seen);
@@ -50,6 +56,9 @@ fn pipeline(src: &str, file: &str, start: Start) -> Result<(ir::Module, usize), 
         more.insert(0, first);
         sources.render(&more)
     })?;
+    if let Some(refused) = wasm.then(|| wasm::check(&typed, &|span| sources.standard(span))).flatten() {
+        return Err(sources.render(&[refused]));
+    }
     let names = sources.public_names();
     let mut module = lower::lower(&typed, &sources.places(&names));
     let embedded = sources.embedded().borrow();

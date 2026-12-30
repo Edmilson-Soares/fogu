@@ -7,6 +7,7 @@
 
 use crate::buffer::Buffer;
 use crate::per_thread;
+use crate::runtime::memory::size;
 use crate::runtime::text::{bytes, Str};
 
 /// Bytes of a pattern.
@@ -1076,7 +1077,7 @@ pub unsafe extern "C" fn fogu_regex_problem() -> Str {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_regex_name(pattern: Str, group: i64) -> Str {
     let state = STATE.get();
-    let name = program(&mut state.kept, bytes(pattern)).as_ref().ok().and_then(|p| p.names.get((group - 1) as usize));
+    let name = program(&mut state.kept, bytes(pattern)).as_ref().ok().and_then(|p| p.names.get(size(group - 1)));
     state.out.set(name.map_or("", |n| n.as_str()));
     state.out.pointer()
 }
@@ -1139,7 +1140,7 @@ unsafe fn part(index: i64, group: usize) -> Str {
 /// The text of group `group` of match `index`; 0 is all the match. Empty if the group took no part.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_regex_part(index: i64, group: i64) -> Str {
-    part(index, group.max(0) as usize)
+    part(index, size(group.max(0)))
 }
 
 /// The same for the group that has the name number `name`, from 0.

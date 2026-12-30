@@ -99,7 +99,9 @@ fn folder(kept: &mut Option<PathBuf>) -> Result<PathBuf, String> {
     let mut random = [0u8; 12];
     getrandom::fill(&mut random).map_err(|e| e.to_string())?;
     let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let made = std::env::temp_dir().join(format!("fogu-embedded-{name}"));
+    // Rust knows no such folder in WebAssembly
+    let made = if cfg!(target_family = "wasm") { PathBuf::from("/tmp") } else { std::env::temp_dir() };
+    let made = made.join(format!("fogu-embedded-{name}"));
     #[allow(unused_mut)]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]

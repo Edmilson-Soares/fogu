@@ -77,6 +77,7 @@ It makes the executable to distribute, optimised (`-O2`; `-O0` to `-O3` choose),
 | `macos-arm64` | `mac`, `macos`, `darwin-arm64`, `aarch64-apple-darwin` |
 | `windows-x64` | `windows`, `win`, `windows-x86_64`, `x86_64-pc-windows-gnu` |
 
+- `wasm32-wasi` (or `wasm`, `wasm32-wasip1`) makes a `.wasm`. It is experimental, has no tasks and no network, and is not in `all`: `docs/WASM.md`.
 - `fogu build --target` accepts the same names. `linux-x64-gnu` and `linux-arm64-gnu` use the C library of the system instead of bringing one, and are not in `all`.
 - The executable of another system needs a C compiler for it: `zig` is one for all (README). `all` leaves out, with a warning, those that this machine cannot link.
 - On Linux the executable has the C library inside, which needs `zig` or `musl-gcc` of that name (`x86_64-linux-musl-gcc`); without them it uses that of the system, and says it.
@@ -222,7 +223,7 @@ There is no `extern "rust"` nor `extern "go"`: languages have no fixed way to ca
 - Zig needs `zig`, and Go needs `go`. A program has at most one Go library: each one brings a complete Go runtime, with its threads and garbage collector. On Windows, Go needs MinGW-w64.
 - While one of these functions runs, the other tasks of its core wait, unless it is declared with `extern blocking fn` (`docs/M2.md`).
 - A `system` library is searched with `pkg-config`, if it knows the name, and else with `-l<name>`.
-- With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
+- With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. For `wasm32-wasi` only C, and a `.a` or `.o` for it, can be linked. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
 - The native code of a package from git or an archive is not built until the project allows it, because to compile Rust runs programs of its author. A package in the store, also one copied with `file:`, cannot use files outside it.
 
 ## `fogu.lock` and the store

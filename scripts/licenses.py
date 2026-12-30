@@ -36,7 +36,8 @@ First come the components that are not crates of Cargo.lock:
   (gimli, addr2line, object, rustc-demangle, memchr, hashbrown and the others below);
 - what zig links into the executables that `fogu build` makes for the targets that have no C library of the
   system: musl for Linux (*-linux-musl*), the C runtime of mingw-w64, winpthreads and libunwind for Windows
-  (x86_64-pc-windows-gnu), and compiler_rt of zig.
+  (x86_64-pc-windows-gnu), and compiler_rt of zig;
+- wasi-libc, the C library in the programs for WebAssembly (wasm32-wasip1).
 On Windows, a compiler built with gcc carries winpthreads and libgcc (GCC Runtime Library Exception, which asks
 for no notice). For *-linux-gnu, glibc is a library of the system, not in the executable; with MSVC, the C
 runtime of Microsoft is under the licence of Visual Studio.
@@ -49,7 +50,7 @@ This file is made by scripts/licenses.py from Cargo.lock and third_party/license
 # those of scripts/std.sh, and so those of the compiler
 TARGETS = """x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf arm-unknown-linux-musleabihf
 x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu
-x86_64-pc-windows-msvc""".split()
+x86_64-pc-windows-msvc wasm32-wasip1""".split()
 
 
 def metadata():
@@ -96,7 +97,7 @@ def notices(folder):
 
 OTHERS = ROOT / "third_party" / "licenses"
 # the crates that the standard library of Rust uses itself, on the targets above (library/Cargo.lock of rust-src),
-# and the folders of library/ that have their own notices
+# and the folders of library/ that have their own notices (wasip1 has no licence file: it is by hand in SOURCES)
 STD_CRATES = ("addr2line", "adler2", "cfg-if", "foldhash", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide",
               "object", "rustc-demangle")
 STD_FOLDERS = ("compiler-builtins", "compiler-builtins/libm", "stdarch", "backtrace", "portable-simd")
@@ -196,6 +197,8 @@ def others():
             sys.exit(f"licenses: {where} uses Rust {version}, whose standard library has no notices in third_party/licenses")
     if len(pinned) > 1:
         sys.exit("licenses: the workflows and MODULE.bazel use different versions of Rust: " + ", ".join(f"{v} ({w})" for v, w in pinned.items()))
+    if "wasm32-wasip1" in TARGETS and not any(f.startswith("wasi-libc-") for f in folders):
+        need("wasi-libc-<version>", "it is in the programs for WebAssembly")
     if not any(f.startswith("mingw-w64-") for f in folders):
         need("mingw-w64-<version>", "the C runtime of mingw-w64 is in the executables for Windows")
     # the Rust that is installed is the one whose standard library is in the compiler and in std.pack
