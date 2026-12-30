@@ -3,7 +3,8 @@
 //! (its checked arithmetic is made of calls); here all of them reach the passes and the backend.
 
 use super::*;
-use fogu::driver::{check_ir, run_passes, with_llvm};
+use fogu::driver::{check_ir, check_owned, run_passes, with_llvm};
+use fogu::ir::owned::verify_owned;
 use fogu::ir::verify::{verify, verify_promoted};
 use fogu::ir::*;
 use fogu::types::Ty;
@@ -449,7 +450,7 @@ type Damage = (&'static str, fn(&mut Func));
 fn the_verifier_rejects_each_kind_of_invalid_ir() {
     verify(&diamond()).unwrap();
     verify_promoted(&diamond()).unwrap();
-    let damages: [Damage; 22] = [
+    let damages: [Damage; 34] = [
         // graph
         ("block has no terminator", |f| f.blocks[2].term = None),
         ("branch to nonexistent block bb9", |f| f.blocks[1].term = Some(Term::Br(9))),
@@ -494,10 +495,58 @@ fn the_verifier_rejects_each_kind_of_invalid_ir() {
             incoming[1].1 = Value::Temp(1);
         }),
         ("phi %t2 is not at the start of the block", |f| f.blocks[3].insts.insert(0, add(3, c(1), c(1)))),
+        ("phi %t2 has duplicate incoming blocks", |f| {
+            let Inst::Phi { incoming, .. } = &mut f.blocks[3].insts[0] else { unreachable!() };
+            incoming.push((1, Value::Temp(1)));
+        }),
+        ("phi %t3 has no incoming value", |f| f.blocks[0].insts.insert(0, Inst::Phi { dst: 3, ty: Ty::I32, incoming: vec![] })),
+        ("phi operand from bb2: expected `i32`, found `bool`", |f| {
+            let Inst::Phi { incoming, .. } = &mut f.blocks[3].insts[0] else { unreachable!() };
+            incoming[1].1 = Value::Param(0);
+        }),
+        ("%t9 is outside the function's temporary range", |f| f.blocks[2].insts.push(add(9, c(1), c(1)))),
+        ("cast from `i32` to `i32`", |f| {
+            f.blocks[2].insts.push(Inst::Cast { dst: 3, from: Ty::I32, to: Ty::I32, val: c(1) })
+        }),
+        ("operand: expected `bool`, found `i32`", |f| f.blocks[2].insts.push(Inst::Not { dst: 3, val: c(1) })),
+        ("arithmetic on non-integer type `bool`", |f| {
+            let (lhs, rhs) = (Value::ConstBool(true), Value::ConstBool(true));
+            f.blocks[2].insts.push(Inst::Bin { dst: 3, op: BinKind::Add, ty: Ty::Bool, lhs, rhs })
+        }),
+        ("call names `g` but callee #0 is `f`", |f| {
+            f.blocks[2].insts.push(Inst::Call { dst: None, callee: 0, name: "g".into(), args: vec![Value::Param(0), c(1)] })
+        }),
+        ("argument 0 of `f`: expected `bool`, found `i32`", |f| {
+            f.blocks[2].insts.push(Inst::Call { dst: None, callee: 0, name: "f".into(), args: vec![c(1), c(1)] })
+        }),
+        ("call to nonexistent function #7", |f| {
+            f.blocks[2].insts.push(Inst::Call { dst: None, callee: 7, name: "f".into(), args: vec![] })
+        }),
+        ("8 live bytes at %p1, which is not an address", |f| f.live = vec![0, 8]),
+        ("1 slots but 0 slot names", |f| f.slots.push(Ty::I32)),
     ];
     for (message, damage) in damages {
         let mut m = diamond();
         damage(&mut m.funcs[0]);
+        let e = verify(&m).expect_err(message);
+        assert!(e.contains(message), "expected `{message}` in:\n{e}");
+    }
+}
+
+/// What is wrong in the module, and not inside one function.
+#[test]
+fn the_verifier_rejects_each_kind_of_invalid_module() {
+    let external = |name: &str| Func { name: name.into(), external: true, slots: vec![], ntemps: 0, blocks: vec![], ..diamond().funcs.remove(0) };
+    let with = |f: Func| Module { funcs: vec![diamond().funcs.remove(0), f], ..diamond() };
+    verify(&with(external("g"))).unwrap();
+    let cases = [
+        ("fn `f`: there is another function with this name", with(external("f"))),
+        ("`main` must take nothing and return `i32`", with(external("main"))),
+        ("external function cannot give an error beside its value", with(Func { fallible: true, ..external("g") })),
+        ("external function must have no blocks or slots", with(Func { blocks: diamond().funcs.remove(0).blocks, ..external("g") })),
+        ("address of a function that the program does not have", with(external("__fogu_fnaddr.g"))),
+    ];
+    for (message, m) in cases {
         let e = verify(&m).expect_err(message);
         assert!(e.contains(message), "expected `{message}` in:\n{e}");
     }
@@ -524,4 +573,174 @@ fn the_promoted_verifier_requires_ssa_without_leftovers() {
         let e = verify_promoted(&m).expect_err(message);
         assert!(e.contains(message), "expected `{message}` in:\n{e}");
     }
+}
+
+// --------------------------------------------------------------- ownership
+
+/// The promoted level, and then that of ownership.
+fn verify_all(m: &Module) -> Result<(), String> {
+    verify_promoted(m).and_then(|_| check_owned(m, "the damage"))
+}
+
+/// The calls that free a value and nothing else, in the functions of a program.
+fn frees(m: &Module) -> Vec<(usize, BlockId, usize)> {
+    let mut all = Vec::new();
+    for (f, func) in m.funcs.iter().enumerate() {
+        for (b, block) in func.blocks.iter().enumerate() {
+            for (i, inst) in block.insts.iter().enumerate() {
+                let Inst::Call { name, args, .. } = inst else { continue };
+                let one = ["fogu_str_drop", "fogu_bytes_free", "fogu_list_free", "fogu_map_free", "fogu_struct_drop", "fogu_cell_drop"];
+                let frees = one.contains(&name.as_str()) || name.starts_with("$drop$") && name != "$drop$fn" || name.starts_with("drop$list$");
+                if frees && matches!(args[0], Value::Temp(_) | Value::Param(_)) {
+                    all.push((f, b, i));
+                }
+            }
+        }
+    }
+    all
+}
+
+const OWNERS: &str = r#"
+struct Item {
+    name = ""
+    parts: list<int> = []
+}
+
+fn item(n: int): Item {
+    let i = new Item()
+    i.name = "item " + str(n)
+    i.parts = [n, n + 1]
+    return i
+}
+
+fn keep(s: String): bool {
+    print(s)
+    return len(s) > 3
+}
+
+fn main() {
+    let count = 0
+    let last = item(0)
+    for n in 1..4 {
+        if keep("n" + str(n * 1000)) {
+            count += 1
+        }
+        last = item(n)
+        const data = bytes([n, 2])
+        print(len(data))
+    }
+    const text = "a" + str(count)
+    if count > 2 {
+        keep(text)
+    }
+    print(last.name, last.parts)
+}
+"#;
+
+fn owners() -> Module {
+    let m = compile(OWNERS, &Passes::default());
+    verify_all(&m).unwrap_or_else(|e| panic!("{e}\n{m}"));
+    m
+}
+
+/// A pass that repeats a call that frees, or that moves a use after it, would give a program that corrupts its memory.
+#[test]
+fn a_value_freed_twice_or_used_after_that_is_refused() {
+    let good = owners();
+    let places = frees(&good);
+    assert!(places.len() > 10, "{places:?}\n{good}");
+    for (f, b, i) in places {
+        let mut m = good.clone();
+        let insts = &mut m.funcs[f].blocks[b].insts;
+        let again = insts[i].clone();
+        insts.insert(i + 1, again);
+        let e = verify_all(&m).expect_err("freed twice");
+        assert!(e.contains("[owned]") && e.contains("is freed again"), "{e}\n{m}");
+
+        // the same value, read after it was freed
+        let mut m = good.clone();
+        let Inst::Call { args, .. } = &m.funcs[f].blocks[b].insts[i] else { unreachable!() };
+        let peek = m.funcs.iter().position(|f| f.name == "__fogu_peek.i64.contents" || f.name == "__fogu_peek.i64.handle").unwrap();
+        let length = m.funcs.iter().position(|f| f.name == "fogu_str_len").unwrap();
+        let args = vec![args[0]];
+        let Inst::Call { callee, .. } = &m.funcs[f].blocks[b].insts[i] else { unreachable!() };
+        let callee = if m.funcs[*callee].params[0] == Ty::Str { length } else { peek };
+        let read = Inst::Call { dst: None, callee, name: m.funcs[callee].name.clone(), args };
+        m.funcs[f].blocks[b].insts.insert(i + 1, read);
+        let e = verify_all(&m).expect_err("used after it was freed");
+        assert!(e.contains("is used after it was freed"), "{e}\n{m}");
+    }
+}
+
+/// A pass that takes a call that frees away leaves memory that nobody frees. Only for the values that the function made
+/// and that never left their temporary: the others are not followed.
+#[test]
+fn a_value_that_nobody_frees_is_refused() {
+    let good = owners();
+    let mut seen = 0;
+    for (f, b, i) in frees(&good) {
+        let mut m = good.clone();
+        m.funcs[f].blocks[b].insts.remove(i);
+        let errs = verify_owned(&m);
+        assert!(errs.iter().all(|e| e.msg.contains("is not freed when") || e.msg.contains("is made again, in a loop")), "{errs:?}\n{m}");
+        seen += usize::from(!errs.is_empty());
+    }
+    assert!(seen >= 4, "{seen}\n{good}");
+}
+
+/// The value of `f`, made in the first block and freed as each case says, in the graph of `diamond`.
+#[test]
+fn ownership_is_followed_through_the_graph() {
+    const MAKE: usize = 1;
+    const FREE: usize = 2;
+    let external = |name: &str, params: &[Ty], ret| Func {
+        name: name.into(),
+        external: true,
+        live: vec![],
+        fallible: false,
+        params: params.to_vec(),
+        ret,
+        slots: vec![],
+        slot_names: vec![],
+        ntemps: 0,
+        blocks: vec![],
+    };
+    let make = |dst| Inst::Call { dst: Some(dst), callee: MAKE, name: "fogu_struct_new".into(), args: vec![Value::ConstInt(1, Ty::I64)] };
+    let free = |v| Inst::Call { dst: None, callee: FREE, name: "fogu_struct_drop".into(), args: vec![v] };
+    let zero = Value::ConstInt(0, Ty::I64);
+    let phi = |dst, a, b| Inst::Phi { dst, ty: Ty::I64, incoming: vec![(1, a), (2, b)] };
+    let t = Value::Temp;
+    let check = |insts: [Vec<Inst>; 4], cond: Value| {
+        let blocks = insts.into_iter().zip([
+            Term::CondBr { cond, then_bb: 1, else_bb: 2 },
+            Term::Br(3),
+            Term::Br(3),
+            Term::Ret(None),
+        ]);
+        let f = Func {
+            params: vec![Ty::Bool],
+            external: false,
+            ntemps: 4,
+            blocks: blocks.map(|(insts, term)| Block { insts, term: Some(term) }).collect(),
+            ..external("f", &[], Ty::Unit)
+        };
+        let funcs = vec![f, external("fogu_struct_new", &[Ty::I64], Ty::I64), external("fogu_struct_drop", &[Ty::I64], Ty::Unit)];
+        verify_all(&Module { funcs, strings: vec![], files: vec![] })
+    };
+    let p = Value::Param(0);
+    let refused = |r: Result<(), String>, message: &str| {
+        let e = r.expect_err(message);
+        assert!(e.contains(message), "expected `{message}` in:\n{e}");
+    };
+    // once in each path; and moved in one of them, where the variable has nil
+    check([vec![make(0)], vec![free(t(0))], vec![free(t(0))], vec![]], p).unwrap();
+    check([vec![make(0)], vec![free(t(0))], vec![], vec![phi(1, zero, t(0)), free(t(1))]], p).unwrap();
+    // only if there is one
+    let some = Inst::Cmp { dst: 1, op: CmpKind::Ne, ty: Ty::I64, lhs: t(0), rhs: zero };
+    check([vec![make(0), some], vec![free(t(0))], vec![], vec![]], t(1)).unwrap();
+    refused(check([vec![make(0)], vec![free(t(0))], vec![], vec![]], p), "%t0 is not freed when the function returns");
+    refused(check([vec![make(0)], vec![free(t(0))], vec![], vec![free(t(0))]], p), "%t0 is freed again");
+    refused(check([vec![make(0)], vec![free(t(0))], vec![], vec![phi(1, t(0), t(0)), free(t(1))]], p), "trivial phi");
+    refused(check([vec![make(0), make(2)], vec![free(t(0))], vec![free(t(2))], vec![phi(1, t(0), t(2)), free(t(1))]], p), "%t1 is freed again");
+    refused(check([vec![make(0)], vec![], vec![], vec![]], p), "%t0 is not freed when the function returns");
 }

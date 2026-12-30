@@ -7,24 +7,27 @@ use super::text::{self, Str};
 use crate::buffer::Buffer;
 use crate::per_thread;
 use std::fmt::Write;
+use std::mem::offset_of;
 use std::ptr::{null, null_mut};
 
-/// The generated code reads the three fields: see `__fogu_bytes_get` in `src/codegen/helpers.rs`.
+/// The generated code reads the three fields: see `__fogu_bytes_get` in `src/codegen/helpers.rs`. The numbers have 64
+/// bits also where a pointer has 32.
 #[repr(C)]
 struct Bytes {
-    length: usize,
-    capacity: usize,
+    length: u64,
+    capacity: u64,
     data: *mut u8,
 }
+const _: () = assert!(offset_of!(Bytes, length) == 0 && offset_of!(Bytes, capacity) == 8 && offset_of!(Bytes, data) == 16);
 
 // What `fogu_bytes_text` gives, which the program copies, and why `fogu_bytes_decode` gave 0.
 per_thread! { static OUT: Buffer = Buffer::new(); }
 per_thread! { static PROBLEM: Buffer = Buffer::new(); }
 
 unsafe fn reserve(b: *mut Bytes, capacity: usize) {
-    if capacity > (*b).capacity {
+    if capacity as u64 > (*b).capacity {
         (*b).data = raw_resize((*b).data, capacity);
-        (*b).capacity = capacity;
+        (*b).capacity = capacity as u64;
     }
 }
 
@@ -37,16 +40,17 @@ pub unsafe fn new(data: &[u8]) -> i64 {
 }
 
 unsafe fn add(b: *mut Bytes, data: &[u8]) {
-    let length = (*b).length + data.len();
-    if length > (*b).capacity {
+    let (old, capacity) = ((*b).length as usize, (*b).capacity as usize);
+    let length = old + data.len();
+    if length > capacity {
         // what is made once has the right size; what grows, room for more
-        let more = if (*b).capacity == 0 { length } else { length.max((*b).capacity * 2).max(16) };
+        let more = if capacity == 0 { length } else { length.max(capacity * 2).max(16) };
         reserve(b, more);
     }
     if !data.is_empty() {
-        (*b).data.add((*b).length).copy_from_nonoverlapping(data.as_ptr(), data.len());
+        (*b).data.add(old).copy_from_nonoverlapping(data.as_ptr(), data.len());
     }
-    (*b).length = length;
+    (*b).length = length as u64;
 }
 
 /// The bytes of a value, while no one changes it.
@@ -55,7 +59,7 @@ pub unsafe fn view<'a>(h: i64) -> &'a [u8] {
     if b.is_null() || (*b).length == 0 {
         return &[];
     }
-    std::slice::from_raw_parts((*b).data, (*b).length)
+    std::slice::from_raw_parts((*b).data, (*b).length as usize)
 }
 
 /// To change them: there is no other view of the same value.
@@ -64,7 +68,7 @@ pub unsafe fn view_mut<'a>(h: i64) -> &'a mut [u8] {
     if b.is_null() || (*b).length == 0 {
         return &mut [];
     }
-    std::slice::from_raw_parts_mut((*b).data, (*b).length)
+    std::slice::from_raw_parts_mut((*b).data, (*b).length as usize)
 }
 
 fn byte(v: i64, place: Str) -> u8 {
@@ -81,7 +85,7 @@ pub unsafe extern "C" fn fogu_bytes_zeros(n: i64) -> i64 {
     reserve(b, n as usize);
     if n > 0 {
         (*b).data.write_bytes(0, n as usize);
-        (*b).length = n as usize;
+        (*b).length = n as u64;
     }
     h
 }
@@ -140,7 +144,7 @@ pub unsafe extern "C" fn fogu_bytes_append(h: i64, other: i64) {
     let b = h as *mut Bytes;
     if h == other {
         // growing may move its own bytes
-        let length = (*b).length;
+        let length = (*b).length as usize;
         reserve(b, length * 2);
     }
     add(b, view(other));

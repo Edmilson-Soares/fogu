@@ -3,6 +3,13 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 exports_files(["Cargo.toml"])
 
+# tests/compiler/abi.rs reads the types of the functions
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//visibility:public"],
+)
+
 rust_library(
     name = "fogu_std",
     srcs = glob(["src/**/*.rs"]),

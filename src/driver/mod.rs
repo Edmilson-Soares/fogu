@@ -104,7 +104,17 @@ pub fn check_ir(ir: &ir::Module, stage: &str) -> Result<(), String> {
 /// Verifies the promoted IR (after `mem2reg`), with the strict SSA guarantees.
 pub fn check_promoted(ir: &ir::Module, stage: &str) -> Result<(), String> {
     ir::verify::verify_promoted(ir)
-        .map_err(|e| format!("internal compiler error: invalid promoted Fogu IR after {stage}:\n{e}\n"))
+        .map_err(|e| format!("internal compiler error: invalid promoted Fogu IR after {stage}:\n{e}\n"))?;
+    if cfg!(debug_assertions) { check_owned(ir, stage) } else { Ok(()) }
+}
+
+/// Verifies what the promoted IR does with the values that have an owner. A release build only does it in the tests.
+pub fn check_owned(ir: &ir::Module, stage: &str) -> Result<(), String> {
+    let errs: Vec<String> = ir::owned::verify_owned(ir).iter().map(|e| e.to_string()).collect();
+    if errs.is_empty() {
+        return Ok(());
+    }
+    Err(format!("internal compiler error: a value without one owner after {stage}:\n{}\n", errs.join("\n")))
 }
 
 /// What ran among Fogu IR's own passes.
