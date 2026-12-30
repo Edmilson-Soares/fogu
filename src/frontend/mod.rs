@@ -91,6 +91,19 @@ pub fn effects(src: &str, file: &str, start: Start) -> Result<(effects::Report, 
     })
 }
 
+/// For `--no-collector`: an error where the program may make a cycle of `any` values (docs/COLLECTOR.md).
+pub fn without_collector(src: &str, file: &str, start: Start) -> Result<(), String> {
+    on_large_stack(|| {
+        let mut sources = modules::Sources::default();
+        let (typed, _) = analyse(src, file, start, &mut sources, &mut Seen::default()).map_err(|d| sources.render(&[d]))?;
+        match cores::cycles(&typed, &cores::free(&typed)) {
+            None => Ok(()),
+            Some(at) => Err(sources.render(&[crate::diag::Diagnostic::new("this may make a value lead to itself, and then the program needs the collector", at)
+                .with_note("if it leads back, as a child to its parent, write weak(value) here, and read it with .get()")])),
+        }
+    })
+}
+
 /// What an editor wants to know of a program, even of one with an error further on.
 #[derive(Default)]
 pub struct Seen {

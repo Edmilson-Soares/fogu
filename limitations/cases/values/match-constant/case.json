@@ -1,12 +1,9 @@
 {
-  "title": "an arm of match with the name of a constant matches its value, or is refused",
+  "title": "an arm of match with the name of a constant matches its value",
   "level": "consolidation",
   "runs": {
     "fogu": {
       "shell": "\"$FOGU\" \"$CASE/m.fg\""
-    },
-    "last": {
-      "shell": "\"$FOGU\" check \"$CASE/last.fg\""
     },
     "rust": {
       "source": "m.rs"
@@ -17,7 +14,6 @@
   },
   "properties": [
     "rust.out == c.out == 'red green other\\n'",
-    "fogu.code != 0 or fogu.out == rust.out",
-    "last.code != 0 or 'never runs' in last.err"
+    "fogu.out == rust.out"
   ]
 }

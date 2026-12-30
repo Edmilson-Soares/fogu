@@ -8,6 +8,7 @@
 //! that say `takes`.
 
 pub mod cycles;
+pub mod weak;
 
 use crate::per_thread;
 use super::bytes::{self, fogu_bytes_copy, fogu_bytes_free};
@@ -34,6 +35,8 @@ pub struct Node {
     frozen: Frozen,
     /// Its place in the list of `cycles.rs`, from 1, or 0.
     suspect: u32,
+    /// `weak.rs` has to know when it is freed.
+    watched: bool,
     value: Value,
 }
 
@@ -67,6 +70,8 @@ pub enum Value {
     Function(*mut Function),
     Struct(*mut Object),
     Channel(*mut Object),
+    /// `weak(v)`.
+    Weak(*mut weak::Watch),
 }
 
 /// A function that takes and gives `any`.
@@ -131,6 +136,7 @@ impl Value {
             Value::Function(_) => "fn",
             Value::Struct(_) => "struct",
             Value::Channel(_) => "chan",
+            Value::Weak(_) => "weak",
         }
     }
 
@@ -215,7 +221,7 @@ pub unsafe fn make(v: Value) -> Any {
         _ => {}
     }
     let n: *mut Node = value(size_of::<Node>()).cast();
-    n.write(Node { references: AtomicI64::new(1), frozen: Frozen::No, suspect: 0, value: v });
+    n.write(Node { references: AtomicI64::new(1), frozen: Frozen::No, suspect: 0, watched: false, value: v });
     n as Any
 }
 
@@ -305,6 +311,9 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
             }
         } else if !n.is_null() {
             forget(n);
+            if (*n).watched {
+                weak::freed(n);
+            }
             let value = (*n).value;
             inside(value, &mut |place| freeing.1.push(*place));
             match value {
@@ -320,6 +329,7 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
                     ((*o).end)((*o).handle);
                     drop_value(o);
                 }
+                Value::Weak(w) => weak::end(w),
                 Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Duration(_) => {}
             }
             drop_value(n);
@@ -369,6 +379,8 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
                         }
                         add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures)
                     }
+                    // any core may read it: it keeps what it leads to, which never changes either
+                    Value::Weak(w) if wanted == Frozen::Global => pending.extend(weak::keep(w)),
                     Value::Function(f) if (*f).object != 0 && wanted == Frozen::Global => closures.push(((*f).object, (*f).see)),
                     value => inside(value, &mut |place| pending.push(*place)),
                 }
@@ -402,7 +414,7 @@ pub unsafe fn shallow(v: Any) -> Any {
         Value::Float(f) => make(Value::Float(f)),
         Value::Duration(ns) => make(Value::Duration(ns)),
         Value::Int(i) => make(Value::Int(i)),
-        Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) => retain(v),
+        Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) | Value::Weak(_) => retain(v),
     }
 }
 
@@ -809,6 +821,7 @@ unsafe fn write_inside(v: Any, out: &mut Vec<u8>) {
             Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
             Value::Function(_) => out.extend_from_slice(b"<fn>"),
             Value::Channel(_) => out.extend_from_slice(b"<chan>"),
+            Value::Weak(_) => out.extend_from_slice(b"<weak>"),
             Value::Struct(o) if again => out.extend_from_slice(&[&shown((*o).name)[..], b"{...}"].concat()),
             Value::Struct(o) => {
                 *open.entry(v).or_insert(0) += 1;
@@ -868,6 +881,7 @@ pub unsafe extern "C" fn fogu_any_typeof(v: Any) -> Str {
         Value::Function(_) => c"fn",
         Value::Struct(_) => c"struct",
         Value::Channel(_) => c"chan",
+        Value::Weak(_) => c"weak",
     }
     .as_ptr()
 }
@@ -957,6 +971,7 @@ unsafe fn equal_all(a: Any, b: Any, held: &mut Vec<Any>) -> bool {
                 same
             }
             (Channel(x), Channel(y)) => (*x).handle == (*y).handle,
+            (Weak(x), Weak(y)) => weak::same(x, y),
             _ => false,
         };
         if !same {

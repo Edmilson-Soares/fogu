@@ -42,7 +42,7 @@ symbols!(
     fogu_any_set_field, fogu_any_set_index, fogu_any_split, fogu_any_str, fogu_any_text, fogu_any_to_array,
     fogu_any_to_bool, fogu_any_to_bytes, fogu_any_to_duration, fogu_any_to_char, fogu_any_to_error, fogu_any_to_float, fogu_any_to_float32, fogu_any_list_contains, fogu_any_list_index_of,
     fogu_any_to_function, fogu_any_to_int, fogu_any_to_list, fogu_any_to_map, fogu_any_to_text, fogu_any_truthy,
-    fogu_any_typeof, fogu_any_uint,
+    fogu_any_typeof, fogu_any_uint, fogu_any_weak,
     fogu_any_struct, fogu_any_channel, fogu_any_copy, fogu_any_borrow, fogu_any_returned, fogu_any_to_channel,
     fogu_any_seen, fogu_any_seen_closure, fogu_any_lost, fogu_any_end, fogu_any_collector, fogu_any_iterable, fogu_any_next, fogu_any_ended, fogu_any_options, fogu_any_is_struct, fogu_any_option, fogu_any_has,
     // fogu:test

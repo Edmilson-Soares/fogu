@@ -31,6 +31,10 @@ pub struct Parser {
     aliases: Vec<(String, Option<Expr>)>,
     /// In a pattern of `match`, where `|` separates the alternatives.
     pattern: bool,
+    /// The constants of the file: an arm of `match` with the name of one is for its value.
+    constants: HashSet<String>,
+    /// For `Program::arms`.
+    arms: HashSet<String>,
 }
 
 /// Where to go back to, after reading ahead.
@@ -64,13 +68,21 @@ fn foreign_word(word: &str) -> Option<&'static str> {
 const EQUALITY: u8 = 4;
 
 pub fn parse(toks: Vec<Token>) -> R<Program> {
-    let mut p = Parser::new(toks);
-    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), for_c: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), list_braces: HashSet::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new() };
+    parse_with(toks, HashSet::new())
+}
+
+/// `imported`: the names of the file that are constants of other modules.
+pub fn parse_with(toks: Vec<Token>, imported: HashSet<String>) -> R<Program> {
+    let mut constants = imported;
+    constants.extend(constants_of(&toks));
+    let mut p = Parser { constants, ..Parser::new(toks) };
+    let mut prog = Program { structs: Vec::new(), interfaces: Vec::new(), externs: Vec::new(), functions: Vec::new(), for_c: Vec::new(), main: Vec::new(), script: None, imports: Vec::new(), exports: Vec::new(), standard: Vec::new(), prelude: None, modules: Vec::new(), list_braces: HashSet::new(), inner_names: HashSet::new(), constants: HashSet::new(), exported_vars: HashSet::new(), arms: HashSet::new() };
     loop {
         p.semicolons();
         if p.peek() == &Tok::Eof {
             prog.list_braces = p.list_braces;
             prog.inner_names = p.inner_names;
+            prog.arms = p.arms;
             return Ok(prog);
         }
         if p.is_word("import") {
@@ -95,6 +107,32 @@ pub fn parse(toks: Vec<Token>) -> R<Program> {
             prog.main.push(s);
         }
     }
+}
+
+/// The names of the `const` at the top level, also of those that are declared after their use.
+fn constants_of(toks: &[Token]) -> HashSet<String> {
+    let mut depth = 0;
+    let mut found = HashSet::new();
+    for (i, t) in toks.iter().enumerate() {
+        match &t.tok {
+            Tok::Punct("(" | "[" | "{") => depth += 1,
+            Tok::Punct(")" | "]" | "}") => depth -= 1,
+            Tok::Ident(word) if word == "const" && depth == 0 => {
+                // `const a = ...`, `const value, err = ...`
+                let mut at = i + 1;
+                while let Some(Tok::Ident(name)) = toks.get(at).map(|t| &t.tok) {
+                    found.insert(name.clone());
+                    if toks.get(at + 1).map(|t| &t.tok) != Some(&Tok::Punct(",")) {
+                        break;
+                    }
+                    at += 2;
+                }
+            }
+            _ => {}
+        }
+    }
+    found.remove("_");
+    found
 }
 
 /// Is it written as the types of the standard modules?
@@ -122,6 +160,8 @@ impl Parser {
             functions: 0,
             aliases: Vec::new(),
             pattern: false,
+            constants: HashSet::new(),
+            arms: HashSet::new(),
         }
     }
     fn mark(&self) -> Mark {
@@ -742,7 +782,9 @@ impl Parser {
             self.eat_word("fn");
             let (name, span) = self.ident()?;
             if self.is("(") {
+                let hidden = self.aliases.len();
                 let params = self.parameters()?;
+                self.aliases.truncate(hidden);
                 let ret = if self.eat(":") { Some(self.return_type()?) } else { None };
                 if self.is("{") {
                     return self.error("a method of an interface has no body: each struct has its own");
@@ -883,7 +925,10 @@ impl Parser {
         while !self.is(")") {
             let rest = self.eat("...");
             let (name, span) = self.ident()?;
-            self.hide(&name);
+            // also in a function of the top level, where `hide` does nothing
+            if !self.aliases.is_empty() || self.constants.contains(&name) {
+                self.aliases.push((name.clone(), None));
+            }
             let mut ty = if self.eat(":") { Some(self.type_name()?) } else { None };
             if rest {
                 let Some((element, at)) = ty else {
@@ -931,7 +976,8 @@ impl Parser {
 
     /// From here on, in this block, the name is not the one of a `match`.
     fn hide(&mut self, name: &str) {
-        if !self.aliases.is_empty() {
+        // at the top level it is the constant itself
+        if !self.aliases.is_empty() || (self.constants.contains(name) && (self.depth > 0 || self.functions > 0)) {
             self.aliases.push((name.to_string(), None));
         }
     }
@@ -1044,7 +1090,14 @@ impl Parser {
     fn pattern(&mut self, value: &Expr) -> R<Option<Expr>> {
         if let (Tok::Ident(name), next) = (self.peek().clone(), self.peek_at(1).clone()) {
             let binds = matches!(next, Tok::Punct("=>" | "->")) || next == Tok::Ident("if".into());
-            if binds && !KEYWORDS.contains(&name.as_str()) {
+            // a local with the name of a constant hides it
+            let constant = self.constants.contains(&name) && !self.aliases.iter().any(|a| a.0 == name);
+            if binds && constant && next == Tok::Ident("if".into()) {
+                return Err(Diagnostic::new(format!("'{name}' is a constant: an arm with its name is for its value, and takes no condition"), self.span())
+                    .with_note("for any value with a condition, use a name that is not a constant: x if x > 1 => ..."));
+            }
+            if binds && !constant && !KEYWORDS.contains(&name.as_str()) {
+                self.arms.insert(name.clone());
                 self.bump();
                 if name != "_" {
                     self.aliases.push((name, Some(value.clone())));
@@ -1563,12 +1616,13 @@ impl Parser {
                     out.push(match part {
                         Part::Lit(s) => Expr { kind: ExprKind::Str(s), span },
                         Part::Code(toks) => {
-                            let mut p = Parser { depth: self.depth, functions: self.functions, aliases: self.aliases.clone(), ..Parser::new(toks) };
+                            let mut p = Parser { depth: self.depth, functions: self.functions, aliases: self.aliases.clone(), constants: self.constants.clone(), ..Parser::new(toks) };
                             let e = p.expr()?;
                             if p.peek() != &Tok::Eof {
                                 return p.error("`${...}` takes exactly one expression");
                             }
                             self.inner_names.extend(p.inner_names);
+                            self.arms.extend(p.arms);
                             e
                         }
                     });

@@ -176,6 +176,15 @@ pub(super) fn binary(op: BinOp, a: TExpr, b: TExpr, span: Span) -> R<TExpr> {
     })
 }
 
+/// `weak(x)`: leads to `x` and does not keep it.
+pub(super) fn weak(v: TExpr, span: Span) -> R<TExpr> {
+    if v.ty != Type::Any {
+        return Err(Diagnostic::new(format!("'weak' takes an any, got {}", v.ty.name()), span)
+            .with_note("a typed value has one owner, and is freed with it: const node: any = { ... }, and then weak(node)"));
+    }
+    Ok(any_call("weak", vec![v], Type::Any, span))
+}
+
 /// `int(x)` and the others, with an `any`.
 pub(super) fn convert(name: &str, target: Option<Type>, a: TExpr, span: Span) -> R<TExpr> {
     let made = |op, ty| any_call(op, vec![a.clone()], ty, span);

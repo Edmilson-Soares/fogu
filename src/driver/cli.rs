@@ -75,6 +75,8 @@ OPTIONS:
     --effects                  with check, experimental: what each function and each package may use (files,
                                network, processes, environment, clock, randomness, C, unsafe), and how it
                                gets there. It is not a sandbox. With --json: one line of JSON
+    --no-collector             refuse a program that may make a value lead to itself, and say where: without that,
+                               it has no garbage collector (docs/COLLECTOR.md)
     --cores <n | all>          first, or after `run`: how many cores the tasks may use (also FOGU_CORES)
     --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
 PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
@@ -128,6 +130,8 @@ struct Opts {
     types: bool,
     /// docs/EFFECTS.md
     effects: bool,
+    /// A program that needs the collector of cycles is refused.
+    no_collector: bool,
     stdin: bool,
     /// For `fogu test`: the function that takes the place of `main`.
     test: Option<String>,
@@ -152,6 +156,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut no_opt, mut no_ssa) = (false, false);
     let mut target = None;
     let mut effects = false;
+    let mut no_collector = false;
     let (mut library, mut json, mut types, mut stdin, mut test, mut program_args) = (false, false, false, false, None, Vec::new());
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -171,6 +176,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--json" => json = true,
             "--types" => types = true,
             "--effects" => effects = true,
+            "--no-collector" => no_collector = true,
             "--stdin" => stdin = true,
             "--lib" => library = true,
             "--" if runs => program_args = it.by_ref().cloned().collect(),
@@ -223,7 +229,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         gvn,
         sccp,
     };
-    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, effects, stdin, test, args: program_args })
+    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, effects, no_collector, stdin, test, args: program_args })
 }
 
 fn finish(result: Result<u8, String>) -> ExitCode {
@@ -576,6 +582,9 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         None if opts.library => Start::Library,
         None => Start::Main,
     };
+    if opts.no_collector {
+        crate::frontend::without_collector(&src, &file, start)?;
+    }
     if opts.effects {
         // with `--json`, a program with an error gives that error, as without `--effects`
         match crate::frontend::effects(&src, &file, start) {

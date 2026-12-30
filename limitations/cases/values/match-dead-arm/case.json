@@ -1,0 +1,12 @@
+{
+  "title": "an arm of match that can never run is said when it compiles",
+  "level": "later",
+  "runs": {
+    "last": {
+      "shell": "\"$FOGU\" check \"$CASE/last.fg\""
+    }
+  },
+  "properties": [
+    "last.code != 0 or 'never runs' in last.err"
+  ]
+}

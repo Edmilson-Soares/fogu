@@ -1,0 +1,38 @@
+// the name of a constant in an arm is its value, as in `RED | GREEN`; any other name takes any value
+const RED = 1
+const NAME = "ana"
+fn color(x: int): String {
+    return match x {
+        RED => "red"
+        GREEN => "green"
+        n => `other ${n}`
+    }
+}
+interface Paints { paint(RED: int): int }
+fn hidden(RED: int): int {
+    // a parameter hides the constant, so here it is a new name
+    return match RED + 1 {
+        RED => RED * 10
+    }
+}
+fn local(x: int): int {
+    const GREEN = 50
+    return match x {
+        GREEN => GREEN + x
+    }
+}
+const GREEN = 2
+fn main() {
+    print(color(1), color(2), color(3))
+    print(hidden(4), local(7))
+    match "ana" {
+        NAME => print("it is ana")
+        _ => print("no")
+    }
+    match "rui" {
+        NAME => print("it is ana")
+        who => print(who)
+    }
+    const inside = match 2 { 1 => "one", _ => `${match 1 { RED => "r", _ => "x" }}` }
+    print(inside)
+}

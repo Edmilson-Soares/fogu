@@ -62,6 +62,25 @@ The compiler decides it (`cycles` in `src/frontend/cores.rs`). A cycle needs a w
 - It stops the program only for that, on the core of the values, and it is in a program only if that may make a cycle.
 - At the end of a program the system takes the memory, and nothing is collected. With `FOGU_MEMCHECK=1` collections run first until no suspect is left (what loses a reference while the collector works, such as a cycle whose last outside reference was in a channel that a garbage cycle kept, is a suspect of the next one), so the check says `0 strings live` also with cycles. What a cycle of a top-level `const` holds is the exception: it is never a suspect, and the check counts it.
 
+## Weak references
+
+*Since 0.9.3, experimental.* A child that has its parent makes a cycle. With `weak`, it does not:
+
+```fogu
+let root: any = { name: "root", kids: [] }
+root.kids.push({ name: "leaf", parent: weak(root) })
+print(root.kids[0].parent.get().name)   // root
+```
+
+- `weak(x)` takes an `any` that is a list, a map, a struct or a function, and gives an `any`. `.get()` gives the value, with a reference that keeps it while it is used, or `nil` if it was already freed. So `parent.get().name` ends the program if the parent is gone, as any field of `nil` does: `parent.get()?.name` does not.
+- `const p = w.get()` freezes the value, as every `const` with an `any` does: write `let p = w.get()` if it is going to change.
+- What nothing else keeps is freed at once: `weak({ a: 1 })` is refused, because a typed value has one owner, and `weak(p.child)` of a typed field is of a copy that ends there.
+- `typeof` gives `weak`, `print` shows `<weak>`, and in JSON it is `null`: what it leads to is written where it is kept. Two are equal if they lead to the same value and it is alive.
+- In a copy made by `deepClone`, a weak reference to something that was copied leads to the copy.
+- In a top-level `const` it keeps the value, which is frozen with the rest: every core may read it, and it lasts as long as the program.
+- A program is without the collector if its links back are written `x.parent = weak(p)`, or `{ parent: weak(p) }`. A weak reference that was first put in a variable counts as any other `any`, since its type does not say it.
+- `fogu build --no-collector`, also with `run` and `check`, refuses a program that may make a cycle, and says the first place where it may.
+
 ## Several cores
 
 The references are not atomic, except in what a top-level `const` holds, which never changes and any core can read.

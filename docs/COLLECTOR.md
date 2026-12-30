@@ -76,14 +76,14 @@ A program that keeps the collector takes about 3% more instructions than before 
 | (a) let cycles leak, and say it in `FOGU_MEMCHECK` | no program stops, but a server that makes them grows until it ends: 1,000,000 small cycles take 291 MB, against 15 MB | nothing |
 | (b) refuse, when it runs, the write that closes a cycle | every program that makes one, as parents and children do; and each write would have to walk what the value leads to | no cycle |
 | (c) refuse when it compiles | an `any` has no type that tells, so it would refuse every write of an older `any` | no cycle |
-| (d) weak references | nothing if they are added; but a program that does not use them still makes cycles | only with (b) or (c) |
+| (d) weak references: `weak(x)`, in 0.9.3 | nothing; but a program that does not use them still makes cycles | with `--no-collector`, which refuses the others when they compile |
 | (e) an `any` with one owner, and copies | `let b = a` would not be the same object any more, which is what an `any` is for | no cycle, no counting |
 | (f) free all at the end of a task | a value goes from a task to another; and the main loop of a server never ends | only that it ends |
 | (g) leave it out where no cycle can be made | nothing | the same as with the collector |
 
-(g) is what 0.9.3 does. In Rust a cycle of `Rc` leaks, and `Weak` is how to avoid it; in Swift it is the same with `weak`. Python counts references and has a collector for cycles, as Fogu for these programs.
+0.9.3 does (g) and (d). In Rust a cycle of `Rc` leaks, and `Weak` is how to avoid it; in Swift it is the same with `weak`. Python counts references and has a collector for cycles, as Fogu for these programs.
 
-To remove it for all programs, the language would have to change: an `any` would only take an older `any` through a weak reference, which reads as `nil` once the value is gone, and the compiler would refuse the other writes, the same ones that `cycles` finds today. That breaks programs that work, so it is for a version that may: first weak references, then a warning, then the error.
+To remove it for all programs, the compiler would have to refuse, always, the writes that `cycles` finds. That breaks programs that work, such as `a.me = a`. So in 0.9.3 it is a choice: `weak(x)` leads back without a cycle, and `fogu build --no-collector` refuses a program that would need the collector, with the first line that may make a cycle. A program that it accepts has no garbage collector, and that is certain, not measured. Without the option every program compiles as before.
 
 ## Not known
 

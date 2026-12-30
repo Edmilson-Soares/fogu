@@ -1,0 +1,10 @@
+root 3
+nil weak
+true false <weak> true
+true
+copy root
+p
+7
+[1, 2]
+1
+nil

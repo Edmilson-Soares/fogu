@@ -29,6 +29,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `m.name` and `m["name"]` are the same; a missing key is `nil`. A field of `nil` is an error, and `?.` gives `nil`.
 - `int` with `float` gives `float`, `+` joins texts and lists, and `==` compares the contents, and structs by identity or with their `equals`.
 - `const` freezes all that the value holds.
+- `weak(x)` (*since 0.9.3, experimental*) leads to `x` and does not keep it: `.get()` gives the value, or `nil` once it was freed. See [DYNAMIC.md](DYNAMIC.md).
 - Where a type is written, the value is checked when the program runs: `const n: int = m.port` ends it with `type mismatch: expected int, got str` if it is not one.
 
 ## Unions
@@ -69,7 +70,9 @@ const size = match n {
 const v = if ready { a } else { b }
 ```
 
-- `match` compares the value with each pattern, in order, with `==`. `|` separates alternatives, a name takes any value, and `if` adds a condition. As a statement, an arm is a statement or a block.
+- `match` compares the value with each pattern, in order, with `==`. `|` separates alternatives, a name takes any value, and `if` adds a condition to it.
+- The name of a constant is its value (*since 0.9.3*): `RED => ...` is for `RED`, as in `RED | GREEN => ...`. That is a `const` of the top level of the file, or one imported by its name; a variable, a parameter or a `const` inside the function with the same name hides it, and then the name is a new one.
+- As a statement, an arm is a statement or a block.
 - Every value has to have an arm: the last one is `_`, or a name, unless there is one for `true` and one for `false`.
 - The name in an arm looks at the value: it does not move it.
 - `if` and `match` are also values. A branch may have statements before its value, which is its last line, and nothing leaves it before that: no `return`, nor a `break` of a loop around it.

@@ -328,7 +328,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         union: None,
         written_str: false,
         recursive: HashMap::new(),
-        cycles: super::cores::cycles(p, &free),
+        cycles: super::cores::cycles(p, &free).is_some(),
         free,
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),

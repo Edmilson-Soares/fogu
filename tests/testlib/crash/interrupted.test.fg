@@ -8,14 +8,18 @@ fn log(s: str) {
     const path = process.env("FOGU_TESTLIB_HOOKS") ?? ""
     if path != "" { const _, _ = fs.append(path, s + "\n") }
 }
+// the hook that is running: the task fails while it does, however slow the machine is
+let running = 0
 fn failLater(n: int) {
-    sleep(250)
+    while running != n { sleep(5) }
+    sleep(50)
     expect(n).toBe(-1)
 }
 test("starts a task", () => { fg failLater(1) })
 describe("g", () => {
     afterAll(() => {
         log("g afterAll starts")
+        running = 1
         sleep(700)
         log("g afterAll ends")
     })
@@ -25,6 +29,7 @@ test("starts another task", () => { fg failLater(2) })
 describe("h", () => {
     afterEach(() => {
         log("h afterEach starts")
+        running = 2
         sleep(700)
         log("h afterEach ends")
     })

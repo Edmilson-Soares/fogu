@@ -42,6 +42,8 @@ const WITHOUT: &[(&str, &str)] = &[
     ("in a channel", "fn turn(i: int) { let a: any = { i: i }\n const c: chan<any> = chan(1)\n c <- a\n const _ = <-c }"),
     ("json", "import json from \"fogu:json\"\nfn turn(i: int) { let a, err = json.parseAny(`{\"a\": [1, {\"b\": ${i}}]}`)\n if err != nil { print(\"wrong\") }\n a.n = i\n if json.stringify(a) == \"\" { print(\"wrong\") } }"),
     ("a const", "const K: any = { a: [1, 2] }\nfn turn(i: int) { if K.a[1] != 2 { print(\"wrong\") } }"),
+    ("a child with a weak parent", "fn turn(i: int) { let a: any = { i: i, kids: [] }\n a.kids.push({ up: weak(a) })\n a.first = { up: weak(a), n: [weak(a)] }\n if a.kids[0].up.get().i != i { print(\"wrong\") } }"),
+    ("a weak reference to itself", "fn turn(i: int) { let a: any = { i: i }\n a.me = weak(a)\n a.f = fn(): int { return 1 }\n if a.me.get().i != i { print(\"wrong\") } }"),
     ("copies", "fn turn(i: int) { let a: any = { l: [i] }\n let b = a.clone()\n let c = a.deep_clone()\n let d = a.merge(b)\n d.n = len(c) }"),
 ];
 
@@ -93,5 +95,33 @@ fn the_executables_of_the_others_do_not_have_it() {
     for (name, turn) in WITHOUT {
         let (_, begins, collects) = built(name, turn);
         assert_eq!((begins, collects), (false, false), "{name}");
+    }
+}
+
+/// In a global `const` a weak reference keeps the value, for the tasks of any core.
+/// What had already ended when the `const` was made (the root of `ONE`) is `nil`.
+#[test]
+fn a_weak_reference_in_a_global_const_keeps_the_value() {
+    let dir = Scratch::new("weak-const");
+    let src = "fn tree(): any {\n    let root: any = { name: \"root\" }\n    root.kids = [{ up: weak(root) }]\n    return root\n}\nconst TREE: any = tree()\nconst ONE: any = tree().kids\nfn read(n: int): int {\n    let all = 0\n    for i in 0..n { all += TREE.kids[0].up.get().name.len() + TREE.kids[0].up.get().kids.len()\n        if ONE[0].up.get() != nil { all = -1000000 } }\n    return all\n}\nfn main() {\n    const a = fg read(20000)\n    const b = fg read(20000)\n    print(<-a + <-b)\n}\n";
+    let out = dir.path("a");
+    let made = fogu("build", &["-O2", "-o", out.to_str().unwrap()], &dir.write("a.fg", src));
+    assert!(made.status.success(), "{}", stderr(&made));
+    for cores in ["1", "4", "8"] {
+        let ran = Command::new(&out).env("FOGU_CORES", cores).output().unwrap();
+        assert_eq!(stdout(&ran), "200000\n", "{}", stderr(&ran));
+    }
+}
+
+/// `--no-collector` says where a cycle may be made, and accepts the same program with `weak`.
+#[test]
+fn no_collector_refuses_only_what_needs_it() {
+    let dir = Scratch::new("no-collector");
+    for (link, accepted) in [("a", false), ("weak(a)", true)] {
+        let file = dir.write("a.fg", &format!("fn main() {{\n    let a: any = {{ n: 1 }}\n    a.child = {{ up: {link} }}\n    print(a.n)\n}}\n"));
+        let ran = fogu("check", &["--no-collector"], &file);
+        let said = stderr(&ran);
+        assert_eq!(ran.status.success(), accepted, "{said}");
+        assert!(accepted || (said.contains("needs the collector") && said.contains("a.fg:3:")), "{said}");
     }
 }

@@ -234,6 +234,8 @@ enum Binding {
 }
 
 struct Module {
+    /// Its place in `Sources`.
+    source: usize,
     program: Program,
     /// Where it is, without links.
     file: PathBuf,
@@ -371,26 +373,32 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
         Start::Suite => Vec::new(),
     };
-    let mut tests = HashSet::new();
-    for name in first {
-        // a repeated name is an error of the first one
-        if !tests.insert(name.clone()) {
-            continue;
+    let base = sources.0[entry].base;
+    // also for the second time that the file is read, if it is (`constant_arms`)
+    let begin = |program: &mut Program| -> R<()> {
+        let mut tests = HashSet::new();
+        for name in &first {
+            // a repeated name is an error of the first one
+            if !tests.insert(name.clone()) {
+                continue;
+            }
+            let body = take_main(program, name, base)?;
+            // last of all: the top-level variables come first
+            program.main.push(body);
         }
-        let body = take_main(&mut program, &name, sources.0[entry].base)?;
-        // last of all: the top-level variables come first
-        program.main.push(body);
-    }
-    if let Start::Test(_) | Start::Suite = start {
-        // the others are like other programs: they may use `?`, which only `main` can
-        program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
-    }
-    if start == Start::Suite {
-        // a name that no program can write
-        let (alias, span) = (format!("{RUN}$suite"), Span { start: sources.0[entry].base, end: sources.0[entry].base });
-        program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
-        program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
-    }
+        if let Start::Test(_) | Start::Suite = start {
+            // the others are like other programs: they may use `?`, which only `main` can
+            program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
+        }
+        if start == Start::Suite {
+            // a name that no program can write
+            let (alias, span) = (format!("{RUN}$suite"), Span { start: base, end: base });
+            program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
+            program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
+        }
+        Ok(())
+    };
+    begin(&mut program)?;
     let methods = uses_methods(src, sources.0[entry].base);
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
         return Ok(program);
@@ -406,7 +414,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         let parsed = parse(loader.sources, source)?;
         prelude = Some(loader.module(parsed, source, Path::new(module.name))?);
     }
-    link(loader.modules, loader.targets, &loader.roots, loader.sources, main, prelude)
+    link(loader.modules, loader.targets, &loader.roots, loader.sources, main, prelude, &begin)
 }
 
 /// Does the text have a call to a method of `fogu:prelude`?
@@ -531,7 +539,7 @@ impl Loader<'_> {
         let index = self.modules.len();
         let shown = self.sources.0[source].path.clone();
         let standard = stdlib::find(&shown).is_some();
-        self.modules.push(Module { program, file: path.to_path_buf(), standard, path: shown, exports: HashMap::new() });
+        self.modules.push(Module { source, program, file: path.to_path_buf(), standard, path: shown, exports: HashMap::new() });
         self.targets.push(targets);
         self.seen.insert(path.to_path_buf(), Some(index));
         Ok(index)
@@ -690,7 +698,7 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
     Ok(out)
 }
 
-fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders: &[Root], sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
+fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders: &[Root], sources: &Sources, entry: usize, prelude: Option<usize>, begin: &dyn Fn(&mut Program) -> R<()>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
         interfaces: Vec::new(),
@@ -708,6 +716,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders:
         inner_names: HashSet::new(),
         constants: HashSet::new(),
         exported_vars: HashSet::new(),
+        arms: HashSet::new(),
     };
     let mut externs: HashMap<String, String> = HashMap::new();
     let mut mains: Vec<Vec<Stmt>> = Vec::new();
@@ -746,6 +755,12 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders:
                 }
                 bind(alias, b.clone(), *span)?;
             }
+        }
+        if let Some(mut again) = constant_arms(&modules[m], &imports, sources)? {
+            if m == entry {
+                begin(&mut again)?;
+            }
+            modules[m].program = again;
         }
         modules[m].exports = exports_of(&modules, &targets, m, &own, &imports)?;
         all.exported_vars.extend(modules[m].exports.values().filter_map(|b| match b {
@@ -842,6 +857,17 @@ fn splice(m: usize, modules: &[Module], targets: &[HashMap<String, usize>], main
         }
     }
     out.append(&mut mains[m]);
+}
+
+/// The module read again, if an arm of `match` has the name of a constant that it imports: the arm is for the value of
+/// the constant, which only the module that exports it says that it is one.
+fn constant_arms(m: &Module, imports: &HashMap<String, Binding>, sources: &Sources) -> R<Option<Program>> {
+    let constant = |name: &&String| matches!(imports.get(*name), Some(Binding::Symbol(s)) if s.kind == Kind::Const);
+    if !m.program.arms.iter().any(|n| constant(&n)) {
+        return Ok(None);
+    }
+    let s = &sources.0[m.source];
+    parser::parse_with(lexer::lex_at(&s.src, s.base)?, imports.keys().filter(constant).cloned().collect()).map(Some)
 }
 
 fn exports_of(

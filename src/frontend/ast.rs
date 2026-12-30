@@ -268,6 +268,8 @@ pub struct Program {
     /// The exported top-level variables of every module (by their names in the linked program): who
     /// reads them is outside the module.
     pub exported_vars: std::collections::HashSet<String>,
+    /// The names that arms of `match` give to any value: if one is an imported constant, the file is read again.
+    pub arms: std::collections::HashSet<String>,
 }
 
 /// `import d from "p"`, `import * as n from "p"`, `import { a, b as c } from "p"`.

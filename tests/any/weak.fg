@@ -1,0 +1,35 @@
+// weak(x) leads to x and does not keep it: .get() gives it, or nil once it was freed
+struct P { name: String = "p" }
+fn child(parent: any): any { return { parent: weak(parent) } }
+fn lost(): any {
+    const gone: any = { a: 1 }
+    return weak(gone)
+}
+fn main() {
+    let root: any = { name: "root", kids: [] }
+    for i in 0..3 { root.kids.push(child(root)) }
+    print(root.kids[2].parent.get().name, root.kids.len())
+    print(lost().get(), typeof(lost()))
+    const w = weak(root)
+    print(w == root.kids[0].parent, w == lost(), w, weak(w) == w)
+    print(w.get() == root)
+    // a new tree has its own parent
+    let copy = root.deepClone()
+    copy.name = "copy"
+    print(copy.kids[0].parent.get().name, root.kids[0].parent.get().name)
+    const p: any = new P()
+    print(weak(p).get().name)
+    const f: any = () => { return 7 }
+    const g = weak(f)
+    const h = g.get()
+    print(h())
+    const l: any = [1, 2]
+    print(weak(l).get())
+    let late: any = nil
+    {
+        const short: any = { x: 1 }
+        late = weak(short)
+        print(late.get().x)
+    }
+    print(late.get())
+}

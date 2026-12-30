@@ -6437,6 +6437,12 @@ impl<'a> Checker<'a> {
             if let Some(made) = self.intrinsic(fr, name, args, span) {
                 return made;
             }
+            // a function of the program may have this name
+            if name == "weak" {
+                let [arg] = args else { return fail("'weak' takes exactly one argument", span) };
+                let v = self.value(fr, arg)?;
+                return any::weak(v, span);
+            }
             if name == "main" {
                 return fail("'main' cannot be called: the program starts there", span);
             }

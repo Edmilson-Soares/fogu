@@ -1,5 +1,7 @@
 # An arm with the name of a constant takes every value
 
+- **0.9.3:** solved. The name of a constant of the file, or imported by name, is its value in an arm. A program that used such a name for any value does not compile ("does not say what to do with any other value"), so none changes its meaning in silence. An arm after one for any value is still dropped without a word: `values/match-dead-arm`.
+
 - **Property:** `const RED = 1` and an arm `RED => r` give `r` if and only if `x == 1`, or the program does not compile.
 - **0.9.2:** false. `RED` in the arm is a new name that takes any value: `name(1), name(2), name(3)` is `red red red`, with no error and no warning. The arms after it are dropped by the parser, also `2 => ...` after `n => ...`. Documented ("a name takes any value"), but whoever comes from Rust, C or Go writes this, and it compiles.
 - **Rust:** the name of a constant in a pattern is its value; an arm that cannot run is a warning. **C:** `case RED:` is the value.

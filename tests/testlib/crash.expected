@@ -135,11 +135,11 @@ crash/hooktasks.test.fg
   ok    innocent too
 crash/interrupted.test.fg
   FAIL  starts a task
-        error: crash/interrupted.test.fg:13: expected 1 to be -1
+        error: crash/interrupted.test.fg:16: expected 1 to be -1
         in a task (fg) that the test started, which failed after the test had ended
   ok    g > g1
   FAIL  starts another task
-        error: crash/interrupted.test.fg:13: expected 2 to be -1
+        error: crash/interrupted.test.fg:16: expected 2 to be -1
         in a task (fg) that the test started, which failed after the test had ended
   ok    h > h1
 crash/late.test.fg

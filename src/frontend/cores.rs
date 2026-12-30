@@ -3,6 +3,7 @@
 //! has a data race. When it is not certain, the task stays.
 
 use super::check::{Place, TExpr, TKind, TOp, TProgram, TStmt, Type};
+use crate::diag::Span;
 use std::collections::HashSet;
 
 /// The native functions whose state belongs to each core, or has locks. The modules with files, processes
@@ -140,21 +141,22 @@ pub fn free(p: &TProgram) -> Free {
     }
 }
 
-/// May this program make a cycle of `any` values? Only then does it have the collector (docs/COLLECTOR.md).
+/// May this program make a cycle of `any` values? Only then does it have the collector (docs/COLLECTOR.md). Gives the
+/// first place that may make one.
 ///
 /// What is new only leads to what was there before it, and a closure keeps the value that a variable had, not the
 /// variable. So a cycle needs a write that puts, inside something that an `any` or a closure has, a value that
 /// was there before the write and leads to an `any`. These writes are all here: what is not certain counts as one.
 /// The operations of the runtime that write in an old value are `set_field`, `set_index` and the methods of
 /// `STORING` (`runtime/any.rs`, `base/any.rs`, `base/json_any.rs`): a new one has to be added there.
-pub fn cycles(p: &TProgram, free: &Free) -> bool {
+pub fn cycles(p: &TProgram, free: &Free) -> Option<Span> {
     let inside = Inside::of(p);
-    let mut found = false;
+    let mut found: Option<Span> = None;
     for body in p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body) {
         statements(body, &mut |part| {
-            found |= match part {
-                Part::Keep(target, v) => inside.has(target.ty) && old(v, free),
-                Part::Expr(e) => match &e.kind {
+            let (at, makes) = match part {
+                Part::Keep(target, v) => (v.span, inside.has(target.ty) && old(v, free)),
+                Part::Expr(e) => (e.span, match &e.kind {
                     TKind::Push(list, v) => inside.has(list.ty) && old(v, free),
                     TKind::AnyCall("set_field" | "set_index", args) => old(&args[2], free),
                     TKind::AnyCall("method", args) => {
@@ -162,8 +164,11 @@ pub fn cycles(p: &TProgram, free: &Free) -> bool {
                         stores && old(&args[2], free)
                     }
                     _ => false,
-                },
-                _ => false,
+                }),
+                _ => return,
+            };
+            if makes && found.is_none_or(|f| at.start < f.start) {
+                found = Some(at);
             }
         });
     }
@@ -224,7 +229,8 @@ fn old(e: &TExpr, free: &Free) -> bool {
         TKind::MapNew(items) => items.iter().any(|(_, e)| old(e, free)),
         TKind::New(fields, None) | TKind::Closure(_, fields) => fields.iter().any(|e| old(e, free)),
         TKind::Nil => false,
-        TKind::AnyCall("negative", _) => false,
+        // a weak reference does not keep what it leads to
+        TKind::AnyCall("negative" | "weak", _) => false,
         TKind::AnyCall("binary", args) => matches!(args[2].kind, TKind::Int(c) if c == i64::from(b'+')) && list(&args[0]) && list(&args[1]),
         _ => leads(e.ty, free),
     }
