@@ -1,0 +1,20 @@
+// a method gives a struct that nothing else puts in an `any`, also inside a list or what another one gives
+struct R { deep: int = 3 }
+struct Q {
+    n: int = 2
+    more(): list<R> { return [new R(), new R()] }
+}
+struct P {
+    n: int = 1
+    make(): Q { return new Q() }
+    maybe(yes: bool): Q? {
+        if yes { return new Q() }
+        return nil
+    }
+}
+fn main() {
+    let p: any = new P()
+    print(p.make().n)
+    print(p.make().more()[1].deep)
+    print(p.maybe(true).n, p.maybe(false) == nil)
+}

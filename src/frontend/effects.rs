@@ -7,7 +7,7 @@
 
 use super::ast::BinOp;
 use super::check::{Place, TExpr, TFunction, TKind, TOp, TProgram, TStmt, Type};
-use super::cores::{statements, Part};
+use super::cores::{functions_in_classes, statements, Part};
 use super::modules::{demangle, quoted, Sources};
 use super::stdlib;
 use crate::diag::Span;
@@ -439,6 +439,7 @@ impl<'a> Graph<'a> {
             g.files.push(file.or_else(|| first_span(&f.body).map(|s| sources.file(s))).unwrap_or(0));
         }
         g.files.extend(0..g.paths.len());
+        g.dynamic = functions_in_classes(p);
         for f in p.functions.iter().chain([&p.main]) {
             statements(&f.body, &mut |part| {
                 if let Part::Expr(e) = part {
@@ -551,7 +552,8 @@ impl<'a> Graph<'a> {
             // what a `select` receives is only seen by its channel
             Part::Send(c) => errors.any |= relevant && matches!(c.ty.inner_ref(), Type::Chan(_)) && self.carries(c.ty),
             Part::Write(Place::Local(l)) => *found.writes.entry(l).or_default() += 1,
-            Part::Write(_) => {}
+            // a function in a field or a list is found by its type
+            Part::Write(_) | Part::Keep(..) => {}
         });
         self.errors[at] = errors;
         if waits {

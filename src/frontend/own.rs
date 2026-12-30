@@ -295,6 +295,18 @@ impl Func<'_> {
         Ok(())
     }
 
+    /// What was going to change was there before its new value was made: did making it move the object away, as in
+    /// `n.next = n`, or into a closure that is the value?
+    fn stays(&self, obj: &TExpr) -> R<()> {
+        for p in self.roots(obj)? {
+            if let Some(&at) = self.state.moved.get(&p.root) {
+                let message = format!("cannot move '{}' while the same statement still uses it", self.name(p.root));
+                return Err(Diagnostic::new(message, at));
+            }
+        }
+        Ok(())
+    }
+
     /// Read of `places`, which are a field or element of `obj`, or all of it.
     fn part(&mut self, obj: &TExpr, places: Paths, ty: Type, consume: bool, span: Span) -> R<()> {
         if consume && obj.ty.members().is_some() {
@@ -489,6 +501,7 @@ impl Func<'_> {
                 self.change(obj, Some(*index), value.span)?;
                 let owned = value.ty.is_owned();
                 self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(obj)?;
             }
             TStmt::SetIndex(obj, index, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
@@ -496,6 +509,7 @@ impl Func<'_> {
                 self.expr(index, Mode::Borrow)?;
                 let owned = value.ty.is_owned();
                 self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(obj)?;
             }
             TStmt::Print(args) => {
                 for a in args {
@@ -975,6 +989,7 @@ impl Func<'_> {
                 self.change(o, None, span)?;
                 let owned = v.ty.is_owned() && o.ty != Type::Bytes;
                 self.expr(v, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(o)?;
             }
             TKind::Pop(o) => {
                 self.replaceable(o, e.ty, span)?;

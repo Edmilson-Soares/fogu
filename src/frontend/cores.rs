@@ -33,6 +33,8 @@ pub struct Free {
 struct Keepers {
     structs: Vec<Vec<Type>>,
     functions: HashSet<Type>,
+    /// Functions come out of an `any`: one of any type may be one of those, which keeps it.
+    dynamic: bool,
 }
 
 impl Keepers {
@@ -44,7 +46,7 @@ impl Keepers {
     fn lead(&self, t: Type, seen: &mut HashSet<Type>) -> bool {
         match t {
             Type::Any => true,
-            Type::Fn(_) => self.functions.contains(&t),
+            Type::Fn(_) => self.dynamic || self.functions.contains(&t),
             Type::Struct(i, _) => seen.insert(t) && self.structs[i as usize].iter().any(|t| self.lead(*t, seen)),
             Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Chan(t) | Type::Ref(_, t) | Type::Ptr(_, t) => self.lead(*t, seen),
             Type::Union(members) => members.iter().any(|t| self.lead(*t, seen)),
@@ -85,8 +87,16 @@ impl Free {
     }
 }
 
+/// Has a struct that is in an `any` a field, or a method with a parameter, that is a function? The function of another
+/// field, of another type, may be put there.
+pub fn functions_in_classes(p: &TProgram) -> bool {
+    let fields = p.classes.keys().flat_map(|id| &p.structs[*id as usize]);
+    let params = p.classes.values().flat_map(|c| &c.methods).flat_map(|m| &p.functions[m.function].params);
+    fields.chain(params).any(|t| has_function(*t))
+}
+
 pub fn free(p: &TProgram) -> Free {
-    let mut dynamic = false;
+    let mut dynamic = functions_in_classes(p);
     let bodies = || p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body);
     for body in bodies() {
         statements(body, &mut |part| {
@@ -94,16 +104,13 @@ pub fn free(p: &TProgram) -> Free {
                 || matches!(part, Part::Expr(TExpr { kind: TKind::ToAny(e), .. }) if has_function(e.ty));
         });
     }
-    let mut keepers = Keepers { structs: p.structs.clone(), functions: HashSet::new() };
+    let mut keepers = Keepers { structs: p.structs.clone(), functions: HashSet::new(), dynamic };
     loop {
         let more: Vec<Type> = p.closures.iter().filter(|c| !keepers.functions.contains(&c.ty) && c.kept.iter().any(|t| keepers.kept(*t))).map(|c| c.ty).collect();
         if more.is_empty() {
             break;
         }
         keepers.functions.extend(more);
-    }
-    if dynamic {
-        keepers.functions.extend(p.closures.iter().map(|c| c.ty));
     }
     let constant = constants(p, &keepers);
     let mut all: Vec<Reach> = p
@@ -227,8 +234,6 @@ fn old(e: &TExpr, free: &Free) -> bool {
 fn leads(t: Type, free: &Free) -> bool {
     match t {
         Type::Fallible(t) | Type::Task(t) | Type::Named(_, _, t) => leads(*t, free),
-        // it may be one that came out of an `any`, which no closure has as its type
-        Type::Fn(_) => free.dynamic || free.kept(t),
         t => free.kept(t),
     }
 }

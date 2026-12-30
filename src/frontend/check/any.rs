@@ -395,6 +395,8 @@ impl Checker<'_> {
                 if let Some((function, _)) = callable.then(|| self.instantiate(f, types, params[0].span).ok()).flatten() {
                     let value = if let Type::Fallible(t) = self.functions[function].ret { *t } else { self.functions[function].ret };
                     if value == Type::Unit || convertible(value) {
+                        // who calls it receives an `any`
+                        structs(value, &infos, &mut found);
                         class.methods.push(Method { name, function, mutable });
                     }
                 }

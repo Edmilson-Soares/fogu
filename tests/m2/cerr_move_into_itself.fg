@@ -1,0 +1,41 @@
+// a value cannot go inside itself: nobody would own it. Each of these ended the program by a signal
+struct N {
+    next: N? = nil
+    kids: list<N> = []
+    f: (fn(): int)? = nil
+    v: int = 7
+}
+fn count(l: list<int>): int { return len(l) }
+
+fn field() {
+    let a = new N()
+    a.next = a
+}
+fn closure() {
+    let b = new N()
+    b.f = fn(): int { return b.v }
+}
+fn push() {
+    let c: list<fn(): int> = []
+    c.push(fn(): int { return len(c) })
+}
+fn element() {
+    let d: list<fn(): int> = [fn(): int { return 1 }]
+    d[0] = fn(): int { return len(d) }
+}
+fn argument(yes: bool) {
+    let e = [1, 2]
+    if yes { e[0] = count(e) }
+}
+fn inner() {
+    let g = new N()
+    g.kids.push(g)
+}
+fn main() {
+    field()
+    closure()
+    push()
+    element()
+    argument(true)
+    inner()
+}

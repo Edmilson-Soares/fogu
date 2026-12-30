@@ -1,0 +1,13 @@
+// a function goes from the field of a struct to one of another type, and no value of the program is written as an `any`
+struct H { f: (fn(): int)? = nil }
+struct T { f: (fn(): any)? = nil }
+fn main() {
+    let a: any = { n: 6 }
+    let s = new T()
+    s.f = fn(): any { return a.n }
+    let t: any = s
+    let h: any = new H()
+    h.f = t.f
+    a.h = h
+    print(h.f())
+}
