@@ -760,7 +760,7 @@ impl FnLower<'_> {
 
     /// The end of `main`, before the report of what is still alive.
     pub(super) fn end_of_any(&mut self) {
-        if self.m.externs.keys().any(|f| f.starts_with("fogu_any_")) {
+        if self.m.cycles {
             self.rt("fogu_any_end", &[], Ty::Unit, vec![]);
         }
     }

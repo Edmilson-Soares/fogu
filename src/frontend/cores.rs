@@ -133,6 +133,106 @@ pub fn free(p: &TProgram) -> Free {
     }
 }
 
+/// May this program make a cycle of `any` values? Only then does it have the collector (docs/COLLECTOR.md).
+///
+/// What is new only leads to what was there before it, and a closure keeps the value that a variable had, not the
+/// variable. So a cycle needs a write that puts, inside something that an `any` or a closure has, a value that
+/// was there before the write and leads to an `any`. These writes are all here: what is not certain counts as one.
+/// The operations of the runtime that write in an old value are `set_field`, `set_index` and the methods of
+/// `STORING` (`runtime/any.rs`, `base/any.rs`, `base/json_any.rs`): a new one has to be added there.
+pub fn cycles(p: &TProgram, free: &Free) -> bool {
+    let inside = Inside::of(p);
+    let mut found = false;
+    for body in p.functions.iter().chain(std::iter::once(&p.main)).map(|f| &f.body) {
+        statements(body, &mut |part| {
+            found |= match part {
+                Part::Keep(target, v) => inside.has(target.ty) && old(v, free),
+                Part::Expr(e) => match &e.kind {
+                    TKind::Push(list, v) => inside.has(list.ty) && old(v, free),
+                    TKind::AnyCall("set_field" | "set_index", args) => old(&args[2], free),
+                    TKind::AnyCall("method", args) => {
+                        let stores = !matches!(&args[1].kind, TKind::Str(name) if !STORING.contains(&name.as_str()));
+                        stores && old(&args[2], free)
+                    }
+                    _ => false,
+                },
+                _ => false,
+            }
+        });
+    }
+    found
+}
+
+/// `setText` and the others of a JSON object take any value.
+const STORING: &[&str] = &["push", "unshift", "insert", "set", "setText", "setInt", "setFloat", "setBool"];
+
+/// The types of the lists, maps and structs that keep their type inside an `any` or a closure. Nothing leads to
+/// the others but variables, tasks and channels, and those are never part of a cycle that the collector frees.
+struct Inside {
+    structs: HashSet<u32>,
+    types: HashSet<Type>,
+}
+
+impl Inside {
+    fn of(p: &TProgram) -> Inside {
+        let mut inside = Inside { structs: p.classes.keys().copied().collect(), types: HashSet::new() };
+        let fields = p.classes.keys().flat_map(|id| &p.structs[*id as usize]);
+        let given = p.classes.values().flat_map(|c| &c.methods).map(|m| &p.functions[m.function].ret);
+        fields.chain(given).chain(p.closures.iter().flat_map(|c| &c.kept)).for_each(|t| inside.add(*t, p));
+        inside
+    }
+
+    fn add(&mut self, t: Type, p: &TProgram) {
+        match t {
+            Type::Struct(i, _) => {
+                if self.structs.insert(i) {
+                    p.structs[i as usize].iter().for_each(|t| self.add(*t, p));
+                }
+                return;
+            }
+            Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) | Type::Ref(_, t) | Type::Ptr(_, t) => self.add(*t, p),
+            Type::Union(members) => members.iter().for_each(|t| self.add(*t, p)),
+            _ => {}
+        }
+        self.types.insert(t);
+    }
+
+    /// May a value of this type, or what a reference of this type leads to, be in an `any` or in a closure?
+    fn has(&self, t: Type) -> bool {
+        match t {
+            Type::Ref(_, t) | Type::Ptr(_, t) => self.has(*t),
+            Type::Struct(i, _) => self.structs.contains(&i),
+            t => self.types.contains(&t),
+        }
+    }
+}
+
+/// May this value lead to an `any` that is older than it?
+fn old(e: &TExpr, free: &Free) -> bool {
+    // two lists added make a new one with the elements of both; a number or a text is never a list
+    let list = |e: &TExpr| !matches!(&e.kind, TKind::ToAny(e) if e.ty.is_text() || e.ty.is_int() || e.ty.is_float() || matches!(e.ty, Type::Bool | Type::Char | Type::Duration));
+    match &e.kind {
+        TKind::ToAny(e) | TKind::Some(e) => old(e, free),
+        TKind::ListNew(items) => items.iter().any(|e| old(e, free)),
+        TKind::MapNew(items) => items.iter().any(|(_, e)| old(e, free)),
+        TKind::New(fields, None) | TKind::Closure(_, fields) => fields.iter().any(|e| old(e, free)),
+        TKind::Nil => false,
+        TKind::AnyCall("negative", _) => false,
+        TKind::AnyCall("binary", args) => matches!(args[2].kind, TKind::Int(c) if c == i64::from(b'+')) && list(&args[0]) && list(&args[1]),
+        _ => leads(e.ty, free),
+    }
+}
+
+/// As `Free::kept`, also for the result of a call that can fail.
+fn leads(t: Type, free: &Free) -> bool {
+    match t {
+        Type::Fallible(t) | Type::Task(t) | Type::Named(_, _, t) => leads(*t, free),
+        // it may be one that came out of an `any`, which no closure has as its type
+        Type::Fn(_) => free.dynamic || free.kept(t),
+        t => free.kept(t),
+    }
+}
+
 fn has_function(t: Type) -> bool {
     match t {
         Type::Fn(_) => true,
@@ -148,6 +248,8 @@ pub enum Part<'a> {
     Launch(&'a TExpr),
     /// What goes through a channel, or the channel that gives it.
     Send(&'a TExpr),
+    /// What goes into something that already exists: a struct, a list, a map or what a reference leads to.
+    Keep(&'a TExpr, &'a TExpr),
 }
 
 fn reach(part: Part, p: &TProgram, constant: &HashSet<usize>, keepers: &Keepers, r: &mut Reach) {
@@ -156,6 +258,7 @@ fn reach(part: Part, p: &TProgram, constant: &HashSet<usize>, keepers: &Keepers,
         Part::Write(place) => r.shared |= matches!(place, Place::Global(_)),
         Part::Launch(call) => r.shared |= keepers.launched(call),
         Part::Send(value) => r.shared |= keepers.kept(value.ty),
+        Part::Keep(..) => {}
         Part::Expr(e) => match &e.kind {
             TKind::Recv(_) => r.shared |= keepers.kept(e.ty),
             TKind::AnyCall("call" | "method", _) => r.dynamic = true,
@@ -230,10 +333,14 @@ pub fn statements(body: &[TStmt], see: &mut dyn FnMut(Part)) {
                 expression(b, see);
             }
             TStmt::Poke(a, b) | TStmt::SetField(a, _, b) => {
+                see(Part::Keep(a, b));
                 expression(a, see);
                 expression(b, see);
             }
-            TStmt::SetIndex(a, b, c) => [a, b, c].into_iter().for_each(|e| expression(e, see)),
+            TStmt::SetIndex(a, b, c) => {
+                see(Part::Keep(a, c));
+                [a, b, c].into_iter().for_each(|e| expression(e, see));
+            }
             TStmt::Print(args) => args.iter().for_each(|e| expression(e, see)),
             TStmt::Expr(e) | TStmt::Discard(e) => expression(e, see),
             TStmt::If(c, a, b) => {

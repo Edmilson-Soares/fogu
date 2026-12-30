@@ -1,11 +1,41 @@
 //! Values that are inside themselves, `a.me = a` or an object whose functions keep it: their references never
 //! get to 0. The lists and maps that lose a reference and still have others are suspects; from time to time
 //! this follows them, and what only has references from what it found is freed.
+//!
+//! Only a program that may make a cycle has this: its `main` begins with `fogu_any_collector`, the only function that
+//! leads to the collector. The compiler does not call it in the others (`frontend/cores.rs`), and the linker leaves
+//! all of it out. The rest of the runtime asks `collector()`, never the functions of here.
 
 use super::*;
 use crate::per_thread;
 use crate::runtime::{memory, task};
 use std::collections::HashMap;
+use std::sync::atomic::AtomicPtr;
+
+/// What the end of a reference calls, in a program that has the collector.
+pub struct Collector {
+    pub suspect: unsafe fn(*mut Node),
+    pub forget: unsafe fn(*mut Node),
+    pub measure: unsafe fn(),
+}
+/// It has a name outside of the library so that LLVM cannot see that only one value is ever put here: it would call the
+/// functions of that value straight from the end of a reference, and every program would have them.
+#[export_name = "fogu_any_collects"]
+pub static COLLECTOR: AtomicPtr<Collector> = AtomicPtr::new(null_mut());
+
+/// The collector, if the program has one.
+#[inline(always)]
+pub fn collector() -> Option<&'static Collector> {
+    unsafe { COLLECTOR.load(Relaxed).as_ref() }
+}
+
+/// The program may make cycles: before its first value, and before any other core.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_any_collector() {
+    static ALL: Collector = Collector { suspect, forget, measure };
+    memory::count_held_bytes();
+    COLLECTOR.store((&raw const ALL).cast_mut(), Relaxed);
+}
 
 /// The fewest suspects that are worth the work.
 const FEW: usize = 10_000;
@@ -49,15 +79,20 @@ struct State {
     working: bool,
     /// A collection ended, and what it found is being freed: `measure` sets `bytes` after it.
     measure: bool,
-    seen: Vec<*mut Any>,
+}
+per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, check: 0, every: EVERY, since: 0, working: false, measure: false }; }
+
+/// What `shown` found: also freezing uses it, in a program without the collector.
+struct Seen {
+    places: Vec<*mut Any>,
     /// The objects of closures that what is being followed keeps, and the function that shows what each
     /// keeps: they are followed one by one, never by recursion.
     closures: Vec<(i64, extern "C" fn(i64))>,
 }
-per_thread! { static STATE: State = State { suspects: Vec::new(), limit: FEW, bytes: BYTES, base: 0, check: 0, every: EVERY, since: 0, working: false, measure: false, seen: Vec::new(), closures: Vec::new() }; }
+per_thread! { static SEEN: Seen = Seen { places: Vec::new(), closures: Vec::new() }; }
 
 /// The node lost a reference, and has others.
-pub unsafe fn suspect(n: *mut Node) {
+unsafe fn suspect(n: *mut Node) {
     if (*n).frozen == Frozen::Global || (*n).suspect != 0 || !matches!((*n).value, Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Struct(_)) {
         return;
     }
@@ -116,7 +151,7 @@ unsafe fn grown(state: &mut State) -> bool {
 /// After a collection, once its garbage is freed: the next one waits until the program holds an eighth more
 /// than it holds now (at least `BYTES` more). What a collection walks grows with what is alive, and so does
 /// the time until the next one: the collector takes a share of the time that does not grow with the live data.
-pub unsafe fn measure() {
+unsafe fn measure() {
     let state = STATE.get();
     if state.measure {
         state.measure = false;
@@ -126,7 +161,7 @@ pub unsafe fn measure() {
     }
 }
 
-pub unsafe fn forget(n: *mut Node) {
+unsafe fn forget(n: *mut Node) {
     if (*n).suspect != 0 {
         let suspects = &mut STATE.get().suspects;
         let at = (*n).suspect;
@@ -141,14 +176,14 @@ pub unsafe fn forget(n: *mut Node) {
 /// What is being followed has an `any` here.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_seen(place: i64) {
-    STATE.get().seen.push(place as *mut Any);
+    SEEN.get().places.push(place as *mut Any);
 }
 
 /// What is being followed keeps the object of a closure, which `see` shows.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_any_seen_closure(object: i64, see: i64) {
     if object != 0 {
-        STATE.get().closures.push((object, std::mem::transmute::<usize, extern "C" fn(i64)>(see as usize)));
+        SEEN.get().closures.push((object, std::mem::transmute::<usize, extern "C" fn(i64)>(see as usize)));
     }
 }
 
@@ -156,8 +191,8 @@ pub unsafe extern "C" fn fogu_any_seen_closure(object: i64, see: i64) {
 /// that it keeps.
 pub unsafe fn shown(see: extern "C" fn(i64), object: i64) -> (Vec<*mut Any>, Vec<(i64, extern "C" fn(i64))>) {
     see(object);
-    let state = STATE.get();
-    (std::mem::take(&mut state.seen), std::mem::take(&mut state.closures))
+    let seen = SEEN.get();
+    (std::mem::take(&mut seen.places), std::mem::take(&mut seen.closures))
 }
 
 /// Only the places.
@@ -259,6 +294,7 @@ unsafe fn children(v: Vertex, see: &mut dyn FnMut(Vertex)) {
     closures.into_iter().for_each(|(object, show)| see(Vertex::Closure(object, show)));
 }
 
+#[inline(never)]
 unsafe fn collect() {
     let state = STATE.get();
     state.working = true;

@@ -143,6 +143,8 @@ struct Module_ {
     /// The types asked about in `recursive`.
     recursive: HashMap<Type, bool>,
     free: super::cores::Free,
+    /// May the program make a cycle of `any` values? If not, it has no collector.
+    cycles: bool,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
     /// The functions that are values, and for each type the function that calls them.
@@ -306,6 +308,7 @@ fn known(p: &TProgram) -> HashMap<usize, TExpr> {
 
 /// `place` gives the file and the line of a part of the program, for the messages of its tasks.
 pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
+    let free = super::cores::free(p);
     let mut m = Module_ {
         funcs: Vec::new(),
         externs: HashMap::new(),
@@ -325,7 +328,8 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         union: None,
         written_str: false,
         recursive: HashMap::new(),
-        free: super::cores::free(p),
+        cycles: super::cores::cycles(p, &free),
+        free,
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
         closures: p.closures.clone(),
@@ -455,6 +459,10 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             } else {
                 l.emit(Inst::Store { slot: k, val: Value::Param(k) });
             }
+        }
+        if is_main && l.m.cycles {
+            // before the first value of the program
+            l.rt("fogu_any_collector", &[], Ty::Unit, vec![]);
         }
         if is_main && recursive(p) {
             l.rt("fogu_stack_watch", &[], Ty::Unit, vec![]);
@@ -1396,7 +1404,7 @@ impl FnLower<'_> {
                 // that loses a reference has
                 l.cur = kept;
                 let keeps = l.m.closures.clone().iter().any(|c| c.kept.iter().any(|t| l.holds_any(*t)));
-                if keeps {
+                if keeps && l.m.cycles {
                     l.closure_lost();
                 }
                 l.terminate(Term::Br(done));

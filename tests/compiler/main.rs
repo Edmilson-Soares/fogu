@@ -5,6 +5,7 @@ mod abi;
 mod fogu_test;
 mod check;
 mod cli;
+mod cycles;
 mod dev;
 mod effects;
 mod embedded;

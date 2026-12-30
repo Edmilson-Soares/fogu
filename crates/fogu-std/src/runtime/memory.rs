@@ -7,6 +7,22 @@ use super::small::{self, Heap};
 use super::{task, text};
 use crate::per_thread;
 use std::ptr::write_bytes;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// Does the program have the collector of cycles, which asks how much memory is held?
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// To ask malloc for the size of each block costs more than what the program does with a small one: only a
+/// program with the collector does it, and none on Apple systems, where malloc keeps the count.
+#[inline(always)]
+fn counting() -> bool {
+    cfg!(not(target_vendor = "apple")) && COUNTING.load(Relaxed)
+}
+
+/// Before the first value of the program.
+pub fn count_held_bytes() {
+    COUNTING.store(true, Relaxed);
+}
 
 /// Memory that is not a value of the program: it is not counted as one, but its bytes are, for the
 /// collector of cycles (`made`): text, bytes and the items of lists that garbage holds count too.
@@ -22,7 +38,9 @@ unsafe fn raw_on(c: *mut task::Core, size: usize) -> *mut u8 {
         out_of_memory();
     }
     (*c).made += size;
-    count_held(usable(p) as isize);
+    if counting() {
+        count_held(usable(p) as isize);
+    }
     p
 }
 
@@ -98,14 +116,15 @@ pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     if p.is_null() {
         return raw(size).cast();
     }
-    let before = usable(p.cast());
+    let before = if counting() { usable(p.cast()) } else { 0 };
     let moved: *mut T = libc::realloc(p.cast(), size.max(1)).cast();
     if moved.is_null() {
         out_of_memory();
     }
-    let c = task::core();
-    (*c).made += size;
-    count_held(usable(moved.cast()) as isize - before as isize);
+    (*task::core()).made += size;
+    if counting() {
+        count_held(usable(moved.cast()) as isize - before as isize);
+    }
     moved
 }
 
@@ -115,7 +134,9 @@ pub unsafe fn raw_free<T>(p: *mut T) {
 
 #[inline(always)]
 unsafe fn raw_free_on(c: *mut task::Core, p: *mut u8) {
-    count_held(-(usable(p) as isize));
+    if counting() {
+        count_held(-(usable(p) as isize));
+    }
     if small::is_small(p) {
         Heap::give(&raw mut (*c).heap, p);
     } else {
