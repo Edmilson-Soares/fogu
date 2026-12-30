@@ -10,7 +10,8 @@ case " $* " in
   *" -R 127.0.0.1:0:"*) echo 'debug1: Authenticated' >&2; echo 'Allocated port 43210 for remote forward to localhost:3000' >&2; exec sleep 30 ;;
   *" -R "*) echo 'debug1: remote forward failure for: listen 2222' >&2; echo 'Error: remote port forwarding failed for listen port 2222' >&2; exit 255 ;;
   *" -L 127.0.0.1:1:"*) echo 'bind [127.0.0.1]:1: Address already in use' >&2; exit 255 ;;
-  *" -L "*) echo 'debug1: Local forwarding listening on 127.0.0.1 port 2.' >&2; exec sleep 30 ;;
+  *" -L 127.0.0.1:3:"*) echo 'debug1: Local forwarding listening on 127.0.0.1 port 3.' >&2; sleep 1; echo 'bind [127.0.0.1]:3: Address already in use' >&2; exit 255 ;;
+  *" -L "*) echo 'debug1: Local forwarding listening on 127.0.0.1 port 2.' >&2; echo 'debug1: channel 0: new port-listener [port listener] (inactive timeout: 0)' >&2; exec sleep 30 ;;
 esac
 case $last in
   args) for a; do echo "$a"; done ;;
@@ -51,6 +52,8 @@ fn main() {
     // tunnels
     const _, busy = s.forward(1, "localhost", 80)
     show(busy)
+    const _, late = s.forward(3, "localhost", 80)       // it says that it listens before it tries
+    show(late)
     const _, failed = s.reverse(2222, "localhost", 80)
     print(failed)
     const t = s.forward(2, "::1", 80)?

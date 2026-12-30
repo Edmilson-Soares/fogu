@@ -82,6 +82,11 @@ jobs:
         if: success() || failure()
         run: FOGU=$PWD/target/x86_64-pc-windows-msvc/release/fogu.exe sh tests/std/run.sh
 
+      # the generator of code for WebAssembly is not in the official LLVM: scripts/setup_llvm.sh compiles it
+      - name: Programs for WebAssembly
+        if: success() || failure()
+        run: FOGU=$PWD/target/x86_64-pc-windows-msvc/release/fogu.exe sh scripts/wasm.sh m1 m2
+
       - name: A project with Rust and C, with MinGW and with clang
         if: success() || failure()
         run: |

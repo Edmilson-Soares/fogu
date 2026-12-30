@@ -327,7 +327,8 @@ export struct Ssh {
             }
             if ended == 0 {
                 if kind == "-L" {
-                    if log.contains("Local forwarding listening on") { return t, nil }
+                    // "Local forwarding listening on" comes before it tries the port, which may be of another program
+                    if log.contains("[port listener]") { return t, nil }
                 } else if port != 0 {
                     if log.contains("remote forward success for") { return t, nil }
                 } else {

@@ -14,6 +14,21 @@ fn main() {
         // the same main stack as on the other systems: `fogu jit` runs the program in this process
         println!("cargo:rustc-link-arg={}", stack(std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")));
         windows_resources();
+        llvm_webassembly();
+    }
+}
+
+/// What scripts/setup_llvm.sh adds to the official LLVM for Windows, which its `llvm-config` does not name.
+fn llvm_webassembly() {
+    println!("cargo:rerun-if-env-changed=LLVM_SYS_191_PREFIX");
+    let Some(prefix) = std::env::var_os("LLVM_SYS_191_PREFIX") else { return };
+    let Ok(files) = std::fs::read_dir(std::path::Path::new(&prefix).join("lib")) else { return };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("LLVMWebAssembly") && name.ends_with(".lib") {
+            println!("cargo:rustc-link-arg={}", file.path().display());
+        }
     }
 }
 
