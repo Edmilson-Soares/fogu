@@ -4,6 +4,7 @@
 pub mod ast;
 pub mod check;
 pub mod cores;
+pub mod effects;
 pub mod format;
 pub mod lexer;
 pub mod lower;
@@ -69,12 +70,27 @@ pub fn diagnose(src: &str, file: &str, start: Start) -> (Option<modules::Report>
     })
 }
 
+/// What each function of the program uses, and how long it took to know: see `effects`.
+pub fn effects(src: &str, file: &str, start: Start) -> Result<(effects::Report, std::time::Duration), String> {
+    on_large_stack(|| {
+        let mut sources = modules::Sources::default();
+        let mut seen = Seen { effects: true, ..Seen::default() };
+        let (typed, _) = analyse(src, file, start, &mut sources, &mut seen).map_err(|d| sources.render(&[d]))?;
+        let since = std::time::Instant::now();
+        let report = effects::report(&typed, &seen.modules, &seen.written, &sources, start == Start::Library);
+        Ok((report, since.elapsed()))
+    })
+}
+
 /// What an editor wants to know of a program, even of one with an error further on.
 #[derive(Default)]
 pub struct Seen {
     /// Each variable where it is used, with its type.
     pub types: std::cell::RefCell<Vec<(String, crate::diag::Span, String)>>,
     modules: Vec<String>,
+    /// Somebody wants what follows: the functions of all the files, and the methods.
+    effects: bool,
+    written: Vec<(String, crate::diag::Span)>,
     /// The errors of a program besides the first: at most one for each function.
     pub more: std::cell::RefCell<Vec<crate::diag::Diagnostic>>,
 }
@@ -101,6 +117,10 @@ fn analyse(src: &str, file: &str, start: Start, sources: &mut modules::Sources, 
     let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
     let program = modules::load(src, file, start, &|name| crate::driver::packages::locate(dir, name), sources)?;
     seen.modules = program.modules.clone();
+    if seen.effects {
+        let methods = program.structs.iter().flat_map(|s| s.methods.iter().map(|m| (format!("{}.{}", s.name, m.name), m.span)));
+        seen.written = program.functions.iter().map(|f| (f.name.clone(), f.span)).chain(methods).collect();
+    }
     let mut typed = check::check(&program, seen)?;
     for found in [unread::check(&typed), own::check(&mut typed)] {
         let mut found = found.into_iter();

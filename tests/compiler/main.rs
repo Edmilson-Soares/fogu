@@ -6,6 +6,7 @@ mod fogu_test;
 mod check;
 mod cli;
 mod dev;
+mod effects;
 mod embedded;
 mod gen;
 mod integration;

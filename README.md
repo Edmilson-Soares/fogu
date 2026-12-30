@@ -25,6 +25,7 @@ The language is in development. What exists today is described by milestone:
 | `docs/M5.md` | `main` and modules |
 | `docs/DYNAMIC.md` | `any`: objects, and lists and maps with mixed values |
 | `docs/STDLIB.md` | the standard modules: every `fogu:*`, one by one |
+| `docs/EFFECTS.md` | `fogu check --effects`, experimental: which files, network, processes... each function and each package may use |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.
