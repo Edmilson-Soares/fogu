@@ -1,0 +1,25 @@
+// A map whose keys are not text, in a struct that is in an any: it is seen with its keys as text
+struct S {
+    m: map<int, int> = {}
+    b: map<bool, String> = {}
+    c: map<char, list<int>> = {}
+    u: map<u64, any> = {}
+    n: list<map<int, float>> = []
+    o: map<int, int>? = nil
+    p: fn(): map<int, int> = fn(): map<int, int> { return {[1]: 2} }
+    r: fn(map<int, int>): int = fn(x: map<int, int>): int { return len(x) }
+}
+fn main() {
+    let s = new S()
+    s.m[7] = 8
+    s.m[-1] = 9
+    s.b[true] = String("yes")
+    s.c['x'] = [1, 2]
+    s.u[u64(18446744073709551615)] = "top"
+    s.n.push({[3]: 1.5})
+    s.o = {[5]: 6}
+    let x: any = s
+    print(x)
+    print(x.m["7"], x.b["true"], x.c["x"][1], x.u, x.n[0]["3"], x.o["5"])
+    print(x.p()["1"])
+}

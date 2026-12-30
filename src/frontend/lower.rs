@@ -1474,7 +1474,8 @@ impl FnLower<'_> {
                     l.terminate(Term::Ret(dst.map(Value::Temp)));
                     l.cur = next;
                 }
-                if l.m.free.dynamic {
+                // a function of another type never comes out of an `any`
+                if l.m.free.dynamic && any::comes_out(ty) {
                     l.call_dynamic(signature, number);
                 }
             });

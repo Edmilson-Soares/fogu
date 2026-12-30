@@ -1,0 +1,7 @@
+struct S { m: map<int, int> = {} }
+fn main() {
+    let x: any = new S()
+    let given: any = {"abc": 1}
+    x.m = given
+    print("not here")
+}

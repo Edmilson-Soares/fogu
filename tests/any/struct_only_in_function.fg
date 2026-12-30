@@ -1,0 +1,18 @@
+// Structs that a program puts in an any only by what the functions and channels of a field take and give
+struct In { v: int = 1 }
+struct Other { w: int = 2 }
+struct S {
+    f: list<fn(In): int> = [fn(x: In): int { return x.v }]
+    c: list<chan<Other>> = []
+}
+fn main() {
+    let s = new S()
+    s.c.push(chan<Other>(1))
+    s.c[0] <- new Other()
+    let x: any = s
+    print(len(x.f), len(x.c))
+    for v in x.c[0] {
+        print(v.w)
+        break
+    }
+}

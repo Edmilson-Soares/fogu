@@ -354,9 +354,11 @@ impl Checker<'_> {
                     found.push(i);
                     all[i as usize].fields.iter().for_each(|f| structs(f.1, all, found));
                 }
-                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) => structs(*t, all, found),
+                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) | Type::Chan(t) => structs(*t, all, found),
                 Type::Union(members) => members.iter().for_each(|t| structs(*t, all, found)),
                 Type::Fn(f) => {
+                    // one that came out of an `any` is called with values that go into one
+                    f.params.iter().for_each(|t| structs(*t, all, found));
                     let ret = if let Type::Fallible(t) = f.ret { *t } else { f.ret };
                     structs(ret, all, found);
                 }

@@ -26,9 +26,11 @@ pub(super) enum Conversion {
 
 /// Can a value of this type be made from an `any`? A struct only goes by reference, so a list, map or
 /// optional of structs cannot.
-fn comes_out(t: Type) -> bool {
+pub(super) fn comes_out(t: Type) -> bool {
     match t {
         Type::Struct(..) | Type::Ref(..) | Type::Ptr(..) | Type::Unit | Type::Unknown => false,
+        // the keys of a map in an `any` are text
+        Type::Map(k, _) if *k != Type::String => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => comes_out(*t),
         Type::Union(members) => members.iter().all(|t| comes_out(*t)),
         // a function that comes out of an `any` turns its result into the type, and its arguments into `any`
@@ -54,9 +56,12 @@ fn argument_comes_out(t: Type) -> bool {
 /// is called with `any` arguments; what does not is a function that stops the program when it is called.
 fn goes_in(t: Type) -> bool {
     match t {
+        Type::Map(k, _) if *k != Type::String => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => goes_in(*t),
         Type::Union(members) => members.iter().all(|t| goes_in(*t)),
         Type::Fn(f) => f.params.iter().all(|p| argument_comes_out(*p)) && goes_in(match f.ret { Type::Fallible(t) => *t, t => t }),
+        // it would be a copy, and what the function changes would be lost
+        Type::Ref(..) | Type::Ptr(..) => false,
         _ => true,
     }
 }
@@ -199,9 +204,9 @@ impl FnLower<'_> {
                 let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
                     let from = Value::Param(0);
                     match t {
-                        Type::Map(_, item) => {
+                        Type::Map(key, item) => {
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
-                            l.entries(from, (*item, Type::Any), new.clone(), |l, v| l.to_any(*item, v));
+                            l.entries(from, *key, (*item, Type::Any), new.clone(), |l, v| l.to_any(*item, v));
                             l.wrap(Type::Map(&Type::String, &Type::Any), new)
                         }
                         _ => {
@@ -297,16 +302,22 @@ impl FnLower<'_> {
         new
     }
 
-    /// Puts in the map `new` what `from` has, with each value as `body` gives it.
-    fn entries(&mut self, from: Value, (item, to): (Type, Type), new: Value, body: impl FnOnce(&mut FnLower, Value) -> Value) {
+    /// Puts in the map `new`, whose keys are text, what `from` has, with each value as `body` gives it.
+    fn entries(&mut self, from: Value, from_key: Type, (item, to): (Type, Type), new: Value, body: impl FnOnce(&mut FnLower, Value) -> Value) {
         self.count("fogu_map_len", from.clone(), |l, i| {
-            let key = l.map_key(from.clone(), Type::String, i.clone());
+            let mut key = l.map_key(from.clone(), from_key, i.clone());
+            if from_key != Type::String {
+                key = l.convert(from_key, Type::String, key);
+            }
             let raw = l.raw(Type::String, &key);
             let addr = l.map_value_at(from, i);
             let v = l.peek(item, addr);
             let v = body(l, v);
             let addr = l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![new, raw]);
             l.poke(to, addr, v);
+            if from_key != Type::String {
+                l.free(Type::String, key);
+            }
         });
     }
 
@@ -417,7 +428,7 @@ impl FnLower<'_> {
                             let from = l.rt("fogu_any_to_map", &one, Ty::I64, vec![v, wanted]);
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
                             let of = format!(" for a value of {}", texts(t));
-                            l.entries(from, (Type::Any, *item), new.clone(), |l, v| {
+                            l.entries(from, Type::String, (Type::Any, *item), new.clone(), |l, v| {
                                 l.m.asked = of.clone();
                                 l.from_any(*item, v)
                             });
@@ -547,7 +558,11 @@ impl FnLower<'_> {
                 l.terminate(Term::Ret(Some(v)));
                 l.cur = writes;
                 if !comes_out(field) {
-                    let message = l.m.string("the field of a struct that has a struct only changes in a method");
+                    let message = if matches!(field, Type::Fn(_)) || matches!(field, Type::Map(k, _) if *k != Type::String) {
+                        l.m.string(&format!("a field that is {} only changes where its type is known", field.name()))
+                    } else {
+                        l.m.string("the field of a struct that has a struct only changes in a method")
+                    };
                     l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
                 } else {
                     let v = l.from_any(field, Value::Param(2));
