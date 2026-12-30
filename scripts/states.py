@@ -18,6 +18,7 @@ import argparse, os, random, re, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from copy import deepcopy
+from itertools import combinations
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORES = (1, 2, 4, 16)
@@ -483,15 +484,29 @@ class Model:
             errors = ()
         self.found.add((how, s[5], tuple(sorted(errors))))
 
-    def stop(self, how, s):
+    def fatal(self, how, s, t):
+        """A mistake that ends the program. On one core nothing else runs; on several, the others go on until it ends."""
+        if self.one:
+            self.stop(how, s, t)
+            return []
+        tasks = list(s[0])
+        tasks[t] = (READY, tasks[t][1], (how,))
+        return [(tuple(tasks),) + s[1:]]
+
+    def stop(self, how, s, t=None):
         """An error ends the program: the errors that nobody received yet are told too."""
         if self.broken == "deadlock" and how == DEADLOCK:
             how = "ok"
         waiting = [NAMES[t] for t, (own, ended) in enumerate(s[4]) if own >= 0 and ended and self.p["tasks"][t]["ret"] == "fail"]
         # one that arrived, and that who received it did not print yet, may be told or not
         arrived = [task[2][-1] for t, task in enumerate(s[0]) if isinstance(task[2], str) and " error: " in task[2] and self.code[t][task[1] - 1][0] in ("await", "select")]
-        for k in range(len(arrived) + 1):
-            self.end("error: " + how if how != "ok" else how, s, [*s[6], *waiting, *arrived[:k]])
+        # another core may be ending it too, and both say why
+        others = [task[2][0] for k, task in enumerate(s[0]) if isinstance(task[2], tuple) and k != t]
+        for n in range(len(others) + 1):
+            for more in combinations(others, n):
+                said = how if how == "ok" else " + ".join(sorted("error: " + x for x in (how, *more)))
+                for k in range(len(arrived) + 1):
+                    self.end(said, s, [*s[6], *waiting, *arrived[:k]])
 
     def next(self, s):
         tasks, current = s[0], s[7]
@@ -626,7 +641,7 @@ class Model:
         def done(n=None, lines=lines, errors=errors, current=current):
             return [tuple(map(tuple, n or new)) + (lines, errors, current)]
         if isinstance(line, tuple):
-            self.stop(line[0], s)
+            self.stop(line[0], s, t)
             return []
         if line is not None:
             new[0][t] = (state, at, None)
@@ -713,8 +728,7 @@ class Model:
         elif kind == "unlock":
             held, queue = mutexes[op[1]]
             if not held:
-                self.stop("unlock of a mutex that is not locked", s)
-                return []
+                return self.fatal("unlock of a mutex that is not locked", s, t)
             # it goes to the first one that waits
             new[2][op[1]] = (bool(queue), queue[1:])
             for who in queue[:1]:
@@ -723,8 +737,7 @@ class Model:
             n, queue = groups[op[1]]
             n += op[2] if kind == "add" else -1
             if n < 0:
-                self.stop("WaitGroup.done() called more times than add()", s)
-                return []
+                return self.fatal("WaitGroup.done() called more times than add()", s, t)
             new[3][op[1]] = (n, queue if n else ())
             for who in queue if n == 0 else ():
                 new[0][who] = (READY, tasks[who][1] + 1, None)
@@ -740,8 +753,7 @@ class Model:
     def choose(self, s, t, op, new, done):
         cases = self.cases(op)
         if any(c[0] == "send" and s[1][c[1]][0] for c in cases):
-            self.stop(CLOSED, s)
-            return []
+            return self.fatal(CLOSED, s, t)
         ready = []
         for k, case in enumerate(cases):
             ready += self.try_case(s, t, k, case)
@@ -781,7 +793,7 @@ def outcome(code, out, err):
         elif not line.startswith("fogu: the task launched at "):
             fatal.append(line)
     lines = tuple(re.sub(r"p\d+ \d+ ", "", line) for line in out.splitlines())
-    how = "ok" if code == 0 and not fatal else fatal[0] if code == 1 and len(fatal) == 1 else f"exit {code}: {fatal}"
+    how = "ok" if code == 0 and not fatal else " + ".join(sorted(fatal)) if code == 1 and fatal else f"exit {code}: {fatal}"
     return how, lines, tuple(sorted(errors))
 
 
