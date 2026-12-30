@@ -36,7 +36,7 @@ fn holds(t: task<error>) { sleep(50)  const e = <-t  print(e) }
 fn main() { fg holds(fg fails())  sleep(10)  print("main ends") }   // exit 0, only "main ends"
 ```
 
-The opposite also happens, and is a defect that is not corrected here: on several cores, an error that nobody received may be told **twice**, when another core ends the program with an error while the task that has the handle leaves it (`runtime/handle.rs`: `end` reports it although `report_pending` already did). `scripts/states.py` found it.
+The opposite also happened, and is corrected: on several cores, an error that nobody received was sometimes told **twice**, when another core ended the program with an error while the task that had the handle left it (`runtime/handle.rs`: `end` reported it although `report_pending` already had). `scripts/states.py` found it.
 
 What a `Cancel` leaves, when a task sees it and returns:
 
