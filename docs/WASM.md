@@ -85,7 +85,16 @@ Until one of them is done, `fg` is refused.
 
 ## Sizes
 
-SIZES
+At `-O2`, and compressed with gzip, which a web server does:
+
+| | bytes | with gzip |
+|---|---:|---:|
+| `print("hello")` | 98,350 | 37,540 |
+| a list, a map and text | 117,602 | 45,171 |
+| `fogu:json` and `fogu:fs` | 243,095 | 97,812 |
+| `tests/std/excel.fg` | 2,483,460 | |
+
+Of the first one, most is the runtime: `print`, the end with an error, and the C library under them.
 
 ## What is missing
 
@@ -98,6 +107,6 @@ SIZES
 
 `scripts/wasm.sh` compiles the programs of `tests/m1` to `m5`, `any` and `std`, runs them with node at `-O2` and `-O0`, and compares output, exit code, error and the memory left. A program is the same, or refused for a reason above; anything else is a failure.
 
-RESULTS
+On 2026-12-30, with node 26.13.1 on macOS x86_64, at both levels: 376 programs, 273 the same, 102 refused (87 of them for `fg`), 1 ended by the system because its stack ends (`m3/err_main_stack`), 0 failures. 9 of the refused ones have tasks only at the end, and run too with those as calls: the same. By hand, a program with arguments, environment and files ran in wasmtime 52.0.1, and in `@bjorn3/browser_wasi_shim` inside node; no real browser was tried.
 
-The linker refuses a function of the runtime that the compiler declares with other types (`--fatal-warnings`), and a call by address with other types ends the program: both were wrong in some places, which no other system shows.
+The linker refuses a function of the runtime that the compiler declares with other types (`--fatal-warnings`), and a call by address with other types ends the program: each was wrong in one or two places, which no other system shows.
