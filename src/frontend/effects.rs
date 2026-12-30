@@ -160,7 +160,7 @@ const NATIVE: &[(&str, u8)] = &[
     ("fogu_ssh_word", 0),
     ("fogu_ssh_problem", 0),
     ("fogu_ssh_code", 0),
-    ("fogu_ssh_start", PROCESSES | ENVIRONMENT),
+    ("fogu_ssh_start", FILES | PROCESSES | ENVIRONMENT),
     ("fogu_ssh_*", PROCESSES),
     ("fogu_net_text", 0),
     ("fogu_net_sender", 0),

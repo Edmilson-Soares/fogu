@@ -73,7 +73,7 @@ With `--json`: `{"functions":[{"name","place","uses":[{"capability","certain","c
 On 2026-12-30, on a macOS x86-64:
 
 - **150 random programs** (`--random 150 --seed 7`) that pass calls through functions, lists, maps, `any`, methods, constructors, tasks, channels and `defer`; each of their 1371 functions ran alone. Nothing that a function did was missing. Of what was said to be certain, 74% did happen in that run (987 of 1335); of what had a `?`, 46% (344 of 751).
-- **243 programs of `tests/`**: nothing missing either, after the corrections. The first run found native functions with an incomplete line: `process.run` also looks at files, and `tls.describe` and `security.strength` read the clock. 122 of the 513 native functions were seen using something; the others were classified by reading them. `tests/std/ssh.fg` was not measured.
+- **249 programs of `tests/`**: nothing missing either, after the corrections. The first run found native functions with an incomplete line: `process.run` and the start of `ssh` also look at files, and `tls.describe` and `security.strength` read the clock. 123 of the 513 native functions were seen using something; the others were classified by reading them.
 
 Time added to `fogu check`: 4 to 30 ms at best on the largest programs of `tests/std` (`http.fg`, `socketio.fg`, `webrtc.fg`; up to 43 ms in the middle of 9 runs), on a machine that was busy, where the whole `fogu check` took 0.3 to 2 s. With the option no code is generated, so the command is not slower. Without it, nothing of this runs.
 
