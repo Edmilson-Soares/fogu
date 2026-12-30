@@ -1,0 +1,1 @@
+fn main() { let l = [[1]] const r = &l[0] if len(l) > 3 { print(1) } else { l.push([2]) } print(len(*r)) }

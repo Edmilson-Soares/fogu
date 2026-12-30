@@ -1,0 +1,5 @@
+struct P {
+    a: String = ""
+    b: int = 0
+}
+fn main() { let l = [new P()] const r = &l[0].a l.push(new P()) print(*r) }

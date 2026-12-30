@@ -1,4 +1,4 @@
-//! `--i c,rust,go,zig`: a library in another language inside the project, ready to be called. Each one has its folder in
+//! `--abi c,rust,go,zig`: a library in another language inside the project, ready to be called. Each one has its folder in
 //! `native/`, a file of Fogu that calls it, and its line of `link` in `fogu.json`.
 
 use super::json::Json;
@@ -15,7 +15,7 @@ pub enum Language {
 }
 use Language::*;
 
-pub const USAGE: &str = "usage: --i <languages>, with a comma between them: c, rust, go, zig";
+pub const USAGE: &str = "usage: --abi <languages>, with a comma between them: c, rust, go, zig";
 
 impl Language {
     /// Also its folder, its line in `link` and what its functions begin with.
@@ -81,13 +81,13 @@ impl Language {
     }
 }
 
-/// Takes `--i c,rust` (or `--i=c`, `--interop`) out of the arguments. `None`: it is not there.
+/// Takes `--abi c,rust` (or `--abi=c`) out of the arguments. `None`: it is not there.
 pub fn take(args: &mut Vec<String>) -> Result<Option<Vec<Language>>, String> {
     let mut found: Option<Vec<Language>> = None;
     let mut i = 0;
     while i < args.len() {
         let (flag, value) = args[i].split_once('=').map_or((args[i].as_str(), None), |(f, v)| (f, Some(v.to_string())));
-        if flag != "--i" && flag != "--interop" {
+        if flag != "--abi" {
             i += 1;
             continue;
         }
@@ -106,10 +106,10 @@ pub fn take(args: &mut Vec<String>) -> Result<Option<Vec<Language>>, String> {
     Ok(found)
 }
 
-/// `fogu --i <languages>`: in the project of this folder.
+/// `fogu --abi <languages>`: in the project of this folder.
 pub fn add(languages: &[Language]) -> Result<(), String> {
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
-    let project = project::find(&here)?.ok_or_else(|| format!("this is not a project (no {MANIFEST}): use 'fogu init --i {}'", names(languages)))?;
+    let project = project::find(&here)?.ok_or_else(|| format!("this is not a project (no {MANIFEST}): use 'fogu init --abi {}'", names(languages)))?;
     let languages = &write(&project.root, languages)?[..];
     if languages.is_empty() {
         println!("nothing to add");

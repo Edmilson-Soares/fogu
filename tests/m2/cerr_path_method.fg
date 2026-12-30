@@ -1,0 +1,6 @@
+struct A {
+    n: int = 0
+    s: String = ""
+    fn set(s: str) { self.s = "a" + "b" print(s) } fn go() { self.set(self.s) }
+}
+fn main() {}

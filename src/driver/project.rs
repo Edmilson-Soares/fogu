@@ -91,7 +91,7 @@ pub fn create(path: &str, library: bool, languages: &[Language]) -> Result<(), S
 /// and the entry, except with `-y`.
 pub fn init(args: &[String], languages: &[Language]) -> Result<(), String> {
     if args.iter().any(|a| !["-y", "--yes", "--lib"].contains(&a.as_str())) {
-        return Err("usage: fogu init [-y] [--lib] [--i c,rust,go,zig] (in the folder of the project)".into());
+        return Err("usage: fogu init [-y] [--lib] [--abi c,rust,go,zig] (in the folder of the project)".into());
     }
     let library = args.iter().any(|a| a == "--lib");
     let asks = std::io::stdin().is_terminal() && args.iter().all(|a| a == "--lib");

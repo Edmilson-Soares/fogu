@@ -1,0 +1,12 @@
+struct In {
+    text: String = ""
+    n: int = 0
+}
+struct Out {
+    a: String = ""
+    b: String = ""
+    inner: In = new In()
+    l: list<String> = []
+}
+fn f(a: &mut String, b: &mut String) {}
+fn main() { let o = new Out() f(&mut o.a, &mut o.a) }

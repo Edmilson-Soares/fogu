@@ -1,0 +1,2 @@
+fn f(a: int, l: list<int>, b: int) {}
+fn main() { let l = [1] f(1, l, len(l)) }

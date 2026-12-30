@@ -8,7 +8,7 @@
 fogu new hello          # fogu.json, main.fg and .gitignore, in a new folder
 fogu new --lib greet    # a library: lib.fg, with exports and no main, and lib.test.fg
 fogu init [-y] [--lib]  # the same in the current folder; keeps the files that exist
-fogu --i c,rust         # code in other languages, in the project of this folder; also with new and init
+fogu --abi c,rust       # code in other languages, in the project of this folder; also with new and init
 ```
 
 In a terminal, `fogu init` asks for the name and the entry file; with `-y` it does not.
@@ -167,7 +167,7 @@ Names with `-` are fine in an import (`from "my-lib"`). A file of a package cann
 
 ## Code in C, Rust, Zig, Go and other languages
 
-`fogu --i <languages>` prepares a project for them: `c`, `rust`, `go` and `zig`, one or several with a comma between them. It also works when the project is created (`fogu new app --i rust`, `fogu init --i c`), and `fogu init --i c` in a folder that is already a project does the same as `fogu --i c`. For each language it writes:
+`fogu --abi <languages>` prepares a project for them: `c`, `rust`, `go` and `zig`, one or several with a comma between them. It also works when the project is created (`fogu new app --abi rust`, `fogu init --abi c`), and `fogu init --abi c` in a folder that is already a project does the same as `fogu --abi c`. For each language it writes:
 
 - `native/<language>/`, with a function that adds two numbers;
 - `native/<language>.fg`, the only file that needs `unsafe`, whose function the program calls: `import * as rust from "./native/rust"` and `rust.add(2, 3)`;

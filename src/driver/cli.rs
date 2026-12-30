@@ -15,8 +15,8 @@ USAGE:
     fogu new   <name>                         create a project in a new folder
     fogu init [-y]                            create a project in this folder (-y: without questions)
                                             (--lib, in both: a library, with exports and no main)
-    fogu --i <c,rust,go,zig>                  add code in these languages to the project, ready to be called
-                                            (also with `new` and `init`: fogu new app --i rust)
+    fogu --abi <c,rust,go,zig>                add code in these languages to the project, ready to be called
+                                            (also with `new` and `init`: fogu new app --abi rust)
     fogu add <source>...                      add packages to the project (also: fogu get)
     fogu remove <name>...                     remove packages from the project
     fogu install [--frozen]                   install the packages of fogu.json (--frozen: fogu.lock must not change)
@@ -468,10 +468,10 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             return finish(compile::run(&args[1..]));
         }
     }
-    // `fogu --i rust` in a project, and an option of `new` and `init`
+    // `fogu --abi rust` in a project, and an option of `new` and `init`
     let first = args[0].split('=').next().unwrap_or_default();
     let mut languages = Vec::new();
-    if matches!(first, "new" | "init" | "--i" | "--interop") {
+    if matches!(first, "new" | "init" | "--abi") {
         match super::interop::take(&mut args) {
             Ok(found) => languages = found.unwrap_or_default(),
             Err(e) => return finish(Err(e)),
@@ -485,7 +485,7 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
     let project_command = match (args[0].as_str(), &args[1..]) {
         ("new", [name]) => Some(project::create(name, false, &languages)),
         ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => Some(project::create(name, true, &languages)),
-        ("new", _) => Some(Err("usage: fogu new <name> [--lib] [--i c,rust,go,zig]".into())),
+        ("new", _) => Some(Err("usage: fogu new <name> [--lib] [--abi c,rust,go,zig]".into())),
         ("init", options) => Some(project::init(options, &languages)),
         ("add" | "a" | "get", packages) => Some(packages::add(packages)),
         ("remove" | "rm" | "uninstall", names) => Some(packages::remove(names)),

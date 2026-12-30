@@ -71,11 +71,11 @@ fn init_keeps_the_files_that_exist() {
     assert!(stderr(&o).contains("already has a fogu.json"), "{}", stderr(&o));
 }
 
-/// `--i`: a new project with C, which runs, and the same in one that has files and a `link` of its own.
+/// `--abi`: a new project with C, which runs, and the same in one that has files and a `link` of its own.
 #[test]
 fn interop_is_ready_to_be_called() {
     let dir = Scratch::new("project_interop");
-    let o = at(&dir.path(""), &["new", "app", "--i", "c"]);
+    let o = at(&dir.path(""), &["new", "app", "--abi", "c"]);
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     let root = dir.path("app");
     assert!(read(root.join("fogu.json")).contains("\"link\": {\n    \"c\": \"./native/c\"\n  }"), "{}", read(root.join("fogu.json")));
@@ -91,7 +91,7 @@ fn interop_is_ready_to_be_called() {
     std::fs::write(old.join("src/main.fg"), main).unwrap();
     std::fs::write(old.join("mine.c"), "long long mine(void) { return 7; }\n").unwrap();
     std::fs::write(old.join("fogu.json"), "{ \"name\": \"old\", \"other\": 1, \"entry\": \"src/main.fg\", \"link\": { \"mine\": \"./mine.c\" } }").unwrap();
-    for (args, language) in [(&["--i", "c"][..], "c"), (&["init", "--i=zig"], "zig"), (&["--interop", "rust, go"], "rust")] {
+    for (args, language) in [(&["--abi", "c"][..], "c"), (&["init", "--abi=zig"], "zig"), (&["--abi", "rust, go"], "rust")] {
         // the folder of `init` is that of the project, and the others find it
         let o = at(&if args[0] == "init" { old.clone() } else { old.join("src") }, args);
         assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
@@ -105,9 +105,9 @@ fn interop_is_ready_to_be_called() {
     // and nothing is written over
     std::fs::write(old.join("native/c/native.c"), "mine").unwrap();
     for (args, message) in [
-        (&["--i", "cobol"][..], "unknown language 'cobol'"),
-        (&["--i"], "usage: --i <languages>"),
-        (&["--i", "c", "x"], "unknown argument 'x'"),
+        (&["--abi", "cobol"][..], "unknown language 'cobol'"),
+        (&["--abi"], "usage: --abi <languages>"),
+        (&["--abi", "c", "x"], "unknown argument 'x'"),
     ] {
         let o = at(&old, args);
         assert_eq!(code(&o), 1, "{args:?}");
@@ -115,24 +115,24 @@ fn interop_is_ready_to_be_called() {
     }
     assert_eq!(read(old.join("native/c/native.c")), "mine");
     assert_eq!(read(old.join("fogu.json")), manifest);
-    let o = at(&old, &["--i", "c,zig"]);
+    let o = at(&old, &["--abi", "c,zig"]);
     assert_eq!((code(&o), stdout(&o).contains("kept 'c'"), stdout(&o).contains("nothing to add")), (0, true, true), "{}", stdout(&o));
     assert_eq!(read(old.join("native/c/native.c")), "mine");
     assert_eq!(read(old.join("fogu.json")), manifest);
 
     // the one that it has stays, and the other is added
-    let o = at(&root, &["init", "--i", "c,zig"]);
+    let o = at(&root, &["init", "--abi", "c,zig"]);
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stdout(&o).contains("kept 'c'") && stdout(&o).contains("created native/zig.fg"), "{}", stdout(&o));
 
     // a folder that is not of the command: not even the project is written
     let half = dir.path("half");
     std::fs::create_dir_all(half.join("native/c")).unwrap();
-    let o = at(&half, &["init", "-y", "--i", "rust,c"]);
+    let o = at(&half, &["init", "-y", "--abi", "rust,c"]);
     assert!(code(&o) == 1 && stderr(&o).contains("'native/c' already exists"), "{}", stderr(&o));
     assert_eq!(std::fs::read_dir(&half).unwrap().count(), 1);
 
-    let o = at(&dir.path(""), &["--i", "c"]);
+    let o = at(&dir.path(""), &["--abi", "c"]);
     assert!(stderr(&o).contains("this is not a project"), "{}", stderr(&o));
 }
 
@@ -141,8 +141,8 @@ fn project_mistakes_are_reported() {
     let dir = Scratch::new("project_errors");
     let root = dir.path("");
     for (args, message) in [
-        (&["new"][..], "usage: fogu new <name> [--lib] [--i c,rust,go,zig]"),
-        (&["new", "a", "b"], "usage: fogu new <name> [--lib] [--i c,rust,go,zig]"),
+        (&["new"][..], "usage: fogu new <name> [--lib] [--abi c,rust,go,zig]"),
+        (&["new", "a", "b"], "usage: fogu new <name> [--lib] [--abi c,rust,go,zig]"),
         (&["new", "2x"], "invalid project name '2x'"),
         (&["new", "--help"], "invalid project name"),
         (&["init", "x"], "usage: fogu init"),
