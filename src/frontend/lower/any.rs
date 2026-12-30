@@ -92,7 +92,8 @@ impl FnLower<'_> {
         let id = self.m.funcs.len();
         // registered before its body: a type may refer to itself
         self.m.conversions.insert((what, t), id);
-        self.generate_with(&format!("$any${id}"), params, Ty::I64, |l| {
+        let name = if what == Conversion::See { "$shown$" } else { "$any$" };
+        self.generate_with(&format!("{name}{id}"), params, Ty::I64, |l| {
             let result = body(l);
             l.terminate(Term::Ret(Some(result)));
         });

@@ -223,7 +223,7 @@ fn check_as_json() {
 fn targets() {
     let dir = Scratch::new("targets");
     std::fs::write(dir.path("a.fg"), "fn main() { print(\"hi\") }\n").unwrap();
-    let cases: [(&str, &[u8]); 7] = [
+    let cases: [(&str, &[u8]); 8] = [
         ("x86_64-unknown-linux-musl", b"\x7fELF"),
         ("aarch64-unknown-linux-musl", b"\x7fELF"),
         ("x86_64-unknown-linux-gnu", b"\x7fELF"),
@@ -231,6 +231,7 @@ fn targets() {
         ("x86_64-apple-darwin", b"\xcf\xfa\xed\xfe\x07"),
         ("aarch64-apple-darwin", b"\xcf\xfa\xed\xfe\x0c"),
         ("x86_64-pc-windows-gnu", b"\x64\x86"),
+        ("wasm32-wasi", b"\0asm"),
     ];
     for (target, magic) in cases {
         let o = at(&dir.path(""), &["build", "a.fg", "--target", target, "--emit", "obj", "-o", "a.o"]);
@@ -287,7 +288,7 @@ fn compile() {
     fails(&["--compile"], "this is not a project");
     fails(&["--compile", "other.fg"], "other.fg:");
     fails(&["--compile", "out"], "'out' is not a project");
-    fails(&["--compile", "main.fg", "--target", "wasm"], "unknown target `wasm`");
+    fails(&["--compile", "main.fg", "--target", "sparc"], "unknown target `sparc`");
     fails(&["--compile", "main.fg", "--target"], "`--target` needs a value");
     fails(&["--compile", "main.fg", "--emit", "asm"], "unknown option `--emit`");
     fails(&["--compile", "main.fg", "--embed"], "`--embed` needs a value");

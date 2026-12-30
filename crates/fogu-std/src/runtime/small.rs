@@ -16,6 +16,7 @@ pub const LARGEST: usize = 256;
 /// Empty pages that a heap keeps for later.
 const SPARE: usize = 32;
 /// How many are asked for at once.
+#[cfg(not(target_family = "wasm"))]
 const TOGETHER: usize = 16;
 const FIRST: usize = size_of::<Page>().next_multiple_of(STEP) + STEP / 2;
 
@@ -112,6 +113,16 @@ mod system {
         const RELEASE: u32 = 0x8000;
         VirtualFree(page.cast(), 0, RELEASE);
     }
+}
+
+/// With 32 bits there are no small blocks (`wanted`), and WebAssembly cannot give memory back.
+#[cfg(target_family = "wasm")]
+mod system {
+    pub unsafe fn pages() -> (*mut u8, usize) {
+        (super::null_mut(), 0)
+    }
+
+    pub unsafe fn free(_page: *mut u8) {}
 }
 
 /// The bytes of a small block.

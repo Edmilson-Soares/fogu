@@ -62,6 +62,7 @@ fn last_event(text: &[u8]) {
     send(text, false)
 }
 
+#[cfg_attr(not(unix), allow(unused_variables))]
 fn send(text: &[u8], wait: bool) {
     let way = setting("EVENTS");
     if way.is_empty() {
@@ -412,6 +413,7 @@ pub fn serve() {
 
 /// Under `fogu test`, how the program can end besides `die` and `exit`: a panic of the runtime, and the
 /// signals of a crash. In a task, whose task it was is said first; then it ends as it would have.
+#[cfg(unix)]
 fn watch_endings() {
     let shown = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

@@ -375,7 +375,12 @@ impl Target {
         // on Windows a link needs a permission: the file has where it points to
         #[cfg(unix)]
         let made = fs::remove_file(&p).or(Ok(())).and_then(|()| std::os::unix::fs::symlink(target, &p));
-        #[cfg(not(unix))]
+        #[cfg(target_os = "wasi")]
+        let made = fs::remove_file(&p).or(Ok(())).and_then(|()| {
+            let (to, at) = (std::ffi::CString::new(target)?, std::ffi::CString::new(super::path_text(&p))?);
+            if unsafe { libc::symlink(to.as_ptr(), at.as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        });
+        #[cfg(not(any(unix, target_os = "wasi")))]
         let made = fs::write(&p, target);
         at(made, &shown(&p))?;
         self.out.push(shown(&p));

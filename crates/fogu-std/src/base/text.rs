@@ -3,7 +3,7 @@
 use crate::buffer::Buffer;
 use crate::per_thread;
 use crate::runtime::list::{self, fogu_list_grow};
-use crate::runtime::memory::raw;
+use crate::runtime::memory::{raw, size};
 use crate::runtime::text::{bytes, string, Head, Str};
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
@@ -199,7 +199,7 @@ pub extern "C" fn fogu_text_replace(s: Str, old: Str, by: Str) {
 #[no_mangle]
 pub extern "C" fn fogu_text_repeat(s: Str, n: i64) {
     let s = text(s);
-    let n = n.max(0) as usize;
+    let n = size(n.max(0));
     let size = s.len().checked_mul(n);
     let all = room(size);
     if let (Some(size), false) = (size, s.is_empty() || n == 0) {
@@ -229,7 +229,7 @@ pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_text_pad(s: Str, n: i64, by: Str, start: i64) {
     let (s, by) = (text(s), text(by));
-    let missing = n.saturating_sub(s.chars().count() as i64).max(0) as usize;
+    let missing = size(n.saturating_sub(s.chars().count() as i64).max(0));
     let each = by.chars().count();
     if missing == 0 || each == 0 {
         return out(&*s);

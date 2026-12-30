@@ -42,7 +42,7 @@ rust_test(
     size = "large",
     srcs = glob(["tests/compiler/*.rs"]),
     crate_root = "tests/compiler/main.rs",
-    data = [":fogu"] + glob(["examples/**", "bench/programs/**", "tests/m*/**"]),
+    data = [":fogu", "scripts/wasm-run.mjs"] + glob(["examples/**", "bench/programs/**", "tests/m*/**"]),
     edition = "2021",
     # zig and go for `link` are where the machine has them; in CI their test fails without them
     env_inherit = ["PATH", "FOGU_REQUIRE_NATIVE"],

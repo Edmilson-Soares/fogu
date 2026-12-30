@@ -130,6 +130,10 @@ struct Builder<'a> {
 
 impl Builder<'_> {
     fn library(&self, name: &str, source: &str) -> Result<Vec<String>, String> {
+        let wasm = self.target.is_some_and(|t| t.is_wasm());
+        if source == "system" && wasm {
+            return Err("WebAssembly has no libraries of the system, besides that of C: give the files of this one in \"link\"".into());
+        }
         if source == "system" {
             return Ok(self.system(name));
         }
@@ -142,6 +146,9 @@ impl Builder<'_> {
         let path = self.root.join(source);
         let path = super::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         std::fs::create_dir_all(&self.out).map_err(|e| format!("{}: {e}", self.out.display()))?;
+        if wasm && (path.join("Cargo.toml").is_file() || path.join("go.mod").is_file() || extension(&path) == "zig") {
+            return Err("with --target wasm32-wasi, \"link\" takes C, or a library that is already compiled for wasm32-wasi (.a, .o)".into());
+        }
         if path.join("Cargo.toml").is_file() {
             return self.rust(name, &path);
         }
@@ -243,7 +250,7 @@ impl Builder<'_> {
             command.args(["build", "-buildmode=c-archive", "-o"]).arg(&library).arg(".").current_dir(folder);
             command.env("CGO_ENABLED", "1").env("CC", self.compiler.command_line());
             if let Some(t) = target {
-                let os = match t.system { System::Linux => "linux", System::MacOs => "darwin", System::Windows => "windows" };
+                let os = match t.system { System::Linux => "linux", System::MacOs => "darwin", System::Windows => "windows", System::Wasi => "wasip1" };
                 command.env("GOOS", os).env("GOARCH", if t.arch == "aarch64" { "arm64" } else { "amd64" });
             }
             run(command, "go", "https://go.dev/dl")?;
@@ -255,7 +262,7 @@ impl Builder<'_> {
         match system {
             System::MacOs => args.extend(["-framework", "CoreFoundation", "-framework", "Security", "-lresolv"].map(String::from)),
             System::Linux => args.extend(["-lpthread", "-lresolv"].map(String::from)),
-            System::Windows => {}
+            System::Windows | System::Wasi => {}
         }
         Ok(args)
     }
@@ -509,7 +516,7 @@ pub fn shared_arguments(system: System) -> &'static [&'static str] {
     match system {
         System::MacOs => &["-dynamiclib"],
         System::Linux => &["-shared", "-fPIC", "-Wl,-z,defs"],
-        System::Windows => &["-shared"],
+        System::Windows | System::Wasi => &["-shared"],
     }
 }
 

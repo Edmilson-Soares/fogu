@@ -449,7 +449,7 @@ fn change(mut img: RgbaImage, what: &str, n: [f64; 4], word: &str) -> Done<RgbaI
         }
         "crop" => {
             let [x, y, cw, ch] = n.map(|n| n as i64);
-            if x < 0 || y < 0 || cw < 1 || ch < 1 || x >= w.into() || y >= h.into() {
+            if x < 0 || y < 0 || cw < 1 || ch < 1 || x >= i64::from(w) || y >= i64::from(h) {
                 return Err(format!("crop: {cw}x{ch} at ({x}, {y}) is outside of an image of {w}x{h}"));
             }
             let (x, y) = (x as u32, y as u32);

@@ -525,7 +525,7 @@ fn headings(md: &str) -> Vec<Heading> {
 
 /// A nested list of links to the headings.
 fn toc(md: &str, from: i64, to: i64) -> String {
-    let all: Vec<Heading> = headings(md).into_iter().filter(|h| (from..=to).contains(&h.level.into())).collect();
+    let all: Vec<Heading> = headings(md).into_iter().filter(|h| (from..=to).contains(&i64::from(h.level))).collect();
     let base = all.iter().map(|h| h.level).min().unwrap_or(1);
     let line = |h: &Heading| {
         let label = h.text.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");

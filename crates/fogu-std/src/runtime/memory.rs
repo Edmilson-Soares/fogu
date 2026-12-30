@@ -87,6 +87,11 @@ pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
     p
 }
 
+/// A number of the program as a size. With 32 bits, one that no memory has is a size that is refused, and not its rest.
+pub fn size(n: i64) -> usize {
+    if size_of::<usize>() < 8 && n > isize::MAX as i64 { usize::MAX } else { n as usize }
+}
+
 pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     let Some(size) = count.checked_mul(size_of::<T>()).filter(|n| *n < isize::MAX as usize) else { out_of_memory() };
     if small::is_small(p.cast()) {

@@ -65,7 +65,7 @@ fn processor(): String { unsafe { return String(fogu_io_arch()) } }
 fn own(): int { unsafe { return fogu_io_pid() } }
 
 export const pid = own()
-// "linux", "macos" or "windows".
+// "linux", "macos", "windows" or, in WebAssembly, "wasi".
 export const os = systemName()
 // "x86_64", "aarch64" or "arm".
 export const arch = processor()

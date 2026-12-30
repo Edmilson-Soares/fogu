@@ -246,6 +246,7 @@ pub unsafe extern "C" fn fogu_security_from_base32(s: Str) -> Str {
 
 /// For `fogu:json/tree`: from 0 to 4, the logarithm in base 10 of the attempts, the warning and the advice. The words,
 /// one in each line, are those that someone who knows the person would try.
+#[cfg(not(target_family = "wasm"))]
 #[no_mangle]
 pub unsafe extern "C" fn fogu_security_strength(password: Str, words: Str) -> i64 {
     // the time that it takes grows a lot with the length, and what comes after does not make it weaker

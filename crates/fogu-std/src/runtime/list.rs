@@ -1,6 +1,6 @@
 //! Lists and arrays, with elements of 8 bytes.
 
-use super::memory::{drop_value, raw_free, raw_resize, value};
+use super::memory::{drop_value, raw_free, raw_resize, size, value};
 use super::output::die_in;
 use super::text::{bytes, Str};
 use std::ptr::null_mut;
@@ -14,7 +14,7 @@ struct List {
 }
 
 unsafe fn reserve(l: *mut List, capacity: i64) {
-    (*l).items = raw_resize((*l).items, capacity as usize);
+    (*l).items = raw_resize((*l).items, size(capacity));
     (*l).capacity = capacity;
 }
 

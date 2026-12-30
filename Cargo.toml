@@ -28,7 +28,7 @@ sha2 = "0.11"
 zstd-sys = "2"
 # The LLVM in use is version 19 -> feature llvm19-1.
 # For another LLVM, change the feature (e.g. "llvm21-1") and keep the Inkwell version pinned.
-inkwell = { version = "0.11.0", default-features = false, features = ["llvm19-1-prefer-static", "target-x86", "target-aarch64", "target-arm"] }
+inkwell = { version = "0.11.0", default-features = false, features = ["llvm19-1-prefer-static", "target-x86", "target-aarch64", "target-arm", "target-webassembly"] }
 
 # the static library that `fogu build` links into the programs
 [profile.std]

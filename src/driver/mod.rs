@@ -300,7 +300,13 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
     let resources = app::file(&resources, system, arch, &compiler, &part)?;
     native.extend(resources.iter().map(|(file, _)| file.display().to_string()));
     let obj = part.with_extension("o");
+    let wasm = target.is_some_and(|t| t.is_wasm());
     let tls = with_llvm_for(ir, opt, compiler.triple, |m, machine| {
+        if wasm {
+            // without optimisation there are functions that nothing calls, which may need what is not there
+            llvm::write_object(&llvm::for_wasm(m, machine)?, machine, &obj)?;
+            return Ok(false);
+        }
         // `fogu:http` can do more than the program asks of it. A library of `[link]` can call by its name any
         // function that has one that C can write, so with one those stay
         let secure = |m| llvm::declares(m, "fogu_tls_") || llvm::declares(m, "fogu_webrtc_");
@@ -309,9 +315,9 @@ fn build_executable_for(ir: &ir::Module, opt: u8, target: Option<&'static target
         llvm::write_object(m, machine, &obj)?;
         Ok(secure(m))
     })?;
-    // the runtime is only linked when the program uses it
+    // the runtime is only linked when the program uses it; for WebAssembly the C library comes with it
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    if ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
+    if wasm || ir.funcs.iter().any(|f| f.external && (f.name.starts_with("fogu_") || f.name.starts_with("__fogu_"))) {
         for (name, content) in prebuilt::files(compiler.prebuilt(), tls)? {
             files.push((part.with_extension(name), content));
         }
@@ -336,8 +342,8 @@ pub fn executable_name(path: PathBuf) -> PathBuf {
 
 /// The name on the system of the target.
 fn executable_name_for(path: PathBuf, target: Option<&target::Target>) -> PathBuf {
-    let system = target.map_or(target::host(), |t| t.system);
-    if system == target::System::Windows && path.extension().is_none() { path.with_extension("exe") } else { path }
+    let extension = target.map_or(target::host(), |t| t.system).extension();
+    if !extension.is_empty() && path.extension().is_none() { path.with_extension(extension) } else { path }
 }
 
 /// Why the system ended a process, if it did not end by itself.
