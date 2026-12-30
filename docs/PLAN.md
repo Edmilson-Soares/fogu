@@ -131,7 +131,7 @@ Request: tasks on several cores (M:N), in the style of Fogu 0.8 and efficient fo
 
 Sockets and `fogu:http` on every core are **done** too.
 
-Files, names and programs without stopping a core are **done** (`runtime/worker.rs`): the calls that stop a thread are made by others, which start when they are needed. What uses files and programs still stays on the first core. Task results are also **done**: `const t = fg f()` and `<-t` (`M4.md`, with the reasons in `TASK_RESULTS.md`). After them come cancellation and groups of tasks, each with its own document first.
+Files, names and programs without stopping a core are **done** (`runtime/worker.rs`): the calls that stop a thread are made by others, which start when they are needed. What uses files and programs still stays on the first core. Task results are also **done**: `const t = fg f()` and `<-t` (`M4.md`, with the reasons in `TASK_RESULTS.md`). Cancellation is `sync.Cancel`, and groups of tasks are `sync.group`, experimental in 0.9.3 (`STRUCTURED.md`).
 
 Missing, in this order: an option in the program or in `fogu.json`; deciding whether several cores become the default, which changes the order of what tasks print.
 

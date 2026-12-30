@@ -1,0 +1,14 @@
+all nil 23
+none nil
+error: disk failed 27 true
+FULL
+A true true true 28
+0 error: negative 1
+NEGATIVE
+14 nil
+nil 32
+nil true
+error: inside false
+held true
+nil false
+nil 0 false

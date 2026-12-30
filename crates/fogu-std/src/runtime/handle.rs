@@ -35,7 +35,7 @@ pub fn report_pending() {
         Err(TryLockError::WouldBlock) => return,
     };
     for h in std::mem::take(&mut all.1).into_values() {
-        // who frees the handle takes it out first
+        // who frees the handle takes it out first, and learns there that it was reported
         unsafe { report(handle(h)) };
     }
 }
@@ -79,20 +79,19 @@ impl Handle {
         self.state == State::Completed
     }
 
-    /// Its error now has who takes care of it.
-    fn settled(&mut self) {
-        if self.pending != 0 {
-            pending().1.remove(&std::mem::take(&mut self.pending));
-        }
+    /// Its error now has who takes care of it. True: the end of the program has already reported it, while other
+    /// cores went on for a moment.
+    fn settled(&mut self) -> bool {
+        self.pending != 0 && pending().1.remove(&std::mem::take(&mut self.pending)).is_none()
     }
 }
 
 /// The two sides have left it.
 unsafe fn end(h: i64, told: bool) {
     let t = handle(h);
-    t.settled();
+    let reported = t.settled();
     if !t.error.is_null() {
-        if told {
+        if told && !reported {
             report(t);
         }
         fogu_str_drop(t.error);
@@ -246,6 +245,17 @@ mod tests {
                     ends(h, 20, e());
                     assert_eq!((FREED.swap(0, SeqCst), live()), (20, before));
                 }
+            }
+            // the end of the program reports the error, and then the owner leaves: only the first reports it
+            for told in [false, true] {
+                let h = new();
+                ends(h, 0, message());
+                if told {
+                    report_pending();
+                }
+                assert_eq!(handle(h).settled(), told);
+                fogu_task_abandon(h);
+                assert_eq!(live(), before);
             }
             // a handle that was moved
             fogu_task_abandon(0);

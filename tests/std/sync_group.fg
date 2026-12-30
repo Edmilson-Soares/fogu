@@ -1,0 +1,149 @@
+// sync.group: when it returns, its tasks have ended and every failure of theirs is in its error. And `m.with`
+import * as sync from "fogu:sync"
+
+fn counted(ended: sync.Atomic<int>, ms: int): error {
+    defer { ended.add() }
+    select { case <-timeout(ms): {} }
+    return nil
+}
+
+fn fails(name: String, code: String, stop: sync.Cancel, ms: int): error {
+    if ms > 0 && !stop.sleep(ms) { return nil }
+    return error(name + " failed", code)
+}
+
+// fails because it was asked to stop
+fn after(name: String, stop: sync.Cancel): error {
+    stop.wait()
+    return error(name + " failed", "LATE")
+}
+
+// goes on until it is asked to stop
+fn until(stop: sync.Cancel, ended: sync.Atomic<int>): error {
+    stop.wait()
+    ended.add()
+    return nil
+}
+
+fn number(n: int): (int, error) {
+    if n < 0 { return nil, error("negative", "NEGATIVE") }
+    return n, nil
+}
+
+// leaves with `?` after it launched a task: the task has ended anyway
+fn early(ended: sync.Atomic<int>): (int, error) {
+    sync.group(sync.Cancel(), (g) => {
+        g.run(() => counted(ended, 5))
+        const n = number(-1)?
+        g.run(() => counted(ended, n))
+        return nil
+    })?
+    return 1, nil
+}
+
+fn length(word: String, out: chan<int>): error {
+    out <- word.len()
+    return nil
+}
+
+fn total(words: list<String>): (int, error) {
+    const out = chan<int>(words.len())
+    sync.group(sync.Cancel(), (g) => {
+        for w in words { g.run(() => length(String(w), out)) }
+        return nil
+    })?
+    close(out)
+    let sum = 0
+    for n in out { sum += n }
+    return sum, nil
+}
+
+// launches in the group of someone else
+fn several(g, ended: sync.Atomic<int>) {
+    for i in 0..3 { g.run(() => counted(ended, i)) }
+}
+
+fn tree(depth: int, stop: sync.Cancel, leaves: sync.Atomic<int>): error {
+    if depth == 0 {
+        leaves.add()
+        return nil
+    }
+    return sync.group(stop, (g) => {
+        g.run(() => tree(depth - 1, stop, leaves))
+        g.run(() => tree(depth - 1, stop, leaves))
+        return nil
+    })
+}
+
+fn careful(m: sync.Mutex, inside: sync.Atomic<int>, wrong: sync.Atomic<int>, i: int): error {
+    const e = m.with(() => {
+        if inside.add(1) != 1 { wrong.add() }
+        inside.add(-1)
+        if i % 2 == 0 { return error("even") }
+        return nil
+    })
+    if (e != nil) != (i % 2 == 0) { wrong.add() }
+    return nil
+}
+
+fn main() {
+    const ended = sync.Atomic(0)
+    const all = sync.group(sync.Cancel(), (g) => {
+        for i in 0..20 { g.run(() => counted(ended, i % 3)) }
+        several(g, ended)
+        return nil
+    })
+    print("all", all, ended.get())
+    print("none", sync.group(sync.Cancel(), (g) => nil))
+
+    // the first failure asks the others to stop
+    const stop = sync.Cancel()
+    const one = sync.group(stop, (g) => {
+        for i in 0..4 { g.run(() => until(stop, ended)) }
+        g.run(() => fails("disk", "FULL", stop, 1))
+        return nil
+    })
+    print(one, ended.get(), stop.cancelled)
+    if one != nil { print(one.code) }
+
+    // none is lost, and the first has the code
+    const asked = sync.Cancel()
+    const three = sync.group(asked, (g) => {
+        g.run(() => fails("a", "A", asked, 0))
+        g.run(() => after("b", asked))
+        g.run(() => after("c", asked))
+        return nil
+    })
+    if three != nil {
+        const text = three.message
+        print(three.code, text.startsWith("a failed; "), text.contains("; b failed"), text.contains("; c failed"), text.len())
+    }
+
+    const before = ended.get()
+    const n, e = early(ended)
+    print(n, e, ended.get() - before)
+    if e != nil { print(e.code) }
+
+    const sum, e2 = total(["one", "three", "eleven"])
+    print(sum, e2)
+    const leaves = sync.Atomic(0)
+    print(tree(5, sync.Cancel(), leaves), leaves.get())
+
+    // a limit of time is a `Cancel` that is asked later
+    const late = sync.Cancel()
+    late.cancelAfter(5)
+    print(sync.group(late, (g) => {
+        g.run(() => until(late, ended))
+        return nil
+    }), late.cancelled)
+
+    const m = sync.Mutex()
+    print(m.with(() => error("inside")), m.locked)
+    print(m.with(() => { print("held", m.locked)  return nil }), m.locked)
+    const inside = sync.Atomic(0)
+    const wrong = sync.Atomic(0)
+    print(sync.group(sync.Cancel(), (g) => {
+        for i in 0..50 { g.run(() => careful(m, inside, wrong, i)) }
+        return nil
+    }), wrong.get(), m.locked)
+}

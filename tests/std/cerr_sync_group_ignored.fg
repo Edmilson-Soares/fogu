@@ -1,0 +1,7 @@
+import * as sync from "fogu:sync"
+fn main() {
+    sync.group(sync.Cancel(), (g) => {
+        g.run(() => error("lost"))
+        return nil
+    })
+}

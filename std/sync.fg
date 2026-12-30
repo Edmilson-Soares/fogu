@@ -38,16 +38,24 @@ export shared struct WaitGroup {
     fn get_count(): int { unsafe { return fogu_sync_count(fogu_handle(self)) } }
 }
 
+fn unlocked(mutex: chan<int>) {
+    unsafe { if fogu_sync_give(fogu_handle(mutex)) == 0 { fogu_sync_fail("unlock of a mutex that is not locked") } }
+}
+
 // One task at a time between `lock` and `unlock`, in the order in which they came.
 export shared struct Mutex {
     new() { return permits(1) }
 
     fn lock() { unsafe { fogu_sync_take(fogu_handle(self), 1) } }
     fn tryLock(): bool { unsafe { return fogu_sync_take(fogu_handle(self), 0) == 1 } }
-    fn unlock() {
-        unsafe { if fogu_sync_give(fogu_handle(self)) == 0 { fogu_sync_fail("unlock of a mutex that is not locked") } }
-    }
+    fn unlock() { unlocked(self) }
     fn get_locked(): bool { unsafe { return fogu_sync_count(fogu_handle(self)) == 0 } }
+    // Runs `work` with the lock, and unlocks also when it fails.
+    fn with(work: fn(): error): error {
+        unsafe { fogu_sync_take(fogu_handle(self), 1) }
+        defer unlocked(self)
+        return work()
+    }
 }
 
 // At most `size` tasks at a time.
@@ -180,4 +188,59 @@ export shared struct Atomic<T> {
         taken(self)
         self <- value
     }
+}
+
+// What the tasks of a group failed with. It is in a channel of one, except while a task adds to it.
+struct Failures {
+    any: bool = false
+    text: String = ""
+    code: String = ""
+}
+
+// Only `group` makes one, and who gets it has a reference: it cannot be kept, nor go to a task, so nothing is
+// launched in a group that has ended.
+struct Group {
+    running: WaitGroup = WaitGroup()
+    stop: Cancel = Cancel()
+    failures: chan<Failures> = chan<Failures>(1)
+
+    // Launches a task of the group.
+    run(work: fn(): error) {
+        self.running.add()
+        fg member(work, self.running, self.stop, self.failures)
+    }
+}
+
+fn member(work: fn(): error, running: WaitGroup, stop: Cancel, failures: chan<Failures>) {
+    failed(work(), stop, failures)
+    running.done()
+}
+
+// The first one has its code; the text has them all. It is kept before the others are asked to stop, so that what
+// they fail with because of it comes after.
+fn failed(e: error, stop: Cancel, failures: chan<Failures>) {
+    if e == nil { return }
+    let all = taken(failures)
+    if all.any {
+        all.text = all.text + "; " + e.message
+    } else {
+        all.any = true
+        all.text = String(e.message)
+        all.code = String(e.code)
+    }
+    failures <- all
+    stop.cancel()
+}
+
+// Calls `body`, which launches tasks with `g.run`, and returns when all of them have ended, also if it fails itself.
+// The first failure cancels `stop`; the error has every one.
+export fn group(stop: Cancel, body: fn(&Group): error): error {
+    let g = new Group()
+    g.stop = stop
+    g.failures <- new Failures()
+    failed(body(&g), stop, g.failures)
+    g.running.wait()
+    const all = taken(g.failures)
+    if all.any { return error(all.text, all.code) }
+    return nil
 }

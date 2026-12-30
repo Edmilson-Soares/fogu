@@ -43,6 +43,7 @@ All commands are run from the root of the repository. `FOGU` is the compiler to 
 | Reads of freed memory | `FOGU=bin/fogu scripts/guard.sh [program.fg]...` | the programs of `tests/` that end well, with Guard Malloc (macOS) or valgrind (Linux). Not in the CI |
 | Memory that nobody points to at the end | `FOGU=bin/fogu scripts/leaks.sh [program.fg]...` | the same programs with `leaks` (macOS) or valgrind (Linux). Not in the CI |
 | Random programs about ownership | `scripts/fuzz.py [--fogu bin/fogu] --seed 1 --count 100 [--guard]` | each accepted program in 5 configurations, with the count of live values and, with `--guard`, guarded memory. Not in the CI |
+| Random programs with tasks (since 0.9.3) | `scripts/states.py [--fogu bin/fogu] --seed 1 --count 120 [--self-test]` | what each program does, against every outcome that a model of the documents allows, in memory and as an executable, with 1, 2, 4 and 16 cores. Not in the CI |
 | Random programs about one `T?` | `scripts/flow.py [--fogu bin/fogu] --seed 1 --count 200` | **does not run with the compiler of `main`**: section 6 |
 | Integers at the edges of each type | `scripts/arith.py [--fogu bin/fogu] --seed 1 --count 60` | each operation in 3 forms, at `-O0` and `-O2`, against what Python gives. Not in the CI |
 | VS Code extension | `cd editors/vscode && npm ci && npm test` | 26 tests in `test/*.test.ts`, without VS Code |
