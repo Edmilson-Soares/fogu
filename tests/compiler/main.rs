@@ -1,10 +1,14 @@
 //! Tests of the compiler: lexer, parser, checks, lowering, Fogu IR passes, command line, examples and
 //! generated programs. The programs in `tests/m1` to `tests/m5` cover each feature of the language.
 
+mod abi;
 mod fogu_test;
 mod check;
 mod cli;
+mod cycles;
 mod dev;
+mod effects;
+mod embedded;
 mod gen;
 mod integration;
 mod ir;
@@ -14,6 +18,7 @@ mod parser;
 mod packages;
 mod project;
 mod robust;
+mod wasm;
 
 use fogu::driver::Passes;
 use std::path::{Path, PathBuf};
@@ -98,6 +103,9 @@ pub fn stderr(o: &Output) -> String {
 pub fn compile(src: &str, passes: &Passes) -> fogu::ir::Module {
     let (mut m, _) = fogu::frontend::compile(src, "t.fg").unwrap_or_else(|e| panic!("should compile: {e}\n{src}"));
     fogu::driver::run_passes(&mut m, passes).unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
+    if passes.ssa {
+        fogu::driver::check_owned(&m, "the passes").unwrap_or_else(|e| panic!("{passes:?}: {e}\n{src}"));
+    }
     m
 }
 
@@ -122,16 +130,21 @@ impl Native {
     pub fn add(&mut self, src: &str, c: &Config) -> usize {
         let n = self.objects.len();
         let mut m = compile(src, &c.passes);
-        // the functions of each program (`main` included) get names of their own
+        fogu::driver::check_once(&mut m, &c.passes, c.opt).unwrap_or_else(|e| panic!("{c:?}: {e}\n{src}"));
+        // the functions of each program get names of their own; `main` later, as it is the only one that others can call
         for f in &mut m.funcs {
-            if !f.external {
+            if !f.external && f.name != "main" {
                 f.name = format!("p{n}_{}", f.name);
             } else if let Some(task) = f.name.strip_prefix("__fogu_fnaddr.") {
                 f.name = format!("__fogu_fnaddr.p{n}_{task}");
             }
         }
         let object = self.dir.path(&format!("p{n}.o"));
-        fogu::driver::with_llvm_for(&m, c.opt, fogu::driver::toolchain::find().unwrap().triple, |m, machine| fogu::codegen::llvm::write_object(m, machine, &object))
+        fogu::driver::with_llvm_for(&m, c.opt, fogu::driver::toolchain::find().unwrap().triple, |m, machine| {
+            let main = format!("fogu_p{n}_main");
+            m.get_function("main").expect("a program has it").as_global_value().set_name(&main);
+            fogu::codegen::llvm::write_object(m, machine, &object)
+        })
             .unwrap_or_else(|e| panic!("{c:?}: {e}\n{src}"));
         self.objects.push(object);
         n

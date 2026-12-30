@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The tag of a release is `v` and this; also in Cargo.toml and Cargo.lock.
-pub(super) const VERSION: &str = "0.9.2";
+pub(super) const VERSION: &str = "0.9.3";
 
 const USAGE: &str = "\
 fogu - experimental compiler (Rust + Inkwell + LLVM)
@@ -15,6 +15,8 @@ USAGE:
     fogu new   <name>                         create a project in a new folder
     fogu init [-y]                            create a project in this folder (-y: without questions)
                                             (--lib, in both: a library, with exports and no main)
+    fogu --abi <c,rust,go,zig>                add code in these languages to the project, ready to be called
+                                            (also with `new` and `init`: fogu new app --abi rust)
     fogu add <source>...                      add packages to the project (also: fogu get)
     fogu remove <name>...                     remove packages from the project
     fogu install [--frozen]                   install the packages of fogu.json (--frozen: fogu.lock must not change)
@@ -70,6 +72,11 @@ OPTIONS:
     --json                     with check: the error as one line of JSON in stdout, for editors
     --stdin                    with check: the text of <file> comes from stdin (it may not be saved yet)
     --lib                      with check: the file is a module or a library, without main
+    --effects                  with check, experimental: what each function and each package may use (files,
+                               network, processes, environment, clock, randomness, C, unsafe), and how it
+                               gets there. It is not a sandbox. With --json: one line of JSON
+    --no-collector             refuse a program that may make a value lead to itself, and say where: without that,
+                               it has no garbage collector (docs/COLLECTOR.md)
     --cores <n | all>          first, or after `run`: how many cores the tasks may use (also FOGU_CORES)
     --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
 PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
@@ -91,6 +98,8 @@ TARGETS (--target):
     x86_64-apple-darwin        or macos-x64
     aarch64-apple-darwin       or macos-arm64
     x86_64-pc-windows-gnu      or windows-x64
+    wasm32-wasip1              or wasm32-wasi        experimental: WebAssembly, for node, wasmtime or a browser; without
+                                                     tasks, network, other programs or signals (docs/WASM.md)
 
 The C compiler that links the programs is the first of cc, clang and gcc, or the one in FOGU_CC.
 For another system it is the cross compiler of GCC (such as x86_64-w64-mingw32-gcc), or zig.
@@ -119,6 +128,10 @@ struct Opts {
     library: bool,
     json: bool,
     types: bool,
+    /// docs/EFFECTS.md
+    effects: bool,
+    /// A program that needs the collector of cycles is refused.
+    no_collector: bool,
     stdin: bool,
     /// For `fogu test`: the function that takes the place of `main`.
     test: Option<String>,
@@ -142,6 +155,8 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut fogu_opt, mut ssa, mut gvn, mut sccp, mut stats) = (false, false, false, false, false);
     let (mut no_opt, mut no_ssa) = (false, false);
     let mut target = None;
+    let mut effects = false;
+    let mut no_collector = false;
     let (mut library, mut json, mut types, mut stdin, mut test, mut program_args) = (false, false, false, false, None, Vec::new());
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -157,9 +172,11 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--no-opt" => no_opt = true,
             "--stats" => stats = true,
             "--test" if cmd == "jit" => test = Some(it.next().ok_or("`--test` needs a name")?.clone()),
-            "--json" | "--types" | "--stdin" | "--lib" if cmd != "check" => return Err(format!("`{a}` is only for `fogu check`")),
+            "--json" | "--types" | "--stdin" | "--lib" | "--effects" if cmd != "check" => return Err(format!("`{a}` is only for `fogu check`")),
             "--json" => json = true,
             "--types" => types = true,
+            "--effects" => effects = true,
+            "--no-collector" => no_collector = true,
             "--stdin" => stdin = true,
             "--lib" => library = true,
             "--" if runs => program_args = it.by_ref().cloned().collect(),
@@ -212,7 +229,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         gvn,
         sccp,
     };
-    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, stdin, test, args: program_args })
+    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, effects, no_collector, stdin, test, args: program_args })
 }
 
 fn finish(result: Result<u8, String>) -> ExitCode {
@@ -466,11 +483,25 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
             return finish(compile::run(&args[1..]));
         }
     }
+    // `fogu --abi rust` in a project, and an option of `new` and `init`
+    let first = args[0].split('=').next().unwrap_or_default();
+    let mut languages = Vec::new();
+    if matches!(first, "new" | "init" | "--abi") {
+        match super::interop::take(&mut args) {
+            Ok(found) => languages = found.unwrap_or_default(),
+            Err(e) => return finish(Err(e)),
+        }
+        match args.first() {
+            None => return finish(super::interop::add(&languages).map(|_| 0)),
+            Some(a) if a != "new" && a != "init" => return finish(Err(format!("unknown argument '{a}'\n{}", super::interop::USAGE))),
+            Some(_) => {}
+        }
+    }
     let project_command = match (args[0].as_str(), &args[1..]) {
-        ("new", [name]) => Some(project::create(name, false)),
-        ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => Some(project::create(name, true)),
-        ("new", _) => Some(Err("usage: fogu new <name> [--lib]".into())),
-        ("init", options) => Some(project::init(options)),
+        ("new", [name]) => Some(project::create(name, false, &languages)),
+        ("new", [lib, name]) | ("new", [name, lib]) if lib == "--lib" => Some(project::create(name, true, &languages)),
+        ("new", _) => Some(Err("usage: fogu new <name> [--lib] [--abi c,rust,go,zig]".into())),
+        ("init", options) => Some(project::init(options, &languages)),
         ("add" | "a" | "get", packages) => Some(packages::add(packages)),
         ("remove" | "rm" | "uninstall", names) => Some(packages::remove(names)),
         ("install" | "i", options) => Some(packages::install(options)),
@@ -513,7 +544,10 @@ pub fn run(mut args: Vec<String>) -> ExitCode {
 
 fn emit_text(opts: &Opts, text: String) -> Result<u8, String> {
     match &opts.output {
-        Some(p) => std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?,
+        Some(p) => {
+            not_a_source(p, &opts.input)?;
+            std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?
+        }
         None => print!("{text}"),
     }
     Ok(0)
@@ -548,6 +582,23 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         None if opts.library => Start::Library,
         None => Start::Main,
     };
+    if opts.no_collector {
+        crate::frontend::without_collector(&src, &file, start)?;
+    }
+    if opts.effects {
+        // with `--json`, a program with an error gives that error, as without `--effects`
+        match crate::frontend::effects(&src, &file, start) {
+            Ok((report, took)) => {
+                print!("{}", if opts.json { report.json() + "\n" } else { report.text() });
+                if opts.stats {
+                    eprintln!("[stats] time (ms)       : effects={:.2}", took.as_secs_f64() * 1000.0);
+                }
+                return Ok(0);
+            }
+            Err(e) if !opts.json => return Err(e),
+            Err(_) => {}
+        }
+    }
     if opts.json {
         let (report, types) = crate::frontend::diagnose(&src, &file, start);
         if let Some(report) = &report {
@@ -560,7 +611,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     }
     let triple = opts.target.filter(|t| !t.is_host()).map(|t| t.triple);
     let t0 = std::time::Instant::now();
-    let (mut module, nfunctions) = crate::frontend::compile_file(&src, &name, start)?;
+    let (mut module, nfunctions) = crate::frontend::compile_for(&src, &name, start, opts.target.is_some_and(|t| t.is_wasm()))?;
     let t_front = t0.elapsed();
     let before = crate::ir::metrics::Metrics::of(&module);
     let mut t_opt = None;
@@ -568,6 +619,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
     if opts.passes != Passes::NONE {
         let t = std::time::Instant::now();
         report = run_passes(&mut module, &opts.passes)?;
+        crate::driver::check_once(&mut module, &opts.passes, opts.opt)?;
         t_opt = Some(t.elapsed());
     }
     if opts.stats {
@@ -617,6 +669,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         (_, "asm") | (_, "obj") => {
             let ext = if opts.emit == "asm" { "s" } else { "o" };
             let out = opts.output.clone().unwrap_or_else(|| opts.input.with_extension(ext));
+            not_a_source(&out, &opts.input)?;
             with_llvm_for(&module, opts.opt, triple, |m, mc| {
                 if ext == "s" { llvm::write_asm(m, mc, &out) } else { llvm::write_object(m, mc, &out) }
             })?;
@@ -636,6 +689,7 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         }
         ("build", "exe") if !opts.run => {
             let out = executable_name_for(opts.output.clone().unwrap_or_else(|| opts.input.with_extension("")), opts.target);
+            not_a_source(&out, &opts.input)?;
             let system = opts.target.map_or(super::target::host(), |t| t.system);
             super::app::note_if_ignored(super::app::project_of(Some(&opts.input))?.as_ref(), system);
             build_executable_for(&module, opts.opt, opts.target, Some(&opts.input), &out)?;
@@ -647,21 +701,30 @@ fn execute(opts: &Opts) -> Result<u8, String> {
             // in a project, or with `-o`, the executable stays; that of a single file is only for now
             if let Some(out) = &opts.output {
                 let exe = executable_name_for(out.clone(), None);
+                not_a_source(&exe, &opts.input)?;
                 build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe)?;
                 // a name without a folder would be looked for in the PATH
                 let exe = std::path::absolute(&exe).map_err(|e| e.to_string())?;
-                return exit_code(Command::new(&exe).args(&opts.args).envs(variables).status());
+                return exit_code(Command::new(&exe).args(crate::frontend::runtime::as_given(&opts.args)).envs(variables).status());
             }
             let dir = std::env::temp_dir().join(format!("fogu-run-{}", std::process::id()));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a.out" });
             let built = build_executable_for(&module, opts.opt, None, Some(&opts.input), &exe);
-            let code = built.and_then(|_| exit_code(Command::new(&exe).args(&opts.args).envs(variables).status()));
+            let code = built.and_then(|_| exit_code(Command::new(&exe).args(crate::frontend::runtime::as_given(&opts.args)).envs(variables).status()));
             let _ = std::fs::remove_dir_all(&dir);
             code
         }
         (cmd, emit) => Err(format!("unsupported combination: `{cmd}` with `--emit {emit}`")),
     }
+}
+
+/// What is built does not take the place of a source.
+fn not_a_source(out: &Path, input: &Path) -> Result<(), String> {
+    if out.extension().is_some_and(|e| e == "fg") || super::same_file(out, input) {
+        return Err(format!("the output '{}' would replace a source file: give another name with -o", out.display()));
+    }
+    Ok(())
 }
 
 /// Written as a path, and not as a name.

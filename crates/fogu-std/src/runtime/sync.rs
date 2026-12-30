@@ -153,5 +153,5 @@ pub unsafe extern "C" fn fogu_sync_change(h: i64, by: i64) -> i64 {
     let next = (*cell).checked_add(by);
     *cell = next.unwrap_or(*cell);
     fogu_chan_send(h, value);
-    next.unwrap_or_else(|| overflow())
+    next.unwrap_or_else(|| overflow(std::ptr::null()))
 }

@@ -1,0 +1,30 @@
+import process from "fogu:process"
+
+struct Node {
+    v: int = 0
+    kids: list<Node>
+    other: map<str, Node>
+}
+
+fn grow(n: int): Node {
+    let top = new Node()
+    for i in 0..n {
+        let node = new Node()
+        node.v = i
+        if i % 2 == 0 { node.kids.push(top) } else { node.other["k"] = top }
+        top = node
+    }
+    return top
+}
+
+fn work(n: int): int {
+    const a = grow(n)
+    const b = a.clone()
+    return a.v + b.v
+}
+
+fn main() {
+    const n = int(process.args[0])
+    const t = fg work(n)                           // a task: 512 KB of stack
+    print(work(n), <-t)
+}

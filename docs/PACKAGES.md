@@ -8,6 +8,7 @@
 fogu new hello          # fogu.json, main.fg and .gitignore, in a new folder
 fogu new --lib greet    # a library: lib.fg, with exports and no main, and lib.test.fg
 fogu init [-y] [--lib]  # the same in the current folder; keeps the files that exist
+fogu --abi c,rust       # code in other languages, in the project of this folder; also with new and init
 ```
 
 In a terminal, `fogu init` asks for the name and the entry file; with `-y` it does not.
@@ -41,7 +42,7 @@ In a terminal, `fogu init` asks for the name and the entry file; with `-y` it do
 | `app` | the icon and the name that a Windows executable shows: see `fogu --compile`. Fogu 0.8 does not have it |
 | `exclude` | a list of files and folders of a package that Fogu 0.8 leaves out of an executable. Here only the code that the program uses goes in, so it changes nothing |
 
-Any other key is kept when `fogu` writes the file, and ignored; only `embed` is an error in `fogu --compile`, which does not put files inside the executable yet. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
+Any other key is kept when `fogu` writes the file, and ignored. `embed` chooses the files for `embedded.project()`, of `fogu:embedded`. Inside a project, `fogu run`, `fogu build`, `fogu build run`, `fogu check` and `fogu --compile` need no file. A project whose entry is called `lib.fg` is a library: it can be checked, not run.
 
 The project files of before, `fogu.toml` and `be.toml`, are not read: `fogu` says so when it finds one.
 
@@ -76,13 +77,14 @@ It makes the executable to distribute, optimised (`-O2`; `-O0` to `-O3` choose),
 | `macos-arm64` | `mac`, `macos`, `darwin-arm64`, `aarch64-apple-darwin` |
 | `windows-x64` | `windows`, `win`, `windows-x86_64`, `x86_64-pc-windows-gnu` |
 
+- `wasm32-wasi` (or `wasm`, `wasm32-wasip1`) makes a `.wasm`. It is experimental, has no tasks and no network, and is not in `all`: `docs/WASM.md`.
 - `fogu build --target` accepts the same names. `linux-x64-gnu` and `linux-arm64-gnu` use the C library of the system instead of bringing one, and are not in `all`.
 - The executable of another system needs a C compiler for it: `zig` is one for all (README). `all` leaves out, with a warning, those that this machine cannot link.
 - On Linux the executable has the C library inside, which needs `zig` or `musl-gcc` of that name (`x86_64-linux-musl-gcc`); without them it uses that of the system, and says it.
 - On macOS and Windows it uses the libraries that every installation of the system has. A `"system"` library of `link` is the exception: the program needs it where it runs.
 - An executable does not read `.env`.
 
-There is no `windows-x86` nor `wasm`, no `--embed` and no `fogu build --lib`, which Fogu 0.8 has.
+There is no `windows-x86` nor `wasm`, and no `fogu build --lib`, which Fogu 0.8 has.
 
 ### Services
 
@@ -166,6 +168,14 @@ Names with `-` are fine in an import (`from "my-lib"`). A file of a package cann
 
 ## Code in C, Rust, Zig, Go and other languages
 
+`fogu --abi <languages>` prepares a project for them: `c`, `rust`, `go` and `zig`, one or several with a comma between them. It also works when the project is created (`fogu new app --abi rust`, `fogu init --abi c`), and `fogu init --abi c` in a folder that is already a project does the same as `fogu --abi c`. For each language it writes:
+
+- `native/<language>/`, with a function that adds two numbers;
+- `native/<language>.fg`, the only file that needs `unsafe`, whose function the program calls: `import * as rust from "./native/rust"` and `rust.add(2, 3)`;
+- its line of `link` in `fogu.json`.
+
+A new project already calls them in its `main.fg`. In one that exists, the command says the lines to write, and changes no file but `fogu.json`: a language that `link` already has stays as it is, and if `native/<language>` exists without that line it is an error and nothing is written. The command says each file that it creates or changes. If the tool of the language is missing in this machine, a warning says where it is.
+
 `extern fn` declares a function with the C calling convention, and `link` in `fogu.json` says which library has it:
 
 ```json
@@ -206,13 +216,14 @@ fn main() {
 
 There is no `extern "rust"` nor `extern "go"`: languages have no fixed way to call their own functions, and all of them use the C convention to talk to the others. The types on each side must match (`int` is `i64`, `float` is `f64`, `str` is a `const char *`, text from C is `*u8`); nobody checks it. `docs/M2.md` has the rules, and `examples/native` a complete project with Rust and C.
 
+- The library can call the program too, by a function that it receives or by the name of an `extern fn` with a body: `docs/M2.md`, and the project `examples/callbacks`.
 - It works in `fogu run`, `fogu build`, `fogu build run` and `fogu test`. `fogu check` compiles no library.
 - Rust needs `cargo`, and nothing in `Cargo.toml` besides the package: the kind of library is chosen by `fogu`. C needs the compiler that already links the programs, and is compiled with `-O2` and the folder as the place of its headers.
 - What is compiled stays in `build/.native/`, and is compiled again when a file of the folder changes. For a package of the store, it is kept by the checksum of the package: see [`fogu.lock` and the store](#fogulock-and-the-store).
 - Zig needs `zig`, and Go needs `go`. A program has at most one Go library: each one brings a complete Go runtime, with its threads and garbage collector. On Windows, Go needs MinGW-w64.
-- While one of these functions runs, the other tasks of Fogu wait.
+- While one of these functions runs, the other tasks of its core wait, unless it is declared with `extern blocking fn` (`docs/M2.md`).
 - A `system` library is searched with `pkg-config`, if it knows the name, and else with `-l<name>`.
-- With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
+- With `fogu build --target`, each library must exist for that system: C is compiled for it; Rust needs `rustup target add <target>`; Zig and Go do it by themselves. For `wasm32-wasi` only C, and a `.a` or `.o` for it, can be linked. A Go library does not run in the static programs of Linux (`-musl`): use the `-gnu` target.
 - The native code of a package from git or an archive is not built until the project allows it, because to compile Rust runs programs of its author. A package in the store, also one copied with `file:`, cannot use files outside it.
 
 ## `fogu.lock` and the store

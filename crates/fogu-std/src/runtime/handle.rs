@@ -9,7 +9,42 @@ use super::memory::{drop_value, value};
 use super::output::Stream;
 use super::task::{schedule, wake, Op};
 use super::text::{bytes, fogu_err_set, fogu_str_drop, Str};
+use std::collections::BTreeMap;
 use std::ptr::null;
+use std::sync::{Mutex, MutexGuard, TryLockError};
+
+/// The handles in `Completed` with an error, in the order that their tasks ended: a program that ends in the
+/// middle, by `exit` or a fatal error, has not reached the end of the scope that would report them.
+static PENDING: Mutex<(u64, BTreeMap<u64, i64>)> = Mutex::new((0, BTreeMap::new()));
+
+fn pending() -> MutexGuard<'static, (u64, BTreeMap<u64, i64>)> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// In one piece: other cores may be writing too.
+unsafe fn report(t: &Handle) {
+    Stream::Error.write([b"error in ", bytes(t.origin), b": ", bytes(t.error), b"\n"].concat());
+}
+
+/// The program ends here: the errors of the tasks that ended and that nobody received. Another core has the lock only
+/// for a moment; it is not waited for without end, because a fatal error may be inside it.
+pub fn report_pending() {
+    let mut tries = 0;
+    let mut all = loop {
+        match PENDING.try_lock() {
+            Ok(all) => break all,
+            Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(TryLockError::WouldBlock) if tries == 100 => return,
+            Err(TryLockError::WouldBlock) => {}
+        }
+        tries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    for h in std::mem::take(&mut all.1).into_values() {
+        // who frees the handle takes it out first, and learns there that it was reported
+        unsafe { report(handle(h)) };
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum State {
@@ -36,6 +71,8 @@ pub struct Handle {
     pub busy: Busy,
     /// The owner, while it waits. In a `select`, once for each case with this handle.
     pub owner: Queue,
+    /// Its number in `PENDING`, or 0.
+    pending: u64,
 }
 
 pub unsafe fn handle<'a>(h: i64) -> &'a mut Handle {
@@ -47,15 +84,21 @@ impl Handle {
     pub fn ended(&self) -> bool {
         self.state == State::Completed
     }
+
+    /// Its error now has who takes care of it. True: the end of the program has already reported it, while other
+    /// cores went on for a moment.
+    fn settled(&mut self) -> bool {
+        self.pending != 0 && pending().1.remove(&std::mem::take(&mut self.pending)).is_none()
+    }
 }
 
 /// The two sides have left it.
-unsafe fn end(h: i64, report: bool) {
+unsafe fn end(h: i64, told: bool) {
     let t = handle(h);
+    let reported = t.settled();
     if !t.error.is_null() {
-        if report {
-            // in one piece: other cores may be writing too
-            Stream::Error.write([b"error in ", bytes(t.origin), b": ", bytes(t.error), b"\n"].concat());
+        if told && !reported {
+            report(t);
         }
         fogu_str_drop(t.error);
     }
@@ -70,7 +113,7 @@ pub unsafe extern "C" fn fogu_task_new(free: i64, origin: Str) -> i64 {
     // the address of a function, or 0: an i64 also where addresses are shorter, as the compiler passes it
     let free = (free != 0).then(|| std::mem::transmute::<usize, extern "C" fn(i64)>(free as usize));
     let t: *mut Handle = value(size_of::<Handle>()).cast();
-    t.write(Handle { value: 0, error: null(), state: State::Running, free, origin, busy: Busy::NEW, owner: Queue::EMPTY });
+    t.write(Handle { value: 0, error: null(), state: State::Running, free, origin, busy: Busy::NEW, owner: Queue::EMPTY, pending: 0 });
     t as i64
 }
 
@@ -83,6 +126,12 @@ pub unsafe extern "C" fn fogu_task_end(h: i64, error: Str) {
     let before = t.state;
     if before == State::Running {
         t.state = State::Completed;
+        if !error.is_null() {
+            let mut all = pending();
+            all.0 += 1;
+            t.pending = all.0;
+            all.1.insert(t.pending, h);
+        }
         while let Some(w) = t.owner.take() {
             wake((*w).op, (*w).index);
         }
@@ -108,6 +157,7 @@ pub unsafe extern "C" fn fogu_task_wait(h: i64) {
         t.busy.lock();
     }
     t.busy.unlock();
+    t.settled();
     fogu_err_set(t.error);
 }
 
@@ -201,6 +251,17 @@ mod tests {
                     ends(h, 20, e());
                     assert_eq!((FREED.swap(0, SeqCst), live()), (20, before));
                 }
+            }
+            // the end of the program reports the error, and then the owner leaves: only the first reports it
+            for told in [false, true] {
+                let h = new();
+                ends(h, 0, message());
+                if told {
+                    report_pending();
+                }
+                assert_eq!(handle(h).settled(), told);
+                fogu_task_abandon(h);
+                assert_eq!(live(), before);
             }
             // a handle that was moved
             fogu_task_abandon(0);

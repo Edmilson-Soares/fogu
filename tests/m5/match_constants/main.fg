@@ -1,0 +1,16 @@
+// an arm with the name of an imported constant is for its value; the name of an imported function takes any value
+import { RED, GREEN as VERDE, name } from "./colors.fg"
+import { LEAF } from "./again.fg"
+import * as colors from "./colors.fg"
+fn color(x: int): String {
+    return match x {
+        RED => "red"
+        VERDE => "green"
+        _ => "other"
+    }
+}
+fn main() {
+    print(color(1), color(2), color(3))
+    print(match 2 { LEAF => "leaf", _ => "no" }, match 1 { colors.RED => "red", _ => "no" })
+    print(match 9 { name => name + 1 })
+}

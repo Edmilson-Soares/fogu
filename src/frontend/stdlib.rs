@@ -28,6 +28,25 @@ pub const MODULES: &[Module] = &[
     Module { name: "fogu:password", source: include_str!("../../std/password.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:protobuf", source: include_str!("../../std/protobuf.fg"), prefix: "fogu_pb_" },
     Module { name: "fogu:json", source: include_str!("../../std/json.fg"), prefix: "fogu_json_" },
+    Module { name: "fogu:json/tree", source: include_str!("../../std/json/tree.fg"), prefix: "fogu_json_" },
+    Module { name: "fogu:json5", source: include_str!("../../std/json5.fg"), prefix: "fogu_json5_" },
+    Module { name: "fogu:yaml", source: include_str!("../../std/yaml.fg"), prefix: "fogu_yaml_" },
+    Module { name: "fogu:excel", source: include_str!("../../std/excel.fg"), prefix: "fogu_excel_" },
+    Module { name: "fogu:image", source: include_str!("../../std/image.fg"), prefix: "fogu_image_" },
+    Module { name: "fogu:plot", source: include_str!("../../std/plot.fg"), prefix: "fogu_plot_" },
+    Module { name: "fogu:types", source: include_str!("../../std/types.fg"), prefix: "fogu_types_" },
+    Module { name: "fogu:socketio", source: include_str!("../../std/socketio.fg"), prefix: "fogu_socketio_" },
+    Module { name: "fogu:webview", source: include_str!("../../std/webview.fg"), prefix: "fogu_webview_" },
+    Module { name: "fogu:webrtc", source: include_str!("../../std/webrtc.fg"), prefix: "fogu_webrtc_" },
+    Module { name: "fogu:zip", source: include_str!("../../std/zip.fg"), prefix: "fogu_zip_" },
+    Module { name: "fogu:cron", source: include_str!("../../std/cron.fg"), prefix: "fogu_cron_" },
+    Module { name: "fogu:security", source: include_str!("../../std/security.fg"), prefix: "fogu_security_" },
+    Module { name: "fogu:shell", source: include_str!("../../std/shell.fg"), prefix: "fogu_shell_" },
+    Module { name: "fogu:ssh", source: include_str!("../../std/ssh.fg"), prefix: "fogu_ssh_" },
+    Module { name: EMBEDDED, source: include_str!("../../std/embedded.fg"), prefix: "fogu_embedded_" },
+    Module { name: "fogu:html", source: include_str!("../../std/html.fg"), prefix: "fogu_html_" },
+    Module { name: "fogu:markdown", source: include_str!("../../std/markdown.fg"), prefix: "fogu_markdown_" },
+    Module { name: "fogu:xml", source: include_str!("../../std/xml.fg"), prefix: "fogu_xml_" },
     Module { name: "fogu:jwt", source: include_str!("../../std/jwt.fg"), prefix: "fogu_crypto_" },
     Module { name: "fogu:log", source: include_str!("../../std/log.fg"), prefix: "fogu_log_" },
     Module { name: "fogu:csv", source: include_str!("../../std/csv.fg"), prefix: "fogu_csv_" },
@@ -46,6 +65,9 @@ pub const MODULES: &[Module] = &[
     Module { name: PRELUDE, source: include_str!("../../std/prelude.fg"), prefix: "fogu_text_" },
     Module { name: TEST, source: include_str!("../../std/test.fg"), prefix: "fogu_test_" },
 ];
+
+/// `modules` reads the files that its calls name.
+pub const EMBEDDED: &str = "fogu:embedded";
 
 /// The methods of text and lists that are written in Fogu: the checker looks there for `text_upper`.
 pub const PRELUDE: &str = "fogu:prelude";

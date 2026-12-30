@@ -1,0 +1,26 @@
+fn matrix(n: int, seed: float): list<list<float>> {
+    let rows: list<list<float>> = []
+    for i in 0..n {
+        let row: list<float> = []
+        for j in 0..n { row.push(seed * float(i - j) * float(i + j)) }
+        rows.push(row)
+    }
+    return rows
+}
+
+fn main() {
+    const n = 500
+    const a = matrix(n, 0.5)
+    const b = matrix(n, 0.25)
+    let c: list<list<float>> = []
+    for i in 0..n {
+        let row: list<float> = []
+        for j in 0..n { row.push(0.0) }
+        for k in 0..n {
+            const x = a[i][k]
+            for j in 0..n { row[j] += x * b[k][j] }
+        }
+        c.push(row)
+    }
+    print(c[n / 2][n / 2], c[1][n - 1])
+}

@@ -1,0 +1,18 @@
+olá true
+0001ff00 4
+9 0
+[css/a.css, css/b.css, data.bin, index.html, note.txt]
+[css, data.bin, index.html, note.txt] [a.css, b.css]
+<h1>one</h1> 0001ff00 3
+true true false true false false
+false false secret
+embedded: there is no file '../embedded.fg' ENOENT
+error: embedded: 'data.bin' is not text
+error: embedded: there is no folder 'nothing'
+[a.css, b.css] i{} 5
+error: embedded: there is no folder 'index.html'
+true <h1>one</h1> true
+[css, data.bin, index.html, note.txt] 0001ff00
+i{} true
+error: embedded: there is no 'no.txt'
+370

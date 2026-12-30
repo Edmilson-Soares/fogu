@@ -1,0 +1,19 @@
+{
+  "title": "an arm of match with the name of a constant matches its value",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" \"$CASE/m.fg\""
+    },
+    "rust": {
+      "source": "m.rs"
+    },
+    "c": {
+      "source": "m.c"
+    }
+  },
+  "properties": [
+    "rust.out == c.out == 'red green other\\n'",
+    "fogu.out == rust.out"
+  ]
+}

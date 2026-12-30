@@ -1,0 +1,15 @@
+{
+  "title": "a fatal error is the same in memory and as an executable, with -O0 and with -O2",
+  "level": "consolidation",
+  "runs": {
+    "jit": { "shell": "for a in overflow zero index key text small pop; do \"$FOGU\" \"$CASE/fatal.fg\" $a 2>&1; echo \"$a $?\"; done" },
+    "jit2": { "shell": "for a in overflow zero index key text small pop; do \"$FOGU\" run -O2 --gvn --sccp \"$CASE/fatal.fg\" $a 2>&1; echo \"$a $?\"; done" },
+    "o0": { "shell": "\"$FOGU\" build \"$CASE/fatal.fg\" -O0 -o \"$WORK/o0\" >&2 && for a in overflow zero index key text small pop; do \"$WORK/o0\" $a 2>&1; echo \"$a $?\"; done" },
+    "o2": { "source": "fatal.fg", "shell": "for a in overflow zero index key text small pop; do \"$EXE\" $a 2>&1; echo \"$a $?\"; done" }
+  },
+  "properties": [
+    "jit.out == jit2.out == o0.out == o2.out",
+    "all(f'{a} 1\\n' in jit.out for a in ('overflow', 'zero', 'index', 'key', 'text', 'small', 'pop'))",
+    "jit.out.count('before\\nerror: ') == 7 and 'never' not in jit.out"
+  ]
+}

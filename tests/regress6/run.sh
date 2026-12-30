@@ -57,6 +57,9 @@
 # usage: run.sh [name...]       FOGU=path/to/fogu, REGRESS_RESULTS=file (one line per test), NO_GMALLOC=1
 #                               REGRESS_QUICK=1: only `fogu check` and `fogu run` (JIT, memcheck), with no
 #                               executable, libgmalloc, cores, rss, rsscmp, maxtime or timecmp (quick tier of PR #6)
+# numbers with a point: where they have a comma, `bc` refused them and the limits of time were not checked
+[ -z "$LC_ALL" ] || export LANG="$LC_ALL"
+unset LC_ALL; export LC_NUMERIC=C
 dir=$(cd "$(dirname "$0")" && pwd)
 fogu=${FOGU:-$dir/../../target/release/fogu}
 case $fogu in /*) ;; *) fogu=$PWD/$fogu ;; esac

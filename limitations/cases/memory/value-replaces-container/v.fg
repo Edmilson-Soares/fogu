@@ -1,0 +1,9 @@
+fn main() {
+    let lines = ["one"]
+    fn flush(): String {
+        lines = [String(lines[0])]                 // frees the list that push() already took
+        return "two"
+    }
+    lines.push(flush())
+    print("[" + lines.join(",") + "]")
+}

@@ -1,0 +1,89 @@
+// fogu:markdown - Markdown (CommonMark and the extensions of GitHub) as HTML, plain text or a tree of nodes, with
+// the headings and a table of contents. A block of data on top, `---` YAML or `+++` TOML, is left out by every
+// function: `frontmatter` gives it. What reads the text is in Rust (`base/markdown.rs`).
+
+import * as json from "fogu:json"
+import * as toml from "fogu:toml"
+import * as tree from "fogu:json/tree"
+import * as yaml from "fogu:yaml"
+
+extern fn fogu_markdown_html(text: str, flags: int): *u8
+extern fn fogu_markdown_text(text: str): *u8
+extern fn fogu_markdown_toc(text: str, from: int, to: int): *u8
+extern fn fogu_markdown_slug(text: str): *u8
+extern fn fogu_markdown_part(text: str, which: int): *u8
+extern fn fogu_markdown_front(text: str): int
+extern fn fogu_markdown_nodes(text: str): int
+extern fn fogu_markdown_headings(text: str): int
+
+export struct Options {
+    gfm: bool = true            // tables, struck text, tasks, footnotes and alerts
+    // for text that is not yours: HTML inside it is written as text, and a link that runs something goes nowhere
+    sanitize: bool = false
+    headingIds: bool = false    // each heading with its anchor
+    smart: bool = false         // curved quotes and long dashes
+}
+
+export fn toHtml(text: str, options: Options = new Options()): String {
+    const flags = (options.gfm ? 1 : 0) + (options.sanitize ? 2 : 0) + (options.headingIds ? 4 : 0) + (options.smart ? 8 : 0)
+    unsafe { return String(fogu_markdown_html(text, flags)) }
+}
+
+// Without the marks: a list has `- `, and the cells of a table ` | ` between them.
+export fn toText(text: str): String { unsafe { return String(fogu_markdown_text(text)) } }
+
+// The blocks, an array of objects with `type` and, for those that have something inside, `children`.
+export fn parse(text: str): (json.Json, error) {
+    let read = 0
+    unsafe { read = fogu_markdown_nodes(text) }
+    return tree.made(read)?, nil
+}
+
+export struct Heading {
+    level: int = 0
+    text: String = ""
+    id: String = ""             // the anchor; no other heading of the text has it
+}
+
+export fn headings(text: str): (list<Heading>, error) {
+    let read = 0
+    unsafe { read = fogu_markdown_headings(text) }
+    const found = tree.made(read)?
+    let all: list<Heading> = []
+    for h in found.items {
+        let one = new Heading()
+        one.level = h.int("level")?
+        one.text = h.text("text")?
+        one.id = h.text("id")?
+        all.push(one)
+    }
+    return all, nil
+}
+
+// A list in Markdown, with a link to each heading of those levels.
+export fn toc(text: str, from: int = 1, to: int = 6): String { unsafe { return String(fogu_markdown_toc(text, from, to)) } }
+
+// The anchor of a heading, as GitHub makes it: "Hello, World!" is `hello-world`.
+export fn slug(text: str): String { unsafe { return String(fogu_markdown_slug(text)) } }
+
+export struct Page {
+    meta: json.Json = json.object()     // without a block on top, an empty object
+    body: String = ""
+}
+
+export fn frontmatter(text: str): (Page, error) {
+    let page = new Page()
+    unsafe {
+        const kind = fogu_markdown_front(text)
+        page.body = String(fogu_markdown_part(text, 1))
+        if kind == 0 { return page, nil }
+        const block = String(fogu_markdown_part(text, 0))
+        if kind == 2 {
+            page.meta = toml.parse(block)?
+        } else {
+            const meta = yaml.parse(block)?
+            if meta.kind("") != "null" { page.meta = meta }
+        }
+    }
+    return page, nil
+}

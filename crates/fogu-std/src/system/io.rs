@@ -4,7 +4,7 @@ use super::{code, name, path_text, reason};
 use crate::buffer::Buffer;
 use crate::global::Global;
 use crate::runtime::{self, bytes::view};
-use crate::runtime::output::{fogu_flush, Stream};
+use crate::runtime::output::{die, finish_output, fogu_flush, Stream};
 use crate::runtime::text::{bytes, Str};
 use crate::runtime::worker::{self, Effect, FILES};
 use std::ffi::{c_int, OsString};
@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-static TEXT: Global<Buffer> = Global::new(Buffer::new());
+pub(super) static TEXT: Global<Buffer> = Global::new(Buffer::new());
 static PROBLEM: Global<Buffer> = Global::new(Buffer::new());
 /// The code of the problem, or nothing.
 static CODE: Global<Buffer> = Global::new(Buffer::new());
@@ -183,7 +183,7 @@ fn sync(p: &[u8]) -> Done {
         }
         OpenOptions::new().write(true).open(path(p)).and_then(|f| f.sync_all()).at(p)
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     {
         use std::os::fd::AsRawFd;
         let f = File::open(path(p)).at(p)?;
@@ -206,7 +206,22 @@ pub unsafe extern "C" fn fogu_io_fsync(p: Str) -> i64 {
 }
 
 /// The file has the old text or the new one, never a part: also if the power goes.
+/// The file that a link leads to, which may not exist yet.
+fn behind_links(p: &[u8]) -> Done<Vec<u8>> {
+    let mut at = p.to_vec();
+    // as many as the systems follow
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(path(&at)) else { return Ok(at) };
+        at = path_text(path(&at).parent().map_or(to.clone(), |folder| folder.join(to)));
+    }
+    Err(io::Error::from_raw_os_error(libc::ELOOP)).at(p)
+}
+
 fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
+    // the file that a link names changes, as with `writeText`; what is private goes in a new file in the place of the link,
+    // because who made the link could read the other one
+    let real = if private { p.to_vec() } else { behind_links(p)? };
+    let p = &real[..];
     let start = p.iter().rposition(|c| is_slash(*c) || (cfg!(windows) && *c == b':')).map_or(0, |n| n + 1);
     let (folder, file) = p.split_at(start);
     if file.is_empty() {
@@ -220,7 +235,7 @@ fn write_atomic(p: &[u8], data: &[u8], private: bool) -> Done {
     // in the same folder, or the rename would be a copy; no one can know the name and put a link there.
     // Without the name of the file, which may be as long as the system lets it
     let temporary = [folder, format!(".fogu-{:016x}", u64::from_ne_bytes(random)).as_bytes()].concat();
-    // a link is replaced, and what it points to does not say who can read what is private
+    // what a link points to does not say who can read what is private
     let old = fs::metadata(path(p)).ok().filter(|_| !private || !fs::symlink_metadata(path(p)).is_ok_and(|m| m.is_symlink()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -266,61 +281,118 @@ pub unsafe extern "C" fn fogu_io_list(p: Str) -> i64 {
     tell(found.map(|names| ITEMS.get().extend(names.into_iter().map(Buffer))))
 }
 
-/// Does the name match, with `*` and `?`?
+/// Does the name match, with `*` and `?`? Only the last `*` is tried again, so the time does not grow with their number.
 fn matches(pattern: &[u8], name: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|n| matches(rest, &name[n..])),
-        Some((b'?', rest)) => {
-            let first = name.iter().skip(1).take_while(|c| **c & 0xC0 == 0x80).count() + 1;
-            name.get(first..).is_some_and(|name| matches(rest, name))
+    let (mut p, mut n) = (0, 0);
+    let mut star = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p + 1, n));
+                p += 1;
+                continue;
+            }
+            Some(b'?') => {
+                n += name[n + 1..].iter().take_while(|c| **c & 0xC0 == 0x80).count() + 1;
+                p += 1;
+                continue;
+            }
+            Some(c) if *c == name[n] => {
+                (p, n) = (p + 1, n + 1);
+                continue;
+            }
+            _ => {}
         }
-        Some((c, rest)) => name.first() == Some(c) && matches(rest, &name[1..]),
+        // the `*` takes one more byte
+        let Some((after, from)) = star else { return false };
+        star = Some((after, from + 1));
+        (p, n) = (after, from + 1);
     }
+    pattern[p..].iter().all(|c| *c == b'*')
 }
 
-/// Adds what matches the parts of the pattern, inside the folder `at` ("" or with its `/`).
-fn glob(at: &[u8], parts: &[&[u8]], found: &mut Vec<Vec<u8>>) {
-    let Some((part, rest)) = parts.split_first() else { return };
-    let mut go_on = |name: &[u8]| {
+/// What a search found, and the first place where it could not look.
+#[derive(Default)]
+struct Search {
+    found: Vec<Vec<u8>>,
+    problem: Option<Problem>,
+}
+
+/// Nothing is there, or no name can be that: it is not a problem of a search.
+fn is_absent(e: &io::Error) -> bool {
+    #[cfg(any(unix, target_os = "wasi"))]
+    let other = [libc::ELOOP, libc::ENAMETOOLONG];
+    #[cfg(not(any(unix, target_os = "wasi")))]
+    let other = [123, 206]; // ERROR_INVALID_NAME, ERROR_FILENAME_EXCED_RANGE
+    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) || e.raw_os_error().is_some_and(|c| other.contains(&c))
+}
+
+impl Search {
+    /// The answer about `p`, or nothing if it is not there or cannot be known; then the problem is kept.
+    fn look<T>(&mut self, p: &[u8], answer: io::Result<T>) -> Option<T> {
+        match answer {
+            Ok(v) => return Some(v),
+            Err(e) if is_absent(&e) => {}
+            Err(e) => {
+                self.problem.get_or_insert_with(|| Err::<(), _>(e).at(p).unwrap_err());
+            }
+        }
+        None
+    }
+
+    fn names(&mut self, p: &[u8]) -> Vec<Vec<u8>> {
+        let Some(entries) = self.look(p, fs::read_dir(path(p))) else { return Vec::new() };
+        let mut names: Vec<_> = entries.filter_map(|e| self.look(p, e)).map(|e| path_text(e.file_name())).collect();
+        names.sort();
+        names
+    }
+
+    /// Adds what matches the parts of the pattern, inside the folder `at` ("" or with its `/`).
+    fn glob(&mut self, at: &[u8], parts: &[&[u8]]) {
+        let Some((part, rest)) = parts.split_first() else { return };
+        if !part.iter().any(|c| matches!(c, b'*' | b'?')) {
+            return self.go_on(at, part, rest);
+        }
+        let names = self.names(if at.is_empty() { b"." } else { at });
+        let visible = |name: &&Vec<u8>| name[0] != b'.' || part[0] == b'.';
+        if *part != b"**" {
+            names.iter().filter(visible).filter(|n| matches(part, n)).for_each(|n| self.go_on(at, n, rest));
+            return;
+        }
+        // no folder, and then each one: links are not followed, or it might not end
+        self.glob(at, if rest.is_empty() { &[b"*"] } else { rest });
+        for name in names.iter().filter(visible) {
+            let full = [at, name].concat();
+            if self.look(&full, fs::symlink_metadata(path(&full))).is_some_and(|m| m.is_dir()) {
+                self.glob(&[&full, &b"/"[..]].concat(), parts);
+            }
+        }
+    }
+
+    fn go_on(&mut self, at: &[u8], name: &[u8], rest: &[&[u8]]) {
         let full = [at, name].concat();
         if !rest.is_empty() {
-            glob(&[&full, &b"/"[..]].concat(), rest, found);
-        } else if fs::symlink_metadata(path(&full)).is_ok() {
-            found.push(full);
-        }
-    };
-    if !part.iter().any(|c| matches!(c, b'*' | b'?')) {
-        return go_on(part);
-    }
-    let names = names(if at.is_empty() { b"." } else { at }).unwrap_or_default();
-    let visible = |name: &&Vec<u8>| name[0] != b'.' || part[0] == b'.';
-    if *part != b"**" {
-        names.iter().filter(visible).filter(|n| matches(part, n)).for_each(|n| go_on(n));
-        return;
-    }
-    // no folder, and then each one: links are not followed, or it might not end
-    glob(at, if rest.is_empty() { &[b"*"] } else { rest }, found);
-    for name in names.iter().filter(visible) {
-        let full = [at, name].concat();
-        if is_own_folder(&path(&full)) {
-            glob(&[&full, &b"/"[..]].concat(), parts, found);
+            self.glob(&[&full, &b"/"[..]].concat(), rest);
+        } else if self.look(&full, fs::symlink_metadata(path(&full))).is_some() {
+            self.found.push(full);
         }
     }
 }
-fn find(pattern: &[u8]) -> Vec<Vec<u8>> {
+fn find(pattern: &[u8]) -> Search {
     let (root, rest) = pattern.split_at(root_length(pattern));
     let parts: Vec<&[u8]> = rest.split(|c| is_slash(*c)).filter(|p| !p.is_empty() && *p != b".").collect();
-    let mut found = Vec::new();
-    glob(root, &parts, &mut found);
-    found.sort();
-    found.dedup();
-    found
+    let mut search = Search::default();
+    search.glob(root, &parts);
+    search.found.sort();
+    search.found.dedup();
+    search
 }
+/// The paths that match, in the items. 0 if the search could not look in some place: the problem says which.
 #[no_mangle]
-pub unsafe extern "C" fn fogu_io_glob(pattern: Str) {
-    let found = FILES.run(Effect::Reads, &[bytes(pattern)], |a| find(a[0]));
-    *ITEMS.get() = found.into_iter().map(Buffer).collect();
+pub unsafe extern "C" fn fogu_io_glob(pattern: Str) -> i64 {
+    let search = FILES.run(Effect::Reads, &[bytes(pattern)], |a| find(a[0]));
+    *ITEMS.get() = search.found.into_iter().map(Buffer).collect();
+    tell(search.problem.map_or(Ok(()), Err))
 }
 
 fn make_folders(p: &[u8]) -> Done {
@@ -394,7 +466,7 @@ fn copy(from: &[u8], to: &[u8]) -> Done {
         let mut output = OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&target).at(to)?;
         io::copy(&mut &input, &mut output).at(to)?;
     }
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     {
         drop(input);
         fs::copy(&source, &target).at(from)?;
@@ -409,7 +481,16 @@ fn same_file(_a: &Path, _b: &Path) -> bool {
         let id = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
         id(_a).is_some() && id(_a) == id(_b)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "wasi")]
+    {
+        let id = |p: &Path| {
+            let p = std::ffi::CString::new(path_text(p)).ok()?;
+            let mut found: libc::stat = unsafe { std::mem::zeroed() };
+            (unsafe { libc::stat(p.as_ptr(), &mut found) } == 0).then_some((found.st_dev, found.st_ino))
+        };
+        id(_a).is_some() && id(_a) == id(_b)
+    }
+    #[cfg(not(any(unix, target_os = "wasi")))]
     false
 }
 #[no_mangle]
@@ -597,9 +678,9 @@ pub unsafe extern "C" fn fogu_io_env(key: Str) -> i64 {
     // the system has no names with these
     let value = if key.is_empty() || key.contains(&b'=') { None } else { std::env::var_os(name(key)) };
     let found = value.is_some();
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     set_text(value.map(path_text).unwrap_or_default());
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "wasi")))]
     set_text(value.unwrap_or_default().to_string_lossy().as_bytes());
     found.into()
 }
@@ -632,16 +713,24 @@ fn system_args() -> Vec<OsString> {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_args() {
     let args = GIVEN_ARGS.get().clone().unwrap_or_else(system_args);
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     let text = |a: OsString| path_text(a);
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, target_os = "wasi")))]
     let text = |a: OsString| a.to_string_lossy().into_owned().into_bytes();
     *ITEMS.get() = args.into_iter().map(|a| Buffer(text(a))).collect();
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[no_mangle]
 pub extern "C" fn fogu_io_pid() -> i64 {
     std::process::id().into()
+}
+/// WASI gives no number to a program: this one is different each time that it runs, which is what names of files need.
+#[cfg(target_os = "wasi")]
+#[no_mangle]
+pub extern "C" fn fogu_io_pid() -> i64 {
+    static OWN: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OWN.get_or_init(|| getrandom::u32().map_or(1, |n| i64::from(n >> 1).max(1)))
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_cores() -> i64 {
@@ -649,7 +738,7 @@ pub extern "C" fn fogu_io_cores() -> i64 {
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_os() -> Str {
-    if cfg!(windows) { c"windows" } else if cfg!(target_os = "macos") { c"macos" } else { c"linux" }.as_ptr()
+    if cfg!(windows) { c"windows" } else if cfg!(target_os = "macos") { c"macos" } else if cfg!(target_family = "wasm") { c"wasi" } else { c"linux" }.as_ptr()
 }
 #[no_mangle]
 pub extern "C" fn fogu_io_arch() -> Str {
@@ -657,6 +746,8 @@ pub extern "C" fn fogu_io_arch() -> Str {
         c"aarch64"
     } else if cfg!(target_arch = "arm") {
         c"arm"
+    } else if cfg!(target_arch = "wasm32") {
+        c"wasm32"
     } else {
         c"x86_64"
     }
@@ -677,7 +768,7 @@ fn input_ready() -> bool {
     true
 }
 
-/// Takes from the input a part (0), a line (1) or everything (2) to `fogu_io_text`.
+/// Takes from the input a part (0), a line (1), everything (2) or everything with any bytes (3) to `fogu_io_text`.
 /// 0: not here yet, 1: done, 2: the input ended.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
@@ -695,6 +786,10 @@ pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
             .filter(|n| *n > 0),
             _ => None,
         };
+        // the text of the program could not have it, and without it would be another text
+        if what != 3 && held[seen..].contains(&0) {
+            die("the input is not text: it has a zero byte (stdin.readBytes takes any input)");
+        }
         seen = held.len();
         if let Some(n) = found.or((*ended && !held.is_empty()).then_some(held.len())) {
             let mut taken: Vec<u8> = held.drain(..n).collect();
@@ -706,7 +801,6 @@ pub unsafe extern "C" fn fogu_io_stdin_take(what: i64) -> i64 {
                     taken.pop();
                 }
             }
-            taken.retain(|c| *c != 0);
             set_text(taken);
             return 1;
         }
@@ -747,7 +841,13 @@ pub unsafe extern "C" fn fogu_io_print(text: Str, to_error: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_io_exit(code: i64) {
     worker::finish();
+    // the system only keeps 8 bits, and what is not 0 never says that all went well
+    let code = if code != 0 && code & 255 == 0 { 255 } else { code };
+    if code == 0 {
+        finish_output();
+    }
     fogu_flush();
+    runtime::handle::report_pending();
     crate::base::test::exiting(code);
     unsafe { libc::exit((code & 255) as c_int) }
 }

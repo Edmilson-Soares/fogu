@@ -1,0 +1,12 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// a replacement inside a loop counts as a mention: `bad 1` is lost
+fn main() {
+    let e = check(1)
+    for i in 0..2 {
+        e = check(0)
+    }
+    print(e)
+}

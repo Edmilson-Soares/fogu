@@ -1,0 +1,75 @@
+// A borrow is of a path, and it ends on each branch: what is around it goes on.
+struct Address {
+    street: String = ""
+    number: int = 0
+}
+struct User {
+    name: String = ""
+    age: int = 0
+    home: Address = new Address()
+    tags: list<String> = []
+
+    fn grow(n: int) { self.age += n }
+    fn count() { self.grow(self.name.len()) }
+    fn both(a: int, b: int) { self.age = a * 100 + b }
+}
+
+fn birthday(age: &mut int, name: &String) { *age += len(*name) }
+fn rename(u: &mut User, to: str) {
+    const age = &u.age
+    u.name = String(to)
+    print(*age)
+}
+fn size(n: int, l: list<int>): int { return n * 10 + len(l) }
+
+fn branches(which: int) {
+    let l = [[1], [2]]
+    const first = &l[0]
+    if which == 0 {
+        print("first", len(*first))
+    } else if which == 1 {
+        l.push([3])
+    } else {
+        if which == 2 { l = [] } else { print(len(*first)) }
+    }
+    print(which, len(l))
+}
+
+fn main() {
+    let u = new User()
+    u.name = "Ana"
+    const name = &u.name
+    u.age += 1
+    u.home.number = 7
+    u.tags.push("a")
+    print(*name, u.age, u.home.number, len(u.tags))
+
+    const street: str = u.home.street
+    u.home.number = 8
+    u.home.number += len(street)
+    print(street == "", u.home.number)
+
+    birthday(&mut u.age, &u.name)
+    const age = &mut u.age
+    const home = &mut u.home.number
+    *age += 1
+    *home += 1
+    print(*age, *home, u.name)
+
+    u.count()
+    u.both(u.name.len(), u.tags.len())
+    print(u.age)
+    rename(&mut u, "Eva")
+    print(u.name)
+
+    let all = [new User(), new User()]
+    const other = &all[0].name
+    all[1].age = 5
+    print(*other == "", all[1].age)
+
+    for i in 0..4 { branches(i) }
+
+    let t = [1, 2, 3]
+    const w = if len(t) > 1 { const k = t k } else { [0] }
+    print(size(len(w), w))
+}

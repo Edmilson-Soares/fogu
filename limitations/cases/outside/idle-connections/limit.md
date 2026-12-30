@@ -1,0 +1,10 @@
+# Each idle connection makes every request slower
+
+- **Property:** `cost(request, n idle) <= k * cost(request, 0)`, with `k` that does not depend on `n`.
+- **0.9.2:** false: the cost is `O(n)`. On macOS (Intel), processor time of the server for 3000 requests in one connection: 0.14 s with no idle connection, 3.5 s with 1000, 8.4 s with 2000, 19.7 s with 4000. That is from about 12 000 to 140 requests per second. One client that opens 4000 connections and says nothing, again each 30 s, is enough; there is no limit of connections to set.
+- **Why:** each wait makes the list of all the sockets and gives it to `poll`, which looks at each one (`poll_system` in `runtime/task.rs`, `poll` in `network/net.rs`); `wait_system` also walks the list of waits to its end to add one.
+- **Rust:** the standard library has a thread for each connection (0.02 s and 0.12 s in this case, with the threads made); tokio uses kqueue and epoll.
+- **C:** kqueue or epoll: 0.02 s and 0.03 s, for 10 and 1000.
+- **Solution:** the poller keeps the sockets registered in the system: `kqueue` (macOS), `epoll` (Linux), one for each core, armed for one event (`EV_ONESHOT`, `EPOLLONESHOT`) with the address of the `Wait` as its data, and the list of waits linked in both directions so that it is added and removed at once. `Poller` changes from `fn(&mut [Poll], ...)` to `add`, `remove` and `wait`. Windows can stay with `WSAPoll`. Cost: a system call for each wait that is new (batched in the same `kevent` on macOS), about 200 lines, and care with a descriptor that is closed while it is registered. Besides, `http.Options.maxConnections`.
+- **Not known:** the numbers on Linux, where `poll` is cheaper for each socket: the growth is the same by the code, the size of it was not measured. With several cores each one has only its own list.
+- **Review:** nothing is lost or kept, so it is not a blocker. On Linux the property may hold by accident, because of the `+ 200`: to be measured there with more requests before a conclusion.

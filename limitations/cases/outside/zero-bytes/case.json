@@ -1,0 +1,24 @@
+{
+  "title": "what a program writes arrives whole, or there is an error",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "source": "z.fg"
+    },
+    "input": {
+      "source": "input.fg",
+      "shell": "printf 'one\\0two\\0' | \"$EXE\""
+    },
+    "rust": {
+      "source": "z.rs"
+    },
+    "c": {
+      "source": "z.c"
+    }
+  },
+  "properties": [
+    "rust.out == c.out == '8\\n'",
+    "fogu.code == 0 and fogu.out in ('8\\n', 'error\\n')",
+    "input.out == '8\\n' or (input.code != 0 and 'zero' in input.err)"
+  ]
+}

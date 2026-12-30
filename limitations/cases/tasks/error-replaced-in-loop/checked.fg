@@ -1,0 +1,12 @@
+fn save(n: int): error {
+    if n == 0 { return error("record 0 was not saved") }
+    return nil
+}
+fn main() {
+    let last: error = nil
+    for i in 0..3 {
+        last = save(i)
+        if last != nil { print("failed:", last) }
+    }
+    print("end")
+}

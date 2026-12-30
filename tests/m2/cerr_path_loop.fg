@@ -1,0 +1,1 @@
+fn main() { let l = [[1]] const r = &l[0] for i in 0..2 { if i == 1 { print(len(*r)) } else { l.push([2]) } } }

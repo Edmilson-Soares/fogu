@@ -1,0 +1,33 @@
+fn next(s: u64): u64 {
+    let x = s
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    return x
+}
+fn main() {
+    let s: u64 = 88172645463325252
+    let bad = 0
+    let shown = 0
+    let n32 = 0
+    let b = bytes(8)
+    for i in 0..300000 {
+        s = next(s)
+        b.write_i64(0, i64(s))
+        const f = b.read_f64(0)
+        if f == f && f != 1.0/0.0 && f != -1.0/0.0 {
+            const g = float(str(f))
+            const h, e = parseFloat(str(f))
+            if e != nil { print(e.message) }
+            if g != f || h != f { bad += 1 if shown < 5 { print(f, g, h) shown += 1 } }
+        }
+        const j = i64(s)
+        if int(str(j)) != j { bad += 1 }
+        if u64(str(s)) != s { bad += 1 }
+        const a = i64(s) >> (i % 60)
+        s = next(s)
+        const c = i64(s) >> (i % 61)
+        if c != 0 && !(a == -9223372036854775808 && c == -1) { if (a / c) * c + a % c != a { bad += 1 } }
+    }
+    print(bad)
+}

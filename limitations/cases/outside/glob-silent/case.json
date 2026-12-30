@@ -1,0 +1,15 @@
+{
+  "title": "a search that could not look in a folder says so",
+  "level": "blocker",
+  "runs": {
+    "good": { "source": "g.fg", "shell": "mkdir -p g1/data/a g1/data/b && cd g1 && : > data/a/1.txt && : > data/b/2.txt && \"$EXE\"" },
+    "fogu": { "source": "g.fg", "shell": "mkdir -p g2/data/a g2/data/b && cd g2 && : > data/a/1.txt && : > data/b/2.txt && chmod 0 data/b; \"$EXE\"; r=$?; chmod 700 data/b; exit $r" },
+    "rust": { "source": "g.rs", "shell": "mkdir -p g3/data/a g3/data/b && cd g3 && : > data/a/1.txt && : > data/b/2.txt && chmod 0 data/b; \"$EXE\"; r=$?; chmod 700 data/b; exit $r" },
+    "c": { "source": "g.c", "shell": "mkdir -p g4/data/a g4/data/b && cd g4 && : > data/a/1.txt && : > data/b/2.txt && chmod 0 data/b; \"$EXE\"; r=$?; chmod 700 data/b; exit $r" }
+  },
+  "properties": [
+    "good.code == 0 and good.out == 'data/a/1.txt\\ndata/b/2.txt\\n'",
+    "rust.code == 1 and c.code == 1",
+    "fogu.code != 0 or 'data/b' in fogu.out + fogu.err"
+  ]
+}

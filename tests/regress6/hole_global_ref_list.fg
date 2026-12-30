@@ -1,0 +1,16 @@
+// & of a field of a top-level struct that holds a list: a function could free what the reference points to while it is
+// in use, so it is refused when it compiles (a number has nothing to free: global_ref_field)
+struct In { text: String = "" }
+struct C {
+    name: String = ""
+    items: list<String> = []
+    inner: In = new In()
+}
+let c = new C()
+fn change() { c.name = "x"; c.items.clear(); c.inner.text = "y" }
+fn main() {
+    let r = &c.items
+    change()
+    print(c.name)
+    let again = r
+}

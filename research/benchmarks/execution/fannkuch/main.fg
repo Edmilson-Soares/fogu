@@ -1,0 +1,48 @@
+fn main() {
+    const n = 10
+    let perm: list<int> = []
+    let first: list<int> = []
+    let count: list<int> = []
+    for i in 0..n { perm.push(0) first.push(i) count.push(0) }
+    let most = 0
+    let sum = 0
+    let turn = 0
+    let r = n
+    while true {
+        while r != 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        for i in 0..n { perm[i] = first[i] }
+        let flips = 0
+        let k = perm[0]
+        while k != 0 {
+            let i = 0
+            let j = k
+            while i < j {
+                const t = perm[i]
+                perm[i] = perm[j]
+                perm[j] = t
+                i += 1
+                j -= 1
+            }
+            flips += 1
+            k = perm[0]
+        }
+        if flips > most { most = flips }
+        if turn % 2 == 0 { sum += flips } else { sum -= flips }
+        while true {
+            if r == n {
+                print(sum, most)
+                return
+            }
+            const t = first[0]
+            for i in 0..r { first[i] = first[i + 1] }
+            first[r] = t
+            count[r] -= 1
+            if count[r] > 0 { break }
+            r += 1
+        }
+        turn += 1
+    }
+}

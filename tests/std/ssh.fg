@@ -1,0 +1,45 @@
+// `fogu:ssh`: what is refused before `ssh` starts, and an `ssh` that finds nobody. The rest: scripts/ssh.sh.
+import * as ssh from "fogu:ssh"
+
+fn refused(target: str, o: ssh.Options) {
+    const _, e = ssh.connect(target, o)
+    print(e)
+}
+
+fn main() {
+    print(ssh.quote("it's $x"), ssh.quote(""))
+    const none = new ssh.Options()
+    for t in ["", "-oProxyCommand=x", "a@-b", "-l@host", "ho st", "host\n", "a;b", "$(x)", "x@h:0", "h:70000", "h:p", "[::1", "[::1]x", "@h"] {
+        refused(t, none.clone())
+    }
+    let o = new ssh.Options()
+    o.user = "a b"
+    refused("h", o)
+    o = new ssh.Options()
+    o.jump = "-x"
+    refused("h", o)
+    o = new ssh.Options()
+    o.key = "-i"
+    refused("h", o)
+    o = new ssh.Options()
+    o.key = "/no such/key"
+    refused("h", o)
+    o = new ssh.Options()
+    o.timeout = 0
+    refused("h", o)
+
+    // the `ssh` of this computer starts, and what it says arrives: nobody listens on this port
+    o = new ssh.Options()
+    o.config = "none"
+    const _, alone = ssh.connect("127.0.0.1:1", o.clone())
+    print(alone != nil ? alone.code : "connected")
+    let s = new ssh.Ssh()
+    s.host = "127.0.0.1"
+    s.port = 1
+    s.options = o.clone()
+    const _, tunnel = s.forward(0, "localhost", 80)
+    print(tunnel != nil ? tunnel.code : "open")
+    o.program = "no-such-ssh"
+    const _, missing = ssh.connect("127.0.0.1:1", o)
+    print(missing != nil ? missing.code : "connected")
+}

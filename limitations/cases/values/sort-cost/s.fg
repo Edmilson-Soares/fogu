@@ -1,0 +1,10 @@
+fn main() {
+    let l: list<int> = []
+    let x = 1
+    for i in 0..2000000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        l.push(x)
+    }
+    const s = l.sort()
+    print(s[0], s[1000000], s[-1])
+}

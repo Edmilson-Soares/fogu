@@ -40,7 +40,7 @@ pub fn format(src: &str) -> Result<String, Diagnostic> {
     let program = parser::parse(tokens.clone())?;
     let out = lay_out(&text, &tokens, &program.list_braces);
     let after = lex(&out)?;
-    if !same(&tokens, &after) {
+    if !same(&lex(src)?, &after) {
         return Err(Diagnostic::new("'fogu fmt' would change this program: the file stays as it was. Please report it", Span::new(0, 0)));
     }
     Ok(out)
@@ -300,6 +300,7 @@ mod tests {
     fn lines() {
         check("\n\nfn main() {\n\n  print(1)\n\n\n\n  print(2)   \n\n}\n\n\n", "fn main() {\n    print(1)\n\n    print(2)\n}\n");
         check("fn main() {\r\n\tprint(1)\r\n}\r\n", "fn main() {\n    print(1)\n}\n");
+        check("fn main() {\r\n    print(`a\r\nb`, \"c\r\nd\")\r\n}\r\n", "fn main() {\n    print(`a\nb`, \"c\nd\")\n}\n");
         check("", "");
     }
 

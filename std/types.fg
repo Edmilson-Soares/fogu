@@ -1,0 +1,269 @@
+// fogu:types - what a value that comes from outside has to be: the body of a request, a file of options. A schema says
+// it, and `parse` gives the value with what was missing, or an error with every problem and its place.
+// Inside a program, the types of the language already say it.
+
+import * as json from "fogu:json"
+import * as regex from "fogu:regex"
+
+export struct Schema {
+    kind: String = "any"                // "text", "int", "float", "bool", "array", "object", "map", "either"
+    low: int? = nil                     // of an int, or of how many characters or values it has
+    high: int? = nil
+    least: float? = nil                 // of a number
+    most: float? = nil
+    form: String = ""                   // a regular expression, and how a problem names it
+    formName: String = ""
+    choices: list<String> = []
+    parts: list<Schema> = []            // of a list or a map, what each one is; of `either`, each of them
+    fields: map<String, Schema> = {}
+    isOptional: bool = false
+    isNullable: bool = false
+    isStrict: bool = false
+    hasFallback: bool = false
+    fallback: json.Json = json.ofNull()
+
+    // Each one gives another schema, and this one does not change.
+
+    // Of an int, the value; of a text, how many characters; of a list or a map, how many values.
+    min(n: int): Schema {
+        let s = self.clone()
+        s.low = n
+        return s
+    }
+    max(n: int): Schema {
+        let s = self.clone()
+        s.high = n
+        return s
+    }
+    // Of a number.
+    between(least: float, most: float): Schema {
+        let s = self.clone()
+        s.least = least
+        s.most = most
+        return s
+    }
+    // The whole text has this form. A regular expression that is not good is an error of `parse`.
+    matches(pattern: str, name: str = ""): Schema {
+        let s = self.clone()
+        s.form = "^(?:" + pattern + ")$"
+        s.formName = name == "" ? "'" + pattern + "'" : String(name)
+        return s
+    }
+    // It has the form of one; only a message that arrives says that it exists.
+    email(): Schema { return self.matches("[^@\\s]+@[^@\\s.]+(?:\\.[^@\\s.]+)+", "an e-mail") }
+    url(): Schema { return self.matches("https?://[^\\s/?#]+[^\\s]*", "an address of http or https") }
+    uuid(): Schema { return self.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", "a UUID") }
+    date(): Schema { return self.matches("\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])", "a date, as 2026-12-29") }
+
+    // It can be missing.
+    optional(): Schema {
+        let s = self.clone()
+        s.isOptional = true
+        return s
+    }
+    // It can be null.
+    nullable(): Schema {
+        let s = self.clone()
+        s.isNullable = true
+        return s
+    }
+    // What it is when it is missing.
+    orElse(value: json.Json): Schema {
+        let s = self.clone()
+        s.hasFallback = true
+        s.fallback = value
+        return s
+    }
+    // Of an object: a field that is not of the schema is a problem. Without it, `parse` leaves it out.
+    strict(): Schema {
+        let s = self.clone()
+        s.isStrict = true
+        return s
+    }
+
+    // The value, with only the fields of the schema and with what `orElse` says.
+    parse(value: &json.Json): (json.Json, error) { return checked(self, value, false)?, nil }
+    // The same, when all the values are text, as in a query, a form or the environment: "2" is also an int, "0.5" a
+    // number, "true" and "false" a bool.
+    parseTexts(value: &json.Json): (json.Json, error) { return checked(self, value, true)?, nil }
+    // One for each thing that is wrong; none, if it is good.
+    problems(value: &json.Json): list<String> {
+        let found: list<String> = []
+        look(self, value, "", false, &mut found, 0)
+        return found
+    }
+    accepts(value: &json.Json): bool { return self.problems(value).len() == 0 }
+}
+
+fn made(kind: str): Schema {
+    let s = new Schema()
+    s.kind = String(kind)
+    return s
+}
+
+export fn text(): Schema { return made("text") }
+export fn integer(): Schema { return made("int") }
+// An int is also one.
+export fn number(): Schema { return made("float") }
+export fn boolean(): Schema { return made("bool") }
+export fn anything(): Schema { return made("any") }
+
+export fn listOf(item: Schema): Schema {
+    let s = made("array")
+    s.parts.push(item)
+    return s
+}
+// With any names.
+export fn mapOf(value: Schema): Schema {
+    let s = made("map")
+    s.parts.push(value)
+    return s
+}
+export fn object(fields: map<String, Schema>): Schema {
+    let s = made("object")
+    s.fields = fields
+    return s
+}
+// One of these texts.
+export fn oneOf(texts: list<String>): Schema {
+    let s = made("text")
+    s.choices = texts
+    return s
+}
+// The first of them that is good.
+export fn either(schemas: list<Schema>): Schema {
+    let s = made("either")
+    s.parts = schemas
+    return s
+}
+
+fn checked(s: &Schema, value: &json.Json, texts: bool): (json.Json, error) {
+    let found: list<String> = []
+    const out = look(s, value, "", texts, &mut found, 0)
+    if found.len() > 0 { return nil, error("types: " + found.join("; "), "NOT_VALID") }
+    return out, nil
+}
+
+fn named(kind: str): String {
+    if kind == "text" { return "a text" }
+    if kind == "int" { return "an int" }
+    if kind == "float" { return "a number" }
+    if kind == "bool" { return "true or false" }
+    if kind == "array" { return "a list" }
+    if kind == "null" { return "null" }
+    return "an object"
+}
+
+fn plural(n: int, one: str, many: str): String { return String(n) + " " + (n == 1 ? one : many) }
+
+// `at`: the place, as `users[2].name`.
+fn wrong(found: &mut list<String>, at: str, what: str) { found.push(at == "" ? String(what) : at + ": " + what) }
+
+fn sized(s: &Schema, size: int, one: str, many: str, at: str, found: &mut list<String>) {
+    const low = s.low
+    const high = s.high
+    if low != nil { if size < low { wrong(found, at, "needs " + plural(low, one, many) + " or more, and has " + String(size)) } }
+    if high != nil { if size > high { wrong(found, at, "has at most " + plural(high, one, many) + ", and not " + String(size)) } }
+}
+
+// The value as it stays. What is wrong goes to `found`.
+fn look(s: &Schema, value: &json.Json, at: str, texts: bool, found: &mut list<String>, level: int): json.Json {
+    // a schema is made by the program, and the levels of the value are at most those that JSON has
+    let kind = value.kind("")
+    if kind == "null" && s.isNullable { return value.clone() }
+    if s.kind == "any" { return value.clone() }
+    if s.kind == "either" {
+        for option in s.parts {
+            let own: list<String> = []
+            const out = look(option, value, at, texts, &mut own, level + 1)
+            if own.len() == 0 { return out }
+        }
+        wrong(found, at, "is none of the " + String(s.parts.len()) + " that it can be")
+        return json.ofNull()
+    }
+    let v = value.clone()
+    if texts && kind == "text" && s.kind != "text" {
+        v = ofWords(value.words, s.kind)
+        kind = v.kind("")
+    }
+    const wanted = s.kind == "map" ? "object" : String(s.kind)
+    if kind != wanted && !(wanted == "float" && kind == "int") {
+        wrong(found, at, "is " + named(kind) + ", and not " + named(wanted))
+        return json.ofNull()
+    }
+    if s.kind == "text" {
+        const t = String(v.words)
+        sized(s, t.chars().len(), "character", "characters", at, found)
+        if s.choices.len() > 0 && !s.choices.contains(t) { wrong(found, at, "is none of: " + s.choices.join(", ")) }
+        if s.form != "" {
+            const re, bad = regex.compile(s.form)
+            if bad != nil {
+                wrong(found, at, "the schema has a regular expression that is not good: " + bad.message)
+            } else {
+                if !re.test(t) { wrong(found, at, "is not " + s.formName) }
+            }
+        }
+    }
+    if s.kind == "int" {
+        const n = v.whole
+        const low = s.low
+        const high = s.high
+        if low != nil { if n < low { wrong(found, at, "is " + String(n) + ", and the least is " + String(low)) } }
+        if high != nil { if n > high { wrong(found, at, "is " + String(n) + ", and the most is " + String(high)) } }
+    }
+    if s.kind == "int" || s.kind == "float" {
+        const n = kind == "int" ? float(v.whole) : v.number
+        const least = s.least
+        const most = s.most
+        if least != nil { if n < least { wrong(found, at, "is " + String(n) + ", and the least is " + String(least)) } }
+        if most != nil { if n > most { wrong(found, at, "is " + String(n) + ", and the most is " + String(most)) } }
+    }
+    if s.kind == "array" {
+        sized(s, v.items.len(), "value", "values", at, found)
+        let out = json.array()
+        let i = 0
+        for item in v.items {
+            out.push(look(&s.parts[0], item, at + "[" + String(i) + "]", texts, found, level + 1))
+            i += 1
+        }
+        return out
+    }
+    if s.kind == "map" {
+        sized(s, v.fields.len(), "value", "values", at, found)
+        let out = json.object()
+        for key, item in v.fields { out.set(key, look(&s.parts[0], item, below(at, key), texts, found, level + 1)) }
+        return out
+    }
+    if s.kind == "object" {
+        let out = json.object()
+        for key, field in s.fields {
+            if v.fields.has(key) {
+                out.set(key, look(field, &v.fields[key], below(at, key), texts, found, level + 1))
+                continue
+            }
+            if field.hasFallback {
+                out.set(key, field.fallback.clone())
+            } else {
+                if !field.isOptional { wrong(found, below(at, key), "is missing") }
+            }
+        }
+        if s.isStrict { for key in v.fields.keys() { if !s.fields.has(key) { wrong(found, below(at, key), "is not expected") } } }
+        return out
+    }
+    return v
+}
+
+fn below(at: str, key: str): String { return at == "" ? String(key) : at + "." + key }
+
+fn ofWords(t: str, kind: str): json.Json {
+    if kind == "bool" && (t == "true" || t == "false") { return json.ofBool(t == "true") }
+    if kind == "int" || kind == "float" {
+        const n, bad = parseInt(t)
+        if bad == nil { return json.ofInt(n) }
+    }
+    if kind == "float" {
+        const n, bad = parseFloat(t)
+        if bad == nil && n - n == 0.0 { return json.ofFloat(n) }
+    }
+    return json.ofText(t)
+}

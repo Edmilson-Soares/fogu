@@ -15,18 +15,18 @@ macro_rules! symbols {
 symbols!(
     fogu_flush, fogu_panic, fogu_print_int, fogu_print_float, fogu_print_bool, fogu_print_str,
     fogu_print_space, fogu_print_newline, fogu_str_concat, fogu_str_append, fogu_str_cmp, fogu_str_len,
-    fogu_int_to_str, fogu_float_to_str, fogu_bool_to_str, fogu_str_to_int, fogu_str_to_float,
+    fogu_int_to_str, fogu_float_to_str, fogu_bool_to_str, fogu_str_to_int, fogu_str_to_float, fogu_str_to_float32, fogu_stack_watch,
     fogu_float_to_int, fogu_ipow, fogu_fpow, fogu_fmod, fogu_print_uint, fogu_print_char, fogu_char_to_str, fogu_print_duration, fogu_duration_to_str,
     fogu_int_to_char, fogu_uint_to_str, fogu_str_to_uint, fogu_float_to_uint, fogu_upow,
     fogu_str_copy, fogu_str_none, fogu_str_drop, fogu_mem_report,
     fogu_opt_copy, fogu_str_maybe_copy, fogu_spawn, fogu_spawn_free, fogu_spawn_worker, fogu_count, fogu_tasks_end, fogu_chan_new, fogu_chan_retain, fogu_chan_release, fogu_chan_drain,
     fogu_chan_free, fogu_chan_send, fogu_chan_receive, fogu_chan_close, fogu_chan_len, fogu_select_new,
     fogu_select_receive, fogu_select_send, fogu_select_timeout, fogu_select_wait, fogu_select_received, fogu_select_free,
-    fogu_select_task, fogu_task_new, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
+    fogu_select_task, fogu_task_new, fogu_task_place, fogu_task_forget, fogu_main_leaves, fogu_callback_ready, fogu_callback_enter, fogu_c_apart, fogu_task_end, fogu_task_wait, fogu_task_free, fogu_task_abandon, fogu_task_discard,
     fogu_chan_send_s, fogu_chan_receive_s, fogu_chan_drain_s, fogu_select_send_s, fogu_select_received_s, fogu_err_set, fogu_err_take, fogu_error_message, fogu_error_new, fogu_error_code, fogu_error_copy, fogu_error_text, fogu_print_error, fogu_print_to_text, fogu_print_text, fogu_die_error, fogu_die_at,
     fogu_cell_new, fogu_cell_drop, fogu_str_from_ptr,
     fogu_struct_new, fogu_struct_drop, fogu_drop_deep, fogu_copy_deep, fogu_copy_later,
-    fogu_list_new, fogu_list_grow, fogu_list_at, fogu_list_pop, fogu_list_len, fogu_list_free,
+    fogu_list_new, fogu_list_grow, fogu_list_at, fogu_text_sort, fogu_list_pop, fogu_list_len, fogu_list_free,
     fogu_map_new, fogu_map_find, fogu_map_at, fogu_map_put, fogu_map_remove, fogu_map_len,
     fogu_map_key_addr, fogu_map_value_addr, fogu_map_free,
     fogu_bytes_zeros, fogu_bytes_from_text, fogu_bytes_from_list, fogu_bytes_copy, fogu_bytes_free, fogu_bytes_len, fogu_bytes_get,
@@ -42,9 +42,9 @@ symbols!(
     fogu_any_set_field, fogu_any_set_index, fogu_any_split, fogu_any_str, fogu_any_text, fogu_any_to_array,
     fogu_any_to_bool, fogu_any_to_bytes, fogu_any_to_duration, fogu_any_to_char, fogu_any_to_error, fogu_any_to_float, fogu_any_to_float32, fogu_any_list_contains, fogu_any_list_index_of,
     fogu_any_to_function, fogu_any_to_int, fogu_any_to_list, fogu_any_to_map, fogu_any_to_text, fogu_any_truthy,
-    fogu_any_typeof, fogu_any_uint,
+    fogu_any_typeof, fogu_any_uint, fogu_any_weak,
     fogu_any_struct, fogu_any_channel, fogu_any_copy, fogu_any_borrow, fogu_any_returned, fogu_any_to_channel,
-    fogu_any_seen, fogu_any_seen_closure, fogu_any_lost, fogu_any_end, fogu_any_iterable, fogu_any_next, fogu_any_ended, fogu_any_options, fogu_any_is_struct, fogu_any_option, fogu_any_has,
+    fogu_any_seen, fogu_any_seen_closure, fogu_any_lost, fogu_any_end, fogu_any_collector, fogu_any_iterable, fogu_any_next, fogu_any_ended, fogu_any_options, fogu_any_is_struct, fogu_any_option, fogu_any_has,
     // fogu:test
     fogu_test_fail, fogu_test_setting, fogu_test_event, fogu_test_owner, fogu_test_quote,
     // fogu:math
@@ -57,7 +57,7 @@ symbols!(
     fogu_math_sqrt, fogu_math_tan, fogu_math_tanh, fogu_math_trunc, fogu_math_ushr,
     // fogu:io
     fogu_io_arch, fogu_io_args, fogu_io_basename, fogu_io_chdir, fogu_io_command, fogu_io_command_argument, fogu_io_command_env, fogu_io_command_cwd, fogu_io_command_input,
-    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_wait, fogu_io_child_result, fogu_io_child_timed_out, fogu_io_child_pid,
+    fogu_io_command_timeout, fogu_io_command_start, fogu_io_child_done, fogu_io_child_wait, fogu_io_child_result, fogu_io_output_is_text, fogu_io_stderr_data, fogu_io_child_timed_out, fogu_io_child_pid,
     fogu_io_child_kill, fogu_io_environment, fogu_io_unset_env, fogu_io_exec_path, fogu_io_copy,
     fogu_io_cores, fogu_io_cwd, fogu_io_dirname, fogu_io_env, fogu_io_exit, fogu_io_extname, fogu_io_fsync,
     fogu_io_glob, fogu_io_is_absolute, fogu_io_is_inside, fogu_io_windows_name, fogu_io_item, fogu_io_item_count, fogu_io_kind, fogu_io_list, fogu_io_mkdir, fogu_io_modified,
@@ -79,6 +79,23 @@ symbols!(
     fogu_json_fail, fogu_json_integer, fogu_json_next, fogu_json_number, fogu_json_out, fogu_json_out_line,
     fogu_json_out_raw, fogu_json_out_start, fogu_json_out_text, fogu_json_path, fogu_json_problem, fogu_json_start,
     fogu_json_step_index, fogu_json_step_is_index, fogu_json_step_name, fogu_json_stop, fogu_json_token,
+    // fogu:json5, fogu:yaml, fogu:xml
+    fogu_json_tree_integer, fogu_json_tree_next, fogu_json_tree_number, fogu_json_tree_problem, fogu_json_tree_text,
+    fogu_json5_out, fogu_json5_out_key, fogu_json5_out_line, fogu_json5_out_raw, fogu_json5_out_start, fogu_json5_out_text, fogu_json5_read,
+    fogu_yaml_out, fogu_yaml_out_line, fogu_yaml_out_raw, fogu_yaml_out_start, fogu_yaml_out_text, fogu_yaml_read,
+    fogu_security_base32, fogu_security_from_base32, fogu_security_host, fogu_security_inside, fogu_security_private, fogu_security_range, fogu_security_strength,
+    fogu_excel_make, fogu_excel_read, fogu_excel_sheets,
+    fogu_image_change, fogu_image_clear, fogu_image_color, fogu_image_create, fogu_image_data, fogu_image_decode, fogu_image_draw, fogu_image_encode, fogu_image_frame, fogu_image_frames, fogu_image_gif, fogu_image_height, fogu_image_info, fogu_image_measure, fogu_image_next, fogu_image_paste, fogu_image_pixels, fogu_image_point, fogu_image_svg, fogu_image_text, fogu_image_width,
+    fogu_plot_svg, fogu_plot_tick,
+    fogu_webrtc_accept, fogu_webrtc_answer, fogu_webrtc_candidate, fogu_webrtc_candidates, fogu_webrtc_channel, fogu_webrtc_client, fogu_webrtc_close, fogu_webrtc_code, fogu_webrtc_data, fogu_webrtc_end, fogu_webrtc_is_open, fogu_webrtc_next, fogu_webrtc_offer, fogu_webrtc_open, fogu_webrtc_problem, fogu_webrtc_ready, fogu_webrtc_send, fogu_webrtc_state, fogu_webrtc_take, fogu_webrtc_text, fogu_webrtc_wait, fogu_webrtc_why,
+    fogu_zip_data, fogu_zip_file, fogu_zip_gunzip, fogu_zip_gzip, fogu_zip_list, fogu_zip_name, fogu_zip_put, fogu_zip_read, fogu_zip_tar, fogu_zip_untar, fogu_zip_unzip, fogu_zip_write,
+    fogu_shell_code, fogu_shell_env, fogu_shell_quote, fogu_shell_run, fogu_shell_text, fogu_shell_which,
+    fogu_ssh_code, fogu_ssh_ended, fogu_ssh_log, fogu_ssh_problem, fogu_ssh_start, fogu_ssh_stop, fogu_ssh_word,
+    fogu_embedded_count, fogu_embedded_data, fogu_embedded_extract, fogu_embedded_find, fogu_embedded_from, fogu_embedded_is_text, fogu_embedded_name, fogu_embedded_out, fogu_embedded_problem, fogu_embedded_size,
+    fogu_html_check, fogu_html_children, fogu_html_element, fogu_html_escape, fogu_html_found, fogu_html_out, fogu_html_parent, fogu_html_part, fogu_html_problem, fogu_html_render,
+    fogu_html_sanitize, fogu_html_select, fogu_html_unescape,
+    fogu_markdown_front, fogu_markdown_headings, fogu_markdown_html, fogu_markdown_nodes, fogu_markdown_part, fogu_markdown_slug, fogu_markdown_text, fogu_markdown_toc,
+    fogu_xml_out, fogu_xml_out_line, fogu_xml_out_name, fogu_xml_out_raw, fogu_xml_out_start, fogu_xml_out_text, fogu_xml_read,
     // fogu:regex
     fogu_regex_compile, fogu_regex_escape, fogu_regex_find, fogu_regex_item, fogu_regex_name, fogu_regex_named, fogu_regex_part,
     fogu_regex_position, fogu_regex_problem, fogu_regex_replace, fogu_regex_split, fogu_regex_test,
@@ -112,7 +129,7 @@ symbols!(
     fogu_sync_add, fogu_sync_change, fogu_sync_count, fogu_sync_fail, fogu_sync_give, fogu_sync_size, fogu_sync_start, fogu_sync_take, fogu_sync_wait,
     fogu_sync_worker_begin, fogu_sync_worker_close, fogu_sync_worker_waiting,
     // the methods of text
-    fogu_text_out, fogu_text_item, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_lines,
+    fogu_text_out, fogu_text_case, fogu_text_trim, fogu_text_split, fogu_text_walk, fogu_text_next, fogu_text_this, fogu_text_lines,
     fogu_text_chars, fogu_text_find, fogu_text_find_last, fogu_text_starts, fogu_text_ends, fogu_text_replace,
     fogu_text_repeat, fogu_text_slice, fogu_text_pad, fogu_text_begin, fogu_text_add,
     fogu_text_parse_int, fogu_text_parse_float, fogu_text_failed,
@@ -125,7 +142,7 @@ symbols!(
 
 /// Runs `f`, a program in this process: these are the arguments that `fogu:io` gives it.
 pub fn with_program_args<R>(args: &[String], f: impl FnOnce() -> R) -> R {
-    fogu_std::system::io::set_program_args(Some(args.iter().map(Into::into).collect()));
+    fogu_std::system::io::set_program_args(Some(as_given(args)));
     let result = f();
     fogu_std::system::io::set_program_args(None);
     result
@@ -143,11 +160,21 @@ mod tests {
             for line in module.source.lines() {
                 let Some(rest) = line.trim_start().strip_prefix("extern fn ") else { continue };
                 let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                if name.starts_with("fogu_") && !known.contains(name.as_str()) {
+                // the compiler makes this one: it is where the files are
+                let made = name == "fogu_embedded_archive";
+                if name.starts_with("fogu_") && !made && !known.contains(name.as_str()) {
                     missing.push(format!("{} in {}", name, module.name));
                 }
             }
         }
         assert!(missing.is_empty(), "not in symbols! of src/frontend/runtime.rs: {missing:?}");
     }
+}
+
+/// The arguments of a program, which are the last ones of this process, with their bytes: they may not be UTF-8.
+pub fn as_given(args: &[String]) -> Vec<std::ffi::OsString> {
+    let all: Vec<_> = std::env::args_os().collect();
+    let last = &all[all.len().saturating_sub(args.len())..];
+    let same = last.len() == args.len() && last.iter().zip(args).all(|(a, b)| a.to_string_lossy() == *b);
+    if same { last.to_vec() } else { args.iter().map(Into::into).collect() }
 }

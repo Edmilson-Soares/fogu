@@ -8,6 +8,7 @@ use super::ast::*;
 use super::{check, lexer, parser, stdlib};
 use crate::diag::{Diagnostic, Span};
 use crate::driver::canonicalize;
+use crate::driver::embedded::{Archive, Place};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -67,9 +68,14 @@ impl Report {
 
 /// The files that were read, to report each error in its own file.
 #[derive(Default)]
-pub struct Sources(Vec<Source>);
+pub struct Sources(Vec<Source>, RefCell<Archive>);
 
 impl Sources {
+    /// What `fogu:embedded` was asked for.
+    pub fn embedded(&self) -> &RefCell<Archive> {
+        &self.1
+    }
+
     fn add(&mut self, path: String, src: String) -> usize {
         let base = self.0.last().map_or(0, |s| s.base + s.src.len() + 1);
         self.0.push(Source { path, src, base });
@@ -87,17 +93,39 @@ impl Sources {
         (s, local)
     }
 
-    /// `file:line`.
-    pub fn place(&self, span: Span) -> String {
-        self.place_in(span, |i| &self.0[i].path)
+    /// The names of the files, in the order in which they were read.
+    pub fn paths(&self) -> Vec<&str> {
+        self.0.iter().map(|s| &s.path[..]).collect()
     }
 
-    /// The same, with the name that `name` gives to each file.
-    pub fn place_in<'a>(&'a self, span: Span, name: impl Fn(usize) -> &'a str) -> String {
+    /// Which of them has this place.
+    pub fn file(&self, span: Span) -> usize {
+        self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0)
+    }
+
+    /// The standard module that has this place, or nothing if it is one of the program or of a package.
+    pub fn standard(&self, span: Span) -> Option<String> {
+        let s = self.0.iter().rev().find(|s| s.base <= span.start)?;
+        stdlib::find(&s.path).map(|m| m.name.to_string())
+    }
+
+    /// `file:line`.
+    pub fn place(&self, span: Span) -> String {
         let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
         let s = &self.0[i];
         let before = &s.src.as_bytes()[..(span.start - s.base).min(s.src.len())];
-        format!("{}:{}", name(i), before.iter().filter(|b| **b == b'\n').count() + 1)
+        format!("{}:{}", s.path, before.iter().filter(|b| **b == b'\n').count() + 1)
+    }
+
+    /// The same for who asks for many, with these names of the files: the lines of each file are counted once.
+    pub fn places<'a>(&'a self, names: &'a [String]) -> impl Fn(Span) -> String + 'a {
+        let ends = |s: &Source| s.src.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i).collect();
+        let lines: Vec<Vec<usize>> = self.0.iter().map(ends).collect();
+        move |span| {
+            let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
+            let at = span.start - self.0[i].base.min(span.start);
+            format!("{}:{}", names[i], lines[i].partition_point(|end| *end < at) + 1)
+        }
     }
 
     /// The names of the files that go into the program, for the place of an error. They travel with the
@@ -140,9 +168,13 @@ impl Sources {
         format!("{{\"types\":[{}],\"modules\":[{}]}}", names.join(","), modules.join(","))
     }
 
-    pub fn render(&self, d: &Diagnostic) -> String {
-        let (s, local) = self.localize(d);
-        crate::diag::render_all(&[local], &s.path, &s.src)
+    pub fn render(&self, found: &[Diagnostic]) -> String {
+        let one = |d| {
+            let (s, local) = self.localize(d);
+            local.render(&s.path, &s.src) + "\n"
+        };
+        let errors = if found.len() == 1 { "error" } else { "errors" };
+        found.iter().map(one).collect::<String>() + &format!("aborting due to {} {errors}\n", found.len())
     }
 
     pub fn report(&self, d: &Diagnostic) -> Report {
@@ -202,7 +234,11 @@ enum Binding {
 }
 
 struct Module {
+    /// Its place in `Sources`.
+    source: usize,
     program: Program,
+    /// Where it is, without links.
+    file: PathBuf,
     standard: bool,
     path: String,
     exports: HashMap<String, Binding>,
@@ -224,6 +260,9 @@ pub struct Package {
 pub trait Files: Send + Sync {
     fn has(&self, name: &str) -> bool;
     fn read(&self, name: &str) -> Result<String, String>;
+    /// Any file.
+    fn bytes(&self, name: &str) -> Result<Arc<Vec<u8>>, String>;
+    fn names(&self) -> Vec<String>;
     /// A file that is not `name` and looks like it: the same letters with other capitals, or with the accents
     /// written in the other way. Only for the message of a file that was not found.
     fn like(&self, name: &str) -> Option<String>;
@@ -334,26 +373,32 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         Start::Tests => program.functions.iter().map(|f| f.name.clone()).filter(|n| n.starts_with(TEST_PREFIX)).collect(),
         Start::Suite => Vec::new(),
     };
-    let mut tests = HashSet::new();
-    for name in first {
-        // a repeated name is an error of the first one
-        if !tests.insert(name.clone()) {
-            continue;
+    let base = sources.0[entry].base;
+    // also for the second time that the file is read, if it is (`constant_arms`)
+    let begin = |program: &mut Program| -> R<()> {
+        let mut tests = HashSet::new();
+        for name in &first {
+            // a repeated name is an error of the first one
+            if !tests.insert(name.clone()) {
+                continue;
+            }
+            let body = take_main(program, name, base)?;
+            // last of all: the top-level variables come first
+            program.main.push(body);
         }
-        let body = take_main(&mut program, &name, sources.0[entry].base)?;
-        // last of all: the top-level variables come first
-        program.main.push(body);
-    }
-    if let Start::Test(_) | Start::Suite = start {
-        // the others are like other programs: they may use `?`, which only `main` can
-        program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
-    }
-    if start == Start::Suite {
-        // a name that no program can write
-        let (alias, span) = (format!("{RUN}$suite"), Span { start: sources.0[entry].base, end: sources.0[entry].base });
-        program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
-        program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
-    }
+        if let Start::Test(_) | Start::Suite = start {
+            // the others are like other programs: they may use `?`, which only `main` can
+            program.functions.retain(|f| !f.name.starts_with(TEST_PREFIX));
+        }
+        if start == Start::Suite {
+            // a name that no program can write
+            let (alias, span) = (format!("{RUN}$suite"), Span { start: base, end: base });
+            program.imports.push(Import { path: stdlib::TEST.into(), span, default: None, namespace: None, names: vec![(RUN.into(), alias.clone(), span)] });
+            program.main.push(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call(alias, Vec::new()), span }), span });
+        }
+        Ok(())
+    };
+    begin(&mut program)?;
     let methods = uses_methods(src, sources.0[entry].base);
     if program.imports.is_empty() && program.exports.is_empty() && !methods {
         return Ok(program);
@@ -369,7 +414,7 @@ pub fn load(src: &str, file: &str, start: Start, locate: Locate, sources: &mut S
         let parsed = parse(loader.sources, source)?;
         prelude = Some(loader.module(parsed, source, Path::new(module.name))?);
     }
-    link(loader.modules, loader.targets, loader.sources, main, prelude)
+    link(loader.modules, loader.targets, &loader.roots, loader.sources, main, prelude, &begin)
 }
 
 /// Does the text have a call to a method of `fogu:prelude`?
@@ -437,9 +482,9 @@ fn parse(sources: &Sources, i: usize) -> R<Program> {
     }
 }
 
-/// The text of the type of a `shared struct`, from its symbol: `Channel<int>` is a `chan<int>`.
-fn shared_type(target: &str) -> &str {
-    if target.starts_with(CHANNEL) { "chan" } else { target }
+/// The text of a type, from its symbol: `Channel<int>`, of `fogu:sync`, is a `chan<int>`. A struct of a program may have the same name.
+fn type_text(s: &Symbol) -> &str {
+    if s.kind == Kind::Shared && s.target.starts_with(CHANNEL) { "chan" } else { &s.target }
 }
 
 /// `Channel`, of `fogu:sync`.
@@ -494,7 +539,7 @@ impl Loader<'_> {
         let index = self.modules.len();
         let shown = self.sources.0[source].path.clone();
         let standard = stdlib::find(&shown).is_some();
-        self.modules.push(Module { program, standard, path: shown, exports: HashMap::new() });
+        self.modules.push(Module { source, program, file: path.to_path_buf(), standard, path: shown, exports: HashMap::new() });
         self.targets.push(targets);
         self.seen.insert(path.to_path_buf(), Some(index));
         Ok(index)
@@ -653,12 +698,13 @@ fn declared(p: &Program, m: usize) -> R<HashMap<String, Symbol>> {
     Ok(out)
 }
 
-fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources: &Sources, entry: usize, prelude: Option<usize>) -> R<Program> {
+fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, folders: &[Root], sources: &Sources, entry: usize, prelude: Option<usize>, begin: &dyn Fn(&mut Program) -> R<()>) -> R<Program> {
     let mut all = Program {
         structs: Vec::new(),
         interfaces: Vec::new(),
         externs: Vec::new(),
         functions: Vec::new(),
+        for_c: Vec::new(),
         main: Vec::new(),
         script: None,
         imports: Vec::new(),
@@ -670,6 +716,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         inner_names: HashSet::new(),
         constants: HashSet::new(),
         exported_vars: HashSet::new(),
+        arms: HashSet::new(),
     };
     let mut externs: HashMap<String, String> = HashMap::new();
     let mut mains: Vec<Vec<Stmt>> = Vec::new();
@@ -709,6 +756,12 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
                 bind(alias, b.clone(), *span)?;
             }
         }
+        if let Some(mut again) = constant_arms(&modules[m], &imports, sources)? {
+            if m == entry {
+                begin(&mut again)?;
+            }
+            modules[m].program = again;
+        }
         modules[m].exports = exports_of(&modules, &targets, m, &own, &imports)?;
         all.exported_vars.extend(modules[m].exports.values().filter_map(|b| match b {
             Binding::Symbol(s) if matches!(s.kind, Kind::Const | Kind::Let) => Some(s.target.clone()),
@@ -719,6 +772,9 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
             imports: &imports,
             modules: &modules,
             test: targets[m].get(stdlib::TEST).copied(),
+            embedded: targets[m].get(stdlib::EMBEDDED).copied(),
+            file: &modules[m].file,
+            folders,
             sources,
             scopes: Vec::new(),
             uses: RefCell::default(),
@@ -745,7 +801,8 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         for e in p.externs {
             // the same `extern` in two modules is the same C function
             let signature = format!(
-                "{:?} {:?}",
+                "{} {:?} {:?}",
+                e.blocking,
                 e.params.iter().map(|p| p.ty.as_ref().map(|t| &t.0)).collect::<Vec<_>>(),
                 e.ret.as_ref().map(|t| &t.0)
             );
@@ -761,6 +818,7 @@ fn link(mut modules: Vec<Module>, targets: Vec<HashMap<String, usize>>, sources:
         all.structs.extend(p.structs);
         all.interfaces.extend(p.interfaces);
         all.functions.extend(p.functions);
+        all.for_c.extend(p.for_c);
         mains.push(p.main);
     }
     splice(entry, &modules, &targets, &mut mains, &mut vec![false; modules.len()], &mut all.main);
@@ -799,6 +857,17 @@ fn splice(m: usize, modules: &[Module], targets: &[HashMap<String, usize>], main
         }
     }
     out.append(&mut mains[m]);
+}
+
+/// The module read again, if an arm of `match` has the name of a constant that it imports: the arm is for the value of
+/// the constant, which only the module that exports it says that it is one.
+fn constant_arms(m: &Module, imports: &HashMap<String, Binding>, sources: &Sources) -> R<Option<Program>> {
+    let constant = |name: &&String| matches!(imports.get(*name), Some(Binding::Symbol(s)) if s.kind == Kind::Const);
+    if !m.program.arms.iter().any(|n| constant(&n)) {
+        return Ok(None);
+    }
+    let s = &sources.0[m.source];
+    parser::parse_with(lexer::lex_at(&s.src, s.base)?, imports.keys().filter(constant).cloned().collect()).map(Some)
 }
 
 fn exports_of(
@@ -893,6 +962,10 @@ struct Resolver<'a> {
     modules: &'a [Module],
     /// The module `fogu:test`, if this one imports it.
     test: Option<usize>,
+    /// The module `fogu:embedded`, if this one imports it.
+    embedded: Option<usize>,
+    file: &'a Path,
+    folders: &'a [Root],
     sources: &'a Sources,
     /// Empty at the top level of the module: there a `let` declares a symbol, not a local.
     scopes: Vec<HashSet<String>>,
@@ -945,8 +1018,50 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    /// `embedded.text("a.txt")`: the file is read now, and the function receives its number.
+    fn embed(&self, name: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
+        // `bytes` is a name of the language, and the module exports `content` with it
+        let name = if name == "content" { "bytes" } else { name };
+        const TAKES_A_PATH: [&str; 4] = ["text", "bytes", "folder", "asset"];
+        let number = |n: usize| Expr { kind: ExprKind::Int(n as u64), span };
+        let folder = self.file.parent().unwrap_or(Path::new("."));
+        let mut archive = self.sources.embedded().borrow_mut();
+        if name == "project" {
+            if !args.is_empty() {
+                return fail("'project' takes no arguments: \"embed\" in fogu.json says which files", span);
+            }
+            args.push(number(archive.project(folder).map_err(|e| Diagnostic::new(e, span))?));
+            return Ok(());
+        }
+        if !TAKES_A_PATH.contains(&name) {
+            return Ok(());
+        }
+        let [Expr { kind: ExprKind::Str(path), .. }] = &args[..] else {
+            return Err(Diagnostic::new(format!("'{name}' takes one path, written between quotes: the compiler reads the file"), span)
+                .with_note("for a path that the program works out, take the folder: embedded.folder(\"public\").readText(path)"));
+        };
+        let package = self.folders.iter().filter(|r| self.file.starts_with(&r.path)).max_by_key(|r| r.path.as_os_str().len());
+        let project = crate::driver::project::root_of(folder).unwrap_or(folder.to_path_buf());
+        let place = Place { folder, root: package.map_or(&project, |r| &r.path), files: package.and_then(|r| r.files.as_deref()) };
+        let (path, mut last) = (path.clone(), None);
+        let n = match name {
+            "text" | "bytes" => archive.file(&place, &path, name == "text"),
+            "folder" => archive.folder(&place, &path),
+            _ => archive.asset(&place, &path).map(|(n, file)| {
+                last = Some(Expr { kind: ExprKind::Str(file), span });
+                n
+            }),
+        };
+        *args = vec![number(n.map_err(|e| Diagnostic::new(e, span))?)];
+        args.extend(last);
+        Ok(())
+    }
+
     /// The functions of `fogu:test` also receive the place of the call, which their messages show.
     fn add_place(&self, target: &str, args: &mut Vec<Expr>, span: Span) -> R<()> {
+        if let Some(name) = self.embedded.and_then(|m| target.strip_suffix(&format!("$m{m}"))) {
+            return self.embed(name, args, span);
+        }
         let Some(name) = self.test.and_then(|m| target.strip_suffix(&format!("$m{m}"))) else { return Ok(()) };
         let Some(f) = self.modules[self.test.unwrap_or(0)].program.functions.iter().find(|f| f.name == name) else { return Ok(()) };
         // those whose last parameter is `at`: `test(name, fn)` has none
@@ -1051,13 +1166,13 @@ impl Resolver<'_> {
                 let first = Expr { kind: ExprKind::Var(parts.next().unwrap_or_default()), span };
                 let object = parts.fold(first, |object, part| Expr { kind: ExprKind::Field(Box::new(object), part), span });
                 match self.member(&object, name, span)? {
-                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
+                    Some(s) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(type_text(&s)),
                     Some(_) => return fail(format!("'{word}' is not a type"), span),
                     None => return fail(format!("'{ns}' is not an imported module"), span),
                 }
             } else {
                 match self.global(word) {
-                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(shared_type(&s.target)),
+                    Some(Binding::Symbol(s)) if matches!(s.kind, Kind::Struct | Kind::Shared | Kind::Interface) => out.push_str(type_text(&s)),
                     _ => out.push_str(word),
                 }
             }
@@ -1091,6 +1206,9 @@ impl Resolver<'_> {
             f.name = self.own[&f.name].target.clone();
             self.function(f, false)?;
             all.push((f.name.clone(), self.uses.take()));
+        }
+        for (f, ..) in &mut p.for_c {
+            *f = self.own[f.as_str()].target.clone();
         }
         for f in &mut p.externs {
             for param in &mut f.params {

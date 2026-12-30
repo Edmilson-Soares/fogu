@@ -64,7 +64,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             Ok(out) if out == text => {}
             Ok(out) => {
                 if !check {
-                    std::fs::write(&file, out).map_err(|e| format!("{name}: {e}"))?;
+                    super::replace_file(&file, out.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
                 }
                 println!("{name}");
                 changed += 1;

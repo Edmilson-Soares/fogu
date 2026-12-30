@@ -1,0 +1,3 @@
+extern fn each(n: int, f: fn(int): int): int
+fn wrong(x: float): int { return 1 }
+fn main() { unsafe { print(each(1, wrong)) } }

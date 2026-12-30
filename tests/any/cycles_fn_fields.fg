@@ -2,6 +2,7 @@
 // map in the cycle: fn, list<fn>, map<str, fn>, the fn field of a nested struct, a closure kept by a
 // const, two structs through closures. 20,000 of each are freed: FOGU_MEMCHECK says 0 strings live,
 // and it takes a moment (it crawled past 10,000)
+import process from "fogu:process"
 import time from "fogu:time"
 struct Holder {
     f: fn(): any = fn(): any { return nil }
@@ -58,5 +59,6 @@ fn main() {
     let kept: any = new Holder()
     kept.t = "kept"
     kept.set(fn(): any { return kept })
-    print(kept.f().t, time.monotonic() - start < 30.0)
+    // scripts/guard.sh makes this about 50 times slower, and looks at the memory, not at the time
+    print(kept.f().t, process.env("FOGU_GUARDED") != nil || time.monotonic() - start < 30.0)
 }

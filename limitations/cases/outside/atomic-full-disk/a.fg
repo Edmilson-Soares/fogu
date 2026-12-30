@@ -1,0 +1,6 @@
+import * as fs from "fogu:fs"
+fn main() {
+    const _, err = fs.writeAtomic("disk/data", "new ".repeat(100000))
+    if err { print("error") }
+    print(fs.readText("disk/data")?, fs.list("disk")?.len())
+}

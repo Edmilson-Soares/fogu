@@ -1,0 +1,13 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// a replacement inside an `if` counts as a mention: `bad 1` is lost on that path
+fn main() {
+    let e = check(1)
+    const n = 2
+    if n > 1 {
+        e = check(2)
+    }
+    print(e)
+}

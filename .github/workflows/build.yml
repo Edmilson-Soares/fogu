@@ -28,6 +28,8 @@ jobs:
           mkdir bin && printf '#!/bin/sh\nPYTHONPATH=%s exec python3 -m ziglang "$@"\n' "$PWD/zig" > bin/zig && chmod +x bin/zig
           export PATH="$PWD/bin:$PATH"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          # what makes the names of the runtime its own, so that a program can have another Rust library
+          cargo test --locked -q -p std-pack --target-dir target/fogu-std
           scripts/std.sh --all
       # the notices of the crates in the compiler and in the programs: the file has to be the one of Cargo.lock
       - run: cargo fetch --locked && python3 scripts/licenses.py --check
@@ -110,6 +112,9 @@ jobs:
       - name: A project with Rust and C
         run: scripts/native.sh
 
+      - name: SSH, with a server of its own
+        run: scripts/ssh.sh
+
       - name: Programs for the other processor
         if: matrix.name == 'macos-arm64'
         run: |
@@ -156,11 +161,41 @@ jobs:
           export PATH="$PWD/bin:$PATH"
           scripts/cross.sh build armv7-unknown-linux-musleabihf cross/armv7
           scripts/cross.sh build arm-unknown-linux-musleabihf cross/armv6
+          # a Rust library of the user beside the runtime, for each target of Linux and for Windows
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          for t in x86_64-pc-windows-gnu:windows aarch64-unknown-linux-gnu:arm64 aarch64-unknown-linux-musl:arm64 \
+            armv7-unknown-linux-musleabihf:armv7 arm-unknown-linux-musleabihf:armv6 x86_64-unknown-linux-musl:x86_64; do
+            rustup target add "${t%%:*}"
+            scripts/cross.sh native "${t%%:*}" "cross/${t#*:}"
+          done
+          scripts/cross.sh run-native cross/x86_64
       - uses: actions/upload-artifact@v7
         with:
           name: cross
           path: cross
           if-no-files-found: error
+
+  # `fogu build --target wasm32-wasi`: the programs of the tests, with the WASI of node
+  wasm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: fogu-linux-x86_64
+          path: dist
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          tar -xzf dist/fogu-*-linux-x86_64.tar.gz
+          export FOGU=$(echo "$PWD"/fogu-*-linux-x86_64/fogu)
+          pip install --target zig ziglang==0.17.1
+          mkdir bin && printf '#!/bin/sh\nPYTHONPATH=%s exec python3 -m ziglang "$@"\n' "$PWD/zig" > bin/zig && chmod +x bin/zig
+          export PATH="$PWD/bin:$PATH"
+          scripts/wasm.sh
 
   cross-run:
     needs: cross
@@ -186,6 +221,9 @@ jobs:
       - if: matrix.runner
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - run: scripts/cross.sh run cross/${{ matrix.folder }}
+        env:
+          FOGU_RUNNER: ${{ matrix.runner }}
+      - run: scripts/cross.sh run-native cross/${{ matrix.folder }}
         env:
           FOGU_RUNNER: ${{ matrix.runner }}
 

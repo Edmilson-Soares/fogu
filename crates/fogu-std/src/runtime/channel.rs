@@ -2,14 +2,16 @@
 
 use super::handle::handle;
 use super::memory::{drop_value, raw, raw_free, raw_zeroed, value};
-use super::output::die;
+use super::output::{die, Stream};
 use super::task::{add_timer, nothing_ready, remove_timer, schedule, several, wake, Op, Timer};
-use super::text::Str;
+use super::text::{bytes, Str};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::ptr::null_mut;
 #[cfg(not(fogu_tsan))]
 use std::sync::atomic::fence;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::*};
+use std::sync::Mutex;
 
 /// In the queue of a channel, from the stack of the task or the `select` that waits.
 pub struct Waiter {
@@ -17,12 +19,14 @@ pub struct Waiter {
     pub index: i64,
     value: i64,
     queued: bool,
+    /// It waits for nothing else: it is not in a `select`.
+    only: bool,
     prior: *mut Waiter,
     next: *mut Waiter,
 }
 
 impl Waiter {
-    const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, queued: false, prior: null_mut(), next: null_mut() };
+    const NONE: Waiter = Waiter { op: null_mut(), index: 0, value: 0, queued: false, only: false, prior: null_mut(), next: null_mut() };
 
     pub fn of(op: *mut Op) -> Waiter {
         Waiter { op, ..Waiter::NONE }
@@ -213,7 +217,61 @@ pub unsafe extern "C" fn fogu_chan_release(c: i64) -> i64 {
     if c == 0 {
         return 0;
     }
-    i64::from(count(&channel(c).references, -1) == 0)
+    let ch = channel(c);
+    // with the lock, so that a task that starts to wait to send sees this reference, or this sees the task
+    ch.lock();
+    let left = count(&ch.references, -1);
+    let stuck = if left > 0 { stuck(c) } else { Vec::new() };
+    ch.unlock();
+    report(stuck);
+    i64::from(left == 0)
+}
+
+/// `main` is leaving what it has: who still waits then ends with the program, and is not told.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// Has `main` ended?
+pub fn leaving() -> bool {
+    LEAVING.load(Relaxed)
+}
+
+#[no_mangle]
+pub extern "C" fn fogu_main_leaves() {
+    LEAVING.store(true, Relaxed);
+}
+
+/// With the lock: where the tasks that wait to send for ever were launched. All the references to the channel are of
+/// tasks that wait to send to it, and for nothing else: nobody is left to receive, or to close it.
+/// It looks at a few tasks, so that a channel where thousands wait costs the same.
+unsafe fn stuck(h: i64) -> Vec<Str> {
+    const MOST: i64 = 64;
+    let c = channel(h);
+    let references = c.references.load(Relaxed);
+    if c.senders.first.is_null() || references > MOST || c.closed || LEAVING.load(Relaxed) {
+        return Vec::new();
+    }
+    let (mut places, mut found, mut w) = (Vec::new(), 0, c.senders.first);
+    while !w.is_null() && places.len() < MOST as usize {
+        if (*w).only {
+            // and the one that `<-` has while it waits
+            let (place, launched) = Op::launched_with((*w).op, h);
+            found += launched + 1;
+            places.push(place);
+        }
+        w = (*w).next;
+    }
+    if found == references { places } else { Vec::new() }
+}
+
+/// Once for each place.
+unsafe fn report(places: Vec<Str>) {
+    static TOLD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+    for place in places.into_iter().filter(|p| !p.is_null()) {
+        if TOLD.lock().unwrap_or_else(|e| e.into_inner()).insert(place as usize) {
+            let text = b": it sends to a channel that no other task has, and nobody can receive the value\n";
+            Stream::Error.write([b"fogu: the task launched at ", bytes(place), b" waits for ever", &text[..]].concat());
+        }
+    }
 }
 
 #[no_mangle]
@@ -271,9 +329,11 @@ pub unsafe extern "C" fn fogu_chan_send(h: i64, v: i64) {
     }
     let mut op = Op::new();
     let op = &raw mut op;
-    let mut w = Waiter { op, value: v, ..Waiter::NONE };
+    let mut w = Waiter { op, value: v, only: true, ..Waiter::NONE };
     channel(h).senders.add(&raw mut w);
+    let stuck = stuck(h);
     channel(h).unlock();
+    report(stuck);
     schedule();
     if (*op).closed {
         closed();

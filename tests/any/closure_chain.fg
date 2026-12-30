@@ -1,7 +1,9 @@
 // a chain of 200,000 closures, each keeping the one before, that ends in a cycle of an any: what a
 // closure that loses a reference keeps is looked at without going down the chain, so it takes a moment
-// (it took minutes, quadratic in the length). The limit is generous: 30 s, also at -O0 under load.
+// (it took minutes, quadratic in the length). The limit is generous: 30 s, also at -O0 under load;
+// with Guard Malloc (scripts/guard.sh) only the memory is looked at.
 import time from "fogu:time"
+import { process } from "fogu:io"
 fn main() {
     const start = time.monotonic()
     let box: any = { v: 1 }
@@ -19,5 +21,5 @@ fn main() {
     }
     // a struct that keeps the chain in a typed field, frozen by a const
     const kept: any = { f: f }
-    print("done", time.monotonic() - start < 30.0)
+    print("done", process.env("FOGU_GUARDED") != nil || time.monotonic() - start < 30.0)
 }

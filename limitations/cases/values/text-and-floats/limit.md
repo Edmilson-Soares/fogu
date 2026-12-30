@@ -1,0 +1,1 @@
+For valid UTF-8 of 1 to 4 bytes and all `k`: `s.slice(0, k) + s.slice(k) == s`, `s.split(t).join(t) == s`, `index_of` is the first and `last_index_of` a match. With random bits, for 300 000 floats `float(str(x)) == x` and `parseFloat(str(x)) == x`, and for as many whole numbers `int(str(n)) == n`. With text that is not UTF-8 it breaks: `text-from-outside`. Nothing to do.

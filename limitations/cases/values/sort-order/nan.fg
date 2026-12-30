@@ -1,0 +1,28 @@
+// How many neighbours are in the wrong order, in lists where one value in 16 is a NaN.
+fn main() {
+    const nan = 0.0 / 0.0
+    let s = 1
+    let wrong = 0
+    let missing = 0
+    for n in 0..200 {
+        let l: list<float> = []
+        for i in 0..n {
+            s = (s * 1103515245 + 12345) % 2147483648
+            const k = s / 65536
+            l.push(k % 16 == 0 ? nan : float(k) / 8.0)
+        }
+        const sorted = l.sort()
+        let last = -1.0
+        let count = 0
+        for x in sorted {
+            if x == x {
+                if x < last { wrong += 1 }
+                last = x
+                count += 1
+            }
+        }
+        for x in l { if x == x { count -= 1 } }
+        if count != 0 || len(sorted) != n { missing += 1 }
+    }
+    print(wrong, missing)
+}

@@ -1,0 +1,9 @@
+import * as sync from "fogu:sync"
+fn other(m: sync.Mutex) { m.unlock() }      // it never locked it
+fn main() {
+    const m = sync.Mutex()
+    m.lock()
+    fg other(m)
+    select { case <-timeout(50ms): }
+    print("mine:", m.locked)
+}

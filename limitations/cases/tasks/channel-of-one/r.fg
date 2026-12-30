@@ -1,0 +1,20 @@
+import * as process from "fogu:process"
+fn numbers(out: chan<int>) { for i in 0..3 { out <- i } }     // no close
+fn give_up() {
+    select { case <-timeout(2s): }
+    print("still waiting")
+    process.exit(3)
+}
+fn read(c: chan<int>) { for v in c { print(v) } }
+fn main() {
+    fg give_up()
+    fg numbers_to_reader()
+    select { case <-timeout(3s): }
+}
+fn numbers_to_reader() {
+    const c = chan<int>()
+    fg numbers(c)
+    read(c)
+    print("end")
+    process.exit(0)
+}

@@ -1,0 +1,19 @@
+{
+  "title": "while a function in C waits, the other tasks go on",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "source": "s.fg"
+    },
+    "rust": {
+      "source": "s.rs"
+    },
+    "c": {
+      "source": "s.c"
+    }
+  },
+  "properties": [
+    "int(rust.out) < 150 and int(c.out) < 150",
+    "int(fogu.out) < 150"
+  ]
+}

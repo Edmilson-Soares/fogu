@@ -1,6 +1,6 @@
 # Fogu - experimental compiler (Rust + Inkwell + LLVM)
 
-Fogu is a statically typed language with inference and ownership, compiled to native code. Typed values need no garbage collector; only programs that use objects (`any`) have a small one, for the cycles between them.
+Fogu is a statically typed language with inference and ownership, compiled to native code. Typed values need no garbage collector; only programs that may make a cycle of objects (`any`) have a small one, for those cycles.
 
     source text -> tokens -> AST -> types and ownership -> Fogu IR (SSA, GVN, SCCP) -> LLVM IR -> object -> executable
 
@@ -24,7 +24,8 @@ The language is in development. What exists today is described by milestone:
 | `docs/M4.md` | tasks, channels, `select` |
 | `docs/M5.md` | `main` and modules |
 | `docs/DYNAMIC.md` | `any`: objects, and lists and maps with mixed values |
-| `docs/STDLIB.md` | the standard modules: `fogu:std`, `fogu:cli`, `fogu:crypto`, `fogu:math`, `fogu:io`, `fogu:process`, `fogu:json`, `fogu:toml`, `fogu:regex`, `fogu:events`, `fogu:password`, `fogu:jwt`, `fogu:log`, `fogu:csv`, `fogu:sync`, `fogu:http`, `fogu:websocket`, `fogu:protobuf`, `fogu:grpc`, `fogu:net`, `fogu:signal`, `fogu:time`, `fogu:test` |
+| `docs/STDLIB.md` | the standard modules: every `fogu:*`, one by one |
+| `docs/EFFECTS.md` | `fogu check --effects`, experimental: which files, network, processes... each function and each package may use |
 | `docs/PACKAGES.md` | projects, `fogu add`, libraries from git, `fogu --compile`, and code in C, Rust, Zig or Go (`link`) |
 
 Where it is going: `docs/SPECIFICATION.md` and `docs/PLAN.md`. How the compiler works: `docs/ARCHITECTURE.md` and `docs/PIPELINE.md`.
@@ -40,6 +41,8 @@ Windows:
     powershell -c "iex (irm https://raw.githubusercontent.com/Edmilson-Soares/fogu/main/install.ps1)"
 
 It installs the latest release in `~/.fogu/bin`, after checking its SHA-256, and adds that folder to your `PATH`. The same command updates it. `FOGU_VERSION=0.9.2` chooses a version, and `sh install.sh --uninstall` removes it. The files are also in the [releases](https://github.com/Edmilson-Soares/fogu/releases).
+
+On Windows, `fogu.exe` has no digital signature yet ([why](docs/SIGNING.md)), and an antivirus may stop it or the command above. *Windows Security > Virus & threat protection > Protection history* says what was stopped. If it is Microsoft Defender, tell Microsoft that the [file is wrongly detected](https://www.microsoft.com/wdsi/filesubmission), and [tell us](https://github.com/Edmilson-Soares/fogu/issues) the name of the threat. You can also download the `.zip` from the releases and compare its SHA-256 with the one in `SHA256SUMS` (`Get-FileHash`). You do not have to turn the antivirus off.
 
 The rest of this page is for building the compiler from its source.
 
@@ -107,6 +110,8 @@ For a Raspberry Pi, compile on your computer and copy the executable, which need
 | 32 bits, any of them (also the first and the Zero) | `fogu build app.fg --target linux-armv6` |
 
 `uname -m` says which: `aarch64`, `armv7l` or `armv6l`. The 32-bit targets are linked with `zig`; in them, `int` still has 64 bits, `size_t` of C is `usize`, and dates of files after January 2038 are wrong. `fogu` itself does not run on a system of 32 bits.
+
+`fogu build app.fg --target wasm32-wasi` makes `app.wasm`, a program for WebAssembly, which node, wasmtime or a browser runs. It is experimental, and has no tasks and no network: [docs/WASM.md](docs/WASM.md).
 
 - between two Macs, the one of Apple already does it;
 - for Linux and Windows, the cross compiler of GCC (`x86_64-linux-gnu-gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`);

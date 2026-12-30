@@ -604,13 +604,15 @@ pub enum TKind {
     Copy(Box<TExpr>),
     Keys(Box<TExpr>),
     Values(Box<TExpr>),
-    /// Key at the given position (for `for`).
+    /// Key at the given position (for `for`), or, of a list, the part of a text where the loop is (`walks`).
     KeyAt(Box<TExpr>, Box<TExpr>),
     /// `nil` of type `error`.
     Nil,
     /// New channel with this buffer.
     /// A function as a value, with what it keeps from where it was made.
     Closure(usize, Vec<TExpr>),
+    /// The address of a function of the program, for C to call.
+    Callback(usize),
     /// A call of a value that is a function.
     CallValue(Box<TExpr>, Vec<TExpr>),
     MakeChan(Box<TExpr>),
@@ -722,6 +724,7 @@ pub struct TFunction {
 #[derive(Debug, Clone)]
 pub struct TExtern {
     pub name: String,
+    pub blocking: bool,
     pub params: Vec<Type>,
     pub ret: Type,
 }
@@ -736,6 +739,8 @@ pub struct TProgram {
     /// Those of `const`: nothing changes them, nor what is inside.
     pub fixed: HashSet<usize>,
     pub externs: Vec<TExtern>,
+    /// The functions that C can call: their names there, and which ones they are.
+    pub for_c: Vec<(String, usize)>,
     /// Types of the fields of each struct.
     pub structs: Vec<Vec<Type>>,
     /// The structs that are in an `any` somewhere.
@@ -946,6 +951,8 @@ struct Checker<'a> {
     /// The types of the parameters of a function that nothing called.
     checking: Option<Vec<Type>>,
     externs: Vec<TExtern>,
+    /// The name for C, and the function.
+    for_c: Vec<(String, usize)>,
     structs: Vec<StructInfo>,
     names: Vec<TypeName>,
     /// The functions that are a `sync.Worker`: the name of its type, and what it calls.
@@ -1078,18 +1085,25 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
     }
     let mut externs: Vec<TExtern> = Vec::new();
     for f in &prog.externs {
-        let reserved = ["main", "exit", "write"].contains(&f.name.as_str())
-            // `modules` refuses them in the files that are not of the standard library
-            || f.name.starts_with("fogu_") && !f.name.starts_with("fogu_bytes_") && !super::stdlib::MODULES.iter().any(|m| f.name.starts_with(m.prefix))
-            || f.name.starts_with("__");
-        if reserved || !seen.insert(f.name.as_str()) || is_builtin(&f.name) {
+        if reserved_in_c(&f.name) || !seen.insert(f.name.as_str()) || is_builtin(&f.name) {
             return fail(format!("'{}' is already declared or reserved", f.name), f.span);
         }
-        let mut params = Vec::new();
+        let (mut params, blocking) = (Vec::new(), f.blocking);
         for p in &f.params {
             let t = p.ty.as_ref().expect("parser: extern parameters are typed");
             let ty = annotation(t, &names)?;
-            if ty.is_owned() || matches!(ty, Type::Ref(..)) {
+            if let Some(f) = c_callback(ty) {
+                if blocking {
+                    return Err(Diagnostic::new("a function that is 'blocking' cannot receive a function", t.1)
+                        .with_note("it runs in another thread, and C can only call the program from the thread that called it"));
+                }
+                if let Some(bad) = f.params.iter().find(|p| !in_c(**p)) {
+                    return fail(format!("C cannot give {} to a function: use numbers, bool, char or pointers", bad.name()), t.1);
+                }
+                if f.ret != Type::Unit && !in_c(f.ret) {
+                    return fail(format!("C cannot take {} from a function: use a number, bool, char or a pointer", f.ret.name()), t.1);
+                }
+            } else if ty.is_owned() || matches!(ty, Type::Ref(..)) {
                 return fail(format!("a C function cannot take {}: use str or a pointer", ty.name()), t.1);
             }
             params.push(ty);
@@ -1103,7 +1117,16 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             },
             None => Type::Unit,
         };
-        externs.push(TExtern { name: f.name.clone(), params, ret });
+        externs.push(TExtern { name: f.name.clone(), blocking: f.blocking, params, ret });
+    }
+    let mut for_c: HashSet<&str> = externs.iter().map(|f| f.name.as_str()).collect();
+    for (_, name, span) in &prog.for_c {
+        if reserved_in_c(name) || name.starts_with("fogu_") {
+            return fail(format!("'{name}' is a name of the runtime or of the C library: C could not call this function"), *span);
+        }
+        if !for_c.insert(name) {
+            return fail(format!("C has one place for all its names, and '{name}' is already there"), *span);
+        }
     }
     let mut shared = HashSet::new();
     for f in &prog.functions {
@@ -1139,6 +1162,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
             within: HashMap::new(),
             checking: None,
             externs: externs.clone(),
+            for_c: Vec::new(),
             structs: structs.clone(),
             names: names.clone(),
             workers: Vec::new(),
@@ -1150,7 +1174,10 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 (promoted, changed) = (c.promoted, c.changed);
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                c.others(&e);
+                return Err(e);
+            }
         };
         let classes = c.classes(&main.body);
         let next: HashMap<_, _> = c.instances.iter().map(|(k, &i)| (k.clone(), c.functions[i].ret)).collect();
@@ -1171,6 +1198,7 @@ pub fn check(source: &Program, notes: &super::Seen) -> R<TProgram> {
                 constants: c.constants,
                 fixed: c.fixed,
                 externs: c.externs,
+                for_c: c.for_c,
                 structs,
                 field_names,
             };
@@ -2332,8 +2360,58 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        for (function, name, span) in &prog.for_c {
+            let i = prog.functions.iter().position(|f| f.name == *function).expect("declared with it");
+            let mut types = Vec::new();
+            for p in &prog.functions[i].params {
+                let t = p.ty.as_ref().expect("parser: extern parameters are typed");
+                let ty = annotation(t, &self.names)?;
+                if !in_c(ty) {
+                    return fail(format!("C cannot give {} to a function: use numbers, bool, char or pointers", ty.name()), t.1);
+                }
+                types.push(ty);
+            }
+            let (id, ret) = self.instantiate(i, types, *span)?;
+            if ret != Type::Unit && !in_c(ret) && !matches!(ret, Type::Unknown | Type::Fallible(Type::Unknown)) {
+                return fail(format!("C cannot take {} from a function: use a number, bool, char or a pointer", ret.name()), *span);
+            }
+            self.for_c.push((name.clone(), id));
+        }
         let (locals, boxed) = (fr.locals, fr.boxed);
         Ok(TFunction { name: "main".into(), params: Vec::new(), ret: Type::Unit, locals, boxed, body })
+    }
+
+    /// After an error, those of the other functions, for who asked for them. Each function is checked as if the first
+    /// one was right, and what depends on that is left out.
+    fn others(&mut self, first: &Diagnostic) {
+        let prog = self.prog;
+        let declared = |s: &Stmt| match &s.kind {
+            StmtKind::Let { name, .. } => self.shared.contains(name) && !self.global_names.contains_key(name),
+            StmtKind::LetPair { value, error, .. } => [value, error].iter().any(|n| self.shared.contains(*n) && !self.global_names.contains_key(*n)),
+            _ => false,
+        };
+        // the top level stopped before a variable that functions use
+        if prog.main.iter().any(declared) {
+            return;
+        }
+        let known = (self.promoted.len(), self.changed.len());
+        let mut found: Vec<Diagnostic> = Vec::new();
+        for (i, f) in prog.functions.iter().enumerate() {
+            if found.len() == super::ERRORS {
+                break;
+            }
+            let types = f.params.iter().map(|p| p.ty.as_ref().and_then(|t| annotation(t, &self.names).ok())).collect::<Option<Vec<_>>>();
+            let Some(types) = types else { continue };
+            self.inside.clear();
+            let Err(e) = self.instantiate(i, types, f.span) else { continue };
+            if (self.promoted.len(), self.changed.len()) != known {
+                return; // it could be right in the next attempt
+            }
+            if e.span != first.span && found.iter().all(|d| d.span != e.span) {
+                found.push(e);
+                self.seen.more.replace(found.clone());
+            }
+        }
     }
 
     /// A value of the type `ty` is where the interface in `needs` is.
@@ -3046,6 +3124,21 @@ impl<'a> Checker<'a> {
             (None, Some(w)) => Ok(w.params[i]),
             (None, None) => fail(format!("what is the type of '{}'? write it: fn({}: int)", p.name, p.name), p.span),
         }).collect()
+    }
+
+    /// A function that C receives. It gets an address and nothing else: there is no place for what a function keeps.
+    fn c_function(&mut self, fr: &mut Frame, e: &Expr, ty: Type, want: &'static FnType) -> R<TExpr> {
+        if matches!(e.kind, ExprKind::Nil) && matches!(ty, Type::Optional(_)) {
+            return Ok(TExpr { kind: TKind::Int(0), ty: C_FUNCTION, span: e.span });
+        }
+        let made = self.value_as(fr, e, Type::Fn(want))?;
+        match made.kind {
+            TKind::Closure(id, kept) if kept.is_empty() => Ok(TExpr { kind: TKind::Callback(id), ty: C_FUNCTION, span: e.span }),
+            TKind::Closure(..) => Err(Diagnostic::new("a function that C calls cannot use the variables of where it is written", e.span)
+                .with_note("C only receives its address: use a variable of the file, or give C a pointer that it hands back")),
+            _ => Err(Diagnostic::new("C needs the function itself here, not a variable that has one", e.span)
+                .with_note("write the name of the function, or the function in this place")),
+        }
     }
 
     fn closure(&mut self, idx: usize, kept: Vec<TExpr>, types: Vec<Type>, params: Vec<Type>, want: Option<&FnType>, span: Span) -> R<TExpr> {
@@ -4618,13 +4711,15 @@ impl<'a> Checker<'a> {
             return Ok(TExpr { kind: TKind::Index(Box::new(obj), Box::new(name)), ty: value, span });
         }
         if obj.ty == Type::Error {
-            if field == "code" {
-                return Ok(TExpr { kind: TKind::ErrorCode(Box::new(obj)), ty: Type::Str, span });
-            }
-            if field != "message" {
-                return fail("an error only has '.message' and '.code'", span);
-            }
-            return Ok(TExpr { kind: TKind::ErrorMessage(Box::new(obj)), ty: Type::Str, span });
+            // a function may replace the error of a global while its text is in use: a copy
+            let shared = global_root(&obj);
+            let kind = match field {
+                "code" => TKind::ErrorCode(Box::new(obj)),
+                "message" => TKind::ErrorMessage(Box::new(obj)),
+                _ => return fail("an error only has '.message' and '.code'", span),
+            };
+            let text = TExpr { kind, ty: Type::Str, span };
+            return Ok(if shared { owned(text) } else { text });
         }
         if let Type::Chan(Type::Named(..)) = obj.ty.inner_ref() {
             return self.shared_field(obj, field, span);
@@ -5014,18 +5109,32 @@ impl<'a> Checker<'a> {
                 initial = Some(v);
                 FnType { params: vec![ty, item], ret: ty }
             }
-            "sort" => FnType { params: vec![item, item], ret: Type::Int },
+            // `int`, or any other number: `a.price - b.price`
+            "sort" => FnType { params: vec![item, item], ret: Type::Unknown },
             "map" => FnType { params: vec![item], ret: Type::Unknown },
             "each" => FnType { params: vec![item], ret: Type::Unit },
             _ => FnType { params: vec![item], ret: Type::Bool },
         };
         if let Some(f) = args.first() {
+            let given = f.span;
             let f = self.callback(fr, f, &wants, name)?;
+            if let ("sort", Type::Fn(own)) = (name, f.ty) {
+                if !own.ret.is_number() && own.ret != Type::Any {
+                    let wanted = Type::Fn(Box::leak(Box::new(FnType { ret: Type::Int, ..wants })));
+                    return fail(format!("type mismatch: expected {}, got {}", wanted.name(), f.ty.name()), given);
+                }
+            }
             values.push(f);
         }
         values.extend(initial);
         let module = self.prog.prelude.expect("loaded: the name is in METHODS");
-        let suffix = if name == "sort" && !args.is_empty() { "_by" } else { "" };
+        let suffix = match name {
+            "sort" if !args.is_empty() => "_by",
+            "sort" if elem.is_float() => "_floats",
+            "sort" if elem.is_text() => "_texts",
+            "sort" if matches!(elem, Type::Sized(IntKind::U64 | IntKind::Usize)) => "_unsigned",
+            _ => "",
+        };
         let function = format!("list_{name}{suffix}$m{module}");
         let idx = self.prog.functions.iter().position(|f| f.name == function).expect("it is in the prelude");
         let (id, ret) = self.instantiate(idx, values.iter().map(|v| v.ty).collect(), span)?;
@@ -5084,6 +5193,12 @@ impl<'a> Checker<'a> {
                 let elem = if elem == Type::Str { Type::String } else { elem };
                 TExpr { kind: TKind::ListNew(Vec::new()), ty: Type::List(intern(elem)), span }
             }),
+            // is this number, of any type, above zero? A NaN is not
+            "fogu_positive" => self.value(fr, arg).and_then(|v| {
+                let kind = if v.ty.is_float() { TKind::Float(0.0) } else { TKind::Int(0) };
+                let ty = if v.ty == Type::Any { Type::Int } else { v.ty };
+                self.binary(BinOp::Gt, v, TExpr { kind, ty, span }, span)
+            }),
             // an element as `for x in l` gives it
             "fogu_view" => self.expr(fr, arg).and_then(|v| match viewed(v.ty) {
                 Type::Ref(..) => self.address_of(fr, v, false),
@@ -5126,6 +5241,20 @@ impl<'a> Checker<'a> {
             out.push(TStmt::Drop { places: keys.into_iter().map(|(_, v)| v.place).collect(), end: true });
         }
         r
+    }
+
+    /// `for w in text.split(",")`: no one else sees the list, and the loop can take the parts one by one. The function
+    /// that prepares it, if there is one for this call.
+    fn walks(&mut self, id: usize, span: Span) -> R<Option<usize>> {
+        let Some(module) = self.prog.prelude else { return Ok(None) };
+        let Some((idx, types)) = self.instances.iter().find(|(_, i)| **i == id).map(|(key, _)| key.clone()) else { return Ok(None) };
+        let function = self.prog.functions.get(idx).and_then(|f| f.name.strip_prefix("text_"));
+        let Some(function) = function.filter(|f| f.ends_with(&format!("$m{module}"))) else { return Ok(None) };
+        let name = format!("parts_{function}");
+        match self.prog.functions.iter().position(|f| f.name == name) {
+            Some(idx) => Ok(Some(self.instantiate(idx, types, span)?.0)),
+            None => Ok(None),
+        }
     }
 
     /// `for x in g[i]`: each pass reads the list again, but which list it is, is decided once. Each index goes to
@@ -5227,6 +5356,7 @@ impl<'a> Checker<'a> {
         if l.ty == Type::Any && index.is_none() {
             return self.for_any(fr, var, l, body, span, out);
         }
+        let mut walk = false;
         // of an `any`, lists with what it has now: the values, and the positions or keys
         let mut keys = None;
         if l.ty == Type::Any {
@@ -5241,6 +5371,12 @@ impl<'a> Checker<'a> {
             };
         }
         if !matches!(l.ty, Type::Ref(..)) && !is_place(&l) && l.ty.element().is_some() {
+            if let TKind::Call(f, _) = &mut l.kind {
+                if let Some(walks) = self.walks(*f, span)? {
+                    *f = walks;
+                    walk = true;
+                }
+            }
             l = hold(fr, "$list", l);
         }
         let is_map = matches!(l.ty, Type::Map(..)) || matches!(l.ty, Type::Ref(_, t) if matches!(*t, Type::Map(..)));
@@ -5256,7 +5392,12 @@ impl<'a> Checker<'a> {
         out.push(TStmt::Store(first_len, len.clone()));
         let test = |kind| TExpr { kind, ty: Type::Bool, span };
         let below = |n| test(TKind::Binary(BinOp::Lt, Box::new(int(TKind::Load(counter))), Box::new(n)));
-        let cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
+        let mut cond = test(TKind::Binary(BinOp::And, Box::new(below(int(TKind::Load(first_len)))), Box::new(below(len))));
+        if walk {
+            let next = self.externs.iter().position(|f| f.name == "fogu_text_next").expect("in the prelude");
+            let list = TExpr { kind: TKind::Convert(Box::new(l.clone())), ty: HANDLE, span };
+            cond = test(TKind::Extern(next, vec![list]));
+        }
         let next = int(TKind::Binary(BinOp::Add, Box::new(int(TKind::Load(counter))), Box::new(int(TKind::Int(1)))));
 
         fr.scopes.push(HashMap::new());
@@ -5299,7 +5440,8 @@ impl<'a> Checker<'a> {
         }
         if var != "_" {
             let position = if is_map { at_key } else { int(TKind::Load(counter)) };
-            let at = TExpr { kind: TKind::Index(Box::new(l.clone()), Box::new(position)), ty: elem, span };
+            let kind = if walk { TKind::KeyAt } else { TKind::Index };
+            let at = TExpr { kind: kind(Box::new(l.clone()), Box::new(position)), ty: elem, span };
             // owned elements are viewed, neither copied nor removed
             let item = if elem == Type::String {
                 if global_root(&l) {
@@ -5709,6 +5851,10 @@ impl<'a> Checker<'a> {
                 }
                 let (obj, id) = self.as_struct(obj, object.span)?;
                 let (index, ty) = self.field(id, field, span)?;
+                // a function may replace or free it while the reference is in use; a number has nothing to free
+                if global_root(&obj) && (ty.is_owned() || ty == Type::Str) {
+                    return Err(Diagnostic::new("cannot borrow from a value that functions use", span).with_note(GLOBAL_BORROW));
+                }
                 Ok(TExpr { kind: TKind::FieldAddr(Box::new(obj), index), ty: Type::Ref(mutable, intern(ty)), span })
             }
             ExprKind::Index(..) => {
@@ -6280,12 +6426,22 @@ impl<'a> Checker<'a> {
             if f.params.len() != args.len() {
                 return fail(format!("'{name}' takes {} argument(s), got {}", f.params.len(), args.len()), span);
             }
-            let vals = args.iter().zip(&f.params).map(|(a, &t)| self.value_as(fr, a, t)).collect::<R<Vec<_>>>()?;
+            let vals = args.iter().zip(&f.params).map(|(a, &t)| match c_callback(t) {
+                Some(want) => self.c_function(fr, a, t, want),
+                None => self.value_as(fr, a, t),
+            });
+            let vals = vals.collect::<R<Vec<_>>>()?;
             return Ok(TExpr { kind: TKind::Extern(i, vals), ty: f.ret, span });
         }
         let Some(idx) = self.prog.functions.iter().position(|f| f.name == name) else {
             if let Some(made) = self.intrinsic(fr, name, args, span) {
                 return made;
+            }
+            // a function of the program may have this name
+            if name == "weak" {
+                let [arg] = args else { return fail("'weak' takes exactly one argument", span) };
+                let v = self.value(fr, arg)?;
+                return any::weak(v, span);
             }
             if name == "main" {
                 return fail("'main' cannot be called: the program starts there", span);
@@ -6294,6 +6450,34 @@ impl<'a> Checker<'a> {
         };
         self.user_call(fr, idx, Vec::new(), args, span)
     }
+}
+
+/// What an `extern fn` receives in the place of a function: an address, that is only a number for who holds it.
+const C_FUNCTION: Type = Type::Ptr(false, &Type::Bool);
+
+/// The function that C receives in a parameter of this type.
+pub fn c_callback(t: Type) -> Option<&'static FnType> {
+    match t {
+        Type::Fn(f) => Some(f),
+        Type::Optional(t) => match *t {
+            Type::Fn(f) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A name that a function of C, or for C, cannot have here.
+fn reserved_in_c(name: &str) -> bool {
+    ["main", "exit", "write"].contains(&name)
+        // `modules` refuses them in the files that are not of the standard library
+        || name.starts_with("fogu_") && !name.starts_with("fogu_bytes_") && !super::stdlib::MODULES.iter().any(|m| name.starts_with(m.prefix))
+        || name.starts_with("__")
+}
+
+/// Does C have a type with the same content?
+fn in_c(t: Type) -> bool {
+    matches!(t, Type::Int | Type::Sized(_) | Type::Float | Type::F32 | Type::Char | Type::Bool | Type::Ptr(..))
 }
 
 /// `1s + 5ms`, `2 * d`, `d / 3`, `d / 500ms` (how many times, a `float`), `d < 1m`.

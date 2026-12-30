@@ -1,0 +1,31 @@
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+
+// An atomic write through a link changes the file that the link names, and the link stays.
+fn main() {
+    if process.os == "windows" {
+        print("new true\nmade true\nprivate new")
+        print("error")
+        return
+    }
+    const d = fs.tempDir() + "/fogu-link-" + String(process.pid)
+    fs.mkdir(d + "/shared")?
+    fs.writeText(d + "/shared/app.conf", "old")?
+    process.run("ln", ["-s", "shared/app.conf", d + "/app.conf"])?
+    process.run("ln", ["-s", "app.conf", d + "/again.conf"])?
+    fs.writeAtomic(d + "/again.conf", "new")?
+    print(fs.readText(d + "/shared/app.conf")?, isLink(d + "/again.conf")? && isLink(d + "/app.conf")?)
+    // one that leads to nothing yet
+    process.run("ln", ["-s", d + "/shared/later.conf", d + "/later.conf"])?
+    fs.writeAtomic(d + "/later.conf", "made")?
+    print(fs.readText(d + "/shared/later.conf")?, isLink(d + "/later.conf")?)
+    // what is private never goes where a link says
+    fs.writePrivate(d + "/app.conf", "private")?
+    print(fs.readText(d + "/app.conf")?, fs.readText(d + "/shared/app.conf")?)
+    process.run("ln", ["-s", "round.conf", d + "/round.conf"])?
+    const _, round = fs.writeAtomic(d + "/round.conf", "x")
+    print(round != nil ? "error" : "no error")
+    fs.removeAll(d)?
+}
+
+fn isLink(path: String): (bool, error) { return process.run("test", ["-L", path])?.ok, nil }

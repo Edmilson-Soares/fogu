@@ -1,0 +1,44 @@
+extern fn each(items: *int, n: usize, f: (fn(int, *mut int): int)?, data: *mut int): int
+extern fn keep(f: fn(int, *mut int): int, data: *mut int)
+extern fn fire(v: int): int
+extern fn total(): int
+extern fn small(): int
+extern fn down(n: usize): usize
+
+const prices: map<int, int> = { [3]: 7, [4]: 100 }
+let notes: list<String> = []
+
+// C calls these by their names
+extern fn price_of(item: i32, amount: int): int { return prices.get(int(item), 0) * amount }
+extern fn note(text: *u8, value: float) { unsafe { notes.push(`${String(text)} ${value}`) } }
+extern fn negated(v: i8): i8 { return -v }
+extern fn next_byte(v: u8): u8 { return u8((int(v) + 1) % 256) }
+extern fn is_odd(v: u32): bool { return v % 2 == 1 }
+extern fn half(v: float32): float32 { return v / float32(2) }
+extern fn nothing() {}
+extern fn depth(n: usize): usize { unsafe { return down(n) } }
+
+fn counted(value: int, data: *mut int): int {
+    unsafe { *data = *data + 1 }
+    return value * 2
+}
+
+fn main() {
+    let calls = 0
+    let one = 21
+    unsafe {
+        print(each(&one, 1, counted, &mut calls), calls)
+        print(each(&one, 1, nil, nil))
+        keep(counted, &mut calls)
+        print(fire(4), fire(5), calls)
+        print(total(), small(), down(500))
+    }
+    for i in 0..notes.len() { print(notes[i]) }
+    // it is a function as any other
+    print(price_of(3, 2))
+    // the task stays where C may call it
+    const t = fg inTask()
+    print(<-t)
+}
+
+fn inTask(): int { unsafe { return total() + fire(1) } }

@@ -1,0 +1,6 @@
+{
+  "title": "only exit(0) says that all went well",
+  "level": "consolidation",
+  "runs": { "fogu": { "source": "e.fg" }, "rust": { "source": "e.rs" }, "c": { "source": "e.c" } },
+  "properties": ["rust.code == c.code == 255", "fogu.code != 0"]
+}

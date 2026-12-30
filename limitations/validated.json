@@ -1,0 +1,442 @@
+{
+ "004f5cb45bb2d2240bea0dd5830357e8d56ba7b29184495d05456c41a12aec5d": {
+  "case": "memory/deep-structures",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "037c43fd168e81d9ee705f265784c75f542db2753c5f54a76c6b6a186c5f72a7": {
+  "case": "outside/full-of-connections",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "05c572ed562ba5434cbc048160d8e8858bfb4a4e623090436b636a5a0673bdd1": {
+  "case": "memory/select-in-a-long-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "06f714ccff08f168d5215f2ad91283e75e3515998fd6a28f0cb9fd2e7dc77b54": {
+  "case": "tasks/exit-code-256",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "0c7b7ae7de986d23697afe5f0376ff55fc742a58b952ff407c18c6dc3a233839": {
+  "case": "memory/deep-structures",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "0d0d734230c7f72ecc1250b95acd648dbb2aad7569fa6d2bca2e4d3619619766": {
+  "case": "values/round-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "0f5cdab7895e98f5f91dd442286b4531484f418e2034ab8d40418753c7cf6896": {
+  "case": "tasks/wait-with-free-cores",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "0ff69b7a046ff3ca45e13bab7db98790671556da51bb340f915b9c7029621d1a": {
+  "case": "values/search-start",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "10a002039c9e8bcd4d7a0769ca451ae331af69945aa07c6435b10843e75757b1": {
+  "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "10c4a133b2a5ba8445deb445cf864f757aa6e577d5b5db0f0854d3d33bf9d2cc": {
+  "case": "values/map-walk",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "14478fd45c81634938b0ced2d1d1af7ffd358caccdf0bfa37afb08a5692ea4c4": {
+  "case": "diagnostics/exit-codes-of-test",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "15ae5bd32a3ca8f6b97c474540bc188a012a7c4bee7b71f468c5203a5ed82c8f": {
+  "case": "memory/select-in-a-long-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "16541efadf4a4762128853ceed8b0e420954db938267cadedd33593d6a7689b9": {
+  "case": "values/text-and-floats",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "1833c6ab58a45d81120144a8e67473ac7da2f27de16a1b1af2945b26c7767ffa": {
+  "case": "diagnostics/fmt-loses-the-file",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "1a0cd9abfc3b8fb472e582697acf80d69ff791c3bf1a8775f8b0f231186a7a50": {
+  "case": "tasks/mutex-excludes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "1d5c5377a96dbe0b05176610ac704ef0b88061e255488ece7a8bd63bce0b125a": {
+  "case": "memory/global-error-message",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "1dc92b790c0132d900e4ff745e3fe940463db6719abfd27c0bb71f9aad795f04": {
+  "case": "diagnostics/fmt-loses-the-file",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "1fefcdb97d771b37fec79b0fadf35bcc00c8e47ab8bdf90db86c3a681af8906a": {
+  "case": "diagnostics/native-stack-overflow",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "2367f1fd166041a6067e7c3ef1dc8b01af092859175502f14eeea069c72a9475": {
+  "case": "outside/zero-bytes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "24aaeaed58fad01a366d9fd6f583df491a98e2c7300b942105e141d7fde04b02": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "277af534585359738c51230f717ae0520624185ad579afa73c1612b86a944534": {
+  "case": "values/search-start",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "28b86a732ede252ac8bc57d2dd78b9c463f3291f7c3c0117f2657f7d0e2424b6": {
+  "case": "tasks/deadlock-found",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "2a7e167e7483dc70db1a8c5b864729cc201ec0ea2c31a953851015c93df5d698": {
+  "case": "tasks/mutex-excludes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3779e2c03088d75fe3a58d7d4932b4b193f57464078b3379ff7548b0a77f81dd": {
+  "case": "values/map-walk",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "38dfaba18793d2bb9539164735cd534db874887581170f8426266e8bdb8c8935": {
+  "case": "tasks/wait-with-free-cores",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3a2d85b46ef30e4a9d0a1c9da1ec790d7365140d206b38c213c909cc2ea15c7f": {
+  "case": "outside/atomic-link",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3d7d8b150d46aef7042b47fecf48723ddadcef9c004adec4beae05d52bc09c32": {
+  "case": "diagnostics/missing-c-function",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "3e22685e62e821b2ff485bb6983b38a40cc4e3bb1f07e9b2ea9691ef42aa4cfd": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "43cbdefc8bac68e2e9c8865a83f6951b29390c06c637642c8d83956676bc9ea3": {
+  "case": "memory/select-in-a-long-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "455011d2f45ab7e31ad3a317c433ba61398330af94012a4f6267ab6a85e608e8": {
+  "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "4b0daf0ee0dc656938ea5dd11d00e56faf77829a877017582d573704fc3a53e2": {
+  "case": "diagnostics/fmt-changes-a-text",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "4bf02b2d0cb741ffc3d2a4c8ee354af7bda8787df8cac4af39633579566ccf29": {
+  "case": "tasks/abandoned-error-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "4cb4ecfb88141dd5927a6205d4fe69c85a8b3a645dc078e37657d41fa0a9e0ed": {
+  "case": "outside/cut-answer",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "4d5de478e0a6974e9da16cd7f0aa16a37655682e1bb7e263042a3f022049369f": {
+  "case": "outside/glob-silent",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "4f3f349900a6fc0e1ddbf66741a09073c300b7dd93447faddf2b8d6766720662": {
+  "case": "memory/map-with-changing-keys",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "52b52b2d57193e5baf7034c4fd592097138ce7072fb33a5c648f6dcac5e1c6a7": {
+  "case": "outside/cut-answer",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "570473b22e99e99720d548ebcd13db82a5e159fb83c43804011e7cd523577a87": {
+  "case": "values/map-model",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "5b02d049d7937dd19ec11397c31cf3ed7c050d5293edeeb2b8454bf14947cb83": {
+  "case": "tasks/channel-of-one",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "70c2080142a9a4dc5873dc91ab8b352d96e34e88ea9ff2ae813b3b0c0ec010ef": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "746245e604c9af244778dfad04c5c0562de544b14c37e2bc53b2d79a6e9a8ec4": {
+  "case": "outside/glob-silent",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "7b355b65cf78308fb55086d5d911ec5593bf6332f0cf92114c21e2ade60c555f": {
+  "case": "tasks/deadlock-found",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "821b88b41d2d3dd3cfa4637c71612f16a5936060d9a65b8e4d7fe87a77c268a5": {
+  "case": "values/sort-order",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "828ae6393106994bfdb41fc4083d19d6d95fd9d1f2cbc0981d777b39e93bcc15": {
+  "case": "values/sort-order",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "832f72fc6db133e37eaf6ae218f3d7c1c740f494b99aa9e7b7f43a34c1be90c0": {
+  "case": "outside/atomic-link",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "83b820b7d242dece46989c74dfc543f3e7a67e179f150f22c0bec03e1fe6e545": {
+  "case": "tasks/abandoned-error-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "85d19c669295c995aafb86052008f308592e5950d37fc3fd32ce4a87da8d5bce": {
+  "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "86579430727238d9a2ad87d263b60c0bd9f64d497622991b894896b6326be7b0": {
+  "case": "memory/borrow-that-is-over",
+  "date": "2026-12-30",
+  "fogu": "fogu 0.9.3"
+ },
+ "88061e0d8cf51f3b45c69154ebeb2810bfad84ad2fb9f0064531884b8ea72da6": {
+  "case": "tasks/mutex-excludes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8a15d6da100693fdc0f628775ea05fa501b279fd9bf1d14e2e46b3799f6e0490": {
+  "case": "diagnostics/same-in-every-mode",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8a1fcef4a3b95822939d1e6feb8ee694594abfe83b2749a0d5d31f3be3199d74": {
+  "case": "values/map-model",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8a47b2cd2c894cf2a83163af31fe50321dfba8905337bb7b56ccdb8187aabcf4": {
+  "case": "memory/deep-structures",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8a637165242b0ff77b0a270d208d5d81ec0177ffa8ddb4865f4ae28e71ee5109": {
+  "case": "tasks/deadlock-found",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8b5a7b94fb4279ac31e62a42fa251147d0bd7dbd7e8117a9cf4083d9a01993ef": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8c2514db8ca7a14e5ffedf5498bf4455eaae6027e63e18bdabda52f7857137e7": {
+  "case": "outside/zero-bytes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "8eaa6ff35f552f16ae74e07cb5e3e962006d26354504004bc62c9da54acff3c6": {
+  "case": "diagnostics/fmt-changes-a-text",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "903f252ce2d8aa340695cdca50c4d1181b5a701d642c4fd1e05d70b2d0c2917e": {
+  "case": "values/arithmetic",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "92cb86258bd35385e6eb804222d024657a10d4b6d4582ab783db53258719a78f": {
+  "case": "values/text-and-floats",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "93a8d5824734b83ec04b3f9bc71f0c25cbde3fa0ee83281879e2af46b02abd0a": {
+  "case": "tasks/abandoned-error-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "98c9f0f9f85bdf065abb0b011d459a94bcc0dc3197bc12aa50056f5e36044804": {
+  "case": "memory/map-with-changing-keys",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a04fed8275e9b58a941d4cd0c844ea0ffc97e4da5c36e99e4ed378b5da147d06": {
+  "case": "memory/deep-structures",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a26227674e6806c9d5aa3cef4b408468585655077400a524cf4f0180c19f881f": {
+  "case": "values/text-and-floats",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a4fb4e0580d2e225261495b0d6a18d816803fb258cedf7b3ecff7c2e566be30f": {
+  "case": "errors/lost-output",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a58d1de04520d3d52f5a690a59973b54b46558fe89eef21c86dc6efdbe04efb6": {
+  "case": "values/round-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a834a1e098eace36b1555c04bd717f294fe7102f13567267293a250983603caa": {
+  "case": "diagnostics/build-destroys-files",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "a99dae466b54bd4a8fc3184763d584069b1660dfca6abe294ec34feb723e727c": {
+  "case": "memory/map-with-changing-keys",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "ad452f6226fd8940b8e8c4514ea081f2e3bedd957648457802ac86b7dd1920d0": {
+  "case": "diagnostics/odd-input-is-an-error",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "af9bce8533bd9e0c1912a625d63906044dbb5d3201e9d42dc1655cc4aeace826": {
+  "case": "tasks/error-at-exit",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "b5be55ecc7ef32a4d4e146125edbcb17b4dd4fcd10ff0f86619bedb9fda2e208": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "b5dd67425b221d09fa2b88d7200b6cd620e37722b5a8d5afe928ad657364b5b8": {
+  "case": "memory/value-replaces-container",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "b6d9e1d80c7450da8c9f895d4b982b3a6932ad88e47e868b42088113d5770f0d": {
+  "case": "tasks/abandoned-error-once",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "b73aa6d3bb5d0063600692333cb6cc1bbe1cb7053f80b55e7caae03aafb22f4d": {
+  "case": "memory/reference-into-global",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "b8d5df240d4af35c7b9b131c63297c9c1afce4faf9af14a15d415e6aa5f2a279": {
+  "case": "tasks/error-at-exit",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "c39e164736839c7bca7a7268746b84024af717b152fcb8e3aeff9f88efa22f6f": {
+  "case": "tasks/mutex-excludes",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "c43f122891855b3af322363bac2d0792c5b1c917430fa637c9c2996667f18dce": {
+  "case": "memory/select-in-a-long-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "c6e7481278a2cb4473b4ef9ec05eed1f24e45d6d6e86ae484a163c15d05863d2": {
+  "case": "outside/full-of-connections",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "c9ba9c3fd20f29de8c7ae06e15a2aabe065a82df2999cfe370105c8cd031ee8e": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "cb5e760a242c97d08ddd86895235afad8c9051a37299dd757f07e141e0ae6a68": {
+  "case": "memory/index-changes-container",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "d2cf51232ca0ff8459e07ad09e3c77b523f66ac2ff3a22be134e9309bfc32439": {
+  "case": "tasks/deadlock-found",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "e197a1c688d684ab123b527d9f5a5893d02cedf7ff1b1a04af4584ad0ce06d68": {
+  "case": "outside/atomic-full-disk",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "e1a6ba8c12a9ad439b22b9a1e2248774a7bc2acd9a2d50d0686b4ad5752d9aef": {
+  "case": "tasks/error-replaced-in-loop",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "e734953257e19a2c7d9a7ef72db626f7a993008e8818f506157855f7e9dadc43": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "ed40119a5c16b6b50d85701bfec49a8a168eeeaf460bf70a10796b75b8e505c0": {
+  "case": "outside/atomic-full-disk",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "f5c0de5fe569be5bbc1062c80403702e1f72ccd878a2efec63b60d19efacc9bc": {
+  "case": "memory/map-with-changing-keys",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "f6c13e1e24fe48f581da948bc2ec968e2fd5c8e105cc5b2c2dc5752dcbdf00b1": {
+  "case": "tasks/exit-code-256",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "fabe6f7e201a349cacf803c59802cbdb58780b50d84b436ebe79f3f68c83b676": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "fd8164de04f082a10f0027854ed527abdad755e8a0947c6129a440a75376c7e0": {
+  "case": "values/text-and-floats",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "fe522e378fca747fa898d49f690a92d999bfae4ccaf08d5fc022bf954bff3aa5": {
+  "case": "tasks/channel-of-one",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ },
+ "ff16f238d4d974429c6b1dcd5e3c2f869f0340eb0e4905fa9064c61ae19a2ca2": {
+  "case": "errors/index-out-of-bounds",
+  "date": "2026-12-29",
+  "fogu": "fogu 0.9.2"
+ }
+}

@@ -1,0 +1,20 @@
+import * as sync from "fogu:sync"
+fn add(m: sync.Mutex, box: sync.Atomic<int>, wg: sync.WaitGroup) {
+    defer wg.done()
+    for i in 0..20000 { 
+        m.lock()
+        const v = box.get()
+        if i % 1000 == 0 { select { case <-timeout(1us): {} } }     // the others run here, also with one core
+        box.set(v + 1)
+        m.unlock()
+    }
+}
+fn main() {
+    const m = sync.Mutex()
+    const box = sync.Atomic(0)
+    const wg = sync.WaitGroup()
+    wg.add(4)
+    for i in 0..4 { fg add(m, box, wg) }
+    wg.wait()
+    print(box.get())
+}

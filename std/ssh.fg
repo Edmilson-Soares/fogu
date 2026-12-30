@@ -1,0 +1,419 @@
+// fogu:ssh - commands, copies and tunnels on another computer, with the OpenSSH client of the system (`ssh` and `sftp`):
+// its keys, its agent, `~/.ssh/config` and `known_hosts`. Nothing asks in the terminal, and a host that is not known, or
+// whose key changed, is always refused.
+
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+import * as tcp from "fogu:net/tcp"
+import { sleep, now } from "fogu:time"
+
+extern fn fogu_ssh_word(text: str)
+extern fn fogu_ssh_start(): int
+extern fn fogu_ssh_problem(): *u8
+extern fn fogu_ssh_code(): *u8
+extern fn fogu_ssh_ended(id: int): int
+extern fn fogu_ssh_log(id: int): *u8
+extern fn fogu_ssh_stop(id: int, force: int)
+
+export struct Options {
+    user: String = ""               // empty, that of the target, or what `ssh` chooses
+    port: int = 0                   // 0, that of the target, or what `ssh` chooses
+    key: String = ""                // the file of a private key, and then no other one is tried
+    knownHosts: String = ""         // empty, those of the user and of the system
+    config: String = ""             // another `~/.ssh/config`; "none", no file
+    jump: String = ""               // through this host, as "user@host:port"
+    jumpKey: String = ""            // empty, the same `key`
+    timeout: int = 10000            // milliseconds, to connect
+    program: String = "ssh"         // where the client is
+}
+
+export struct RunOptions {
+    input: String = ""              // what the command reads
+    timeout: int = 0                // milliseconds, then it is an error; 0, no limit
+}
+
+export struct Output {
+    code: int = 0
+    stdout: String = ""
+    stderr: String = ""
+
+    ok(): bool { return self.code == 0 }
+}
+
+export struct BytesOutput {
+    code: int = 0
+    stdout: bytes = bytes("")
+    stderr: bytes = bytes("")
+
+    ok(): bool { return self.code == 0 }
+}
+
+struct Place {
+    user: String = ""
+    host: String = ""
+    port: int = 0
+
+    name(): String { return self.user == "" ? String(self.host) : self.user + "@" + self.host }
+}
+
+fn wrong(what: str, value: str, why: str): error { return error("ssh: " + what + " '" + value + "' " + why, "NOT_VALID") }
+
+// The name goes in arguments, and through a jump in a line of a shell: only what a name has.
+fn checkName(what: str, name: str, more: str) {
+    if name == "" { return nil, wrong(what, name, "is empty") }
+    if name.starts_with("-") { return nil, wrong(what, name, "begins with '-', as an option") }
+    for c in name.chars() {
+        const letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9"
+        if !letter && !more.contains(c) { return nil, wrong(what, name, "has a character that is not of a name") }
+    }
+    return nil, nil
+}
+
+fn checkPort(port: int, least: int) {
+    if port < least || port > 65535 { return nil, wrong("the port", String(port), "is not between " + String(least) + " and 65535") }
+    return nil, nil
+}
+
+fn checkPath(what: str, path: str) {
+    if path == "" { return nil, wrong(what, path, "is empty") }
+    if path.starts_with("-") { return nil, wrong(what, path, "begins with '-', as an option: write ./ before it") }
+    if path.contains("\n") || path.contains("\r") { return nil, wrong(what, path, "has an end of line") }
+    return nil, nil
+}
+
+// "user@host:port", "host", "[::1]:22" or "::1".
+fn placeOf(target: str): (Place, error) {
+    let p = new Place()
+    let rest = String(target)
+    const at = rest.last_index_of("@")
+    if at >= 0 {
+        p.user = rest.slice(0, at)
+        rest = rest.slice(at + 1)
+        checkName("the user", p.user, "._-+@\\")?
+    }
+    let port = ""
+    if rest.starts_with("[") {
+        const end = rest.index_of("]")
+        if end < 0 { return nil, wrong("the target", target, "has no ']'") }
+        port = rest.slice(end + 1)
+        if port != "" && !port.starts_with(":") { return nil, wrong("the target", target, "is not user@host:port") }
+        rest = rest.slice(1, end)
+    } else if rest.split(":").len() == 2 {
+        const colon = rest.index_of(":")
+        port = rest.slice(colon)
+        rest = rest.slice(0, colon)
+    }
+    if port != "" {
+        const n, bad = parseInt(port.slice(1))
+        if bad != nil { return nil, wrong("the target", target, "has a port that is not a number") }
+        checkPort(n, 1)?
+        p.port = n
+    }
+    checkName("the host", rest, "._-:%")?
+    p.host = rest
+    return p, nil
+}
+
+// `Key=value` for `-o`: `ssh` divides the value at the spaces, and reads `%` as the start of a name of its own.
+fn setting(key: str, path: str): String {
+    const value = path.replace("%", "%%").replace("\\", "\\\\").replace("\"", "\\\"")
+    return key + "=\"" + value + "\""
+}
+
+// A text as one word of a line for the shell of the other computer, if it is one of Unix.
+export fn quote(text: str): String { return "'" + text.replace("'", "'\\''") + "'" }
+
+// One word of the line of `ProxyCommand`, for the shell of this computer. `ssh` reads `%` in it too.
+fn local(word: str): String {
+    if process.os == "windows" { return "\"" + word.replace("%", "%%").replace("\"", "\\\"") + "\"" }
+    return quote(word.replace("%", "%%"))
+}
+
+// What `ssh` said, without what it says of itself.
+fn words(log: str): String {
+    let kept: list<String> = []
+    for l in log.lines() {
+        const line = l.trim()
+        if line == "" || line.starts_with("debug") || line.starts_with("Authenticated to") || line.starts_with("Allocated port") { continue }
+        if line.starts_with("OpenSSH_") || line.starts_with("Transferred:") || line.starts_with("Bytes per second") || line.starts_with("@@@") { continue }
+        kept.push(line)
+    }
+    return kept.join("; ")
+}
+
+fn failure(where: str, log: str, otherwise: str): error {
+    // the first that is there
+    const codes = [
+        ["Host key verification failed", "HOST_KEY"], ["host key is known", "HOST_KEY"], ["IDENTIFICATION HAS CHANGED", "HOST_KEY"],
+        ["Permission denied (", "NOT_AUTHENTICATED"], ["Too many authentication failures", "NOT_AUTHENTICATED"],
+        ["Could not resolve hostname", "NAME_NOT_RESOLVED"], ["Connection refused", "CONNECTION_REFUSED"],
+        ["timed out", "TIMED_OUT"], ["Connection reset", "CONNECTION_RESET"], ["Address already in use", "ADDRESS_IN_USE"],
+        ["No route to host", "UNREACHABLE"], ["Network is unreachable", "UNREACHABLE"], ["Permission denied", "PERMISSION_DENIED"],
+        ["No such file", "NOT_FOUND"], ["not found", "NOT_FOUND"],
+    ]
+    const said = words(log)
+    for c in codes {
+        if said.contains(c[0]) {
+            const hint = c[1] == "HOST_KEY" ? " (put its key in known_hosts, after you check it)" : ""
+            return error("ssh: " + where + ": " + said + hint, c[1])
+        }
+    }
+    return error("ssh: " + where + ": " + (said == "" ? otherwise : said), "SSH")
+}
+
+// A computer that answered and accepted the user. Each command has a connection of its own: there is nothing to close.
+export struct Ssh {
+    host: String = ""
+    user: String = ""
+    port: int = 0
+    options: Options = new Options()
+    jumpName: String = ""           // of `options.jump`, checked
+    jumpPort: int = 0
+
+    // What `ssh` and `sftp` both take. The first value of an option is the one that counts, before `~/.ssh/config`.
+    settings(key: str, log: str): list<String> {
+        const o = &self.options
+        let all = ["BatchMode=yes", "StrictHostKeyChecking=yes", "NoHostAuthenticationForLocalhost=no", "PermitLocalCommand=no"]
+        all.push("LogLevel=" + log)
+        all.push("ConnectTimeout=" + String((o.timeout + 999) / 1000))
+        all.push("ServerAliveInterval=15")
+        all.push("ServerAliveCountMax=3")
+        if key != "" {
+            all.push(setting("IdentityFile", key))
+            all.push("IdentitiesOnly=yes")
+        }
+        if o.knownHosts != "" { all.push(setting("UserKnownHostsFile", o.knownHosts)) }
+        return all
+    }
+
+    // The arguments before the name of the host.
+    arguments(log: str, portName: str): list<String> {
+        const o = &self.options
+        let all: list<String> = []
+        if o.config != "" { all.push("-F"); all.push(String(o.config)) }
+        for s in self.settings(o.key, log) { all.push("-o"); all.push(String(s)) }
+        if self.port != 0 { all.push(String(portName)); all.push(String(self.port)) }
+        if self.jumpName != "" {
+            // `ProxyJump` would not give the key nor the known hosts to the first `ssh`
+            let line: list<String> = [String(o.program)]
+            if o.config != "" { line.push("-F"); line.push(String(o.config)) }
+            for s in self.settings(o.jumpKey == "" ? o.key : o.jumpKey, "ERROR") { line.push("-o"); line.push(String(s)) }
+            if self.jumpPort != 0 { line.push("-p"); line.push(String(self.jumpPort)) }
+            let command = ""
+            for w in line { command += local(w) + " " }
+            all.push("-o")
+            all.push("ProxyCommand=" + command + "-W \"[%h]:%p\" -- " + local(self.jumpName))
+        }
+        return all
+    }
+
+    name(): String { return self.user == "" ? String(self.host) : self.user + "@" + self.host }
+
+    prepared(command: str, options: &RunOptions): (process.Command, error) {
+        // without a command, `ssh` opens a session for a terminal
+        if command.trim() == "" { return nil, wrong("the command", command, "is empty") }
+        let all = self.arguments("ERROR", "-p")
+        for s in ["ClearAllForwardings=yes", "RemoteCommand=none", "RequestTTY=no"] { all.push("-o"); all.push(String(s)) }
+        // an old `ssh`, and some shells, would read a command that begins with '-' as options of theirs
+        for s in ["--", self.name(), (command.starts_with("-") ? " " : "") + command] { all.push(String(s)) }
+        let c = new process.Command(String(self.options.program), all)
+        c.input = String(options.input)
+        c.timeout = options.timeout
+        return c, nil
+    }
+
+    // Runs a line in the shell of the other computer, and keeps what it writes; the other tasks go on. A code that is not
+    // 0 is not an error, except 255: `ssh` uses it to say that it is the connection that failed. In a text, what is not
+    // UTF-8 becomes U+FFFD: `runBytes` keeps it.
+    run(command: str, options: RunOptions = new RunOptions()): (Output, error) {
+        const r = self.runBytes(command, options)?
+        let out = new Output()
+        out.code = r.code
+        out.stdout = r.stdout.text()
+        out.stderr = r.stderr.text()
+        return out, nil
+    }
+
+    // The same, for an output that may not be text.
+    runBytes(command: str, options: RunOptions = new RunOptions()): (BytesOutput, error) {
+        const c = self.prepared(command, &options)?
+        const r = c.runBytes()?
+        if r.timedOut { return nil, error("ssh: " + self.name() + ": the command did not end in " + String(options.timeout) + " ms", "TIMED_OUT") }
+        if r.code == 255 { return nil, failure(self.name(), r.stderr.text(), "the connection failed (code 255)") }
+        let out = new BytesOutput()
+        out.code = r.code
+        out.stdout = r.stdout.clone()
+        out.stderr = r.stderr.clone()
+        return out, nil
+    }
+
+    // Copies a file, or a folder with what it has, to the other computer. As with `cp -r`, if the destination is a folder
+    // that exists it goes inside, with its name.
+    upload(from: str, to: str) {
+        checkPath("the path", from)?
+        checkPath("the path", to)?
+        if !fs.exists(from) { return nil, error("ssh: " + from + ": no such file or folder", "NOT_FOUND") }
+        self.copy("put", from, onDisk(from), to)?
+        return nil, nil
+    }
+
+    // The same, from the other computer.
+    download(from: str, to: str) {
+        checkPath("the path", from)?
+        checkPath("the path", to)?
+        self.copy("get", from, String(from), onDisk(to))?
+        return nil, nil
+    }
+
+    copy(verb: str, shown: str, from: str, to: str) {
+        let all = self.arguments("ERROR", "-P")
+        if self.options.program != "ssh" { all.push("-S"); all.push(String(self.options.program)) }
+        const host = self.host.contains(":") ? "[" + self.host + "]" : String(self.host)
+        const name = self.user == "" ? host : self.user + "@" + host
+        for s in ["-q", "-b", "-", "--", name] { all.push(String(s)) }
+        let c = new process.Command("sftp", all)
+        c.input = String(verb) + " -r " + word(from) + " " + word(to) + "\n"
+        const r = c.run()?
+        if r.code != 0 { return nil, failure(self.name() + ": " + verb + " " + shown, r.stderr, "sftp ended with the code " + String(r.code)) }
+        return nil, nil
+    }
+
+    // This port here leads to `host:hostPort`, as the other computer sees it. Port 0 is any free one: `port` says which.
+    // It listens on 127.0.0.1, or on `bind`; "*" is every address of this computer.
+    forward(port: int, host: str, hostPort: int, bind: str = "127.0.0.1"): (Tunnel, error) {
+        let own = port
+        if own == 0 {
+            // `ssh` cannot choose it. If another program takes it before `ssh`, that is an error
+            const free = tcp.server((bind == "*" ? "" : bracketed(bind)) + ":0")?
+            const address = free.addr()
+            free.close()
+            own = parseInt(address.slice(address.last_index_of(":") + 1))?
+        }
+        return self.tunnel("-L", own, host, hostPort, bind)?, nil
+    }
+
+    // The other way: this port of the other computer leads to `host:hostPort`, as this one sees it. Port 0 is any free one.
+    // Its server listens only on its own 127.0.0.1, unless it is configured (`GatewayPorts`) to obey `bind`.
+    reverse(port: int, host: str, hostPort: int, bind: str = "127.0.0.1"): (Tunnel, error) {
+        return self.tunnel("-R", port, host, hostPort, bind)?, nil
+    }
+
+    tunnel(kind: str, port: int, host: str, hostPort: int, bind: str): (Tunnel, error) {
+        checkPort(port, 0)?
+        checkPort(hostPort, 1)?
+        checkName("the host", host, "._-:%")?
+        if bind != "*" { checkName("the address", bind, "._-:%")? }
+        const way = bracketed(bind) + ":" + String(port) + ":" + bracketed(host) + ":" + String(hostPort)
+        const where = self.name() + ": " + kind + " " + way
+        // what it does is only in its messages of debug; a connection that others share would go on after this program
+        let all = self.arguments("DEBUG1", "-p")
+        for s in ["ExitOnForwardFailure=yes", "ControlMaster=no", "ControlPath=none", "RemoteCommand=none"] { all.push("-o"); all.push(String(s)) }
+        for s in ["-N", "-T", String(kind), way, "--", self.name()] { all.push(String(s)) }
+        let t = new Tunnel()
+        t.port = port
+        t.target = bracketed(host) + ":" + String(hostPort)
+        unsafe {
+            fogu_ssh_word(self.options.program)
+            for a in all { fogu_ssh_word(a) }
+            t.id = fogu_ssh_start()
+            if t.id == 0 { return nil, error("ssh: " + String(fogu_ssh_problem()), String(fogu_ssh_code())) }
+        }
+        const end = now() + self.options.timeout + 5000
+        while true {
+            const ended = t.state()
+            const log = t.log()
+            if ended == 2 || (ended == 1 && now() >= end) {
+                return nil, failure(where, log, "ssh ended")
+            }
+            if ended == 0 {
+                if kind == "-L" {
+                    // "Local forwarding listening on" comes before it tries the port, which may be of another program
+                    if log.contains("[port listener]") { return t, nil }
+                } else if port != 0 {
+                    if log.contains("remote forward success for") { return t, nil }
+                } else {
+                    const at = log.index_of("Allocated port ")
+                    const rest = at < 0 ? "" : log.slice(at + 15)
+                    const space = rest.index_of(" ")
+                    if space > 0 {
+                        t.port = parseInt(rest.slice(0, space))?
+                        return t, nil
+                    }
+                }
+                if now() >= end {
+                    t.close()
+                    return nil, error("ssh: " + where + ": there is no tunnel after " + String(self.options.timeout + 5000) + " ms", "TIMED_OUT")
+                }
+            }
+            sleep(10)
+        }
+        return nil, error("ssh: unreachable")
+    }
+}
+
+// Both ends of it close with `close`, or when this program ends, however it ends. Leaving the variable does not close it.
+export struct Tunnel {
+    id: int = 0
+    port: int = 0                   // where it listens
+    target: String = ""             // where it leads
+
+    state(): int { unsafe { return fogu_ssh_ended(self.id) } }
+    log(): String {
+        unsafe { return String(fogu_ssh_log(self.id)) }
+    }
+    // False after `close`, and also if the connection was lost: it does not connect again by itself.
+    isOpen(): bool { return self.state() == 0 }
+    // When it returns, the port is free.
+    close() {
+        unsafe { fogu_ssh_stop(self.id, 0) }
+        const end = now() + 3000
+        while self.state() == 0 {
+            if now() >= end { unsafe { fogu_ssh_stop(self.id, 1) } }
+            sleep(5)
+        }
+    }
+}
+
+fn bracketed(host: str): String { return host.contains(":") ? "[" + host + "]" : String(host) }
+
+fn onDisk(path: str): String { return process.os == "windows" ? path.replace("\\", "/") : String(path) }
+
+// A path as one word of a line of `sftp`: inside quotes, `*`, `?` and `[` are only characters.
+fn word(path: str): String {
+    let out = "\""
+    for c in path.chars() {
+        if c == "\\" || c == "\"" { out += "\\" }
+        out += c
+    }
+    return out + "\""
+}
+
+// Connects once, to know that the host, the key and the user are good. The target is "user@host:port"; what is in the
+// options counts more. A password is not possible: use a key.
+export fn connect(target: str, options: Options = new Options()): (Ssh, error) {
+    const p = placeOf(target)?
+    let s = new Ssh()
+    s.host = String(p.host)
+    s.user = options.user == "" ? String(p.user) : String(options.user)
+    if s.user != "" { checkName("the user", s.user, "._-+@\\")? }
+    s.port = options.port == 0 ? p.port : options.port
+    checkPort(s.port, 0)?
+    if options.timeout < 1 { return nil, wrong("the timeout", String(options.timeout), "is not positive") }
+    if options.jump != "" {
+        const j = placeOf(options.jump)?
+        s.jumpName = j.name()
+        s.jumpPort = j.port
+    }
+    for path in [String(options.key), String(options.jumpKey), String(options.knownHosts), String(options.config)] {
+        if path == "" || path == "none" { continue }
+        checkPath("the file", path)?
+        if !path.starts_with("~") && !fs.exists(path) { return nil, error("ssh: " + path + ": no such file", "NOT_FOUND") }
+    }
+    checkPath("the program", options.program)?
+    s.options = options
+    let limit = new RunOptions()
+    limit.timeout = s.options.timeout + 5000
+    const r = s.runBytes("exit 0", limit)?
+    if r.code != 0 { return nil, failure(s.name(), r.stderr.text(), "the shell of the host ended with the code " + String(r.code)) }
+    return s, nil
+}

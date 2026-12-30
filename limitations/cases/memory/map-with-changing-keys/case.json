@@ -1,0 +1,28 @@
+{
+  "title": "a map whose keys come and go does not grow",
+  "level": "consolidation",
+  "runs": {
+    "short": {
+      "source": "keys.fg",
+      "args": [
+        "1000"
+      ]
+    },
+    "long": {
+      "source": "keys.fg",
+      "args": [
+        "1000000"
+      ]
+    },
+    "rust": {
+      "source": "keys.rs",
+      "args": [
+        "1000000"
+      ]
+    }
+  },
+  "properties": [
+    "short.out == long.out == rust.out == '100\\n'",
+    "long.peak < short.peak + 8 * MB"
+  ]
+}

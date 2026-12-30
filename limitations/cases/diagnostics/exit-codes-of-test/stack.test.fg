@@ -1,0 +1,3 @@
+import { test } from "fogu:test"
+fn deep(n: int): int { return deep(n + 1) + 1 }
+test("stack", () => { print(deep(0)) })

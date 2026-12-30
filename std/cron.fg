@@ -1,0 +1,384 @@
+// fogu:cron - functions that run from time to time, or at the dates of a cron expression. They run when the
+// program calls `tick()`, one after the other: a job never overlaps itself, and one that is late skips the runs
+// that it missed. All in Fogu, with the jobs in lists of this module, as in fogu:events.
+
+import * as time from "fogu:time"
+
+// What a cron expression accepts: one bit for each number.
+struct Dates {
+    minutes: int = 0
+    hours: int = 0
+    days: int = 0
+    months: int = 0
+    weekdays: int = 0
+    // with both of them written, a day is enough with one
+    either: bool = false
+}
+
+// One job in each position.
+let ids: list<int> = []                 // 0: removed, the place waits to be packed
+let names: list<String> = []
+let calls: list<fn()> = []
+let intervals: list<int> = []           // in ms; 0, it follows a cron expression
+let masks: list<int> = []               // 6 for each job: the fields of its `Dates`
+let nexts: list<int> = []               // in ms: of the clock that never goes back for an interval, or of the date
+let counts: list<int> = []
+let stopped: list<bool> = []
+
+let lastJob = 0
+let removed = 0
+let ticking = false
+let suspended = false
+// Nothing is due before these: a `tick` with nothing to do only compares them.
+const LATE = 9223372036854775807
+let soonest = LATE
+let soonestDate = LATE
+
+fn nothing() { }
+fn elapsed(): int { return int(time.monotonic() * 1000.0) }
+
+// ---- the expression ----
+
+const MONTHS = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+const WEEKDAYS = "SUNMONTUEWEDTHUFRISAT"
+
+fn macro(text: str): String {
+    if text == "@yearly" || text == "@annually" { return "0 0 1 1 *" }
+    if text == "@monthly" { return "0 0 1 * *" }
+    if text == "@weekly" { return "0 0 * * 0" }
+    if text == "@daily" || text == "@midnight" { return "0 0 * * *" }
+    if text == "@hourly" { return "0 * * * *" }
+    return String(text)
+}
+
+// -1 if it is not a number, or a name of `known`.
+fn number(text: str, known: str, first: int): int {
+    if known != "" && text.len() == 3 {
+        const at = known.index_of(text.upper())
+        if at >= 0 && at % 3 == 0 { return at / 3 + first }
+    }
+    if text == "" || text.len() > 4 { return -1 }
+    let n = 0
+    for c in text.chars() {
+        const digit = "0123456789".index_of(c)
+        if digit < 0 { return -1 }
+        n = n * 10 + digit
+    }
+    return n
+}
+
+// The bits of a list of `*`, `n`, `a-b`, each one with or without `/step`.
+fn bits(field: str, what: str, low: int, high: int, known: str): (int, error) {
+    let all = 0
+    for part in field.split(",") {
+        const sides = part.split("/")
+        const range = sides[0].split("-")
+        let from = low
+        let to = high
+        let step = 1
+        if sides[0] != "*" {
+            from = number(range[0], known, low)
+            to = range.len() == 2 ? number(range[1], known, low) : from
+            if range.len() > 2 { from = -1 }
+            // `5/15`: from 5 on
+            if sides.len() == 2 && range.len() == 1 { to = high }
+        }
+        if sides.len() == 2 { step = number(sides[1], "", 0) }
+        if sides.len() > 2 || step < 1 || from < low || to > high || from > to {
+            return 0, error("cron: '" + part + "' is not valid for the " + what + " (" + str(low) + " to " + str(high) + ")")
+        }
+        let n = from
+        while n <= to {
+            all = all | (1 << n)
+            n += step
+        }
+    }
+    return all, nil
+}
+
+fn read(expression: str): (Dates, error) {
+    let fields: list<String> = []
+    for f in macro(expression.trim()).split(" ") { if f != "" { fields.push(String(f)) } }
+    if fields.len() != 5 {
+        return nil, error("cron: '" + expression + "' does not have 5 fields: minute, hour, day of the month, month and weekday")
+    }
+    let d = new Dates()
+    d.minutes = bits(fields[0], "minute", 0, 59, "")?
+    d.hours = bits(fields[1], "hour", 0, 23, "")?
+    d.days = bits(fields[2], "day of the month", 1, 31, "")?
+    d.months = bits(fields[3], "month", 1, 12, MONTHS)?
+    d.weekdays = bits(fields[4], "weekday", 0, 7, WEEKDAYS)?
+    // Sunday is 0 and 7
+    if d.weekdays & 128 != 0 { d.weekdays = d.weekdays | 1 }
+    d.either = !fields[2].starts_with("*") && !fields[4].starts_with("*")
+    return d, nil
+}
+
+fn has(set: int, n: int): bool { return (set >> n) & 1 != 0 }
+
+// The first minute after `ms` that is one of the dates; `LATE` if there is none.
+fn after(d: &Dates, ms: int): int {
+    const minute = ms - (ms % 60000 + 60000) % 60000 + 60000
+    let from = time.at(minute)
+    let day = from.startOfDay()
+    let start = from.hour * 60 + from.minute
+    // 29 February may be 8 years away
+    for _ in 0..366 * 9 {
+        const inMonth = has(d.days, day.day)
+        const inWeek = has(d.weekdays, day.weekday)
+        if has(d.months, day.month) && (d.either ? inMonth || inWeek : inMonth && inWeek) {
+            for m in start..1440 {
+                if has(d.hours, m / 60) && has(d.minutes, m % 60) { return day.ms + m * time.MINUTE }
+            }
+        }
+        start = 0
+        day = day.add(time.DAY)
+    }
+    return LATE
+}
+
+// The first instant after `ms` that the expression gives, in UTC: next("0 3 * * *", time.now()).
+export fn next(expression: str, ms: int): (int, error) {
+    const d = read(expression)?
+    const at = after(&d, ms)
+    if at == LATE { return 0, error("cron: '" + expression + "' is a date that does not exist") }
+    return at, nil
+}
+
+// ---- the jobs ----
+
+fn datesOf(at: int): Dates {
+    let d = new Dates()
+    d.minutes = masks[at * 6]
+    d.hours = masks[at * 6 + 1]
+    d.days = masks[at * 6 + 2]
+    d.months = masks[at * 6 + 3]
+    d.weekdays = masks[at * 6 + 4]
+    d.either = masks[at * 6 + 5] != 0
+    return d
+}
+
+fn wait(at: int) {
+    if intervals[at] > 0 {
+        nexts[at] = elapsed() + intervals[at]
+    } else {
+        nexts[at] = after(&datesOf(at), time.now())
+    }
+    note(at)
+}
+
+fn note(at: int) {
+    if ids[at] == 0 || stopped[at] { return }
+    if intervals[at] > 0 {
+        if nexts[at] < soonest { soonest = nexts[at] }
+    } else if nexts[at] < soonestDate { soonestDate = nexts[at] }
+}
+
+fn add(name: String, interval: int, when: Dates, call: fn()): Job {
+    lastJob += 1
+    ids.push(lastJob)
+    names.push(name)
+    calls.push(call)
+    intervals.push(interval)
+    masks.push(when.minutes)
+    masks.push(when.hours)
+    masks.push(when.days)
+    masks.push(when.months)
+    masks.push(when.weekdays)
+    masks.push(when.either ? 1 : 0)
+    nexts.push(0)
+    counts.push(0)
+    stopped.push(false)
+    wait(ids.len() - 1)
+    return new Job(lastJob)
+}
+
+fn drop(at: int) {
+    ids[at] = 0
+    names[at] = ""
+    calls[at] = nothing
+    removed += 1
+}
+
+// Not while a `tick` walks the lists.
+fn pack() {
+    if ticking || removed == 0 { return }
+    let to = 0
+    for from in 0..ids.len() {
+        if ids[from] == 0 { continue }
+        if to != from {
+            ids[to] = ids[from]
+            names[to] = String(names[from])
+            calls[to] = calls[from]
+            intervals[to] = intervals[from]
+            for k in 0..6 { masks[to * 6 + k] = masks[from * 6 + k] }
+            nexts[to] = nexts[from]
+            counts[to] = counts[from]
+            stopped[to] = stopped[from]
+        }
+        to += 1
+    }
+    while ids.len() > to {
+        ids.pop()
+        names.pop()
+        calls.pop()
+        intervals.pop()
+        for _ in 0..6 { masks.pop() }
+        nexts.pop()
+        counts.pop()
+        stopped.pop()
+    }
+    removed = 0
+}
+
+fn place(id: int): int {
+    for at in 0..ids.len() { if ids[at] == id { return at } }
+    return -1
+}
+
+// A job, by its number: a copy is the same job. After `remove`, nothing here does anything.
+export struct Job {
+    id: int = 0
+
+    new(id: int) { self.id = id }
+
+    // `every(500 ms)` or the expression.
+    name(): String {
+        const at = place(self.id)
+        return at < 0 ? "" : String(names[at])
+    }
+    // How many times it ran.
+    runs(): int {
+        const at = place(self.id)
+        return at < 0 ? 0 : counts[at]
+    }
+    // False while it, or all of them, are stopped.
+    running(): bool {
+        const at = place(self.id)
+        return at >= 0 && !stopped[at] && !suspended
+    }
+    removed(): bool { return place(self.id) < 0 }
+
+    // It stays in the list and does not run.
+    stop() {
+        const at = place(self.id)
+        if at >= 0 { stopped[at] = true }
+    }
+    // It runs again, and waits from now. One that is running goes on as it was.
+    start() {
+        const at = place(self.id)
+        if at < 0 || !stopped[at] { return }
+        stopped[at] = false
+        wait(at)
+    }
+    // It waits from now.
+    restart() {
+        const at = place(self.id)
+        if at < 0 { return }
+        stopped[at] = false
+        wait(at)
+    }
+    // The same, with `runs()` at 0.
+    reset() {
+        self.restart()
+        const at = place(self.id)
+        if at >= 0 { counts[at] = 0 }
+    }
+    // False if it was already out.
+    remove(): bool {
+        const at = place(self.id)
+        if at < 0 { return false }
+        drop(at)
+        pack()
+        return true
+    }
+}
+
+// Runs `call` each `ms` milliseconds. The time is that of a clock which nobody changes.
+export fn every(ms: int, call: fn()): (Job, error) {
+    if ms < 1 { return nil, error("cron: an interval has at least 1 millisecond") }
+    return add("every(" + str(ms) + " ms)", ms, new Dates(), call), nil
+}
+
+// Runs `call` at the dates of the expression, in UTC: schedule("*/5 * * * *", f).
+export fn schedule(expression: str, call: fn()): (Job, error) {
+    next(expression, time.now())?
+    return add(String(expression), 0, read(expression)?, call), nil
+}
+
+// Runs the jobs whose time has come, and returns when they end; how many ran. A `tick` inside a job, or in
+// another task while a job waits, runs none.
+export fn tick(): int {
+    if suspended || ticking { return 0 }
+    const now = elapsed()
+    const date = time.now()
+    if now < soonest && date < soonestDate { return 0 }
+    ticking = true
+    let ran = 0
+    // what a job adds is after `end`
+    const end = ids.len()
+    for at in 0..end {
+        const isInterval = intervals[at] > 0
+        if ids[at] == 0 || stopped[at] || suspended || nexts[at] > (isInterval ? now : date) { continue }
+        // before it runs, because it may stop or start itself again
+        if isInterval {
+            nexts[at] += ((now - nexts[at]) / intervals[at] + 1) * intervals[at]
+        } else {
+            nexts[at] = after(&datesOf(at), date)
+        }
+        counts[at] += 1
+        ran += 1
+        const call = calls[at]
+        call()
+    }
+    ticking = false
+    pack()
+    soonest = LATE
+    soonestDate = LATE
+    const passed = elapsed()
+    const today = time.now()
+    for at in 0..ids.len() {
+        // one that took long does not leave a queue of runs behind
+        if intervals[at] > 0 && nexts[at] <= passed { nexts[at] += ((passed - nexts[at]) / intervals[at] + 1) * intervals[at] }
+        if intervals[at] == 0 && nexts[at] <= today { nexts[at] = after(&datesOf(at), today) }
+        note(at)
+    }
+    return ran
+}
+
+// The names of the jobs.
+export fn list(): list<String> {
+    let all: list<String> = []
+    for at in 0..ids.len() { if ids[at] != 0 { all.push(String(names[at])) } }
+    return all
+}
+
+// Takes out all the jobs.
+export fn clear() {
+    for at in 0..ids.len() { if ids[at] != 0 { drop(at) } }
+    pack()
+}
+
+// `tick` runs nothing until `start`. The jobs stay.
+export fn stop() { suspended = true }
+
+// Each job waits from now: what was missed in between does not run.
+export fn start() {
+    if !suspended { return }
+    restart()
+}
+export fn restart() {
+    suspended = false
+    for at in 0..ids.len() { if ids[at] != 0 && !stopped[at] { wait(at) } }
+}
+
+// All the jobs as if they had just been added.
+export fn reset() {
+    for at in 0..ids.len() {
+        stopped[at] = false
+        counts[at] = 0
+    }
+    restart()
+}
+
+export fn running(): bool { return !suspended }

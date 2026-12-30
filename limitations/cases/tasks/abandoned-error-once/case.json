@@ -1,0 +1,13 @@
+{
+  "title": "each error of an abandoned task is written once",
+  "level": "blocker",
+  "repeat": 5,
+  "runs": {
+    "one": { "source": "a.fg", "env": { "FOGU_CORES": "1" } },
+    "four": { "source": "a.fg", "env": { "FOGU_CORES": "4" } }
+  },
+  "properties": [
+    "len(one.err.splitlines()) == 1000 and len(set(one.err.splitlines())) == 1000",
+    "len(four.err.splitlines()) == 1000 and set(four.err.splitlines()) == set(one.err.splitlines())"
+  ]
+}

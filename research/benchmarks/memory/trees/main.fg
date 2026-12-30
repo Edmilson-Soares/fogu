@@ -1,0 +1,31 @@
+struct Node {
+    left: Node?
+    right: Node?
+
+    fn count(): int {
+        let t = 1
+        const l = &self.left
+        if l != nil { t += l.count() }
+        const r = &self.right
+        if r != nil { t += r.count() }
+        return t
+    }
+}
+
+fn make(depth: int): Node {
+    let n = new Node()
+    if depth > 0 {
+        n.left = make(depth - 1)
+        n.right = make(depth - 1)
+    }
+    return n
+}
+
+fn main() {
+    let t = 0
+    for i in 0..40 {
+        const n = make(16)
+        t += n.count()
+    }
+    print(t)
+}

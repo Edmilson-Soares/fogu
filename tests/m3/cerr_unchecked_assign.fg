@@ -1,0 +1,11 @@
+fn check(n: int): error {
+    if n > 0 { return error(`bad ${n}`) }
+    return nil
+}
+// an error that enters a name by assignment is not tracked: `bad 1` is replaced unread
+fn main() {
+    let e: error = nil
+    e = check(1)
+    e = check(2)
+    print(e)
+}

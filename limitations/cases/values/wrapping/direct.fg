@@ -1,0 +1,5 @@
+fn main() {
+    let h: u64 = 14695981039346656037
+    for b in bytes("a") { h = (h ^ u64(b)) * 1099511628211 }
+    print(h)
+}

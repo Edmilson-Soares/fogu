@@ -68,11 +68,11 @@ Requested: `ssh`, `tls`, `password`, `oidc`, `jwt` and others. The API follows t
 | `fogu:tls` | client and server over `fogu:net`, with the certificates of the system | `fogu:net` with bytes, a library |
 | `fogu:http` with HTTPS, `fogu:websocket` | like the equivalent `fogu:*` | `fogu:tls` |
 | `fogu:oidc` | OpenID Connect client: discovery, code flow with PKCE, verification of the ID token | HTTPS, `fogu:jwt` with public keys |
-| `fogu:ssh` | commands, files (SFTP) and tunnels, with keys and `known_hosts` | `fogu:net` with bytes, a library |
+| `fogu:ssh` | commands, files (SFTP) and tunnels, with keys and `known_hosts` | **done** in 0.9.3, experimental, over the OpenSSH client of the system (`docs/STDLIB.md`) |
 
 - Protocols and public-key algorithms are not written here: they come from audited libraries.
 - These libraries link native code in the way that `link` already does for projects (`docs/PACKAGES.md`).
-- A value of bytes is needed before `fogu:tls` and `fogu:ssh`: today the data of `fogu:net` is text.
+- A value of bytes is needed before `fogu:tls`: today the data of `fogu:net` is text.
 
 ### The libraries are a set
 
@@ -131,7 +131,7 @@ Request: tasks on several cores (M:N), in the style of Fogu 0.8 and efficient fo
 
 Sockets and `fogu:http` on every core are **done** too.
 
-Files, names and programs without stopping a core are **done** (`runtime/worker.rs`): the calls that stop a thread are made by others, which start when they are needed. What uses files and programs still stays on the first core. Task results are also **done**: `const t = fg f()` and `<-t` (`M4.md`, with the reasons in `TASK_RESULTS.md`). After them come cancellation and groups of tasks, each with its own document first.
+Files, names and programs without stopping a core are **done** (`runtime/worker.rs`): the calls that stop a thread are made by others, which start when they are needed. What uses files and programs still stays on the first core. Task results are also **done**: `const t = fg f()` and `<-t` (`M4.md`, with the reasons in `TASK_RESULTS.md`). Cancellation is `sync.Cancel`, and groups of tasks are `sync.group`, experimental in 0.9.3 (`STRUCTURED.md`).
 
 Missing, in this order: an option in the program or in `fogu.json`; deciding whether several cores become the default, which changes the order of what tasks print.
 
@@ -160,6 +160,7 @@ To measure before the design is closed:
 |---|---|
 | Windows x86 (32-bit) and arm64 | x86_64 is done (fibers, MinGW-w64 or clang to link); the others need an LLVM and a machine to test them |
 | Linux armv7 and armv6 | programs **done** (`--target linux-armv7`, `linux-armv6`), tested with QEMU; not yet on a real Raspberry Pi. `fogu` itself needs a 32-bit LLVM |
+| WebAssembly | programs **done**, experimental (`--target wasm32-wasi`), without tasks, network, other programs and signals: `docs/WASM.md` says what tasks need |
 
 ## Open decisions
 

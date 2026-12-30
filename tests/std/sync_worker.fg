@@ -47,6 +47,13 @@ fn slower(n: int): int {
     return n
 }
 
+// says that it began, and ends when it is let go
+fn held(gate: sync.Atomic<int>, n: int): int {
+    gate.set(1)
+    while gate.get() != 2 { time.sleep(1ms) }
+    return n
+}
+
 fn main() {
     const w = sync.Worker(work)
     print(w.call(10)?, w.call(100)?, w.closed, w.queued)
@@ -108,24 +115,26 @@ fn main() {
     for a in all8.sort() { print(a) }
 
     // closed: the call that runs ends, those that wait and the next ones get an error
-    const z = sync.Worker(slower)
+    const gate = sync.Atomic(0)
+    const z = sync.Worker(held)
     const first = fg fn() {
-        const v, err = z.call(41)
+        const v, err = z.call(gate, 41)
         if err { return -1 }
         return v
     }()
-    time.sleep(50ms)
+    while gate.get() != 1 { time.sleep(1ms) }
     const second = fg fn() {
-        const _, err = z.call(42)
+        const _, err = z.call(gate, 42)
         if err { return String(err.code) }
         return String("")
     }()
-    time.sleep(50ms)
+    while z.queued != 1 { time.sleep(1ms) }
     print(z.queued)
     z.close()
     z.close()
+    gate.set(2)
     print(<-first, <-second, z.closed)
-    const _, late = z.call(1)
+    const _, late = z.call(gate, 1)
     print(late)
 
     // several workers in a list

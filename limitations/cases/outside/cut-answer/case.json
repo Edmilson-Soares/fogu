@@ -1,0 +1,6 @@
+{
+  "title": "an answer that ends too early is an error, not a short body",
+  "level": "blocker",
+  "runs": { "fogu": { "source": "c.fg", "shell": "exec python3 \"$CASE/server.py\" \"$EXE\"" } },
+  "properties": ["fogu.code == 0", "fogu.out == 'whole abc\\nlength error\\nchunk error\\nchunks error\\nreset error\\n'"]
+}

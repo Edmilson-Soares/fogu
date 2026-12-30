@@ -1,0 +1,27 @@
+{
+  "title": "a borrow that is over does not refuse what comes after it",
+  "level": "consolidation",
+  "runs": {
+    "argument": {
+      "source": "argument.fg",
+      "compile": true
+    },
+    "branch": {
+      "source": "branch.fg",
+      "compile": true
+    },
+    "condition": {
+      "source": "condition.fg",
+      "compile": true
+    },
+    "rust": {
+      "source": "over.rs"
+    }
+  },
+  "properties": [
+    "rust.out == '3\\n3\\n3\\n'",
+    "argument.code == 0",
+    "branch.code == 0",
+    "condition.code == 0"
+  ]
+}

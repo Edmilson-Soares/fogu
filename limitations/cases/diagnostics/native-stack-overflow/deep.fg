@@ -1,0 +1,5 @@
+fn deep(n: int): int { return n == -1 ? 0 : deep(n + 1) + n % 7 * deep(n + 2) }
+fn main() {
+    print("before")
+    print(deep(0))
+}

@@ -1,0 +1,11 @@
+struct In {
+    text: String = ""
+    n: int = 0
+}
+struct Out {
+    a: String = ""
+    b: String = ""
+    inner: In = new In()
+    l: list<String> = []
+}
+fn main() { let o = new Out() const r = &mut o.inner print(o.inner.n) r.n = 1 }

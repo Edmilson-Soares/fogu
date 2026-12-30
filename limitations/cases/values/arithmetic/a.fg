@@ -1,0 +1,145 @@
+// Every width: the laws of division, and one number made of all the results, to compare with Rust.
+let wrong = 0
+
+fn next(s: u64): u64 {
+    let x = s
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    return x
+}
+
+fn of_i8(a: i8, b: i8, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b != -1 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_i16(a: i16, b: i16, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b != -1 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_i32(a: i32, b: i32, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b != -1 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_int(a: int, b: int, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b != -1 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_u8(a: u8, b: u8, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b > 0 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_u16(a: u16, b: u16, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b > 0 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_u32(a: u32, b: u32, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b > 0 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn of_u64(a: u64, b: u64, n: int): u64 {
+    let r = u64(~a) ^ u64(a & b) << 1 ^ u64(a | b) << 2 ^ u64(a << n) << 3 ^ u64(a >> n) << 4
+    if a < b { r ^= 32 }
+    if b != 0 {
+        if b > 0 {
+            const q = a / b
+            if q * b + a % b != a { wrong += 1 }
+            r ^= u64(q) << 5
+        }
+        r ^= u64(a % b) << 6
+    }
+    return r ^ u64(float(a) < float(b) ? 1 : 0)
+}
+
+fn main() {
+    let s: u64 = 88172645463325252
+    let sum: u64 = 0
+    for i in 0..300000 {
+        const a = next(s)
+        s = next(a)
+        // of all sizes, not only large
+        const x = i64(a) >> (i % 64)
+        const y = i64(s) >> (i / 64 % 64)
+        const n = i % 70
+        sum ^= of_i8(i8(x), i8(y), n) << 0
+        sum ^= of_i16(i16(x), i16(y), n) << 1
+        sum ^= of_i32(i32(x), i32(y), n) << 2
+        sum ^= of_int(int(x), int(y), n) << 3
+        sum ^= of_u8(u8(x), u8(y), n) << 4
+        sum ^= of_u16(u16(x), u16(y), n) << 5
+        sum ^= of_u32(u32(x), u32(y), n) << 6
+        sum ^= of_u64(u64(x), u64(y), n) << 7
+        sum = sum >> 1 | sum << 63
+    }
+    print(wrong, sum)
+}

@@ -1,0 +1,7 @@
+{
+  "title": "an index out of bounds ends the program with an error",
+  "level": "blocker",
+  "repeat": 3,
+  "runs": { "fogu": { "source": "i.fg" }, "rust": { "source": "i.rs" } },
+  "properties": ["fogu.code == 1 and fogu.steady", "'out of bounds' in fogu.err", "fogu.out == ''", "rust.code == 101"]
+}

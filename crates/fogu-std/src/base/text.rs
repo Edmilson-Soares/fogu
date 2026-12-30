@@ -2,38 +2,42 @@
 
 use crate::buffer::Buffer;
 use crate::per_thread;
-use crate::runtime::text::{bytes, Head, Str};
+use crate::runtime::list::{self, fogu_list_grow};
+use crate::runtime::memory::{raw, size};
+use crate::runtime::text::{bytes, string, Head, Str};
 
 per_thread! { static OUT: Buffer = Buffer::new(); }
-per_thread! { static ITEMS: Vec<Buffer> = Vec::new(); }
 per_thread! {
     /// Did the last `fogu_text_parse_*` fail? Its message is then in `OUT`.
     static FAILED: bool = false;
 }
 
-/// The text of a program comes from outside too, and may not be UTF-8.
+/// The text of a program comes from outside too, and may not be UTF-8. A long one is looked at once: its `Head`
+/// keeps the answer, so a search that finds at the start does not read the rest.
 fn text<'a>(s: Str) -> std::borrow::Cow<'a, str> {
-    String::from_utf8_lossy(unsafe { bytes(s) })
+    let all: &'a [u8] = unsafe { bytes(s) };
+    match unsafe { Head::of(s) }.and_then(|head| head.count(all)) {
+        // `count` is of a text that `from_utf8` accepted, or of two of them together
+        Some(_) => unsafe { std::str::from_utf8_unchecked(all) }.into(),
+        None => String::from_utf8_lossy(all),
+    }
 }
 
 fn out(text: impl AsRef<[u8]>) {
     unsafe { OUT.get() }.set(text)
 }
 
-fn items<T: AsRef<[u8]>>(parts: impl Iterator<Item = T>) -> i64 {
-    let all = unsafe { ITEMS.get() };
-    all.clear();
-    all.extend(parts.map(|p| Buffer(p.as_ref().to_vec())));
-    all.len() as i64
+/// Each part is a new `String` at the end of the `list<String>`.
+unsafe fn items<T: AsRef<[u8]>>(list: i64, parts: impl Iterator<Item = T>) {
+    for part in parts {
+        let part = string([part.as_ref()]);
+        *(fogu_list_grow(list) as *mut Str) = part;
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn fogu_text_out() -> Str {
     OUT.get().pointer()
-}
-#[no_mangle]
-pub unsafe extern "C" fn fogu_text_item(i: i64) -> Str {
-    ITEMS.get()[i as usize].pointer()
 }
 #[no_mangle]
 pub extern "C" fn fogu_text_case(s: Str, up: i64) {
@@ -46,20 +50,104 @@ pub extern "C" fn fogu_text_trim(s: Str, start: i64, end: i64) {
     out(if end != 0 { s.trim_end() } else { s });
 }
 #[no_mangle]
-pub extern "C" fn fogu_text_split(s: Str, by: Str) -> i64 {
+pub unsafe extern "C" fn fogu_text_split(s: Str, by: Str, list: i64) {
     let (s, by) = (text(s), text(by));
     if by.is_empty() {
-        return items(s.chars().map(String::from));
+        return characters(list, &s);
     }
-    items(s.split(&*by))
+    match by.as_bytes() {
+        [one] if one.is_ascii() => items(list, s.split(char::from(*one))),
+        _ => items(list, s.split(&*by)),
+    }
+}
+// `for w in text.split(",")` makes no list: the text is copied once, with a zero where each part ends, and the loop goes
+// from one part to the next. What the body does to the text does not change them, and they last as long as the loop.
+
+/// At the start of the memory of the list that the loop has, and then the parts.
+struct Walk {
+    this: *const u8,
+    next: *const u8,
+    /// The zero of the last part.
+    end: *const u8,
+}
+const EIGHT: usize = 8;
+
+/// For `split`, `lines` and `chars`: `kind` 0, 1 and 2.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_walk(s: Str, by: Str, kind: i64, list: i64) {
+    let (s, by) = (text(s), text(by));
+    let one = match by.as_bytes() {
+        [one] if kind == 0 && one.is_ascii() => Some(*one),
+        _ => None,
+    };
+    let apart = kind == 2 || kind == 0 && by.is_empty();
+    // of the parts that are together there is a zero for each separator, or for the end of a line
+    let room = if apart { s.len() * 2 } else { s.len() + 1 };
+    let block = raw(size_of::<Walk>() + room + EIGHT);
+    list::block(list, Some(block));
+    let start = block.add(size_of::<Walk>());
+    let mut at = start;
+    let mut put = |part: &str| {
+        at.copy_from_nonoverlapping(part.as_ptr(), part.len());
+        *at.add(part.len()) = 0;
+        at = at.add(part.len() + 1);
+    };
+    if let Some(one) = one {
+        for (i, b) in s.bytes().enumerate() {
+            *start.add(i) = if b == one { 0 } else { b };
+        }
+        *start.add(s.len()) = 0;
+        at = start.add(s.len() + 1);
+    } else if apart {
+        s.char_indices().for_each(|(at, c)| put(&s[at..at + c.len_utf8()]));
+    } else if kind == 1 {
+        s.lines().for_each(put);
+    } else {
+        s.split(&*by).for_each(put);
+    }
+    // `fogu_text_next` reads eight bytes at a time
+    at.write_bytes(0, EIGHT - 1);
+    block.cast::<Walk>().write(Walk { this: start, next: start, end: at.wrapping_sub(1) });
+}
+
+/// Is there another part?
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_next(list: i64) -> bool {
+    const ONES: u64 = u64::MAX / 255;
+    let walk = &mut *list::block(list, None).cast::<Walk>();
+    if walk.next > walk.end {
+        return false;
+    }
+    walk.this = walk.next;
+    let mut at = walk.next;
+    loop {
+        let eight = u64::from_le(at.cast::<u64>().read_unaligned());
+        // the lowest byte that is 0 has its top bit here
+        let found = eight.wrapping_sub(ONES) & !eight & (ONES * 128);
+        if found != 0 {
+            walk.next = at.add(found.trailing_zeros() as usize / 8 + 1);
+            return true;
+        }
+        at = at.add(EIGHT);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_this(list: i64) -> Str {
+    (*list::block(list, None).cast::<Walk>()).this.cast()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fogu_text_lines(s: Str, list: i64) {
+    items(list, text(s).lines());
 }
 #[no_mangle]
-pub extern "C" fn fogu_text_lines(s: Str) -> i64 {
-    items(text(s).lines())
+pub unsafe extern "C" fn fogu_text_chars(s: Str, list: i64) {
+    characters(list, &text(s));
 }
-#[no_mangle]
-pub extern "C" fn fogu_text_chars(s: Str) -> i64 {
-    items(text(s).chars().map(String::from))
+
+unsafe fn characters(list: i64, s: &str) {
+    items(list, s.char_indices().map(|(at, c)| &s[at..at + c.len_utf8()]));
 }
 
 fn position(s: &str, at: Option<usize>) -> i64 {
@@ -111,7 +199,7 @@ pub extern "C" fn fogu_text_replace(s: Str, old: Str, by: Str) {
 #[no_mangle]
 pub extern "C" fn fogu_text_repeat(s: Str, n: i64) {
     let s = text(s);
-    let n = n.max(0) as usize;
+    let n = size(n.max(0));
     let size = s.len().checked_mul(n);
     let all = room(size);
     if let (Some(size), false) = (size, s.is_empty() || n == 0) {
@@ -141,7 +229,7 @@ pub extern "C" fn fogu_text_slice(s: Str, from: i64, to: i64) {
 #[no_mangle]
 pub extern "C" fn fogu_text_pad(s: Str, n: i64, by: Str, start: i64) {
     let (s, by) = (text(s), text(by));
-    let missing = n.saturating_sub(s.chars().count() as i64).max(0) as usize;
+    let missing = size(n.saturating_sub(s.chars().count() as i64).max(0));
     let each = by.chars().count();
     if missing == 0 || each == 0 {
         return out(&*s);

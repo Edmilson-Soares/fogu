@@ -1,0 +1,44 @@
+{
+  "title": "the memory does not grow with the size of what is read",
+  "level": "later",
+  "runs": {
+    "fogu_file": {
+      "source": "p.fg",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" file in1000000"
+    },
+    "fogu_program": {
+      "source": "p.fg",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" program in1000000"
+    },
+    "rust_file": {
+      "source": "p.rs",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" file in1000000"
+    },
+    "rust_program": {
+      "source": "p.rs",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" program in1000000"
+    },
+    "c_file": {
+      "source": "p.c",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" file in1000000"
+    },
+    "c_program": {
+      "source": "p.c",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000000 > in1000000; exec \"$EXE\" program in1000000"
+    },
+    "small_file": {
+      "source": "p.fg",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000 > in1000; exec \"$EXE\" file in1000"
+    },
+    "small_program": {
+      "source": "p.fg",
+      "shell": "yes 'a line of forty characters, more or less' | head -n 1000 > in1000; exec \"$EXE\" program in1000"
+    }
+  },
+  "properties": [
+    "rust_file.out == rust_program.out == c_file.out == c_program.out == fogu_file.out == fogu_program.out == '1000000\\n'",
+    "max(rust_file.peak, rust_program.peak, c_file.peak, c_program.peak) < 8 * MB",
+    "fogu_file.peak < small_file.peak + 16 * MB",
+    "fogu_program.peak < small_program.peak + 16 * MB"
+  ]
+}

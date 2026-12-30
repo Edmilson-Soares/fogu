@@ -1,0 +1,14 @@
+// How many lines: of a file, or of what a program writes.
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+fn main() {
+    const args = process.args
+    let n = 0
+    if args[0] == "file" {
+        for line in fs.readLines(args[1])? { n += 1 }
+    } else {
+        const out = process.run("cat", [String(args[1])])?.stdout
+        for line in out.split("\n") { if line != "" { n += 1 } }
+    }
+    print(n)
+}

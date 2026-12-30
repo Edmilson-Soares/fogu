@@ -1,0 +1,13 @@
+struct In { v: int = 1 }
+struct S { r: fn(&In): int = fn(x: &In): int { return x.v + 1 } }
+struct T {
+    r: fn(&In): int = fn(x: &In): int { return 100 }
+    go(): int { let i = new In(); return self.r(&i) }
+}
+fn main() {
+    let x: any = new S()
+    let y: any = new T()
+    print(y.go())
+    y.r = x.r
+    print(y.go())
+}

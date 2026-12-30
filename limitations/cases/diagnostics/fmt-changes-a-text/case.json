@@ -1,0 +1,28 @@
+{
+  "title": "fmt does not change what a program prints",
+  "level": "blocker",
+  "runs": {
+    "before": {
+      "shell": "printf 'fn main() {\\r\\n  const s = `a\\r\\nb`\\r\\n  print(s.len())\\r\\n}\\r\\n' > \"$WORK/w.fg\"; \"$FOGU\" \"$WORK/w.fg\""
+    },
+    "fmt": {
+      "shell": "\"$FOGU\" fmt \"$WORK/w.fg\""
+    },
+    "after": {
+      "shell": "\"$FOGU\" \"$WORK/w.fg\""
+    },
+    "rust": {
+      "shell": "printf 'fn main() {\\r\\n    println!(\"{}\", \"a\\r\\nb\".len());\\r\\n}\\r\\n' > \"$WORK/w.rs\"; rustc \"$WORK/w.rs\" -o \"$WORK/w\" && \"$WORK/w\""
+    },
+    "odd": {
+      "shell": "printf 'fn main() {\\r\\n  const s = `x\\r\\r\\ny`\\r\\n  print(s.len())\\r\\n}\\r\\n' > \"$WORK/o.fg\"; a=$(\"$FOGU\" \"$WORK/o.fg\"); \"$FOGU\" fmt \"$WORK/o.fg\" >/dev/null 2>&1; echo $a $(\"$FOGU\" \"$WORK/o.fg\")"
+    }
+  },
+  "properties": [
+    "before.code == 0 and fmt.code == 0 and after.code == 0",
+    "rust.out == '3\\n'",
+    "after.out == before.out",
+    "before.out == rust.out",
+    "odd.out in ('5 5\\n', '4 4\\n', '3 3\\n')"
+  ]
+}

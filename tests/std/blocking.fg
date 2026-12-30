@@ -1,0 +1,21 @@
+// extern blocking fn: a function of C in another thread, while main and the other tasks go on. That they do go on is in
+// tests/compiler/packages.rs, with a function of C that waits for them.
+extern blocking fn strlen(text: str): usize
+extern blocking fn sqrt(x: float): float
+extern blocking fn toupper(c: i32): i32
+
+fn length(n: int, out: chan<int>) {
+    const text = "x".repeat(n)
+    unsafe { out <- int(strlen(text)) }
+}
+
+fn main() {
+    // alone: there is nobody to wait
+    unsafe { print(strlen("alone"), sqrt(16.0), toupper(97)) }
+    const out = chan<int>()
+    for n in 0..200 { fg length(n, out) }
+    let sum = 0
+    unsafe { print(sqrt(2.25), toupper(98)) }
+    for _ in 0..200 { sum += <-out ?? 0 }
+    print(sum)
+}

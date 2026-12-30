@@ -1,0 +1,23 @@
+{
+  "title": "a number that is rounded becomes the nearest one: it is rounded once",
+  "level": "consolidation",
+  "runs": {
+    "f32": {
+      "source": "f32.fg"
+    },
+    "f32_rust": {
+      "source": "f32.rs"
+    },
+    "f32_c": {
+      "source": "f32.c"
+    },
+    "large": {
+      "source": "digits.fg"
+    }
+  },
+  "properties": [
+    "f32_rust.out == f32_c.out",
+    "f32.out == f32_rust.out",
+    "large.out == 'true true true\\n'"
+  ]
+}

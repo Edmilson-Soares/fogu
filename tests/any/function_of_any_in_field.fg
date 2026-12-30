@@ -1,0 +1,29 @@
+// a function that came out of an `any`, with another type, goes in a field of what it keeps: it is a cycle
+struct H {
+    f: (fn(): int)? = nil
+    set(f: fn(): int) { self.f = f }
+}
+struct T {
+    f: (fn(): any)? = nil
+}
+fn once(): int {
+    let h: any = new H()
+    let a: any = { h: h, n: 5 }
+    a.f = fn(): any { return a.n }
+    let t: fn(): int = a.f
+    h.set(t)
+    return t()
+}
+// the same, from the field of a struct to the field of another
+fn between(): any {
+    let t: any = new T()
+    let h: any = new H()
+    let a: any = { h: h, n: 6 }
+    t.f = fn(): any { return a.n }
+    h.f = t.f
+    return h.f()
+}
+fn main() {
+    print(once())
+    print(between())
+}

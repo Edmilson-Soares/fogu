@@ -1,0 +1,25 @@
+struct Item {
+    name: String = ""
+    price: float = 0.0
+    new(name: str, price: float) { self.name = String(name) self.price = price }
+}
+
+fn main() {
+    // the function gives any number: a difference of prices does not have to be whole
+    const items = [new Item("b", 1.2), new Item("a", 1.9), new Item("c", 1.5), new Item("d", 1.1), new Item("e", 1.2)]
+    print(items.sort((x, y) => x.price - y.price).map((i) => i.name).join(" "))
+    print([3, 1, 2].sort((a, b) => b - a))
+    print([u8(3), u8(1), u8(2)].sort((a, b) => int(a) - int(b)))
+    // a NaN has no order: they go last, and the others are in order
+    const nan = 0.0 / 0.0
+    print([2.0, nan, 1.0, nan, -3.5, 0.0].sort())
+    print([nan, 1.0].sort(), [nan].sort(), [float32(2.5), float32(1.5)].sort())
+    let none: list<float> = []
+    print(none.sort())
+    // with a function, one that is compared with a NaN is as if it were equal
+    print([1.0, nan].sort((a, b) => a - b))
+    const m = { "b": 2, "a": 1, "c": 3 }
+    let sum = 0
+    for k, v in m { if k != "a" { sum += v } }
+    print(sum)
+}

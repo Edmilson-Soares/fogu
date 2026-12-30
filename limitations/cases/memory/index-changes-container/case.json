@@ -1,0 +1,32 @@
+{
+  "title": "the index of an element cannot free the list that is being read",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/i.fg\" -O2 -o \"$WORK/p\" || exit 97; \"$WORK/p\""
+    },
+    "guard": {
+      "shell": "\"$FOGU\" build \"$CASE/i.fg\" -O0 -o \"$WORK/g\" || exit 97; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/g\""
+    },
+    "reference": {
+      "shell": "\"$FOGU\" build \"$CASE/ref.fg\" -O0 -o \"$WORK/g\" || exit 97; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/g\""
+    },
+    "rust": {
+      "source": "i.rs",
+      "compile": true
+    },
+    "c": {
+      "shell": "cc -std=c11 -O0 -w \"$CASE/i.c\" -o \"$WORK/c\" || exit 98; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/c\""
+    }
+  },
+  "properties": [
+    "rust.code != 0 and 'E0502' in rust.err",
+    "c.code == 139",
+    "(fogu.code == 97 and 'error: cannot' in fogu.err) or (fogu.code == 0 and fogu.out == '7\\n')",
+    "(guard.code == 97 and 'error: cannot' in guard.err) or (guard.code == 0 and guard.out == '7\\n')",
+    "(reference.code == 97 and 'error: cannot' in reference.err) or (reference.code == 0 and reference.out == '5\\n')"
+  ],
+  "about": [
+    "src/frontend/own.rs"
+  ]
+}

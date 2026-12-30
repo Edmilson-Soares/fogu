@@ -1,0 +1,11 @@
+fn swap(l: &mut list<list<int>>, keep: &mut list<list<int>>): int {
+    l[0] = [7, 7, 7]                               // frees the list that main is reading
+    for i in 0..4 { keep.push([90, 91, 92]) }
+    return 2
+}
+
+fn main() {
+    let l = [[1, 2, 3]]
+    let keep: list<list<int>> = []
+    print(l[0][swap(&mut l, &mut keep)])
+}

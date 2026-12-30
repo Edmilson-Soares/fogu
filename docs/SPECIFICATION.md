@@ -2,7 +2,7 @@
 
 Summary of the specification proposed on 2026-12-16. It replaces, where there is conflict, `PLAN.md`.
 
-**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector** for typed values: ownership frees them. Only programs that use objects (`any`) also have a small collector, for the cycles between them ([DYNAMIC.md](DYNAMIC.md)). It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
+**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector** for typed values: ownership frees them. Only a program that may put an object (`any`) inside another that was there before also has a small collector, for the cycles between them ([DYNAMIC.md](DYNAMIC.md)); the compiler leaves it out of the others. It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
 
 ## Program
 
@@ -29,6 +29,7 @@ Summary of the specification proposed on 2026-12-16. It replaces, where there is
 - `m.name` and `m["name"]` are the same; a missing key is `nil`. A field of `nil` is an error, and `?.` gives `nil`.
 - `int` with `float` gives `float`, `+` joins texts and lists, and `==` compares the contents, and structs by identity or with their `equals`.
 - `const` freezes all that the value holds.
+- `weak(x)` (*since 0.9.3, experimental*) leads to `x` and does not keep it: `.get()` gives the value, or `nil` once it was freed. See [DYNAMIC.md](DYNAMIC.md).
 - Where a type is written, the value is checked when the program runs: `const n: int = m.port` ends it with `type mismatch: expected int, got str` if it is not one.
 
 ## Unions
@@ -69,7 +70,9 @@ const size = match n {
 const v = if ready { a } else { b }
 ```
 
-- `match` compares the value with each pattern, in order, with `==`. `|` separates alternatives, a name takes any value, and `if` adds a condition. As a statement, an arm is a statement or a block.
+- `match` compares the value with each pattern, in order, with `==`. `|` separates alternatives, a name takes any value, and `if` adds a condition to it.
+- The name of a constant is its value (*since 0.9.3*): `RED => ...` is for `RED`, as in `RED | GREEN => ...`. That is a `const` of the top level of the file, or one imported by its name; a variable, a parameter or a `const` inside the function with the same name hides it, and then the name is a new one.
+- As a statement, an arm is a statement or a block.
 - Every value has to have an arm: the last one is `_`, or a name, unless there is one for `true` and one for `false`.
 - The name in an arm looks at the value: it does not move it.
 - `if` and `match` are also values. A branch may have statements before its value, which is its last line, and nothing leaves it before that: no `return`, nor a `break` of a loop around it.
@@ -148,7 +151,7 @@ fn total(prices: list<float>): float {
 - An error has a `message` and a `code`, both text: `error("only 7 left", "NO_FUNDS")`. Without a code, `err.code` is `""`. The code is for the program and the message for people: `if err.code == "NOT_FOUND"` still works when the message changes.
 - `print(err)` shows only the message. An error made from the message of another one, `error("reading: " + err.message)`, has no code unless it is given: `error("reading: " + err.message, err.code)`.
 - An error that reaches the end of `main` through `?` ends the program with the message and a second line, `at bank.fg:12`: where `error(...)` was called or, for an error of the library, the `?` in `main`.
-- An index out of range, a division by zero and the like are not errors of this kind: they end the program, also from a task, and do not show the line yet.
+- An index out of range, a division by zero and the like are not errors of this kind: they end the program, also from a task. Arithmetic, conversions, indexes and keys show the line in the same way, `at bank.fg:12`. What fails in the value of an `any`, or in a module of the library, does not show it yet.
 
 ## Concurrency and library
 

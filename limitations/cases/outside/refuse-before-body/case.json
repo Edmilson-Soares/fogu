@@ -1,0 +1,22 @@
+{
+  "title": "a request without permission is refused before its body arrives",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "source": "r.fg",
+      "shell": "exec python3 \"$CASE/client.py\" \"$EXE\""
+    },
+    "rust": {
+      "source": "r.rs",
+      "shell": "exec python3 \"$CASE/client.py\" \"$EXE\""
+    },
+    "c": {
+      "source": "r.c",
+      "shell": "exec python3 \"$CASE/client.py\" \"$EXE\""
+    }
+  },
+  "properties": [
+    "fogu.code == 0",
+    "fogu.out == '401\\n401\\n'"
+  ]
+}

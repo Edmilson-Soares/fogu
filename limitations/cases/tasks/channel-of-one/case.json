@@ -1,0 +1,35 @@
+{
+  "title": "a task does not wait for ever on a channel that no other task has",
+  "level": "blocker",
+  "runs": {
+    "short": {
+      "source": "s.fg",
+      "args": [
+        "short"
+      ]
+    },
+    "long": {
+      "source": "s.fg"
+    },
+    "rust_short": {
+      "source": "s.rs",
+      "args": [
+        "short"
+      ]
+    },
+    "rust_long": {
+      "source": "s.rs"
+    },
+    "reader": {
+      "source": "r.fg"
+    },
+    "rust_reader": {
+      "source": "r.rs"
+    }
+  },
+  "properties": [
+    "short.out == long.out == rust_long.out == '0\\n'",
+    "rust_long.peak < rust_short.peak + 8 * MB and rust_reader.out == '0\\n1\\n2\\nend\\n'",
+    "'s.fg:5' in long.err"
+  ]
+}

@@ -567,7 +567,7 @@ fn what_is_compiled_is_what_was_verified() {
     let file = w.dir.path("app/main.fg").display().to_string();
     let mut sources = modules::Sources::default();
     let program = modules::load(src, &file, modules::Start::Main, &|_| Ok(package.clone()), &mut sources);
-    let program = format!("{:?}", program.unwrap_or_else(|d| panic!("{}", sources.render(&d))));
+    let program = format!("{:?}", program.unwrap_or_else(|d| panic!("{}", sources.render(&[d]))));
     assert!(program.contains("original") && !program.contains("changed!"), "the compiler read the folder again: {program}");
     // a process reads a package once, however many files it compiles (`fogu test`): the answer is the first one
     let again = fogu::driver::packages::locate(&w.dir.path("app"), "greet").unwrap();
@@ -1016,6 +1016,118 @@ fn links_c() {
     }
     // checking needs no library
     w.ok("app", &["check"]);
+}
+
+/// The other way: C calls a function that it receives, now and later, and one that it knows by its name. In a thread
+/// that C started there is no task, and the program ends with a message.
+#[test]
+fn c_calls_the_program() {
+    const C: &str = r#"#include <stdint.h>
+typedef int64_t (*fn)(int64_t v, void *data);
+extern int8_t negated(int8_t v);
+extern uint32_t depth(uint32_t n);
+static fn kept;
+int64_t twice(fn f, void *data) { kept = f; return f(1, data) + f(2, data); }
+int64_t later(int64_t v, void *data) { return kept(v, data); }
+int32_t named(void) { return negated(5); }
+uint32_t down(uint32_t n) { return n ? 1 + depth(n - 1) : 0; }
+#ifdef _WIN32
+#include <windows.h>
+static DWORD WINAPI go(LPVOID data) { kept(1, data); return 0; }
+void elsewhere(void *data) { WaitForSingleObject(CreateThread(0, 0, go, data, 0, 0), INFINITE); }
+#else
+#include <pthread.h>
+static void *go(void *data) { kept(1, data); return 0; }
+void elsewhere(void *data) { pthread_t t; if (!pthread_create(&t, 0, go, data)) pthread_join(t, 0); }
+#endif
+"#;
+    const MAIN: &str = r#"
+extern fn twice(f: fn(int, *mut int): int, data: *mut int): int
+extern fn later(v: int, data: *mut int): int
+extern fn named(): i32
+extern fn down(n: u32): u32
+extern fn elsewhere(data: *mut int)
+
+extern fn negated(v: i8): i8 { return -v }
+extern fn depth(n: u32): u32 { unsafe { return down(n) } }
+
+fn count(v: int, data: *mut int): int {
+    unsafe { *data = *data + 1 }
+    return v * 10
+}
+
+fn main() {
+    let calls = 0
+    unsafe {
+        print(twice(count, &mut calls), later(7, &mut calls), calls)
+        print(named(), down(100))
+        ELSEWHERE
+    }
+}
+"#;
+    let w = World::new("native_callbacks");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write("app/c/calls.c", C);
+    w.write("app/main.fg", &MAIN.replace("ELSEWHERE", ""));
+    for mode in [["run", "-O0"], ["run", "-O2"]] {
+        assert_eq!(w.ok("app", &mode), "30 70 3\n-5 100\n");
+    }
+    w.ok("app", &["build"]);
+    let built = || Command::new(w.dir.path("app/build/app")).output().unwrap();
+    assert_eq!(stdout(&built()).replace('\r', ""), "30 70 3\n-5 100\n");
+    w.write("app/main.fg", &MAIN.replace("ELSEWHERE", "elsewhere(&mut calls)"));
+    w.fails("app", &["run"], "from a thread that is not of Fogu");
+    w.ok("app", &["build"]);
+    let output = built();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("from a thread that is not of Fogu"));
+}
+
+/// C calls it when the process ends: what the program had is freed, and in `fogu run` its code too.
+#[test]
+fn c_calls_the_program_after_its_end() {
+    let w = World::new("native_late");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write("app/c/late.c", "#include <stdlib.h>\nint at_the_end(void (*f)(void)) { return atexit(f); }\n");
+    w.write(
+        "app/main.fg",
+        "extern fn at_the_end(f: fn()): i32\nlet words: list<String> = [\"a\"]\n\
+         fn last() { print(\"never\", words.len()) }\nfn main() { unsafe { print(at_the_end(last)) } }\n",
+    );
+    let late = |o: std::process::Output| {
+        assert_eq!(stdout(&o).replace('\r', ""), "0\n");
+        assert!(stderr(&o).contains("after the end of 'main'"), "{}", stderr(&o));
+        assert_eq!(o.status.code(), Some(1));
+    };
+    late(w.fogu("app", &["run"]));
+    w.ok("app", &["build"]);
+    late(Command::new(w.dir.path("app/build/app")).output().unwrap());
+}
+
+/// `extern blocking fn`: this function of C only ends when another task goes on and says it.
+#[test]
+fn c_does_not_stop_the_other_tasks() {
+    let w = World::new("native_blocking");
+    w.write("app/fogu.json", "{ \"name\": \"app\", \"link\": { \"c\": \"./c\" } }");
+    w.write(
+        "app/c/wait.c",
+        "#include <stdatomic.h>\n#include <stdint.h>\nstatic atomic_int said;\nvoid say(void) { atomic_store(&said, 1); }\n\
+         int64_t wait_for_it(const char *text, int8_t less, double more) { while (!atomic_load(&said)) { } return text[0] + less + (int64_t)more; }\n",
+    );
+    w.write(
+        "app/main.fg",
+        "extern fn say()\nextern blocking fn wait_for_it(text: str, less: i8, more: float): int\n\
+         fn waits(n: int): int { unsafe { return wait_for_it(`A${n}`, i8(-5), 100.5) } }\n\
+         fn main() {\n    const t = fg waits(1)\n    const u = fg waits(2)\n    fg nothing()\n    let sum = 0\n    const c = chan<int>()\n\
+         \x20   fg gives(c)\n    sum += <-c ?? 0\n    unsafe { say() }\n    print(sum, <-t, <-u)\n}\n\
+         fn nothing() {}\nfn gives(c: chan<int>) { c <- 7 }\n",
+    );
+    for mode in [["run", "-O0"], ["run", "-O2"]] {
+        assert_eq!(w.ok("app", &mode), "7 160 160\n");
+    }
+    w.ok("app", &["build"]);
+    let output = Command::new(w.dir.path("app/build/app")).output().unwrap();
+    assert_eq!(stdout(&output).replace('\r', ""), "7 160 160\n");
 }
 
 /// A library of `[link]` does not bring TLS into a program that does not use it: only what `main` gets to

@@ -1,0 +1,49 @@
+app 8443 Rui true
+{"name":"app","server":{"host":"localhost","ports":[8080,8443]},"users":[{"name":"Ana","admin":true},{"name":"Rui"}],"notes":"one\ntwo\n","long":"a b\n"}
+name: app
+server:
+  host: localhost
+  ports:
+    - 8080
+    - 8443
+users:
+  - name: Ana
+    admin: true
+  - name: Rui
+notes: "one\ntwo\n"
+long: "a b\n"
+
+[null,null,true,false,"yes","no","on",12,-3,4,15,31,17,"1_000",1.5,1000.0,0.5,5.0,null,"2026-12-29","1:30","1.2.3","12","é","99999999999999999999"]
+{"a":"12","b":1.0,"c":"12","d":7}
+null
+null
+1
+{"1":"one","true":"two","2.50":"three"}
+{"base":{"x":1,"y":[2]},"one":{"x":1,"y":[2]},"two":[{"x":1,"y":[2]},{"x":1,"y":[2]}]}
+[{"a":1},[2],null]
+[]
+error: invalid YAML at line 2, column 1: the key 'a' is there twice
+error: invalid YAML at line 2, column 1: there is more than one document: use parseAll
+error: invalid YAML at line 1, column 4: the tag '!Ref' is not supported
+error: invalid YAML at line 1, column 4: 'x' is not of the type !!int
+error: invalid YAML at line 1, column 4: while parsing node, found unknown anchor
+error: invalid YAML at line 1, column 8: an alias inside what it repeats
+error: invalid YAML at line 1, column 3: a key must be a text, a number or another simple value
+error: invalid YAML at line 2, column 1: while parsing a flow sequence, expected ',' or ']'
+error: invalid YAML at line 1, column 5: mapping values are not allowed in this context
+error: invalid YAML at line 2, column 2: tabs disallowed within this context (block indentation)
+error: invalid YAML at line 1, column 1: text cannot have a zero character
+error: invalid YAML at line 1, column 4: while scanning a quoted scalar, found unexpected end of stream
+error: invalid YAML at line 6, column 38: the aliases repeat more than 1000000 values
+error: invalid YAML at line 1, column 256: recursion limit exceeded
+error: invalid YAML at line 1, column 201: too many levels
+1
+"on": "yes"
+list:
+  - - 1
+    - 2
+  - a: 1
+    b: []
+  - "x: y"
+"n": null
+

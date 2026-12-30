@@ -1,0 +1,137 @@
+import * as fs from "fogu:fs"
+import * as image from "fogu:image"
+import { pid } from "fogu:process"
+
+fn filled(color: str): image.Style {
+    let s = new image.Style()
+    s.fill = String(color)
+    return s
+}
+
+fn main() {
+    // drawing
+    let img = image.create(40, 30, "#1e293b")?
+    print(img.width, img.height, img.pixels.len(), img.getPixel(0, 0)?)
+    img.rect(2.0, 2.0, 10.0, 10.0, filled("orange"))?
+    let border = new image.Style()
+    border.stroke = "white"
+    border.width = 2.0
+    img.rect(20.0, 2.0, 10.0, 10.0, border)?
+    print(img.getPixel(5, 5)?, img.getPixel(25, 7)?, img.getPixel(20, 7)?)
+    img.circle(10.0, 20.0, 5.0, filled("rgb(0, 255, 0)"))?
+    img.line(0.0, 29.0, 39.0, 29.0, "red", 2.0)?
+    img.polygon([[30.0, 15.0], [39.0, 25.0], [21.0, 25.0]], filled("#00f"))?
+    img.ellipse(100.0, 100.0, 3.0, 2.0)?
+    print(img.getPixel(10, 20)?, img.getPixel(20, 29)?, img.getPixel(30, 22)?)
+    img.setPixel(39, 0, "rgba(255, 255, 255, 0.5)")?
+    print(img.getPixel(39, 0)?)
+    const copy = img.clone()
+    img.fill("transparent")?
+    print(img.getPixel(0, 0)?, copy.getPixel(5, 5)?)
+    print(image.rgba("#11223380")?, image.rgba("Orange")?)
+    const _, bad = image.rgba("nope")
+    print(bad)
+    const _, e5 = img.fill("#12")
+    print(e5)
+    const _, outside = img.getPixel(40, 0)
+    print(outside)
+    const _, e6 = img.polygon([[1.0]])
+    print(e6)
+
+    // another image
+    let base = image.create(4, 2, "red")?
+    base.setPixel(0, 0, "blue")?
+    print(base.flipH()?.getPixel(3, 0)?, base.flipV()?.getPixel(0, 1)?, base.getPixel(0, 0)?)
+    const turned = base.rotate(90.0)?
+    print(turned.width, turned.height, turned.getPixel(1, 0)?, base.rotate(45.0)?.width > 4)
+    print(base.resize(8)?.height, base.resize(0, 1)?.width, base.resize(3, 3)?.width)
+    let fit = new image.Resize()
+    fit.fit = "contain"
+    print(base.resize(2, 2, fit.clone())?.height)
+    fit.filter = "best"
+    const _, filter = base.resize(2, 2, fit)
+    print(filter)
+    print(base.crop(1, 0, 10, 10)?.width, base.crop(1, 0, 2, 1)?.height)
+    const _, cut = base.crop(9, 0, 1, 1)
+    print(cut)
+    print(base.grayscale()?.getPixel(1, 1)?, base.invert()?.getPixel(1, 1)?, base.brightness(-55.0)?.getPixel(1, 1)?, base.opacity(0.5)?.getPixel(1, 1)?)
+    print(base.saturate(0.0)?.getPixel(1, 1)?, base.blur(1.0)?.width, base.contrast(10.0)?.width, base.hue(120.0)?.width, base.sharpen()?.width)
+    const _, large = image.create(65535, 65535)
+    print(large)
+
+    // one over another
+    const top = image.create(2, 2, "white")?
+    let canvas = image.create(4, 4, "black")?
+    canvas.paste(&top, 1, 1)?
+    canvas.paste(&top, 3, 3, 0.5)?
+    canvas.paste(&top, -1, -9)?
+    print(canvas.getPixel(0, 0)?, canvas.getPixel(1, 1)?, canvas.getPixel(3, 3)?)
+
+    // SVG
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='5'><rect width='10' height='5' fill='#ff0000'/><rect x='5' width='5' height='5' fill='#0000ff'/></svg>"
+    let o = new image.Svg()
+    o.width = 20
+    const s = image.fromSvg(svg, o)?
+    print(s.width, s.height, s.getPixel(2, 2)?, s.getPixel(18, 8)?, image.fromSvg(svg)?.width)
+    const _, notSvg = image.fromSvg("<svg")
+    print(notSvg != nil)
+
+    // files
+    const where = fs.tempDir() + "/fogu-image-" + String(pid)
+    fs.mkdir(where)?
+    for format in ["png", "jpg", "webp", "gif", "bmp", "ico", "tiff"] {
+        s.save(where + "/a." + format)?
+        const i = image.info(where + "/a." + format)?
+        const back = image.open(where + "/a." + format)?
+        print(format, i.width, i.height, i.format, back.width, format == "jpg" || back.getPixel(2, 2)? == "#ff0000")
+    }
+    print(s.dataUrl()?.starts_with("data:image/png;base64,iVBOR"), s.dataUrl("jpg")?.slice(0, 23))
+    const _, format = s.encode("xyz")
+    print(format)
+    const _, quality = s.encode("jpg", 101)
+    print(quality)
+    fs.writeText(where + "/text.png", "text")?
+    const _, notImage = image.open(where + "/text.png")
+    print(notImage.message.replace(where, ""))
+    const _, gone = image.open(where + "/gone.png")
+    print(gone != nil)
+    fs.removeAll(where)?
+
+    // GIF
+    let all: list<image.Frame> = []
+    for color in ["red", "lime", "blue"] {
+        let f = new image.Frame()
+        f.image = image.create(8, 8, color)?
+        f.delay = 50
+        all.push(f)
+    }
+    const again = image.frames(&image.gif(&all)?)?
+    print(again.len(), again[0].delay, again[2].image.getPixel(4, 4)?)
+    const empty: list<image.Frame> = []
+    const _, none = image.gif(&empty)
+    print(none)
+
+    // words, with the fonts of this system, if it has them
+    let letters = new image.Letters()
+    letters.size = 20.0
+    const measured, fonts = image.measure("Fôgu\nlang", letters.clone())
+    if fonts == nil {
+        let page = image.create(100, 60, "white")?
+        page.text("Fôgu", 5.0, 5.0, letters)?
+        let dark = 0
+        for y in 0..60 { for x in 0..100 { if page.getPixel(x, y)? != "#ffffff" { dark += 1 } } }
+        print(measured.width > 20 && measured.height > 30 && dark > 50)
+    } else {
+        print(fonts.message.contains("no fonts"))
+    }
+    let odd = new image.Letters()
+    odd.font = "No Such Font"
+    const _, noFont = image.measure("a", odd)
+    print(noFont)
+
+    // a size that is not the one of the pixels
+    let wrong = image.create(2, 2)?
+    wrong.width = 100
+    const _, e7 = wrong.fill("red")
+    print(e7)
+}

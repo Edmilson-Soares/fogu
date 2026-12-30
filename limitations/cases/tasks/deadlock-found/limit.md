@@ -1,0 +1,1 @@
+All the tasks wait for each other: the program ends with code 1 and says `deadlock`, with one core, with four and with the cores of a `sync.Worker`. Rust and C wait for ever. A program with one more task that waits for a time, or that listens to a signal, is not covered: see `channel-of-one`.

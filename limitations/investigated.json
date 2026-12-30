@@ -1,0 +1,56 @@
+{
+ "errors/index-out-of-bounds": {
+  "date": "2026-12-29",
+  "hash": "14981b508f667a5466eab6a633f5f59a3eee3e4d3b3dfee5b973848f9f4b4df9",
+  "id": "L002",
+  "verdict": "holds"
+ },
+ "errors/lost-output": {
+  "date": "2026-12-29",
+  "hash": "88e22db729c33a1e97c9b485bb1cc0e9d8c948158bfa319c29db8b720bc7aba7",
+  "id": "L001",
+  "verdict": "confirmed"
+ },
+ "memory/global-error-message": {
+  "date": "2026-12-29",
+  "hash": "377d9a76e8434ff3922deb21cc7ecd701e03ea3b891b70ac8bf7ac68ccd7052b",
+  "id": "L008",
+  "verdict": "confirmed"
+ },
+ "memory/index-changes-container": {
+  "date": "2026-12-29",
+  "hash": "46ed9a752f9b38b577123619047c1be823c79970c92a392a2240f1f477b51282",
+  "id": "L006",
+  "verdict": "confirmed"
+ },
+ "memory/reference-into-global": {
+  "date": "2026-12-29",
+  "hash": "d260b733c0e38e5a80e0be7df2a14c14ebbd9313c4f310a70547e1a2dfa7ad54",
+  "id": "L009",
+  "verdict": "confirmed"
+ },
+ "memory/value-replaces-container": {
+  "date": "2026-12-29",
+  "hash": "0dd42e371886e959ba8b9b2eb87b42e74302bbe9d17a31d426afdbda0b7cae6a",
+  "id": "L007",
+  "verdict": "confirmed"
+ },
+ "tasks/error-at-exit": {
+  "date": "2026-12-29",
+  "hash": "13d59d516bad6b8f4a51c4270f6d8cb4287a71bd3325f91114f4421bc23609cf",
+  "id": "L005",
+  "verdict": "confirmed"
+ },
+ "tasks/error-replaced-in-loop": {
+  "date": "2026-12-29",
+  "hash": "77e4a353193c331ba4816ce8e11fbe3581fc86dd8292bd80c3f1ef7b02f1bdab",
+  "id": "L003",
+  "verdict": "confirmed"
+ },
+ "tasks/wait-with-free-cores": {
+  "date": "2026-12-29",
+  "hash": "06ff1905fbef82603f68cda83d969aba5d6ef5d3279f40d93e8e43f409445ca8",
+  "id": "L004",
+  "verdict": "confirmed"
+ }
+}

@@ -51,5 +51,10 @@ for f in "$dir"/*.fg; do
   esac
   echo "done $name"
 done
+# loops made at random, with and without optimization
+if command -v python3 >/dev/null; then
+  python3 "$dir/loops.py" --fogu "$fogu" --count 100 --jobs 4 >"$tmp/out" 2>&1 || { echo "FAIL loops"; tail -80 "$tmp/out"; fail=1; }
+  echo "done loops: $(tail -1 "$tmp/out")"
+fi
 rm -rf "$tmp"
 exit $fail

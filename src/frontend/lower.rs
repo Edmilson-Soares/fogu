@@ -14,12 +14,24 @@ use crate::ir::*;
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
 
+/// Can computing `e` run code that changes or frees a value made before? What is not listed here can.
+fn disturbs(e: &TExpr) -> bool {
+    use TKind::*;
+    let quiet = |k: &TKind| {
+        matches!(
+            k,
+            Int(_) | Float(_) | Bool(_) | Str(_) | Nil | Load(_) | Move(_) | Neg(_) | Not(_) | Binary(..) | Ternary(..)
+                | Convert(_) | Len(_) | Deref(_) | Field(..) | Index(..) | KeyAt(..) | MapGet(..) | Contains(..) | ListNew(_)
+                | MapNew(_) | Keys(_) | Values(_) | Copy(_) | CloneOpt(_) | Some(_) | Unwrap(_) | Coalesce(..) | IsSome(_)
+                | ErrorCode(_) | ErrorMessage(_) | Wrap(_) | IsCase(..) | CaseEq(..) | TypeName(_) | ToAny(_)
+        )
+    };
+    super::own::contains(e, &|k| !quiet(k))
+}
+
 /// A key read from a variable is only borrowed, and a function called by the value could free it.
 fn copies_key(k: &TExpr, value: &TExpr) -> bool {
-    use TKind::*;
-    k.ty.is_text()
-        && is_place(k)
-        && super::own::contains(value, &|k| matches!(k, Call(..) | Extern(..) | New(..) | Recv(_) | Spawn(..) | Try(..) | Pop(_) | Remove(..)))
+    k.ty.is_text() && is_place(k) && disturbs(value)
 }
 
 /// Type code in the names of the memory and FFI helpers.
@@ -39,6 +51,33 @@ fn code(t: Type) -> &'static str {
         Type::Ref(..) | Type::Ptr(..) => "p",
         Type::Struct(..) | Type::List(_) | Type::Array(..) | Type::Map(..) | Type::Bytes | Type::Union(_) => "i64",
         Type::Unit | Type::Named(..) | Type::Unknown => "v",
+    }
+}
+
+/// What the memory of a value of this type has, for LLVM (`tag` in `src/codegen/helpers.rs`): a write to one of these is
+/// never a write to another. `contents` may be any of them.
+fn kept_as(t: Type) -> &'static str {
+    match (t, code(t)) {
+        (Type::Fallible(t), _) => kept_as(*t),
+        // a `nil` whose type was not needed, too
+        (Type::Ptr(..) | Type::Ref(..) | Type::Optional(Type::Unknown), _) | (_, "v") => "contents",
+        (_, "f64" | "f32") => "float",
+        (_, "s") => "text",
+        (Type::Int | Type::Duration | Type::Sized(_) | Type::Char | Type::Bool, _) => "number",
+        _ => "handle",
+    }
+}
+
+/// The bytes that are there for sure at the address that a value of this type is, for LLVM: 0 if it is not one, or may
+/// be nil.
+fn live_bytes(t: Type, structs: &[Vec<Type>]) -> u32 {
+    match t {
+        // length, capacity, items
+        Type::List(_) | Type::Array(..) | Type::Bytes => 24,
+        Type::Struct(id, _) => structs[id as usize].len() as u32 * 8,
+        // where the handle is
+        Type::Ref(_, Type::List(_) | Type::Array(..) | Type::Bytes | Type::Struct(..)) => 8,
+        _ => 0,
     }
 }
 
@@ -80,7 +119,10 @@ struct Module_ {
     funcs: Vec<Func>,
     externs: HashMap<String, usize>,
     strings: Vec<String>,
+    string_ids: HashMap<String, usize>,
     globals: Vec<Ty>,
+    /// What `known` found.
+    known: HashMap<usize, TExpr>,
     owned_globals: HashSet<usize>,
     /// Functions generated per list type: free and print.
     list_drops: HashMap<Type, usize>,
@@ -101,6 +143,8 @@ struct Module_ {
     /// The types asked about in `recursive`.
     recursive: HashMap<Type, bool>,
     free: super::cores::Free,
+    /// May the program make a cycle of `any` values? If not, it has no collector.
+    cycles: bool,
     map_prints: HashMap<Type, usize>,
     chan_drops: HashMap<Type, usize>,
     /// The functions that are values, and for each type the function that calls them.
@@ -170,6 +214,8 @@ impl Module_ {
         self.funcs.push(Func {
             name: name.to_string(),
             external: true,
+            fallible: false,
+                live: Vec::new(),
             params: params.to_vec(),
             ret,
             slots: Vec::new(),
@@ -213,24 +259,63 @@ impl Module_ {
     }
 
     fn string(&mut self, s: &str) -> Value {
-        let i = match self.strings.iter().position(|x| x == s) {
-            Some(i) => i,
-            None => {
-                self.strings.push(s.to_string());
-                self.strings.len() - 1
-            }
-        };
-        Value::Str(i)
+        if let Some(&i) = self.string_ids.get(s) {
+            return Value::Str(i);
+        }
+        self.strings.push(s.to_string());
+        self.string_ids.insert(s.to_string(), self.strings.len() - 1);
+        Value::Str(self.strings.len() - 1)
     }
+}
+
+/// The `const` numbers, `bool` and texts of the top level whose value is written there: each use is the value.
+fn known(p: &TProgram) -> HashMap<usize, TExpr> {
+    fn value(e: &TExpr, known: &HashMap<usize, TExpr>) -> Option<TKind> {
+        Some(match &e.kind {
+            k @ (TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_)) => k.clone(),
+            TKind::Load(Place::Global(g)) => known.get(g)?.kind.clone(),
+            TKind::Neg(a) => match value(a, known)? {
+                TKind::Int(n) => TKind::Int(n.checked_neg()?),
+                TKind::Float(n) => TKind::Float(-n),
+                _ => return None,
+            },
+            // what does not fit is left for the program to say
+            TKind::Binary(op, a, b) if e.ty == Type::Int => match (value(a, known)?, value(b, known)?) {
+                (TKind::Int(a), TKind::Int(b)) => TKind::Int(match op {
+                    BinOp::Add => a.checked_add(b)?,
+                    BinOp::Sub => a.checked_sub(b)?,
+                    BinOp::Mul => a.checked_mul(b)?,
+                    _ => return None,
+                }),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    let mut known = HashMap::new();
+    for s in &p.main.body {
+        if let TStmt::Store(Place::Global(g), e) = s {
+            let ty = p.globals[*g];
+            if p.fixed.contains(g) && ty == e.ty && matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str) {
+                if let Some(kind) = value(e, &known) {
+                    known.insert(*g, TExpr { kind, ty, span: e.span });
+                }
+            }
+        }
+    }
+    known
 }
 
 /// `place` gives the file and the line of a part of the program, for the messages of its tasks.
 pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
+    let free = super::cores::free(p);
     let mut m = Module_ {
         funcs: Vec::new(),
         externs: HashMap::new(),
         strings: Vec::new(),
+        string_ids: HashMap::new(),
         globals: p.globals.iter().map(|t| ir_ty(*t)).collect(),
+        known: known(p),
         owned_globals: (0..p.globals.len()).filter(|&g| p.globals[g].is_owned()).collect(),
         list_drops: HashMap::new(),
         list_prints: HashMap::new(),
@@ -243,7 +328,8 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         union: None,
         written_str: false,
         recursive: HashMap::new(),
-        free: super::cores::free(p),
+        cycles: super::cores::cycles(p, &free).is_some(),
+        free,
         map_prints: HashMap::new(),
         chan_drops: HashMap::new(),
         closures: p.closures.clone(),
@@ -268,6 +354,8 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         m.funcs.push(Func {
             name: name.clone(),
             external: false,
+            fallible: matches!(f.ret, Type::Fallible(_)),
+            live: f.params.iter().chain(std::iter::once(&f.ret)).map(|t| live_bytes(*t, &p.structs)).collect(),
             params: f.params.iter().map(|t| ir_ty(*t)).collect(),
             ret: if name == "main" { Ty::I32 } else { ir_ty(f.ret) },
             slots: (0..f.locals.len())
@@ -283,6 +371,8 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             m.funcs.push(Func {
                 name: format!("$drop${i}"),
                 external: false,
+                fallible: false,
+                live: Vec::new(),
                 params: vec![Ty::I64],
                 ret: Ty::Unit,
                 slots: Vec::new(),
@@ -309,10 +399,12 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             global_types: &p.globals,
             drops: &drops,
             place,
+            span: Span::new(0, 0),
             f: shell,
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -352,10 +444,12 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
             global_types: &p.globals,
             drops: &drops,
             place,
+            span: Span::new(0, 0),
             f: shell,
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret,
         };
@@ -366,7 +460,27 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
                 l.emit(Inst::Store { slot: k, val: Value::Param(k) });
             }
         }
-        l.stmts(&tf.body);
+        if is_main && l.m.cycles {
+            // before the first value of the program
+            l.rt("fogu_any_collector", &[], Ty::Unit, vec![]);
+        }
+        if is_main && recursive(p) {
+            l.rt("fogu_stack_watch", &[], Ty::Unit, vec![]);
+        }
+        if is_main && !p.for_c.is_empty() {
+            l.rt("fogu_callback_ready", &[], Ty::Unit, vec![]);
+            for (name, f) in &p.for_c {
+                let helper = format!("__fogu_for_c.{name}.{}", l.c_signature(*f));
+                l.rt(&helper, &[], Ty::Unit, vec![]);
+            }
+        }
+        let own = tf.body.iter().rev().take_while(|s| matches!(s, TStmt::Drop { .. })).count();
+        let (work, end) = tf.body.split_at(tf.body.len() - own);
+        l.stmts(work);
+        if is_main {
+            l.rt("fogu_main_leaves", &[], Ty::Unit, vec![]);
+        }
+        l.stmts(end);
         if is_main {
             l.end_of_any();
             l.rt("fogu_mem_report", &[], Ty::Unit, vec![]);
@@ -387,7 +501,7 @@ pub fn lower(p: &TProgram, place: &dyn Fn(Span) -> String) -> Module {
         let done = l.f;
         m.funcs[i] = done;
     }
-    Module { funcs: m.funcs, strings: m.strings }
+    Module { funcs: m.funcs, strings: m.strings, files: Vec::new() }
 }
 
 struct FnLower<'a> {
@@ -403,6 +517,8 @@ struct FnLower<'a> {
     /// Free function of each struct.
     drops: &'a [usize],
     place: &'a dyn Fn(Span) -> String,
+    /// What is being computed: where a check that fails says that it was.
+    span: Span,
     f: Func,
     cur: BlockId,
     /// `(continue, break)` targets.
@@ -410,6 +526,8 @@ struct FnLower<'a> {
     /// Owned values already evaluated and still without an owner in the current statement:
     /// they are freed if a `?` exits midway.
     held: Vec<(Held, Value)>,
+    /// Indexes and keys already computed, by the address of their expression: see `settle`.
+    settled: HashMap<*const TExpr, Value>,
     /// This is a function that copies: what it leaves for later is made by `fogu_copy_deep`, which called the first.
     copying: bool,
     /// Return type of the function; `None` in `main`.
@@ -456,6 +574,20 @@ impl FnLower<'_> {
 
     /// Call to a runtime function or to a helper generated by the backend.
     fn rt(&mut self, name: &str, params: &[Ty], ret: Ty, args: Vec<Value>) -> Value {
+        if can_end(name) {
+            return self.rt_at(name, params, ret, args);
+        }
+        self.call_rt(name, params, ret, args)
+    }
+
+    /// The same, of one that may end the program: the last argument says where in the source, or nothing in the library.
+    fn rt_at(&mut self, name: &str, params: &[Ty], ret: Ty, mut args: Vec<Value>) -> Value {
+        let place = Some((self.place)(self.span)).filter(|p| !p.starts_with("fogu:"));
+        args.push(self.m.string(place.as_deref().unwrap_or_default()));
+        self.call_rt(name, &[params, &[Ty::Str]].concat(), ret, args)
+    }
+
+    fn call_rt(&mut self, name: &str, params: &[Ty], ret: Ty, args: Vec<Value>) -> Value {
         let callee = self.m.external(name, params, ret);
         let dst = (ret != Ty::Unit).then(|| self.temp());
         self.emit(Inst::Call { dst, callee, name: name.to_string(), args });
@@ -487,10 +619,10 @@ impl FnLower<'_> {
                 let v = self.expr(value);
                 let to = target(ptr.ty);
                 if to.is_owned() {
-                    let old = self.peek(to, p.clone());
+                    let old = self.peek_at(ptr.ty, p.clone());
                     self.free(to, old);
                 }
-                self.poke(to, p, v);
+                self.poke_at(ptr.ty, p, v);
             }
             TStmt::Assign(place, e) if self.owns(*place) && added(e, |e| is_load(e, *place)).is_some() => {
                 let more = added(e, |_| true).unwrap();
@@ -510,6 +642,10 @@ impl FnLower<'_> {
                     };
                     let old = self.read(*place);
                     self.free(t, old);
+                    if matches!((place, t), (Place::Local(_), Type::Chan(_))) {
+                        // it may be the parameter where the task has its channel
+                        self.rt("fogu_task_forget", &[], Ty::Unit, vec![]);
+                    }
                 }
                 self.write(*place, val);
             }
@@ -536,12 +672,25 @@ impl FnLower<'_> {
                 self.poke(value.ty, addr, v);
             }
             TStmt::SetIndex(obj, index, value) if obj.ty == Type::Bytes => {
-                let args = [obj, index, value].map(|e| self.expr(e)).to_vec();
-                self.rt("fogu_bytes_set", &[Ty::I64, Ty::I64, Ty::I64], Ty::Unit, args);
+                let mark = self.held.len();
+                self.settle(obj);
+                self.held.truncate(mark);
+                let (i, v) = (self.expr(index), self.expr(value));
+                let args = vec![self.expr(obj), i, v];
+                self.span = index.span;
+                self.rt("__fogu_bytes_set", &[Ty::I64, Ty::I64, Ty::I64], Ty::Unit, args);
             }
             TStmt::SetIndex(obj, index, value) => {
                 let mark = self.held.len();
                 let here = |e: &TExpr| matches!(&e.kind, TKind::Index(o, i) if same_place(o, obj) && same_place(i, index));
+                if let Some(old) = changed(value, here) {
+                    // `m[k] += 1` looks for the place once
+                    let addr = self.at(obj, index);
+                    let now = self.peek(old.ty, addr.clone());
+                    self.settled.insert(old, now);
+                    let v = self.expr(value);
+                    return self.poke(value.ty, addr, v);
+                }
                 let whole = value;
                 let more = added(whole, here);
                 if let (Some(_), TKind::Binary(_, old, _)) = (more, &whole.kind) {
@@ -549,19 +698,22 @@ impl FnLower<'_> {
                     self.expr(old); // a place that is not there is an error before the value is computed
                 }
                 let value = more.unwrap_or(whole);
-                // from left to right; the place is looked up last, because the value can change the list
+                // from left to right; the container is read and the place is looked up last, because the index and
+                // the value can change or free what is there
+                self.settle(obj);
                 let (addr, v) = if matches!(obj.ty, Type::Map(..)) {
-                    let h = self.expr(obj);
                     let (k, raw) = self.key_before(index, value);
                     let v = self.operand(value);
+                    let h = self.expr(obj);
                     let addr = self.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                     self.release_key(index, value, k);
                     (addr, v)
                 } else {
-                    let h = self.expr(obj);
                     let i = self.expr(index);
                     let v = self.operand(value);
-                    (self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
+                    let h = self.expr(obj);
+                    self.span = index.span;
+                    (self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i]), v)
                 };
                 self.held.truncate(mark);
                 if more.is_some() {
@@ -662,6 +814,8 @@ impl FnLower<'_> {
             }
             TStmt::Send(channel, value) => {
                 let mark = self.held.len();
+                // the report of a task that waits for ever counts this reference
+                debug_assert!(!is_place(channel), "a channel is read with a reference of its own");
                 let h = self.operand(channel);
                 let v = self.expr(value);
                 self.held.truncate(mark);
@@ -672,6 +826,9 @@ impl FnLower<'_> {
             TStmt::Select { cases, default } => self.select_statement(cases, default.as_ref()),
             TStmt::Return(e, places) => {
                 let v = e.as_ref().map(|e| self.expr(e));
+                if self.ret.is_none() {
+                    self.rt("fogu_main_leaves", &[], Ty::Unit, vec![]);
+                }
                 self.drop_places(places);
                 if self.ret.is_none() {
                     self.end_main();
@@ -703,13 +860,21 @@ impl FnLower<'_> {
             let addr = self.field_addr(pack.clone(), k);
             self.poke(a.ty, addr, v);
         }
+        // for the report of a task that waits for ever to send
+        let channels = exprs.iter().enumerate().filter(|(k, a)| *k < 63 && matches!(a.ty, Type::Chan(_)));
+        let which = channels.fold(0i64, |which, (k, _)| which | 1 << k);
+        if which != 0 {
+            let place = (self.place)(call.span);
+            let place = self.m.string(&place);
+            self.rt("fogu_task_place", &[Ty::Str, Ty::I64, Ty::I64], Ty::Unit, vec![place, pack.clone(), Value::ConstInt(which, Ty::I64)]);
+        }
         let handle = kept.map(|name| {
             let free = self.result_free(call.ty);
             let origin = format!("task '{name}', launched at {}", (self.place)(call.span));
             let origin = self.m.string(&origin);
             let h = self.rt("fogu_task_new", &[Ty::I64, Ty::Str], Ty::I64, vec![free, origin]);
             let addr = self.field_addr(pack.clone(), exprs.len());
-            self.poke(Type::Int, addr, h.clone());
+            self.poke_raw(addr, h.clone());
             h
         });
         let address = self.address_of(&entry);
@@ -776,11 +941,48 @@ impl FnLower<'_> {
     }
 
     fn peek(&mut self, t: Type, addr: Value) -> Value {
-        self.rt(&format!("__fogu_peek.{}", code(t)), &[Ty::I64], ir_ty(t), vec![addr])
+        self.rt(&format!("__fogu_peek.{}.{}", code(t), kept_as(t)), &[Ty::I64], ir_ty(t), vec![addr])
     }
 
     fn poke(&mut self, t: Type, addr: Value, v: Value) {
-        self.rt(&format!("__fogu_poke.{}", code(t)), &[Ty::I64, ir_ty(t)], Ty::Unit, vec![addr, v]);
+        self.rt(&format!("__fogu_poke.{}.{}", code(t), kept_as(t)), &[Ty::I64, ir_ty(t)], Ty::Unit, vec![addr, v]);
+    }
+
+    /// The same, of something that the program is using: a list, a `bytes` or a struct is there for sure, and LLVM may read
+    /// what it has before a check inside a loop.
+    fn peek_live(&mut self, t: Type, addr: Value) -> Value {
+        let size = live_bytes(t, &self.m.fields);
+        if size == 0 || matches!(t, Type::Ref(..)) {
+            return self.peek(t, addr);
+        }
+        self.rt(&format!("__fogu_peek.{}.{}:{size}", code(t), kept_as(t)), &[Ty::I64], ir_ty(t), vec![addr])
+    }
+
+    /// A word of 64 bits, whatever the program keeps there.
+    fn peek_raw(&mut self, addr: Value) -> Value {
+        self.rt("__fogu_peek.i64.contents", &[Ty::I64], Ty::I64, vec![addr])
+    }
+
+    fn poke_raw(&mut self, addr: Value, v: Value) {
+        self.rt("__fogu_poke.i64.contents", &[Ty::I64, Ty::I64], Ty::Unit, vec![addr, v]);
+    }
+
+    /// What a pointer of C points to, which may be anything.
+    fn peek_at(&mut self, pointer: Type, addr: Value) -> Value {
+        let t = target(pointer);
+        if let Type::Ptr(..) = pointer {
+            return self.rt(&format!("__fogu_peek.{}.contents", code(t)), &[Ty::I64], ir_ty(t), vec![addr]);
+        }
+        self.peek(t, addr)
+    }
+
+    fn poke_at(&mut self, pointer: Type, addr: Value, v: Value) {
+        let t = target(pointer);
+        if let Type::Ptr(..) = pointer {
+            self.rt(&format!("__fogu_poke.{}.contents", code(t)), &[Ty::I64, ir_ty(t)], Ty::Unit, vec![addr, v]);
+        } else {
+            self.poke(t, addr, v);
+        }
     }
 
     /// First write: a variable whose address is used gets a new cell.
@@ -802,6 +1004,9 @@ impl FnLower<'_> {
             }
             Place::Local(s) => self.load(s),
             Place::Global(g) => {
+                if let Some(value) = self.m.known.get(&g).cloned() {
+                    return self.expr(&value);
+                }
                 let ty = self.m.globals[g];
                 self.rt(&format!("__fogu_gload.{g}"), &[], ty, vec![])
             }
@@ -879,6 +1084,12 @@ impl FnLower<'_> {
         }
     }
 
+    /// `return.param,param.name` of a function that C calls, for `callback` in `src/codegen/helpers.rs`.
+    fn c_signature(&self, id: usize) -> String {
+        let params: Vec<&str> = self.signatures[id].iter().map(|&t| code(t)).collect();
+        format!("{}.{}.{}", code(self.returns[id]), params.join(","), self.names[id])
+    }
+
     fn address_of(&mut self, function: &str) -> Value {
         self.rt(&format!("__fogu_fnaddr.{function}"), &[], Ty::I64, vec![])
     }
@@ -953,12 +1164,12 @@ impl FnLower<'_> {
                     new
                 }
                 Type::List(elem) | Type::Array(elem, _) => {
-                    let n = l.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+                    let n = l.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
                     let new = l.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
                     let list = new.clone();
                     l.each(from.clone(), |l, _, addr| {
                         let v = l.peek(*elem, addr);
-                        let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+                        let addr = l.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
                         l.copy_into(*elem, v, addr);
                     });
                     new
@@ -984,12 +1195,12 @@ impl FnLower<'_> {
                 }
                 Type::Union(members) => {
                     let new = l.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![int(2)]);
-                    let tag = l.peek(Type::Int, from.clone());
-                    l.poke(Type::Int, new.clone(), tag.clone());
+                    let tag = l.peek_raw(from.clone());
+                    l.poke_raw(new.clone(), tag.clone());
                     let (src, dst) = (l.field_addr(from.clone(), 1), l.field_addr(new.clone(), 1));
                     // what is not owned is the same bits
-                    let raw = l.peek(Type::Int, src.clone());
-                    l.poke(Type::Int, dst.clone(), raw);
+                    let raw = l.peek_raw(src.clone());
+                    l.poke_raw(dst.clone(), raw);
                     let owned: Vec<Type> = members.iter().copied().filter(|m| m.is_owned()).collect();
                     for m in owned {
                         l.when_tag(tag.clone(), m, |l| {
@@ -1020,6 +1231,8 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
+                live: Vec::new(),
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1047,10 +1260,12 @@ impl FnLower<'_> {
             global_types: self.global_types,
             drops: self.drops,
             place: self.place,
+            span: self.span,
             f: shell,
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1102,6 +1317,8 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.to_string(),
             external: false,
+            fallible: false,
+                live: Vec::new(),
             params,
             ret,
             slots: Vec::new(),
@@ -1123,10 +1340,12 @@ impl FnLower<'_> {
             global_types: self.global_types,
             drops: self.drops,
             place: self.place,
+            span: self.span,
             f: shell,
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1185,13 +1404,13 @@ impl FnLower<'_> {
                 // that loses a reference has
                 l.cur = kept;
                 let keeps = l.m.closures.clone().iter().any(|c| c.kept.iter().any(|t| l.holds_any(*t)));
-                if keeps {
+                if keeps && l.m.cycles {
                     l.closure_lost();
                 }
                 l.terminate(Term::Br(done));
                 l.cur = start;
                 let at = l.field_addr(Value::Param(0), 0);
-                let number = l.peek(Type::Int, at);
+                let number = l.peek_raw(at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| t.is_owned())) {
                     let next = l.when(number.clone(), c.function as i64);
                     for (k, t) in c.kept.iter().enumerate().filter(|(_, t)| t.is_owned()) {
@@ -1235,7 +1454,7 @@ impl FnLower<'_> {
         self.generate_with(&name, params, ret, |l| {
             l.if_some(|l| {
                 let at = l.field_addr(Value::Param(0), 0);
-                let number = l.peek(Type::Int, at);
+                let number = l.peek_raw(at);
                 for c in l.m.closures.clone().into_iter().filter(|c| c.ty == ty) {
                     let next = l.when(number.clone(), c.function as i64);
                     let wants = l.signatures[c.function].clone();
@@ -1255,7 +1474,8 @@ impl FnLower<'_> {
                     l.terminate(Term::Ret(dst.map(Value::Temp)));
                     l.cur = next;
                 }
-                if l.m.free.dynamic {
+                // a function of another type never comes out of an `any`
+                if l.m.free.dynamic && any::comes_out(ty) {
                     l.call_dynamic(signature, number);
                 }
             });
@@ -1263,6 +1483,7 @@ impl FnLower<'_> {
             l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
             l.terminate(Term::Unreachable);
         });
+        self.m.funcs[id].fallible = matches!(signature.ret, Type::Fallible(_));
         (id, name)
     }
 
@@ -1361,7 +1582,7 @@ impl FnLower<'_> {
     /// The handle, which goes after the arguments.
     fn task_handle(&mut self, arguments: usize) -> Value {
         let addr = self.field_addr(Value::Param(0), arguments);
-        self.peek(Type::Int, addr)
+        self.peek_raw(addr)
     }
 
     /// The call of a task, what is freed after it, and what is done with its result.
@@ -1482,6 +1703,8 @@ impl FnLower<'_> {
         let shell = Func {
             name: name.clone(),
             external: false,
+            fallible: false,
+                live: Vec::new(),
             params: vec![Ty::I64],
             ret: Ty::Unit,
             slots: Vec::new(),
@@ -1508,10 +1731,12 @@ impl FnLower<'_> {
             global_types: self.global_types,
             drops: self.drops,
             place: self.place,
+            span: self.span,
             f: shell,
             cur: 0,
             loops: Vec::new(),
             held: Vec::new(),
+            settled: HashMap::new(),
             copying: false,
             ret: None,
         };
@@ -1589,8 +1814,41 @@ impl FnLower<'_> {
     }
 
     /// A key as a 64-bit integer, for the runtime.
+    /// Computes, from left to right, the indexes and keys that lead to `place`. Their code may change or free what
+    /// contains the place, so the containers are only read when every one of them has its value.
+    fn settle(&mut self, place: &TExpr) {
+        match &place.kind {
+            TKind::Field(o, _) | TKind::FieldAddr(o, _) | TKind::Deref(o) => self.settle(o),
+            TKind::Index(o, i) | TKind::IndexAddr(o, i) | TKind::KeyAt(o, i) => {
+                self.settle(o);
+                let v = self.operand(i);
+                self.settled.insert(&**i, v);
+            }
+            _ => {}
+        }
+    }
+
+    /// The same, and then `arg`, that says where in `place` or what goes there.
+    fn settle_with(&mut self, place: &TExpr, arg: &TExpr) {
+        let mark = self.held.len();
+        self.settle(place);
+        let v = self.operand(arg);
+        self.settled.insert(arg, v);
+        self.held.truncate(mark);
+    }
+
+    fn unsettled(&self, arg: &TExpr) -> bool {
+        !self.settled.contains_key(&(arg as *const TExpr)) && disturbs(arg)
+    }
+
+    /// An index, a key or a value, that may have been computed before.
+    fn index(&mut self, i: &TExpr) -> Value {
+        let known = self.settled.remove(&(i as *const TExpr));
+        known.unwrap_or_else(|| self.expr(i))
+    }
+
     fn key(&mut self, k: &TExpr) -> (Value, Value) {
-        let v = self.expr(k);
+        let v = self.index(k);
         let raw = self.raw_key(k, &v);
         (v, raw)
     }
@@ -1646,7 +1904,13 @@ impl FnLower<'_> {
             return self.element(obj, index);
         }
         let h = self.expr(obj);
+        // the value of `for k, v`: the walk knows where it is
+        if let TKind::KeyAt(_, i) = &index.kind {
+            let i = self.index(i);
+            return self.map_value_at(h, i);
+        }
         let (k, raw) = self.key(index);
+        self.span = index.span;
         let addr = self.rt("fogu_map_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
         self.release(index, k);
         addr
@@ -1665,12 +1929,12 @@ impl FnLower<'_> {
         self.terminate(Term::Br(head));
         self.cur = head;
         let i = self.load(counter);
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![list.clone()]);
         let more = self.cmp(CmpKind::Lt, Ty::I64, i, n);
         self.terminate(Term::CondBr { cond: more, then_bb: inside, else_bb: exit });
         self.cur = inside;
         let i = self.load(counter);
-        let addr = self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
+        let addr = self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![list, i.clone()]);
         body(self, i, addr);
         let i = self.load(counter);
         let next = self.rt("__fogu_add", &[Ty::I64, Ty::I64], Ty::I64, vec![i, Value::ConstInt(1, Ty::I64)]);
@@ -1732,7 +1996,7 @@ impl FnLower<'_> {
     fn make_cell(&mut self, t: Type, v: Value) -> Value {
         let cell = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(2, Ty::I64)]);
         let tag = self.m.tag(t);
-        self.poke(Type::Int, cell.clone(), Value::ConstInt(tag, Ty::I64));
+        self.poke_raw(cell.clone(), Value::ConstInt(tag, Ty::I64));
         let at = self.field_addr(cell.clone(), 1);
         self.poke(t, at, v);
         cell
@@ -1794,7 +2058,7 @@ impl FnLower<'_> {
         let cell = Value::Param(0);
         self.generate_with(&name, params, ret, |l| match what {
             UnionFn::Drop => l.if_some(|l| {
-                let tag = l.peek(Type::Int, cell.clone());
+                let tag = l.peek_raw(cell.clone());
                 let at = l.field_addr(cell.clone(), 1);
                 for &m in members.iter().filter(|m| m.is_owned()) {
                     l.when_tag(tag.clone(), m, |l| {
@@ -1805,7 +2069,7 @@ impl FnLower<'_> {
                 l.rt("fogu_struct_drop", &[Ty::I64], Ty::Unit, vec![cell.clone()]);
             }),
             UnionFn::Print => {
-                let tag = l.peek(Type::Int, cell.clone());
+                let tag = l.peek_raw(cell.clone());
                 let at = l.field_addr(cell.clone(), 1);
                 l.switch(tag, members, |l, m| {
                     let v = l.peek(m, at.clone());
@@ -1813,7 +2077,7 @@ impl FnLower<'_> {
                 });
             }
             UnionFn::Text => {
-                let tag = l.peek(Type::Int, cell.clone());
+                let tag = l.peek_raw(cell.clone());
                 let at = l.field_addr(cell.clone(), 1);
                 let slot = l.slot(Ty::Str, "$text");
                 l.switch(tag, members, |l, m| {
@@ -1826,8 +2090,8 @@ impl FnLower<'_> {
             }
             UnionFn::Equal => {
                 let other = Value::Param(1);
-                let tag = l.peek(Type::Int, cell.clone());
-                let theirs = l.peek(Type::Int, other.clone());
+                let tag = l.peek_raw(cell.clone());
+                let theirs = l.peek_raw(other.clone());
                 let same = l.cmp(CmpKind::Eq, Ty::I64, tag.clone(), theirs);
                 let (yes, no) = (l.new_block(), l.new_block());
                 l.terminate(Term::CondBr { cond: same, then_bb: yes, else_bb: no });
@@ -1863,7 +2127,7 @@ impl FnLower<'_> {
             self.terminate(Term::Br(end));
             self.cur = yes;
         }
-        let tag = self.peek(Type::Int, v);
+        let tag = self.peek_raw(v);
         for &m in members {
             let id = self.m.tag(m);
             let same = self.cmp(CmpKind::Eq, Ty::I64, tag.clone(), Value::ConstInt(id, Ty::I64));
@@ -1897,8 +2161,9 @@ impl FnLower<'_> {
 
     fn element(&mut self, list: &TExpr, index: &TExpr) -> Value {
         let h = self.expr(list);
-        let i = self.expr(index);
-        self.rt("fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
+        let i = self.index(index);
+        self.span = index.span;
+        self.rt("__fogu_list_at", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
     }
 
     fn field_addr(&mut self, object: Value, index: usize) -> Value {
@@ -2081,6 +2346,13 @@ impl FnLower<'_> {
     }
 
     fn expr(&mut self, e: &TExpr) -> Value {
+        let around = std::mem::replace(&mut self.span, e.span);
+        let v = self.compute(e);
+        self.span = around;
+        v
+    }
+
+    fn compute(&mut self, e: &TExpr) -> Value {
         match &e.kind {
             TKind::Nil => match e.ty {
                 Type::Optional(inner) => self.none(*inner),
@@ -2247,7 +2519,7 @@ impl FnLower<'_> {
                 let t = if w.ty == Type::Str { Type::String } else { w.ty };
                 let slot = self.slot(Ty::Bool, "$eq");
                 self.emit(Inst::Store { slot, val: Value::ConstBool(false) });
-                let tag = self.peek(Type::Int, x.clone());
+                let tag = self.peek_raw(x.clone());
                 self.when_tag(tag, t, |l| {
                     let at = l.field_addr(x.clone(), 1);
                     let mine = l.peek(t, at);
@@ -2272,7 +2544,7 @@ impl FnLower<'_> {
                     self.terminate(Term::CondBr { cond: some, then_bb: yes, else_bb: end });
                     self.cur = yes;
                 }
-                let tag = self.peek(Type::Int, v.clone());
+                let tag = self.peek_raw(v.clone());
                 self.switch(tag, members, |l, m| {
                     let name = l.m.string(&case_name(m));
                     l.emit(Inst::Store { slot, val: name });
@@ -2287,6 +2559,11 @@ impl FnLower<'_> {
             TKind::Float(v) => self.float(*v),
             TKind::Bool(b) => Value::ConstBool(*b),
             TKind::Str(s) => self.m.string(s),
+            // a variable in a cell that is moved is not read again: this one has its value
+            TKind::Load(Place::Local(s)) if self.boxed.contains(s) => {
+                let cell = self.load(*s);
+                self.peek_live(self.types[*s], cell)
+            }
             TKind::Load(p) => self.read(*p),
             TKind::Move(p) => {
                 let v = self.read(*p);
@@ -2349,7 +2626,7 @@ impl FnLower<'_> {
             TKind::AddrOf(Place::Global(_)) => unreachable!("checked: globals are never referenced"),
             TKind::Deref(p) => {
                 let addr = self.expr(p);
-                self.peek(e.ty, addr)
+                if let Type::Ptr(..) = p.ty { self.peek_at(p.ty, addr) } else { self.peek_live(e.ty, addr) }
             }
             TKind::TempRef(inner) => {
                 let v = self.expr(inner);
@@ -2384,20 +2661,28 @@ impl FnLower<'_> {
                 self.held.push((Held::Owned(e.ty), h.clone()));
                 for item in items {
                     let v = self.expr(item);
-                    let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![h.clone()]);
+                    let addr = self.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![h.clone()]);
                     self.poke(item.ty, addr, v);
                 }
                 self.held.pop();
                 h
             }
+            TKind::Index(object, index) | TKind::IndexAddr(object, index) | TKind::KeyAt(object, index) | TKind::Remove(object, index)
+                if self.unsettled(index) =>
+            {
+                self.settle_with(object, index);
+                self.expr(e)
+            }
+            TKind::Index(..) if self.settled.contains_key(&(e as *const TExpr)) => self.index(e),
             TKind::Index(object, index) if object.ty == Type::Bytes => {
                 let h = self.expr(object);
-                let i = self.expr(index);
-                self.rt("fogu_bytes_get", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
+                let i = self.index(index);
+                self.span = index.span;
+                self.rt("__fogu_bytes_get", &[Ty::I64, Ty::I64], Ty::I64, vec![h, i])
             }
             TKind::Index(list, index) => {
                 let addr = self.at(list, index);
-                self.peek(e.ty, addr)
+                self.peek_live(e.ty, addr)
             }
             TKind::IndexAddr(list, index) => self.at(list, index),
             TKind::MapNew(entries) => {
@@ -2421,12 +2706,22 @@ impl FnLower<'_> {
                 self.held.pop();
                 h
             }
+            TKind::MapGet(map, k, default) if self.unsettled(k) || self.unsettled(default) => {
+                let mark = self.held.len();
+                self.settle(map);
+                for arg in [k, default] {
+                    let v = self.operand(arg);
+                    self.settled.insert(&**arg, v);
+                }
+                self.held.truncate(mark);
+                self.expr(e)
+            }
             TKind::MapGet(map, k, default) => {
                 let h = self.expr(map);
                 let (kv, raw) = self.key(k);
                 let addr = self.rt("fogu_map_find", &[Ty::I64, Ty::I64], Ty::I64, vec![h, raw]);
                 self.release(k, kv);
-                let other = self.expr(default);
+                let other = self.index(default);
                 let slot = self.slot(ir_ty(e.ty), "$get");
                 let found = self.cmp(CmpKind::Ne, Ty::I64, addr.clone(), Value::ConstInt(0, Ty::I64));
                 let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
@@ -2477,20 +2772,24 @@ impl FnLower<'_> {
                         l.peek(item, addr)
                     };
                     let v = l.copied(item, v);
-                    let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+                    let addr = l.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
                     l.poke(item, addr, v);
                 });
                 out
             }
             TKind::KeyAt(map, i) => {
                 let h = self.expr(map);
-                let i = self.expr(i);
-                let Type::Map(key, _) = map.ty else { unreachable!("checked: a map") };
+                let i = self.index(i);
+                let Type::Map(key, _) = map.ty else { return self.rt("fogu_text_this", &[Ty::I64], Ty::Str, vec![h]) };
                 self.map_key(h, *key, i)
+            }
+            TKind::Push(object, value) | TKind::Contains(object, value) if self.unsettled(value) => {
+                self.settle_with(object, value);
+                self.expr(e)
             }
             TKind::Push(object, value) if object.ty == Type::Bytes => {
                 let h = self.expr(object);
-                let v = self.expr(value);
+                let v = self.index(value);
                 if value.ty == Type::Int {
                     self.rt("fogu_bytes_push", &[Ty::I64, Ty::I64], Ty::Unit, vec![h, v]);
                 } else {
@@ -2502,8 +2801,8 @@ impl FnLower<'_> {
             }
             TKind::Push(list, value) => {
                 let h = self.expr(list);
-                let v = self.expr(value);
-                let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![h]);
+                let v = self.index(value);
+                let addr = self.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![h]);
                 self.poke(value.ty, addr, v);
                 Value::Unit
             }
@@ -2521,7 +2820,7 @@ impl FnLower<'_> {
             }
             TKind::Contains(list, value) => {
                 let h = self.expr(list);
-                let v = self.expr(value);
+                let v = self.index(value);
                 let elem = list.ty.element().expect("checked: a list");
                 let r = self.contains(h, elem, v.clone());
                 self.release(value, v);
@@ -2530,7 +2829,7 @@ impl FnLower<'_> {
             TKind::Field(obj, index) => {
                 let object = self.expr(obj);
                 let addr = self.field_addr(object, *index);
-                self.peek(e.ty, addr)
+                self.peek_live(e.ty, addr)
             }
             TKind::FieldAddr(obj, index) => {
                 let object = self.expr(obj);
@@ -2575,14 +2874,18 @@ impl FnLower<'_> {
                 let size = size_of(target(p.ty));
                 self.rt(&format!("__fogu_offset.{size}"), &[Ty::I64, Ty::I64], Ty::I64, vec![addr, n])
             }
+            TKind::Extern(i, _) if self.externs[*i].name == "fogu_embedded_archive" => {
+                let ret = ir_ty(self.externs[*i].ret);
+                self.rt("__fogu_embedded", &[], ret, vec![])
+            }
             TKind::Extern(i, exprs) => {
                 let f = &self.externs[*i];
-                let mut name = format!("__fogu_ffi.{}.{}", f.name, code(f.ret));
+                let mut name = format!("{}.{}.{}", if f.blocking { "__fogu_ffi_apart" } else { "__fogu_ffi" }, f.name, code(f.ret));
                 for &t in &f.params {
                     name.push('.');
-                    name.push_str(code(t));
+                    name.push_str(if c_callback(t).is_some() { "p" } else { code(t) });
                 }
-                let params: Vec<Ty> = f.params.iter().map(|&t| ir_ty(t)).collect();
+                let params: Vec<Ty> = f.params.iter().map(|&t| if c_callback(t).is_some() { Ty::I64 } else { ir_ty(t) }).collect();
                 let ret = ir_ty(f.ret);
                 let mark = self.held.len();
                 let args: Vec<Value> = exprs.iter().map(|a| self.operand(a)).collect();
@@ -2600,14 +2903,20 @@ impl FnLower<'_> {
                 } else if matches!(a.ty, Type::Map(..)) {
                     self.rt("fogu_map_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if a.ty == Type::Bytes {
-                    self.rt("fogu_bytes_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("__fogu_bytes_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else if a.ty.element().is_some() {
-                    self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
+                    self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![v.clone()])
                 } else {
                     self.rt("fogu_str_len", &[Ty::Str], Ty::I64, vec![v.clone()])
                 };
                 self.release(a, v);
                 n
+            }
+            TKind::Callback(id) => {
+                // C may call it only from the thread that is here now, which has to be known by then
+                self.rt("fogu_callback_ready", &[], Ty::Unit, vec![]);
+                let name = format!("__fogu_callback.{}", self.c_signature(*id));
+                self.rt(&name, &[], Ty::I64, vec![])
             }
             TKind::Closure(id, kept) => {
                 let n = Value::ConstInt(kept.len() as i64 + 2, Ty::I64);
@@ -2615,7 +2924,7 @@ impl FnLower<'_> {
                 let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![n]);
                 for (k, v) in [*id as i64, 1].into_iter().enumerate() {
                     let addr = self.field_addr(object.clone(), k);
-                    self.poke(Type::Int, addr, Value::ConstInt(v, Ty::I64));
+                    self.poke_raw(addr, Value::ConstInt(v, Ty::I64));
                 }
                 for (k, (e, v)) in kept.iter().zip(values).enumerate() {
                     let addr = self.field_addr(object.clone(), k + 2);
@@ -2692,6 +3001,8 @@ impl FnLower<'_> {
             // the handles that `fogu_handle` and `fogu_own_any` give to the native side
             (Any, _) | (_, Any) => return v,
             (Bytes, _) => return v,
+            // the handle, for the native side
+            (List(_), t) if t != Bytes => return v,
             (Sized(IntKind::U64), Bytes) => return v,
             (t, Bytes) if t.is_text() => return self.rt("fogu_bytes_from_text", &[Ty::Str], Ty::I64, vec![v]),
             (Int, Bytes) => return self.rt("fogu_bytes_zeros", &[Ty::I64], Ty::I64, vec![v]),
@@ -2741,8 +3052,7 @@ impl FnLower<'_> {
             }
             (Str, Float) => self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]),
             (Str, F32) => {
-                let v = self.rt("fogu_str_to_float", &[Ty::Str], Ty::F64, vec![v]);
-                self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![v])
+                self.rt("fogu_str_to_float32", &[Ty::Str], Ty::F64, vec![v])
             }
             (Str, t) if t == u64t => self.rt("fogu_str_to_uint", &[Ty::Str], Ty::I64, vec![v]),
             (Str, t) if t.is_int() => {
@@ -2772,13 +3082,14 @@ impl FnLower<'_> {
                 self.convert(Int, t, v)
             }
             (f, t) if t.is_float() => {
-                let name = if f == u64t { "__fogu_u2f" } else { "__fogu_i2f" };
-                let r = self.rt(name, &[Ty::I64], Ty::F64, vec![v]);
-                if t == F32 {
-                    self.rt("__fogu_fround", &[Ty::F64], Ty::F64, vec![r])
-                } else {
-                    r
-                }
+                // to `float32` straight away: through the 64 bits it would be rounded twice
+                let name = match (f == u64t, t == F32) {
+                    (true, true) => "__fogu_u2s",
+                    (false, true) => "__fogu_i2s",
+                    (true, false) => "__fogu_u2f",
+                    (false, false) => "__fogu_i2f",
+                };
+                self.rt(name, &[Ty::I64], Ty::F64, vec![v])
             }
             (_, Bool) => self.cmp(CmpKind::Ne, Ty::I64, v, Value::ConstInt(0, Ty::I64)),
             (_, Char) => self.rt("fogu_int_to_char", &[Ty::I64], Ty::I64, vec![v]),
@@ -2914,6 +3225,18 @@ fn added<'a>(value: &'a TExpr, here: impl Fn(&TExpr) -> bool) -> Option<&'a TExp
     }
 }
 
+/// In `p += more`, on a number: the expression that reads `p`, if `here` says that it does, and `more` only reads.
+fn changed(value: &TExpr, here: impl Fn(&TExpr) -> bool) -> Option<&TExpr> {
+    fn read(e: &TExpr) -> &TExpr {
+        if let TKind::Convert(e) = &e.kind { read(e) } else { e }
+    }
+    let number = |t: Type| matches!(t, Type::Int | Type::Sized(_) | Type::Float | Type::F32);
+    match &read(value).kind {
+        TKind::Binary(_, old, more) if number(value.ty) && number(read(old).ty) && here(read(old)) && only_reads(more) => Some(read(old)),
+        _ => None,
+    }
+}
+
 /// Nothing in `e` can change a variable, or let another task run.
 fn only_reads(e: &TExpr) -> bool {
     use TKind::*;
@@ -2922,6 +3245,23 @@ fn only_reads(e: &TExpr) -> bool {
         Int(_) | Float(_) | Bool(_) | Str(_) | Load(_) | Field(..) | Index(..) | Deref(_) | Neg(_) | Not(_) | Binary(..) | Ternary(..) | Convert(_) | Len(_)
     );
     reads && super::own::children(e).into_iter().all(only_reads)
+}
+
+/// The functions of the runtime, and those of the backend, that end the program when what they receive is wrong, and say
+/// where. Each one has the place as its last parameter, here and in `crates/fogu-std/src/runtime`.
+fn can_end(name: &str) -> bool {
+    match name.strip_prefix("__fogu_") {
+        Some(op) => {
+            matches!(op, "add" | "sub" | "mul" | "neg" | "div" | "rem" | "shl" | "shr" | "ushr" | "uadd" | "usub" | "umul" | "udiv" | "urem" | "list_at" | "bytes_get" | "bytes_set")
+                || op.starts_with("range.")
+        }
+        None => matches!(
+            name,
+            "fogu_list_pop" | "fogu_map_at" | "fogu_ipow" | "fogu_upow"
+                | "fogu_str_to_int" | "fogu_str_to_uint" | "fogu_str_to_float" | "fogu_str_to_float32"
+                | "fogu_float_to_int" | "fogu_float_to_uint"
+        ),
+    }
 }
 
 fn is_load(e: &TExpr, place: Place) -> bool {
@@ -2941,5 +3281,41 @@ fn same_place(a: &TExpr, b: &TExpr) -> bool {
         (TKind::Int(a), TKind::Int(b)) => a == b,
         (TKind::Str(a), TKind::Str(b)) => a == b,
         _ => false,
+    }
+}
+
+/// Can a function call itself, straight or through others? Only then can the stack end, or nearly so. A function that is a
+/// value may be any one.
+fn recursive(p: &TProgram) -> bool {
+    let mut calls: Vec<HashSet<usize>> = vec![HashSet::new(); p.functions.len()];
+    // C may keep a function that it received, and call it from any other of its own
+    let mut from_c: HashSet<usize> = p.for_c.iter().map(|f| f.1).collect();
+    for f in p.functions.iter().chain(std::iter::once(&p.main)) {
+        super::cores::statements(&f.body, &mut |part| {
+            if let super::cores::Part::Expr(TExpr { kind: TKind::Callback(f), .. }) = part {
+                from_c.insert(*f);
+            }
+        });
+    }
+    for (f, calls) in p.functions.iter().zip(&mut calls) {
+        super::cores::statements(&f.body, &mut |part| match part {
+            super::cores::Part::Expr(TExpr { kind: TKind::Call(f, _) | TKind::New(_, Some((f, _))), .. }) => {
+                calls.insert(*f);
+            }
+            super::cores::Part::Expr(TExpr { kind: TKind::CallValue(..), .. }) => calls.extend(p.closures.iter().map(|c| c.function)),
+            super::cores::Part::Expr(TExpr { kind: TKind::Extern(..), .. }) => calls.extend(&from_c),
+            _ => {}
+        });
+    }
+    // the functions that only call others that are out, are out: what stays has a circle
+    let mut left: HashSet<usize> = (0..calls.len()).collect();
+    loop {
+        let out: Vec<usize> = left.iter().copied().filter(|f| calls[*f].is_disjoint(&left)).collect();
+        if out.is_empty() {
+            return !left.is_empty();
+        }
+        out.iter().for_each(|f| {
+            left.remove(f);
+        });
     }
 }

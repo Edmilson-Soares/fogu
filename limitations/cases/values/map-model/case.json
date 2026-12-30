@@ -1,0 +1,12 @@
+{
+  "title": "a map after any order of put and remove is that of a model, in order of insertion",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "source": "m.fg"
+    }
+  },
+  "properties": [
+    "fogu.code == 0 and fogu.out == '0\\n'"
+  ]
+}

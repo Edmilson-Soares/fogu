@@ -1,0 +1,6 @@
+fn fails(n: int): error { return error("e" + str(n)) }
+fn one(n: int) { const t = fg fails(n) if n < 0 { const e = <-t if e != nil { print(e) } } }
+fn main() {
+    for i in 0..1000 { one(i) }
+    select { case <-timeout(200ms): }
+}

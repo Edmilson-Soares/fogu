@@ -1,0 +1,27 @@
+{
+  "title": "a connection whose variable left its scope is closed",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "source": "d.fg",
+      "shell": "ulimit -n 64; exec \"$EXE\""
+    },
+    "rust": {
+      "source": "d.rs",
+      "shell": "ulimit -n 64; exec \"$EXE\""
+    },
+    "c": {
+      "source": "d.c",
+      "shell": "ulimit -n 64; exec \"$EXE\""
+    },
+    "enough": {
+      "source": "d.fg",
+      "shell": "ulimit -n 1024; exec \"$EXE\""
+    }
+  },
+  "properties": [
+    "rust.out == c.out == '200\\n'",
+    "enough.out == '200\\n'",
+    "fogu.out == '200\\n'"
+  ]
+}

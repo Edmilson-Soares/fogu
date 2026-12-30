@@ -1,0 +1,41 @@
+{
+  "title": "build writes its output and touches no other file",
+  "level": "blocker",
+  "runs": {
+    "source": {
+      "shell": "cp \"$CASE/hello.fg\" \"$WORK/a.fg\"; \"$FOGU\" build \"$WORK/a.fg\" -o \"$WORK/a.fg\" >&2; cmp \"$CASE/hello.fg\" \"$WORK/a.fg\" >/dev/null 2>&1 && echo kept"
+    },
+    "beside": {
+      "shell": "echo mine > \"$WORK/b.o\"; \"$FOGU\" build \"$CASE/hello.fg\" -o \"$WORK/b\" >&2; cat \"$WORK/b.o\""
+    },
+    "named_o": {
+      "shell": "\"$FOGU\" build \"$CASE/hello.fg\" -o \"$WORK/c.o\" >&2; r=$?; test $r != 0 || \"$WORK/c.o\""
+    },
+    "rust_source": {
+      "shell": "cp \"$CASE/hello.rs\" \"$WORK/a.rs\"; rustc \"$WORK/a.rs\" -o \"$WORK/a.rs\" >&2; cmp \"$CASE/hello.rs\" \"$WORK/a.rs\" >/dev/null 2>&1 && echo kept"
+    },
+    "rust_beside": {
+      "shell": "echo mine > \"$WORK/d.o\"; rustc \"$CASE/hello.rs\" -o \"$WORK/d\" >&2; cat \"$WORK/d.o\""
+    },
+    "c_beside": {
+      "shell": "echo mine > \"$WORK/e.o\"; cc \"$CASE/hello.c\" -o \"$WORK/e\" >&2; cat \"$WORK/e.o\""
+    },
+    "c_named_o": {
+      "shell": "cc \"$CASE/hello.c\" -o \"$WORK/f.o\" && \"$WORK/f.o\""
+    },
+    "script": {
+      "shell": "cp \"$CASE/hello.fg\" \"$WORK/script\"; \"$FOGU\" build \"$WORK/script\" >&2; cmp \"$CASE/hello.fg\" \"$WORK/script\" >/dev/null 2>&1 && echo kept"
+    },
+    "pair": {
+      "shell": "cd \"$WORK\"; echo 'fn main() { print(\"one\") }' > x.fg; echo 'fn main() { print(\"two\") }' > y.fg; for i in 1 2 3 4 5; do rm -f app.x app.y; \"$FOGU\" build x.fg -o app.x 2>/dev/null & \"$FOGU\" build y.fg -o app.y 2>/dev/null; wait; ./app.x; ./app.y; done"
+    }
+  },
+  "properties": [
+    "rust_source.out == 'kept\\n' and rust_beside.out == 'mine\\n' and c_beside.out == 'mine\\n' and c_named_o.out == 'hello\\n'",
+    "source.out == 'kept\\n'",
+    "beside.out == 'mine\\n'",
+    "named_o.code == 0",
+    "script.out == 'kept\\n'",
+    "pair.out == 'one\\ntwo\\n' * 5"
+  ]
+}

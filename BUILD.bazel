@@ -36,13 +36,14 @@ rust_test(
     tags = ["exclusive"] if suite == "std" else [],
 ) for suite in ["m1", "m2", "m3", "m4", "m5", "any", "std", "testlib"]]
 
-# these tests read the examples, the bench programs and the programs of m1 to m5 relative to the root (runfiles)
+# these tests read the examples, the programs of bench and of tests, and the source of the runtime, relative to the root
+# (runfiles)
 rust_test(
     name = "compiler_tests",
     size = "large",
     srcs = glob(["tests/compiler/*.rs"]),
     crate_root = "tests/compiler/main.rs",
-    data = [":fogu"] + glob(["examples/**", "bench/programs/**", "tests/m*/**"]),
+    data = [":fogu", "scripts/wasm-run.mjs"] + glob(["examples/**", "bench/programs/**", "tests/m*/**", "tests/any/**", "tests/std/**"]) + ["//crates/fogu-std:sources"],
     edition = "2021",
     # zig and go for `link` are where the machine has them; in CI their test fails without them
     env_inherit = ["PATH", "FOGU_REQUIRE_NATIVE"],

@@ -1,0 +1,29 @@
+{
+  "title": "a value that is stored in a list cannot free that list before it is stored",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/v.fg\" -O2 -o \"$WORK/p\" || exit 97; \"$WORK/p\""
+    },
+    "guard": {
+      "shell": "\"$FOGU\" build \"$CASE/v.fg\" -O0 -o \"$WORK/g\" || exit 97; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/g\""
+    },
+    "rust": {
+      "source": "v.rs",
+      "compile": true
+    },
+    "c": {
+      "shell": "cc -std=c11 -O0 -w \"$CASE/v.c\" -o \"$WORK/c\" || exit 98; DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib \"$WORK/c\""
+    }
+  },
+  "properties": [
+    "rust.code != 0 and 'E0499' in rust.err",
+    "c.code == 139",
+    "(fogu.code == 97 and 'error: cannot' in fogu.err) or (fogu.code == 0 and fogu.out == '[one,two]\\n')",
+    "(guard.code == 97 and 'error: cannot' in guard.err) or (guard.code == 0 and guard.out == '[one,two]\\n')"
+  ],
+  "about": [
+    "src/frontend/lower.rs",
+    "src/frontend/own.rs"
+  ]
+}

@@ -1,0 +1,14 @@
+import * as process from "fogu:process"
+fn save(): error { return error("the record was not saved") }
+fn main() {
+    const how = process.args[0]
+    const t = fg save()
+    select { case <-timeout(50ms): }
+    if how == "receive" {
+        const e = <-t
+        if e != nil { print(e) }
+    }
+    if how == "exit" { process.exit(0) }
+    if how == "crash" { print([1, 2][process.args.len() + 4]) }
+    if how == "deadlock" { const c = chan<int>() <-c }
+}

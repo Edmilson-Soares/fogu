@@ -1,0 +1,1 @@
+A mutex excludes: the final value is the number of changes, 4 x 20000, with one core and with four. Rust gives the same. The wait inside makes the case count with one core too: without the mutex it gives about 20000. Nothing to do. With four cores it takes ten times the processor of one, because the turn goes from core to core.

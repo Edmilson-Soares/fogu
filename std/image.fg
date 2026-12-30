@@ -1,0 +1,301 @@
+// fogu:image - images: open, change, draw, write. The pixels are bytes of the program, four for each one: red, green,
+// blue and alpha. What changes the size or the colors gives another image; what draws changes the one that it has.
+// A color is "#rgb", "#rrggbb", "#rrggbbaa", "rgb(1, 2, 3)", "rgba(1, 2, 3, 0.5)" or a name, as "orange".
+
+import * as fs from "fogu:fs"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_image_width(): int
+extern fn fogu_image_height(): int
+extern fn fogu_image_pixels(): u64
+extern fn fogu_image_data(): u64
+extern fn fogu_image_create(w: int, h: int, background: str): int
+extern fn fogu_image_decode(data: u64): int
+extern fn fogu_image_svg(source: str, w: int, h: int, scale: float, background: str): int
+extern fn fogu_image_info(data: u64): int
+extern fn fogu_image_color(name: str): int
+extern fn fogu_image_change(data: u64, w: int, h: int, what: str, a: float, b: float, c: float, d: float, word: str): int
+extern fn fogu_image_encode(data: u64, w: int, h: int, name: str, quality: int, background: str): int
+extern fn fogu_image_point(x: float, y: float)
+extern fn fogu_image_draw(data: u64, w: int, h: int, shape: str, fill: str, stroke: str, width: float, radius: float): int
+extern fn fogu_image_text(data: u64, w: int, h: int, words: str, x: float, y: float, size: float, paint: str, font: str, bold: int, align: str): int
+extern fn fogu_image_measure(words: str, size: float, font: str, bold: int): int
+extern fn fogu_image_paste(data: u64, w: int, h: int, top: u64, tw: int, th: int, x: int, y: int, opacity: float): int
+extern fn fogu_image_clear(data: u64, w: int, h: int, paint: str): int
+extern fn fogu_image_frame(data: u64, w: int, h: int, delay: int): int
+extern fn fogu_image_gif(loops: int): int
+extern fn fogu_image_frames(data: u64): int
+extern fn fogu_image_next(): int
+
+// How a shape is drawn. With no `fill` and no `stroke`, it is filled in black.
+export struct Style {
+    fill: String = ""
+    stroke: String = ""         // the color of the line around it
+    width: float = 1.0          // of the line
+    radius: float = 0.0         // of the corners of a rectangle
+}
+
+export struct Letters {
+    size: float = 16.0
+    color: String = "black"
+    font: String = "sans-serif" // also "serif", "monospace", the name of one of the system or the file of one
+    bold: bool = false
+    align: String = "left"      // or "center", "right": where `x` is
+}
+
+export struct Resize {
+    fit: String = "fill"        // "contain": all of it, inside; "cover": the whole size, and what is left over is cut
+    filter: String = "lanczos"  // or "nearest", "linear", "cubic", "gaussian"
+}
+
+export struct Size {
+    width: int = 0
+    height: int = 0
+}
+
+export struct Image {
+    width: int = 0
+    height: int = 0
+    pixels: bytes = bytes("")
+
+    // ---- another image ----
+
+    // With 0 in one of them, it keeps its proportions.
+    resize(width: int, height: int = 0, options: Resize = new Resize()): (Image, error) {
+        if width < 0 || height < 0 { return nil, error("image: resize: a size is less than 0") }
+        return changed(self, "resize", float(width), float(height), 0.0, 0.0, options.fit + " " + options.filter)?, nil
+    }
+    crop(x: int, y: int, width: int, height: int): (Image, error) { return changed(self, "crop", float(x), float(y), float(width), float(height), "")?, nil }
+    // In degrees, as a clock. It grows until all of it is there: `background` is what is around.
+    rotate(degrees: float, background: str = ""): (Image, error) { return changed(self, "rotate", degrees, 0.0, 0.0, 0.0, background)?, nil }
+    flipH(): (Image, error) { return changed(self, "flipH", 0.0, 0.0, 0.0, 0.0, "")?, nil }
+    flipV(): (Image, error) { return changed(self, "flipV", 0.0, 0.0, 0.0, 0.0, "")?, nil }
+    grayscale(): (Image, error) { return changed(self, "grayscale", 0.0, 0.0, 0.0, 0.0, "")?, nil }
+    invert(): (Image, error) { return changed(self, "invert", 0.0, 0.0, 0.0, 0.0, "")?, nil }
+    blur(radius: float = 2.0): (Image, error) { return changed(self, "blur", radius, 0.0, 0.0, 0.0, "")?, nil }
+    sharpen(radius: float = 1.0, threshold: int = 2): (Image, error) { return changed(self, "sharpen", radius, float(threshold), 0.0, 0.0, "")?, nil }
+    brightness(amount: float): (Image, error) { return changed(self, "brightness", amount, 0.0, 0.0, 0.0, "")?, nil }  // from -255 to 255
+    contrast(amount: float): (Image, error) { return changed(self, "contrast", amount, 0.0, 0.0, 0.0, "")?, nil }      // from -100 to 100
+    hue(degrees: float): (Image, error) { return changed(self, "hue", degrees, 0.0, 0.0, 0.0, "")?, nil }
+    saturate(times: float): (Image, error) { return changed(self, "saturate", times, 0.0, 0.0, 0.0, "")?, nil }        // 0 is gray, 1 is as it was
+    opacity(amount: float): (Image, error) { return changed(self, "opacity", amount, 0.0, 0.0, 0.0, "")?, nil }        // from 0 to 1
+
+    // ---- drawing on this one; what is outside is not drawn ----
+
+    fill(color: str) {
+        unsafe { tree.made(fogu_image_clear(fogu_handle(self.pixels), self.width, self.height, color))? }
+        return nil, nil
+    }
+    rect(x: float, y: float, width: float, height: float, style: Style = new Style()) {
+        shape(self, "rect", [[x, y], [width, height]], &style)?
+        return nil, nil
+    }
+    circle(x: float, y: float, radius: float, style: Style = new Style()) {
+        shape(self, "ellipse", [[x - radius, y - radius], [radius * 2.0, radius * 2.0]], &style)?
+        return nil, nil
+    }
+    ellipse(x: float, y: float, radiusX: float, radiusY: float, style: Style = new Style()) {
+        shape(self, "ellipse", [[x - radiusX, y - radiusY], [radiusX * 2.0, radiusY * 2.0]], &style)?
+        return nil, nil
+    }
+    line(x1: float, y1: float, x2: float, y2: float, color: str = "black", width: float = 1.0) {
+        polyline(self, [[x1, y1], [x2, y2]], color, width)?
+        return nil, nil
+    }
+    // Each point is [x, y]. The last one goes to the first.
+    polygon(points: list<list<float>>, style: Style = new Style()) {
+        shape(self, "polygon", points, &style)?
+        return nil, nil
+    }
+    // A line through all of them.
+    path(points: list<list<float>>, color: str = "black", width: float = 1.0) {
+        polyline(self, points, color, width)?
+        return nil, nil
+    }
+    // `y` is the top of the first line.
+    text(words: str, x: float, y: float, options: Letters = new Letters()) {
+        unsafe { tree.made(fogu_image_text(fogu_handle(self.pixels), self.width, self.height, words, x, y, options.size, options.color, options.font, options.bold ? 1 : 0, options.align))? }
+        return nil, nil
+    }
+    paste(top: &Image, x: int, y: int, opacity: float = 1.0) {
+        unsafe { tree.made(fogu_image_paste(fogu_handle(self.pixels), self.width, self.height, fogu_handle(top.pixels), top.width, top.height, x, y, opacity))? }
+        return nil, nil
+    }
+    // As "#rrggbb", or "#rrggbbaa" if it is not opaque.
+    getPixel(x: int, y: int): (String, error) {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height { return nil, error("image: (" + String(x) + ", " + String(y) + ") is outside of the image") }
+        const at = (y * self.width + x) * 4
+        const hex = self.pixels.slice(at, at + 4).hex()
+        return hex.ends_with("ff") ? "#" + hex.slice(0, 6) : "#" + hex, nil
+    }
+    setPixel(x: int, y: int, color: str) {
+        const c = rgba(color)?
+        if x < 0 || y < 0 || x >= self.width || y >= self.height { return nil, nil }
+        const at = (y * self.width + x) * 4
+        for i in 0..4 { self.pixels[at + i] = c[i] }
+        return nil, nil
+    }
+
+    // ---- writing ----
+
+    // The format is the end of the name: png, jpg, webp, gif, bmp, ico or tiff. `quality`, from 1 to 100, and
+    // `background`, that takes the place of what is transparent, are only for jpg.
+    save(path: str, quality: int = 85, background: str = "white") {
+        const data = self.encode(path, quality, background)?
+        fs.writeAtomic(path, &data)?
+        return nil, nil
+    }
+    encode(format: str = "png", quality: int = 85, background: str = "white"): (bytes, error) {
+        unsafe {
+            tree.made(fogu_image_encode(fogu_handle(self.pixels), self.width, self.height, format, quality, background))?
+            return fogu_own(fogu_image_data()), nil
+        }
+    }
+    // To put it in a page.
+    dataUrl(format: str = "png", quality: int = 85): (String, error) {
+        const data = self.encode(format, quality)?
+        const kind = format.lower()
+        const mime = kind == "jpg" ? "jpeg" : kind == "ico" ? "x-icon" : kind == "tif" ? "tiff" : String(kind)
+        return "data:image/" + mime + ";base64," + data.base64(), nil
+    }
+}
+
+// What the native part left.
+fn taken(): Image {
+    let i = new Image()
+    unsafe {
+        i.width = fogu_image_width()
+        i.height = fogu_image_height()
+        i.pixels = fogu_own(fogu_image_pixels())
+    }
+    return i
+}
+
+fn changed(i: &Image, what: str, a: float, b: float, c: float, d: float, word: str): (Image, error) {
+    unsafe { tree.made(fogu_image_change(fogu_handle(i.pixels), i.width, i.height, what, a, b, c, d, word))? }
+    return taken(), nil
+}
+
+fn given(points: &list<list<float>>) {
+    for p in points { if p.len() != 2 { return nil, error("image: a point is [x, y]") } }
+    unsafe { for p in points { fogu_image_point(p[0], p[1]) } }
+    return nil, nil
+}
+
+fn shape(i: &mut Image, what: str, points: list<list<float>>, s: &Style) {
+    given(&points)?
+    const fill = s.fill == "" && s.stroke == "" ? "black" : String(s.fill)
+    unsafe { tree.made(fogu_image_draw(fogu_handle(i.pixels), i.width, i.height, what, fill, s.stroke, s.width, s.radius))? }
+    return nil, nil
+}
+
+fn polyline(i: &mut Image, points: list<list<float>>, color: str, width: float) {
+    given(&points)?
+    unsafe { tree.made(fogu_image_draw(fogu_handle(i.pixels), i.width, i.height, "path", "", color, width, 0.0))? }
+    return nil, nil
+}
+
+// ---- making and opening ----
+
+export fn create(width: int, height: int, background: str = "transparent"): (Image, error) {
+    unsafe { tree.made(fogu_image_create(width, height, background))? }
+    return taken(), nil
+}
+
+// The format is what the file has, and not its name.
+export fn open(path: str): (Image, error) {
+    const data = fs.readBytes(path)?
+    const i, bad = decode(&data)
+    if bad != nil { return nil, error(bad.message + ": " + path) }
+    return i, nil
+}
+
+export fn decode(data: &bytes): (Image, error) {
+    unsafe { tree.made(fogu_image_decode(fogu_handle(data)))? }
+    return taken(), nil
+}
+
+export struct Svg {
+    width: int = 0              // with 0, what the SVG says; with one of them, it keeps its proportions
+    height: int = 0
+    scale: float = 1.0
+    background: String = ""
+}
+
+// It does not read files that the SVG asks for: only what is in it.
+export fn fromSvg(source: str, options: Svg = new Svg()): (Image, error) {
+    if options.width < 0 || options.height < 0 || options.scale <= 0.0 { return nil, error("image: a size is not more than 0") }
+    unsafe { tree.made(fogu_image_svg(source, options.width, options.height, options.scale, options.background))? }
+    return taken(), nil
+}
+
+export struct Info {
+    width: int = 0
+    height: int = 0
+    format: String = ""         // "png", "jpg", …
+}
+
+// Without the pixels.
+export fn info(path: str): (Info, error) {
+    const data = fs.readBytes(path)?
+    let read = 0
+    unsafe { read = fogu_image_info(fogu_handle(data)) }
+    const all = tree.made(read)?
+    let i = new Info()
+    i.width = all.int("[0]")?
+    i.height = all.int("[1]")?
+    i.format = all.text("[2]")?
+    return i, nil
+}
+
+// Red, green, blue and alpha, from 0 to 255.
+export fn rgba(color: str): (list<int>, error) {
+    let read = 0
+    unsafe { read = fogu_image_color(color) }
+    const all = tree.made(read)?
+    return [all.int("[0]")?, all.int("[1]")?, all.int("[2]")?, all.int("[3]")?], nil
+}
+
+export fn measure(words: str, options: Letters = new Letters()): (Size, error) {
+    let read = 0
+    unsafe { read = fogu_image_measure(words, options.size, options.font, options.bold ? 1 : 0) }
+    const all = tree.made(read)?
+    let s = new Size()
+    s.width = all.int("[0]")?
+    s.height = all.int("[1]")?
+    return s, nil
+}
+
+// ---- GIF with movement ----
+
+export struct Frame {
+    image: Image = new Image()
+    delay: int = 100            // milliseconds; the format counts from 10 to 10
+}
+
+// `loops`: how many times more; 0, without end. All the images have the size of the first one.
+export fn gif(frames: &list<Frame>, loops: int = 0): (bytes, error) {
+    if loops < 0 || loops > 65535 { return nil, error("image: `loops` goes from 0 to 65535") }
+    unsafe {
+        for f in frames {
+            if f.image.pixels.len() != f.image.width * f.image.height * 4 || f.image.width < 1 { return nil, error("image: a frame has no image") }
+        }
+        for f in frames { tree.made(fogu_image_frame(fogu_handle(f.image.pixels), f.image.width, f.image.height, f.delay))? }
+        tree.made(fogu_image_gif(loops))?
+        return fogu_own(fogu_image_data()), nil
+    }
+}
+
+export fn frames(data: &bytes): (list<Frame>, error) {
+    let all: list<Frame> = []
+    unsafe {
+        const n = tree.made(fogu_image_frames(fogu_handle(data)))?.int("")?
+        for _ in 0..n {
+            let f = new Frame()
+            f.delay = fogu_image_next()
+            f.image = taken()
+            all.push(f)
+        }
+    }
+    return all, nil
+}

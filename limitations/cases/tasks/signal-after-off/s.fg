@@ -1,0 +1,11 @@
+import * as signal from "fogu:signal"
+import * as process from "fogu:process"
+fn main() {
+    const stop = signal.notify([signal.TERMINATE])
+    process.run("kill", ["-TERM", str(process.pid)])?
+    print(<-stop ?? "")
+    signal.off(signal.TERMINATE)            // nobody listens any more
+    process.run("kill", ["-TERM", str(process.pid)])?
+    select { case <-timeout(500ms): }
+    print("ignored")
+}

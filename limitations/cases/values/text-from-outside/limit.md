@@ -1,0 +1,8 @@
+# An argument that is not UTF-8 is a text that breaks the laws of text
+
+- **Property:** `s.len() == len(s.chars())`, `s.len() == 0 <=> s == ""`, `s.slice(0, k) + s.slice(k) == s`; or the program is told that it is not text.
+- **0.9.2:** false. With the argument `\x80\x80`: `len` is 0 and `chars()` has 2, the text is not `""`, and the parts put together are other bytes. A check of `len() == 0` lets it pass as empty. The same from `process.env`. `len` counts the bytes that begin a character, and the other methods first change what is not UTF-8 into U+FFFD. `fs.readText` is right: it gives an error. Also seen: `fogu file.fg -- <such an argument>` ends with a panic of Rust (`called Result::unwrap() on an Err value`).
+- **Rust:** `args()` ends the program and `args_os()` gives another type; a `str` is always UTF-8. C has only bytes.
+- **Solution:** a text is UTF-8 by construction. `fogu_io_args`, `fogu_io_env` and `fogu_io_environment` (`crates/fogu-std/src/system/io.rs`) change what is not into U+FFFD, or a `process.argsBytes` gives it as `bytes`. What C gives needs the same at its border. Then `text()` in `base/text.rs` needs no check, which also solves `search-start`. The driver uses `args_os`. Cost: one check for each argument.
+- **Not known:** the bytes are kept on purpose for the names of files (`path_text`): a file with such a name could no longer be opened by a name from `args`. That needs a decision: `bytes`, or an escape that goes back.
+- **Review:** `args` keeps the bytes on purpose, or a file with such a name could not be opened. So it is `len`, `==`, `slice` and `chars` that count each byte that is not valid as one character, and keep it. The panic of `fogu file.fg -- <bytes>` is a defect by itself.

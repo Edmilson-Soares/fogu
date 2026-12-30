@@ -1,0 +1,21 @@
+struct Node {
+    v: int = 0
+    next: Node? = nil
+}
+
+struct Stack {
+    head: Node? = nil
+    fn push(v: int) {
+        let n = new Node()
+        n.v = v
+        n.next = self.head.take()                  // the value goes out, and nil stays in its place
+        self.head = n
+    }
+}
+
+fn main() {
+    let s = new Stack()
+    for i in 0..3 { s.push(i) }
+    const first = s.head.take()
+    if first != nil { print(first.v) }
+}

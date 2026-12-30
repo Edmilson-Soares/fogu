@@ -1,0 +1,45 @@
+{
+  "title": "what a function leaves behind does not stay in memory",
+  "level": "consolidation",
+  "runs": {
+    "short": {
+      "source": "cycle.fg",
+      "args": [
+        "1000"
+      ]
+    },
+    "long": {
+      "source": "cycle.fg",
+      "args": [
+        "100000"
+      ]
+    },
+    "live": {
+      "source": "cycle.fg",
+      "args": [
+        "100"
+      ],
+      "env": {
+        "FOGU_MEMCHECK": "1"
+      }
+    },
+    "rs": {
+      "source": "cycle.rs",
+      "args": [
+        "1000"
+      ]
+    },
+    "rl": {
+      "source": "cycle.rs",
+      "args": [
+        "100000"
+      ]
+    }
+  },
+  "properties": [
+    "short.code == 0 and long.code == 0",
+    "rl.peak < rs.peak + 8 * MB",
+    "long.peak < short.peak + 8 * MB",
+    "'fogu: 0 strings live' in live.err"
+  ]
+}

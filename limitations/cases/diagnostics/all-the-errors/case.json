@@ -1,0 +1,16 @@
+{
+  "title": "check shows every independent error, also in what nobody calls",
+  "level": "consolidation",
+  "runs": {
+    "fogu": { "shell": "\"$FOGU\" check \"$CASE/three.fg\"" },
+    "uncalled": { "shell": "\"$FOGU\" check \"$CASE/uncalled.fg\"" },
+    "rust": { "source": "three.rs", "compile": true },
+    "c": { "source": "three.c", "compile": true }
+  },
+  "properties": [
+    "all(f'missing_{n}' in rust.err and f'missing_{n}' in c.err for n in ('one', 'two', 'three'))",
+    "fogu.code == 1 and 'missing_one' in fogu.err",
+    "'missing_two' in fogu.err",
+    "uncalled.code == 1 and 'missing_three' in uncalled.err"
+  ]
+}

@@ -1,0 +1,1 @@
+1000 tasks fail and nobody receives them: 1000 different lines in stderr, none twice and none missing, with one core and with four, while `main` ends normally. Rust and C say nothing of a thread that gives an error. For the other ends of a program see `error-at-exit`.

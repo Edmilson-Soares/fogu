@@ -1,0 +1,1 @@
+`for all text t of the 41: check(t) ends in 10 s with the code 1 and an error`: cut at every ninth byte, 50 000 levels of brackets, templates, `if` and types, a sum of 50 000 terms, 1 MB of `{` or of zeros, binary, a word of 5 MB, empty. rustc and clang also have a limit for nesting. Nothing to do. What is accepted can still be slow: `compile-time-growth`.

@@ -1,0 +1,31 @@
+{
+  "title": "what is printed and cannot be written is an error",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "source": "lost.fg",
+      "shell": "ulimit -f 0; trap '' XFSZ; exec \"$EXE\" > \"$WORK/out\""
+    },
+    "rust": {
+      "source": "lost.rs",
+      "shell": "ulimit -f 0; trap '' XFSZ; exec \"$EXE\" > \"$WORK/out\""
+    },
+    "c": {
+      "source": "lost.c",
+      "shell": "ulimit -f 0; trap '' XFSZ; exec \"$EXE\" > \"$WORK/out\""
+    },
+    "good": {
+      "source": "lost.fg"
+    }
+  },
+  "properties": [
+    "rust.code != 0 and c.code != 0",
+    "good.code == 0 and good.out == 'text\\n'",
+    "fogu.code != 0",
+    "len(fogu.err) > 0"
+  ],
+  "about": [
+    "crates/fogu-std/src/runtime/output.rs",
+    "crates/fogu-std/src/runtime/memory.rs"
+  ]
+}

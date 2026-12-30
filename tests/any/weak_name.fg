@@ -1,0 +1,3 @@
+// a program may have a function with this name
+fn weak(n: int): int { return n + 1 }
+fn main() { print(weak(2)) }

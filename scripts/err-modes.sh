@@ -70,14 +70,18 @@ echo "err-modes: $("$fogu" --version 2>&1 | head -1) ($fogu), limit ${limit}s"
 
 runs="jit:-O0:1 jit:-O2:1 build:run:-O0:1 build:run:-O2:1 jit:-O0:4 jit:-O2:4 build:run:-O0:4 build:run:-O2:4"
 one_core="jit:-O0:1 jit:-O2:1 build:run:-O0:1 build:run:-O2:1"
+in_memory="jit:-O0:1 jit:-O2:1 jit:-O0:4 jit:-O2:4"
 
 # The known differences: programs whose eight runs are not expected to be equal in everything. For each one, what
 # is still compared and the reason, which is printed on every run. A program of this list that differs in what is
 # still compared is a DIFF like any other. docs/VALIDATION.md has the numbers behind each reason.
 #   what=cores1      only the four runs with FOGU_CORES=1 are compared, in everything
+#   what=in-memory   only the four runs in memory are compared, in everything
 #   what=no-stdout   the eight runs are compared in the exit code and in stderr, not in stdout
 known() {
   case $1 in
+    m3/err_missing_c)
+      echo "in-memory|an executable is not made: the linker of the system ends the build, and says it in its own words" ;;
     m4/err_stack)
       echo "cores1|main does not wait for the task that fails: with several cores the program may end first, with exit code 0 and no message (docs/M4.md)" ;;
     m4/err_stack_print)
@@ -124,6 +128,7 @@ while IFS= read -r f; do
     reason=${entry#*|}
     case ${entry%%|*} in
       cores1) compared=$one_core less="the runs with FOGU_CORES=4" ;;
+      in-memory) compared=$in_memory less="the runs of an executable" ;;
       no-stdout) parts="code err" less="stdout" ;;
       *) echo "err-modes: the list of known differences has a mistake at $name" >&2; exit 2 ;;
     esac

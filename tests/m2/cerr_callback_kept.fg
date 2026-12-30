@@ -1,0 +1,5 @@
+extern fn each(n: int, f: fn(int): int): int
+fn main() {
+    const by = 3
+    unsafe { print(each(1, (x: int) => x * by)) }
+}

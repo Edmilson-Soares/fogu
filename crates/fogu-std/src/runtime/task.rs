@@ -6,8 +6,10 @@
 //! (`fogu_spawn_free`) go to a queue, and whichever core has nothing to do starts them.
 
 use super::memory::{raw, raw_free};
+use super::small;
 use super::output::{fogu_flush, die, Stream};
 use super::system::{self, Bell, Stack};
+use super::text::Str;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ptr::{null_mut, NonNull};
@@ -29,12 +31,47 @@ pub struct Task {
     pub reading: u32,
     /// For `fogu test`: the test that started it, or -1.
     pub(crate) owner: i64,
+    launch: Launch,
 }
 
 impl Task {
     const fn new(stack: Stack, core: *mut Core) -> Task {
-        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut(), reading: 0, owner: -1 }
+        Task { stack, core, entry: None, argument: 0, next: null_mut(), prior: null_mut(), later: null_mut(), reading: 0, owner: -1, launch: Launch::NONE }
     }
+}
+
+/// Where a task was launched, and the channels that came as its arguments: it has a reference to each until it ends.
+/// Those that do not fit are left out, and then less is found (`channel::stuck`), but nothing false.
+#[derive(Clone, Copy)]
+struct Launch {
+    place: Str,
+    channels: [i64; 3],
+}
+// Safety: the place is a constant of the program, and the channels are only compared.
+unsafe impl Send for Launch {}
+
+impl Launch {
+    const NONE: Launch = Launch { place: std::ptr::null(), channels: [0; 3] };
+}
+
+thread_local! { static LAUNCH: Cell<Launch> = const { Cell::new(Launch::NONE) }; }
+
+/// Comes before the launch of a task that has channels as arguments: the bits of `which` say where they are.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_task_place(place: Str, arguments: i64, which: i64) {
+    let mut launch = Launch { place, ..Launch::NONE };
+    let places = (0..63).filter(|k| which >> k & 1 == 1);
+    for (to, k) in launch.channels.iter_mut().zip(places) {
+        *to = *(arguments as *const i64).add(k);
+    }
+    LAUNCH.set(launch);
+}
+
+/// A variable of this task that has a channel gets another one: it may be one of those of the launch, and from now
+/// on nothing is said about them.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_task_forget() {
+    (*(*core()).current).launch.channels = [0; 3];
 }
 
 /// A task that has not started.
@@ -42,6 +79,13 @@ struct Start {
     entry: extern "C" fn(i64),
     argument: i64,
     owner: i64,
+    launch: Launch,
+}
+
+impl Start {
+    unsafe fn new(entry: extern "C" fn(i64), argument: i64) -> Start {
+        Start { entry, argument, owner: owner(), launch: LAUNCH.replace(Launch::NONE) }
+    }
 }
 // Safety: its argument has only copies and what it owns.
 unsafe impl Send for Start {}
@@ -85,6 +129,10 @@ pub struct Core {
     /// may even be below 0: only the sum of all means something). Only this core writes it, other cores read
     /// it (`held`), so it is atomic, but needs no read-modify-write.
     pub held: AtomicIsize,
+    /// The small blocks that this core made.
+    pub heap: small::Heap,
+    /// Do small blocks come from `heap`, and not from `malloc`?
+    pub small: bool,
     /// What was printed since the last line, while several cores run.
     pub line: Vec<u8>,
     /// Where the text begins that is being made in `line`.
@@ -96,6 +144,8 @@ pub struct Core {
     /// There is something in `inbox`.
     mail: AtomicBool,
     asleep: AtomicBool,
+    /// It has nothing to do: it sleeps, or it was woken and is on its way to take something.
+    idle: AtomicBool,
     condition: Condvar,
     bell: Option<Bell>,
 }
@@ -138,6 +188,25 @@ fn first_core() -> *mut Core {
     c
 }
 
+/// A function of the program goes to C: from here on, this thread is known as one that may call it.
+#[no_mangle]
+pub extern "C" fn fogu_callback_ready() {
+    core();
+}
+
+/// C calls a function of the program. In a thread that C made there is no task, and the memory of the program is not
+/// for two threads at once: it ends here, and touches nothing that another thread may be using.
+#[no_mangle]
+pub extern "C" fn fogu_callback_enter() {
+    if CORE.get().is_null() {
+        system::last_words(b"error: C called a function of Fogu from a thread that is not of Fogu\n");
+    }
+    // such as with `atexit`: what the program had is already freed
+    if super::channel::leaving() {
+        system::last_words(b"error: C called a function of Fogu after the end of 'main'\n");
+    }
+}
+
 fn new_core(number: usize) -> *mut Core {
     let c = Box::into_raw(Box::new(Core {
         main: Task::new(Stack::NONE, null_mut()),
@@ -156,6 +225,8 @@ fn new_core(number: usize) -> *mut Core {
         live: 0,
         made: 0,
         held: AtomicIsize::new(0),
+        heap: small::Heap::new(),
+        small: small::wanted(),
         line: Vec::new(),
         text: 0,
         end: None,
@@ -163,6 +234,8 @@ fn new_core(number: usize) -> *mut Core {
         inbox: Mutex::default(),
         mail: AtomicBool::new(false),
         asleep: AtomicBool::new(false),
+        // its thread begins by looking for something to do
+        idle: AtomicBool::new(number != 0),
         condition: Condvar::new(),
         bell: None,
     }));
@@ -213,6 +286,12 @@ impl Op {
 
     pub unsafe fn new() -> Op {
         Op { task: (*core()).current, fired: AtomicBool::new(false), chosen: 0, closed: false, received: 0 }
+    }
+
+    /// The place of the launch of the task that waits, and how many references to this channel it got there.
+    pub unsafe fn launched_with(op: *mut Op, channel: i64) -> (Str, i64) {
+        let launch = &(*(*op).task).launch;
+        (launch.place, launch.channels.iter().filter(|c| **c == channel).count() as i64)
     }
 }
 
@@ -536,6 +615,12 @@ pub unsafe fn held() -> isize {
     all
 }
 
+/// The bytes of the small blocks, which `malloc` does not know.
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+pub unsafe fn held_small() -> isize {
+    CORES.iter().take(COUNT.load(Acquire).max(1)).map(|c| c.load(Acquire)).filter(|c| !c.is_null()).map(|c| (*c).heap.used()).sum()
+}
+
 /// Those who wait with this key, on any core: it was closed.
 pub unsafe fn wake_system(key: i64) {
     wake_here(key);
@@ -635,7 +720,7 @@ pub unsafe fn sleep(ms: i64) {
 unsafe fn new_task(c: *mut Core, start: Start) -> *mut Task {
     let Some(stack) = (*c).spare.pop().or_else(|| Stack::new()) else { die("out of memory: too many tasks") };
     let t: *mut Task = raw(size_of::<Task>()).cast();
-    t.write(Task { entry: Some(start.entry), argument: start.argument, owner: start.owner, later: (*c).all, ..Task::new(stack, c) });
+    t.write(Task { entry: Some(start.entry), argument: start.argument, owner: start.owner, launch: start.launch, later: (*c).all, ..Task::new(stack, c) });
     if !(*c).all.is_null() {
         (*(*c).all).prior = t;
     }
@@ -747,6 +832,7 @@ pub unsafe fn schedule() {
         if !(*c).first.is_null() || (several() && start_queued(c)) {
             break;
         }
+        (*c).idle.store(true, SeqCst);
         let time = next_deadline().map(|d| Duration::from_nanos((d - now()).max(0) as u64));
         if several() || (*c).outside > 0 {
             sleep_until(c, time);
@@ -758,6 +844,9 @@ pub unsafe fn schedule() {
             fogu_flush();
             poll_system(c, time, None);
         }
+    }
+    if (*c).idle.load(Relaxed) {
+        (*c).idle.store(false, SeqCst);
     }
     let (to, from) = ((*c).first, (*c).current);
     (*c).first = (*to).next;
@@ -810,7 +899,7 @@ unsafe fn prepare(c: *mut Core) {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_spawn(entry: extern "C" fn(i64), argument: i64) {
     let c = core();
-    let start = Start { entry, argument, owner: owner() };
+    let start = Start::new(entry, argument);
     if (*c).number != 0 {
         // what the whole program shares is only for the first core
         return ring(&*CORES[0].load(Acquire), |inbox| inbox.starts.push(start));
@@ -868,7 +957,7 @@ pub unsafe extern "C" fn fogu_spawn_worker(entry: extern "C" fn(i64), argument: 
         start_cores(for_workers());
     }
     let mut work = locked(&WORK);
-    work.push_back(Start { entry, argument, owner: owner() });
+    work.push_back(Start::new(entry, argument));
     WORKING.store(work.len(), SeqCst);
     drop(work);
     ring_one(1);
@@ -882,6 +971,20 @@ unsafe fn ring_one(from: usize) {
             return ring(core, |_| {});
         }
     }
+}
+
+/// Is another core free for what is in the queue? One that sleeps is woken.
+unsafe fn left_to_another() -> bool {
+    for core in CORES.iter().take(COUNT.load(Acquire)).skip(1) {
+        let core = &*core.load(Acquire);
+        if core.idle.load(SeqCst) {
+            if core.asleep.load(SeqCst) {
+                ring(core, |_| {});
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// Is there a task that has not started, which this core may take?
@@ -900,7 +1003,7 @@ pub unsafe extern "C" fn fogu_spawn_free(entry: extern "C" fn(i64), argument: i6
         start_cores(wanted());
     }
     let mut queue = locked(&QUEUE);
-    queue.push_back(Start { entry, argument, owner: owner() });
+    queue.push_back(Start::new(entry, argument));
     QUEUED.store(queue.len(), SeqCst);
     drop(queue);
     ring_one(0);
@@ -947,6 +1050,12 @@ unsafe fn start_cores(count: usize) {
 /// Starts one of the tasks that wait for a core.
 unsafe fn start_queued(c: *mut Core) -> bool {
     if !unstarted((*c).number) {
+        return false;
+    }
+    // a task does not change cores, and `main`, the timers, the signals and the connections wait in the first one:
+    // it only takes a task, which may compute for long, when the others have what to do
+    if (*c).number == 0 && !STOPPING.load(Relaxed) && left_to_another() {
+        std::thread::yield_now();
         return false;
     }
     let mut start = None;

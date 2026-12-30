@@ -3,11 +3,18 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 exports_files(["Cargo.toml"])
 
+# tests/compiler/abi.rs reads the types of the functions
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//visibility:public"],
+)
+
 rust_library(
     name = "fogu_std",
     srcs = glob(["src/**/*.rs"]),
     crate_features = ["tls"],
-    compile_data = ["src/security/words.txt"],
+    compile_data = ["src/network/webrtc_client.js", "src/security/words.txt"],
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = all_crate_deps(normal = True),

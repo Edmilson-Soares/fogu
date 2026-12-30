@@ -1,0 +1,6 @@
+fn main() {
+    let level: u8 = 250
+    level += 5
+    print(level)
+    level += 1
+}

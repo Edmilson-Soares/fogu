@@ -5,8 +5,10 @@
 //!   returning it moves it, and the source can no longer be used;
 //! - a `str` is a view: static (literal) or borrowed from a `String`;
 //! - while there is a view, the source `String` neither changes nor is moved;
+//! - what is borrowed is a path: `&user.name` leaves `user.age` free, and nothing else in `user.name`. An element is
+//!   its whole list or map: nobody knows whether `l[i]` and `l[j]` are the same;
 //! - `&x` is shared (several, read-only); `&mut x` is exclusive (not even reads);
-//! - a borrow lasts until the last use of the variable that holds it;
+//! - a borrow lasts until the last use of the variable that holds it, on each branch of an `if`;
 //! - `*T` pointers are not checked: they are only used in `unsafe`;
 //! - there are no lifetime annotations: only static views can leave a function.
 //!
@@ -15,6 +17,7 @@
 use super::ast::BinOp;
 use super::check::*;
 use crate::diag::{Diagnostic, Span};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 type R<T> = Result<T, Diagnostic>;
@@ -27,12 +30,45 @@ enum Mode {
     Consume,
 }
 
+/// A variable, or a part of it: the fields that lead there. An element has the path of its list, and what is inside
+/// it goes on from there: `users[i].name` and `users[j].age` are never the same place.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Path {
+    root: usize,
+    fields: Vec<usize>,
+}
+
+type Paths = HashSet<Path>;
+
+impl Path {
+    fn whole(root: usize) -> Path {
+        Path { root, fields: Vec::new() }
+    }
+
+    /// Is one inside the other?
+    fn meets(&self, other: &Path) -> bool {
+        self.root == other.root && self.fields.iter().zip(&other.fields).all(|(a, b)| a == b)
+    }
+}
+
+fn meets(all: &Paths, path: &Path) -> bool {
+    all.iter().any(|p| p.meets(path))
+}
+
+fn field(of: Paths, index: usize) -> Paths {
+    let inside = |mut p: Path| {
+        p.fields.push(index);
+        p
+    };
+    of.into_iter().map(inside).collect()
+}
+
 /// What a `str` may refer to.
 #[derive(Debug, Clone)]
 enum View {
     Static,
     /// Borrowed: the local source `String`s (empty if it comes from the caller).
-    Of(HashSet<usize>),
+    Of(Paths),
     /// Text that dies at the end of the statement.
     Temporary,
 }
@@ -53,7 +89,7 @@ impl View {
 /// What a reference borrows (empty if it comes from the caller).
 #[derive(Debug, Clone)]
 struct Loan {
-    owners: HashSet<usize>,
+    owners: Paths,
     mutable: bool,
 }
 
@@ -104,14 +140,19 @@ struct Func<'a> {
     /// Targets of each `&`/`&mut` variable.
     refs: HashMap<usize, Loan>,
     /// Exclusively borrowed in the current statement.
-    borrowed_mut: HashSet<usize>,
-    /// Variables borrowed in the current statement.
-    borrowed: HashSet<usize>,
+    borrowed_mut: Paths,
+    /// Borrowed in the current statement.
+    borrowed: Paths,
+    /// Borrows of the blocks around whose last statement is the `if` that is being looked at: each branch ends those
+    /// that it does not use.
+    ending: Vec<usize>,
     state: State,
     loops: Vec<Loop>,
 }
 
-pub fn check(p: &mut TProgram) -> R<()> {
+/// The first error of each function.
+pub fn check(p: &mut TProgram) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
     let signatures: Vec<Vec<Type>> = p.functions.iter().map(|f| f.params.clone()).collect();
     // reading a global `String` always gives a copy: it is never borrowed
     let volatile: HashSet<usize> = (0..p.globals.len()).filter(|&g| p.globals[g] == Type::String).collect();
@@ -148,12 +189,13 @@ pub fn check(p: &mut TProgram) -> R<()> {
             refs,
             borrowed: HashSet::new(),
             borrowed_mut: HashSet::new(),
+            ending: Vec::new(),
             state: State::default(),
             loops: Vec::new(),
         };
-        c.stmts(&mut f.body)?;
+        found.extend(c.stmts(&mut f.body).err());
     }
-    Ok(())
+    found
 }
 
 impl Func<'_> {
@@ -161,56 +203,57 @@ impl Func<'_> {
         self.locals.get(local).map_or("the expression around", |l| &l.0)
     }
 
-    /// Variable (view or reference) that still borrows from `local`.
-    fn viewer(&self, local: usize) -> Option<usize> {
-        let view = self.views.iter().find(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
-        view.or_else(|| self.refs.iter().find(|(_, l)| l.owners.contains(&local)).map(|(k, _)| *k))
+    /// Variable (view or reference) that still borrows from `path`, or from a part of it.
+    fn viewer(&self, path: &Path) -> Option<usize> {
+        self.foreign(path, &HashSet::new(), false)
     }
 
-    /// The reference through which `obj` is reached, if any, and what it borrows.
+    /// The variables through which `obj` is reached, if there is a reference, and what it borrows.
     /// Its own borrows do not prevent access made through it.
     fn through_ref(&self, obj: &TExpr) -> HashSet<usize> {
         match &obj.kind {
-            TKind::Deref(r) => self.targets(r).unwrap_or_default(),
+            TKind::Deref(r) => self.targets(r).unwrap_or_default().into_iter().map(|p| p.root).collect(),
             TKind::Field(o, _) | TKind::Index(o, _) => self.through_ref(o),
             _ => HashSet::new(),
         }
     }
 
-    /// A borrow of `local` that is not in `own`; `only_mut` looks only at `&mut`.
-    fn foreign(&self, local: usize, own: &HashSet<usize>, only_mut: bool) -> Option<usize> {
+    /// A borrow of `path` by a variable that is not in `own`; `only_mut` looks only at `&mut`.
+    fn foreign(&self, path: &Path, own: &HashSet<usize>, only_mut: bool) -> Option<usize> {
         let views = self.views.iter().filter(|_| !only_mut);
-        let views = views.filter(|(_, v)| matches!(v, View::Of(o) if o.contains(&local))).map(|(k, _)| *k);
-        let refs = self.refs.iter().filter(|(_, l)| (!only_mut || l.mutable) && l.owners.contains(&local)).map(|(k, _)| *k);
+        let views = views.filter(|(_, v)| matches!(v, View::Of(o) if meets(o, path))).map(|(k, _)| *k);
+        let refs = self.refs.iter().filter(|(_, l)| (!only_mut || l.mutable) && meets(&l.owners, path)).map(|(k, _)| *k);
         views.chain(refs).find(|v| !own.contains(v))
     }
 
-    /// `&mut` reference that still borrows from `local`.
-    fn exclusive(&self, local: usize) -> Option<usize> {
-        self.refs.iter().find(|(_, l)| l.mutable && l.owners.contains(&local)).map(|(k, _)| *k)
+    /// `&mut` reference that still borrows from `path`.
+    fn exclusive(&self, path: &Path) -> Option<usize> {
+        self.foreign(path, &HashSet::new(), true)
     }
 
     /// Targets of an expression of reference type. What is not listed here is refused: without its
     /// targets, nothing would keep them alive.
-    fn targets(&self, e: &TExpr) -> R<HashSet<usize>> {
+    fn targets(&self, e: &TExpr) -> R<Paths> {
         Ok(match &e.kind {
-            TKind::AddrOf(Place::Local(l)) => HashSet::from([*l]),
+            TKind::AddrOf(Place::Local(l)) => HashSet::from([Path::whole(*l)]),
             TKind::Load(Place::Local(r)) => {
                 let mut o = self.refs.get(r).map(|l| l.owners.clone()).unwrap_or_default();
-                o.insert(*r);
+                o.insert(Path::whole(*r));
                 o
             }
-            TKind::FieldAddr(o, _) | TKind::IndexAddr(o, _) => self.roots(o)?,
+            TKind::FieldAddr(o, f) => field(self.roots(o)?, *f),
+            TKind::IndexAddr(o, _) => self.roots(o)?,
             _ => return Err(unnamed(e.span)),
         })
     }
 
-    /// Variables that the object `e` depends on.
-    fn roots(&self, e: &TExpr) -> R<HashSet<usize>> {
+    /// The places that the object `e` may be.
+    fn roots(&self, e: &TExpr) -> R<Paths> {
         Ok(match &e.kind {
-            TKind::Load(Place::Local(l)) | TKind::Move(Place::Local(l)) => HashSet::from([*l]),
+            TKind::Load(Place::Local(l)) | TKind::Move(Place::Local(l)) => HashSet::from([Path::whole(*l)]),
             TKind::Load(Place::Global(_)) => HashSet::new(),
-            TKind::Field(o, _) | TKind::Index(o, _) => self.roots(o)?,
+            TKind::Field(o, f) => field(self.roots(o)?, *f),
+            TKind::Index(o, _) => self.roots(o)?,
             TKind::Deref(r) => self.targets(r)?,
             _ => return Err(unnamed(e.span)),
         })
@@ -225,19 +268,24 @@ impl Func<'_> {
         Ok(())
     }
 
-    /// The object `obj` is about to change: nothing may be viewing it.
-    fn change(&mut self, obj: &TExpr, span: Span) -> R<()> {
+    /// The object `obj`, or only one of its fields, is about to change: nothing may be viewing it.
+    fn change(&mut self, obj: &TExpr, only: Option<usize>, span: Span) -> R<()> {
         let roots = self.roots(obj)?;
-        for &l in &roots {
-            self.alive(l, span)?;
-            if let Some(v) = self.foreign(l, &self.through_ref(obj), false) {
+        let places = match only {
+            Some(f) => field(roots.clone(), f),
+            None => roots.clone(),
+        };
+        let own = self.through_ref(obj);
+        for p in &places {
+            self.alive(p.root, span)?;
+            if let Some(v) = self.foreign(p, &own, false) {
                 return Err(Diagnostic::new(
-                    format!("cannot change '{}' while '{}' borrows it", self.name(l), self.name(v)),
+                    format!("cannot change '{}' while '{}' borrows it", self.name(p.root), self.name(v)),
                     span,
                 ));
             }
-            if self.borrowed.contains(&l) || self.borrowed_mut.contains(&l) {
-                return Err(self.conflict("change", l, span));
+            if meets(&self.borrowed, p) || meets(&self.borrowed_mut, p) {
+                return Err(self.conflict("change", p.root, span));
             }
         }
         // an inner object cannot be removed while it is being changed
@@ -247,8 +295,20 @@ impl Func<'_> {
         Ok(())
     }
 
-    /// Read of a field or element of `obj`.
-    fn part(&mut self, obj: &TExpr, ty: Type, consume: bool, span: Span) -> R<()> {
+    /// What was going to change was there before its new value was made: did making it move the object away, as in
+    /// `n.next = n`, or into a closure that is the value?
+    fn stays(&self, obj: &TExpr) -> R<()> {
+        for p in self.roots(obj)? {
+            if let Some(&at) = self.state.moved.get(&p.root) {
+                let message = format!("cannot move '{}' while the same statement still uses it", self.name(p.root));
+                return Err(Diagnostic::new(message, at));
+            }
+        }
+        Ok(())
+    }
+
+    /// Read of `places`, which are a field or element of `obj`, or all of it.
+    fn part(&mut self, obj: &TExpr, places: Paths, ty: Type, consume: bool, span: Span) -> R<()> {
         if consume && obj.ty.members().is_some() {
             return Err(Diagnostic::new("cannot move a value out of a union", span)
                 .with_note("copy text with String(...), or give the whole union"));
@@ -258,40 +318,46 @@ impl Func<'_> {
                 .with_note("copy text with String(...), borrow it with '&' or 'str', or use pop()"));
         }
         let shared = ty.is_owned() || ty == Type::Str;
-        for l in self.roots(obj)? {
-            self.alive(l, span)?;
-            if let Some(r) = self.foreign(l, &self.through_ref(obj), true) {
+        let own = self.through_ref(obj);
+        for p in places {
+            self.alive(p.root, span)?;
+            if let Some(r) = self.foreign(&p, &own, true) {
                 return Err(Diagnostic::new(
-                    format!("cannot use '{}' while '{}' holds a '&mut' to it", self.name(l), self.name(r)),
+                    format!("cannot use '{}' while '{}' holds a '&mut' to it", self.name(p.root), self.name(r)),
                     span,
                 ));
             }
             if shared {
-                if self.borrowed_mut.contains(&l) {
-                    return Err(self.conflict("use", l, span));
+                if meets(&self.borrowed_mut, &p) {
+                    return Err(self.conflict("use", p.root, span));
                 }
-                self.borrowed.insert(l);
+                self.borrowed.insert(p);
             }
         }
         Ok(())
     }
 
-    /// Address of a field or element of `obj`.
-    fn part_address(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
+    fn all(&mut self, obj: &TExpr, ty: Type, span: Span) -> R<()> {
+        let places = self.roots(obj)?;
+        self.part(obj, places, ty, false, span)
+    }
+
+    /// Address of `places`, a field or element of `obj`.
+    fn part_address(&mut self, obj: &TExpr, places: Paths, ty: Type, span: Span) -> R<()> {
         let mutable = matches!(ty, Type::Ref(true, _));
         let own = self.through_ref(obj);
-        for l in self.roots(obj)? {
-            self.alive(l, span)?;
-            if self.borrowed_mut.contains(&l) || (mutable && self.borrowed.contains(&l)) {
-                return Err(self.conflict("borrow", l, span));
+        for p in places {
+            self.alive(p.root, span)?;
+            if meets(&self.borrowed_mut, &p) || (mutable && meets(&self.borrowed, &p)) {
+                return Err(self.conflict("borrow", p.root, span));
             }
-            if self.foreign(l, &own, !mutable).is_some() {
-                return Err(self.conflict("borrow", l, span));
+            if self.foreign(&p, &own, !mutable).is_some() {
+                return Err(self.conflict("borrow", p.root, span));
             }
             if mutable {
-                self.borrowed_mut.insert(l);
+                self.borrowed_mut.insert(p);
             } else {
-                self.borrowed.insert(l);
+                self.borrowed.insert(p);
             }
         }
         Ok(())
@@ -306,27 +372,38 @@ impl Func<'_> {
     }
 
     fn stmts(&mut self, stmts: &mut [TStmt]) -> R<()> {
-        // a borrow declared in this block ends after its last use
-        let mut declared = Vec::new();
+        // a borrow declared in this block ends after its last use: for each variable, the last statement that has it
+        let last = RefCell::new(HashMap::new());
+        for (i, s) in stmts.iter().enumerate() {
+            mentions(s, &|l| {
+                last.borrow_mut().insert(l, i);
+                false
+            });
+        }
+        let last = last.into_inner();
+        let mut declared = std::mem::take(&mut self.ending);
+        declared.retain(|l| last.contains_key(l) || !self.end(*l));
         for i in 0..stmts.len() {
             if let TStmt::Store(Place::Local(l), _) = &stmts[i] {
                 declared.push(*l);
             }
-            self.stmt(&mut stmts[i])?;
-            let rest = &stmts[i + 1..];
-            declared.retain(|&l| {
-                let used = rest.iter().any(|s| mentions(s, l));
-                if !used {
-                    self.views.remove(&l);
-                    self.refs.remove(&l);
-                }
-                used
-            });
+            let used_after = |l: &usize| last.get(l).is_some_and(|at| *at > i);
+            let ending = declared.iter().copied().filter(|l| !used_after(l)).collect();
+            self.stmt(&mut stmts[i], ending)?;
+            declared.retain(|l| used_after(l) || !self.end(*l));
         }
         Ok(())
     }
 
-    fn stmt(&mut self, s: &mut TStmt) -> R<()> {
+    /// What the variable borrowed is free. Always true.
+    fn end(&mut self, borrow: usize) -> bool {
+        self.views.remove(&borrow);
+        self.refs.remove(&borrow);
+        true
+    }
+
+    /// `ending`: the borrows that nothing after this statement uses.
+    fn stmt(&mut self, s: &mut TStmt, ending: Vec<usize>) -> R<()> {
         self.borrowed.clear();
         self.borrowed_mut.clear();
         match s {
@@ -373,7 +450,7 @@ impl Func<'_> {
             TStmt::Assign(place, e) => {
                 let target = self.declared(*place);
                 if let (Place::Local(l), false) = (*place, target.is_owned()) {
-                    if let Some(v) = self.viewer(l) {
+                    if let Some(v) = self.viewer(&Path::whole(l)) {
                         return Err(Diagnostic::new(
                             format!("cannot assign to '{}' while '{}' borrows it", self.name(l), self.name(v)),
                             e.span,
@@ -383,7 +460,7 @@ impl Func<'_> {
                 if target.is_owned() {
                     self.expr(e, Mode::Consume)?;
                     if let Place::Local(l) = *place {
-                        if let Some(v) = self.viewer(l) {
+                        if let Some(v) = self.viewer(&Path::whole(l)) {
                             return Err(Diagnostic::new(
                                 format!("cannot assign to '{}' while '{}' borrows it", self.name(l), self.name(v)),
                                 e.span,
@@ -410,7 +487,7 @@ impl Func<'_> {
                 let to_string = matches!(ptr.ty, Type::Ref(_, t) if t.is_owned());
                 self.expr(value, if to_string { Mode::Consume } else { Mode::Borrow })?;
                 if let TKind::Load(Place::Local(r)) = ptr.kind {
-                    if let Some(v) = self.viewer(r) {
+                    if let Some(v) = self.viewer(&Path::whole(r)) {
                         return Err(Diagnostic::new(
                             format!("cannot assign through '{}' while '{}' borrows it", self.name(r), self.name(v)),
                             value.span,
@@ -419,18 +496,20 @@ impl Func<'_> {
                 }
                 self.through(ptr)?;
             }
-            TStmt::SetField(obj, _, value) => {
+            TStmt::SetField(obj, index, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
-                self.change(obj, value.span)?;
+                self.change(obj, Some(*index), value.span)?;
                 let owned = value.ty.is_owned();
                 self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(obj)?;
             }
             TStmt::SetIndex(obj, index, value) => {
                 self.replaceable(obj, value.ty, value.span)?;
-                self.change(obj, value.span)?;
+                self.change(obj, None, value.span)?;
                 self.expr(index, Mode::Borrow)?;
                 let owned = value.ty.is_owned();
                 self.expr(value, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(obj)?;
             }
             TStmt::Print(args) => {
                 for a in args {
@@ -451,8 +530,13 @@ impl Func<'_> {
             TStmt::If(c, a, b) => {
                 self.expr(c, Mode::Borrow)?;
                 let before = self.state.clone();
+                let (views, refs) = (self.views.clone(), self.refs.clone());
+                self.ending = ending.clone();
                 self.stmts(a)?;
                 let after = std::mem::replace(&mut self.state, before);
+                // what the first branch ended, the second one may use
+                (self.views, self.refs) = (views, refs);
+                self.ending = ending;
                 self.stmts(b)?;
                 self.state.join(&after);
             }
@@ -591,18 +675,20 @@ impl Func<'_> {
         if e.ty == Type::String && !is_place(e) {
             return View::Temporary;
         }
-        let of = |owners: R<HashSet<usize>>| owners.map_or(View::Temporary, View::Of);
+        let of = |owners: R<Paths>| owners.map_or(View::Temporary, View::Of);
         match &e.kind {
+            TKind::ErrorMessage(o) | TKind::ErrorCode(o) if global_root(o) => View::Temporary,
             TKind::ErrorMessage(o) | TKind::ErrorCode(o) if is_place(o) => of(self.roots(o)),
             // view of the text behind a reference: borrows the reference and its targets
             TKind::Deref(r) => of(self.targets(r)),
             // inside a global, the text may be freed by a function
             TKind::Field(o, _) | TKind::Index(o, _) | TKind::KeyAt(o, _) if global_root(o) => View::Temporary,
-            TKind::Field(o, _) | TKind::Index(o, _) | TKind::KeyAt(o, _) => of(self.roots(o)),
+            TKind::Field(..) => of(self.roots(e)),
+            TKind::Index(o, _) | TKind::KeyAt(o, _) => of(self.roots(o)),
             TKind::Load(Place::Local(l)) => match self.locals[*l].1 {
                 Type::Str => self.views.get(l).cloned().unwrap_or(View::Static),
                 // a `String`, or a `String?` that was checked
-                _ => View::Of(HashSet::from([*l])),
+                _ => View::Of(HashSet::from([Path::whole(*l)])),
             },
             TKind::Load(Place::Global(g)) if self.volatile.contains(g) => View::Temporary,
             TKind::Ternary(_, a, b) => self.view(a).join(self.view(b)),
@@ -616,6 +702,41 @@ impl Func<'_> {
             // a new kind of expression is refused until it is listed here
             _ => View::Temporary,
         }
+    }
+
+    /// A value that refers to nothing, such as a number: what it borrowed ends with it, but not what the statement
+    /// borrowed before.
+    fn plain(&mut self, e: &mut TExpr) -> R<()> {
+        let before = (self.borrowed.clone(), self.borrowed_mut.clone());
+        self.expr(e, Mode::Borrow)?;
+        (self.borrowed, self.borrowed_mut) = before;
+        Ok(())
+    }
+
+    /// The arguments of a call, from left to right. The address of a variable reads nothing until the call begins: in
+    /// `self.add(self.name.len())`, `self` is only borrowed after the numbers that come after it.
+    fn arguments(&mut self, args: &mut [TExpr], params: &[Type]) -> R<()> {
+        let number = |t: Type| t.is_number() || t == Type::Bool;
+        let mut waiting: Vec<usize> = Vec::new();
+        for i in 0..args.len().min(params.len()) {
+            let variable = matches!(args[i].kind, TKind::AddrOf(Place::Local(_)) | TKind::Load(Place::Local(_)));
+            if variable && matches!(params[i], Type::Ref(true, _)) {
+                waiting.push(i);
+                continue;
+            }
+            if number(params[i]) && number(args[i].ty) {
+                self.plain(&mut args[i])?;
+                continue;
+            }
+            for w in waiting.drain(..) {
+                self.expr(&mut args[w], Mode::Borrow)?;
+            }
+            self.expr(&mut args[i], if params[i].is_owned() { Mode::Consume } else { Mode::Borrow })?;
+        }
+        for w in waiting {
+            self.expr(&mut args[w], Mode::Borrow)?;
+        }
+        Ok(())
     }
 
     /// Pointer or reference being followed: does not create a new borrow.
@@ -653,8 +774,9 @@ impl Func<'_> {
         match &mut e.kind {
             TKind::Load(Place::Local(l)) | TKind::Move(Place::Local(l)) => {
                 let l = *l;
+                let whole = Path::whole(l);
                 self.alive(l, span)?;
-                if let Some(r) = self.exclusive(l) {
+                if let Some(r) = self.exclusive(&whole) {
                     return Err(Diagnostic::new(
                         format!("cannot use '{}' while '{}' holds a '&mut' to it", self.name(l), self.name(r)),
                         span,
@@ -663,14 +785,14 @@ impl Func<'_> {
                 // passing a reference on borrows it, and what it points to
                 if let Type::Ref(mutable, _) = e.ty {
                     // whoever receives `&mut` may change the target: nothing may be viewing it through this one
-                    if mutable && self.viewer(l).is_some() {
+                    if mutable && self.viewer(&whole).is_some() {
                         return Err(self.conflict("borrow as '&mut'", l, span));
                     }
                     let mut all = self.refs.get(&l).map(|x| x.owners.clone()).unwrap_or_default();
-                    all.insert(l);
+                    all.insert(whole);
                     for x in all {
-                        if self.borrowed_mut.contains(&x) || (mutable && self.borrowed.contains(&x)) {
-                            return Err(self.conflict("borrow", x, span));
+                        if meets(&self.borrowed_mut, &x) || (mutable && meets(&self.borrowed, &x)) {
+                            return Err(self.conflict("borrow", x.root, span));
                         }
                         if mutable {
                             self.borrowed_mut.insert(x);
@@ -680,17 +802,17 @@ impl Func<'_> {
                     }
                     return Ok(());
                 }
-                if self.borrowed_mut.contains(&l) && self.locals[l].1.is_owned() {
+                if meets(&self.borrowed_mut, &whole) && self.locals[l].1.is_owned() {
                     return Err(self.conflict("use", l, span));
                 }
                 if consume {
-                    if let Some(v) = self.viewer(l) {
+                    if let Some(v) = self.viewer(&Path::whole(l)) {
                         return Err(Diagnostic::new(
                             format!("cannot move '{}' while '{}' borrows it", self.name(l), self.name(v)),
                             span,
                         ));
                     }
-                    if self.borrowed.contains(&l) || self.borrowed_mut.contains(&l) {
+                    if meets(&self.borrowed, &whole) || meets(&self.borrowed_mut, &whole) {
                         return Err(Diagnostic::new(
                             format!("cannot move '{}' while the same statement still uses it", self.name(l)),
                             span,
@@ -699,9 +821,9 @@ impl Func<'_> {
                     self.state.moved.insert(l, span);
                     e.kind = TKind::Move(Place::Local(l));
                 } else if self.locals[l].1.is_owned() {
-                    self.borrowed.insert(l);
+                    self.borrowed.insert(whole);
                 } else if let Some(View::Of(owners)) = self.views.get(&l) {
-                    self.borrowed.extend(owners.iter().copied());
+                    self.borrowed.extend(owners.iter().cloned());
                 }
             }
             TKind::Load(Place::Global(g)) => {
@@ -724,19 +846,20 @@ impl Func<'_> {
             TKind::Move(Place::Global(_)) => unreachable!("globals are never moved"),
             TKind::AddrOf(Place::Local(l)) => {
                 let l = *l;
+                let whole = Path::whole(l);
                 self.alive(l, span)?;
                 match e.ty {
                     Type::Ref(true, _) => {
-                        if self.viewer(l).is_some() || self.borrowed.contains(&l) || self.borrowed_mut.contains(&l) {
+                        if self.viewer(&whole).is_some() || meets(&self.borrowed, &whole) || meets(&self.borrowed_mut, &whole) {
                             return Err(self.conflict("borrow as '&mut'", l, span));
                         }
-                        self.borrowed_mut.insert(l);
+                        self.borrowed_mut.insert(whole);
                     }
                     Type::Ref(false, _) => {
-                        if self.exclusive(l).is_some() || self.borrowed_mut.contains(&l) {
+                        if self.exclusive(&whole).is_some() || meets(&self.borrowed_mut, &whole) {
                             return Err(self.conflict("borrow", l, span));
                         }
-                        self.borrowed.insert(l);
+                        self.borrowed.insert(whole);
                     }
                     // converted to a pointer: no longer checked
                     _ => {}
@@ -749,52 +872,58 @@ impl Func<'_> {
                         .with_note("copy it with String(*r)"));
                 }
                 if let (TKind::Load(Place::Local(r)), Type::String | Type::Str) = (&p.kind, e.ty) {
-                    let r = *r;
-                    if self.borrowed_mut.contains(&r) {
-                        return Err(self.conflict("use", r, span));
+                    let whole = Path::whole(*r);
+                    if meets(&self.borrowed_mut, &whole) {
+                        return Err(self.conflict("use", whole.root, span));
                     }
-                    self.borrowed.insert(r);
+                    self.borrowed.insert(whole);
                 }
                 self.through(p)?;
             }
-            TKind::Field(o, _) => {
+            TKind::Field(o, f) => {
+                let places = field(self.roots(o)?, *f);
                 let o = o.clone();
                 // text inside a global is read as a copy
                 if global_root(&o) && e.ty.is_text() && !consume {
                     let ty = Type::String;
                     let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
-                    self.part(&o, ty, false, span)?;
+                    self.part(&o, places, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
                 } else {
-                    self.part(&o, e.ty, consume, span)?;
+                    self.part(&o, places, e.ty, consume, span)?;
                 }
             }
             TKind::Index(o, i) => {
                 self.expr(i, Mode::Borrow)?;
+                let places = self.roots(o)?;
                 let o = o.clone();
                 if global_root(&o) && e.ty.is_text() && !consume {
                     let ty = Type::String;
                     let part = TExpr { kind: std::mem::replace(&mut e.kind, TKind::Bool(false)), ty, span };
-                    self.part(&o, ty, false, span)?;
+                    self.part(&o, places, ty, false, span)?;
                     e.kind = TKind::Convert(Box::new(part));
                     e.ty = ty;
                 } else {
-                    self.part(&o, e.ty, consume, span)?;
+                    self.part(&o, places, e.ty, consume, span)?;
                 }
             }
-            TKind::FieldAddr(o, _) => self.part_address(o, e.ty, span)?,
+            TKind::FieldAddr(o, f) => {
+                let places = field(self.roots(o)?, *f);
+                self.part_address(o, places, e.ty, span)?
+            }
             TKind::IndexAddr(o, i) => {
                 self.expr(i, Mode::Borrow)?;
-                self.part_address(o, e.ty, span)?;
+                let places = self.roots(o)?;
+                self.part_address(o, places, e.ty, span)?;
             }
             TKind::TempRef(v) => self.expr(v, Mode::Borrow)?,
             TKind::Bind(local, v, body) => {
                 self.expr(v, Mode::Consume)?;
                 self.state.moved.remove(local);
                 self.expr(body, mode)?;
-                self.borrowed.remove(local);
-                self.borrowed_mut.remove(local);
+                self.borrowed.retain(|p| p.root != *local);
+                self.borrowed_mut.retain(|p| p.root != *local);
             }
             TKind::Block(body, value) => {
                 // what the expression around it already borrows stays borrowed in its statements
@@ -857,13 +986,14 @@ impl Func<'_> {
                 }
             }
             TKind::Push(o, v) => {
-                self.change(o, span)?;
+                self.change(o, None, span)?;
                 let owned = v.ty.is_owned() && o.ty != Type::Bytes;
                 self.expr(v, if owned { Mode::Consume } else { Mode::Borrow })?;
+                self.stays(o)?;
             }
             TKind::Pop(o) => {
                 self.replaceable(o, e.ty, span)?;
-                self.change(o, span)?;
+                self.change(o, None, span)?;
             }
             TKind::MapNew(items) => {
                 for (k, v) in items {
@@ -873,7 +1003,7 @@ impl Func<'_> {
                 }
             }
             TKind::MapGet(o, k, d) => {
-                self.part(o, Type::String, false, span)?;
+                self.all(o, Type::String, span)?;
                 self.expr(k, Mode::Borrow)?;
                 self.expr(d, Mode::Borrow)?;
             }
@@ -884,15 +1014,15 @@ impl Func<'_> {
                 };
                 self.replaceable(o, value, span)?;
                 self.expr(k, Mode::Borrow)?;
-                self.change(o, span)?;
+                self.change(o, None, span)?;
             }
-            TKind::Keys(o) | TKind::Values(o) => self.part(o, Type::String, false, span)?,
+            TKind::Keys(o) | TKind::Values(o) => self.all(o, Type::String, span)?,
             TKind::KeyAt(o, i) => {
                 self.expr(i, Mode::Borrow)?;
-                self.part(o, e.ty, false, span)?;
+                self.all(o, e.ty, span)?;
             }
             TKind::Contains(o, v) => {
-                self.part(o, Type::String, false, span)?;
+                self.all(o, Type::String, span)?;
                 self.expr(v, Mode::Borrow)?;
             }
             TKind::New(inits, ctor) => {
@@ -919,9 +1049,7 @@ impl Func<'_> {
             TKind::CallValue(f, args) => {
                 let Type::Fn(t) = f.ty else { unreachable!("checked: a function") };
                 self.expr(f, Mode::Borrow)?;
-                for (a, p) in args.iter_mut().zip(&t.params) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                self.arguments(args, &t.params)?;
             }
             TKind::Extern(_, args) => {
                 for a in args {
@@ -931,9 +1059,7 @@ impl Func<'_> {
             TKind::Call(id, args) => {
                 let params = self.signatures[*id].clone();
                 let before = (self.borrowed.clone(), self.borrowed_mut.clone());
-                for (a, p) in args.iter_mut().zip(params) {
-                    self.expr(a, if p.is_owned() { Mode::Consume } else { Mode::Borrow })?;
-                }
+                self.arguments(args, &params)?;
                 // the call is over, and its result refers to nothing that it received: what the arguments
                 // borrowed ends here, but not what the statement borrowed before
                 if !matches!(e.ty, Type::Ref(..) | Type::Any) {
@@ -941,7 +1067,8 @@ impl Func<'_> {
                 }
             }
             TKind::Ternary(c, a, b) => {
-                self.expr(c, Mode::Borrow)?;
+                // a `bool`: as with `&&`, what it borrowed is free again
+                self.plain(c)?;
                 // what it chooses has a single owner: whoever receives it
                 let mode = if e.ty.is_compound() { Mode::Consume } else { mode };
                 // borrowed on one side and temporary on the other: copy, so that the result
@@ -964,11 +1091,8 @@ impl Func<'_> {
             // each side gives a `bool`, and is over before the next begins: what it borrowed ends with it,
             // but not what the statement borrowed before
             TKind::Binary(BinOp::And | BinOp::Or, a, b) => {
-                for side in [a, b] {
-                    let before = (self.borrowed.clone(), self.borrowed_mut.clone());
-                    self.expr(side, Mode::Borrow)?;
-                    (self.borrowed, self.borrowed_mut) = before;
-                }
+                self.plain(a)?;
+                self.plain(b)?;
             }
             TKind::Binary(_, a, b) | TKind::CaseEq(a, b) => {
                 self.expr(a, Mode::Borrow)?;
@@ -981,15 +1105,15 @@ impl Func<'_> {
             }
             TKind::IsCase(a, ..) | TKind::TypeName(a) => self.expr(a, Mode::Borrow)?,
             TKind::Neg(a) | TKind::Not(a) | TKind::Convert(a) | TKind::Len(a) => self.expr(a, Mode::Borrow)?,
-            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => {}
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Callback(_) => {}
         }
         Ok(())
     }
 }
 
 /// Does the statement use the variable `l`?
-fn mentions(s: &TStmt, l: usize) -> bool {
-    let is = |p: &Place| matches!(p, Place::Local(x) if *x == l);
+fn mentions(s: &TStmt, l: &dyn Fn(usize) -> bool) -> bool {
+    let is = |p: &Place| matches!(p, Place::Local(x) if l(*x));
     let any = |v: &[TStmt]| v.iter().any(|s| mentions(s, l));
     match s {
         TStmt::Store(p, e) | TStmt::Assign(p, e) => is(p) || uses(e, l),
@@ -1018,8 +1142,8 @@ fn mentions(s: &TStmt, l: usize) -> bool {
     }
 }
 
-fn uses(e: &TExpr, l: usize) -> bool {
-    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if *x == l))
+fn uses(e: &TExpr, l: &dyn Fn(usize) -> bool) -> bool {
+    contains(e, &|k| matches!(k, TKind::Load(Place::Local(x)) | TKind::Move(Place::Local(x)) | TKind::AddrOf(Place::Local(x)) if l(*x)))
 }
 
 /// Is there a part of `e` that satisfies `hit`?
@@ -1064,7 +1188,7 @@ pub fn children(e: &TExpr) -> Vec<&TExpr> {
         TKind::Wrap(a) | TKind::IsCase(a, ..) | TKind::TypeName(a) => vec![a],
         TKind::CaseEq(a, b) => vec![a, b],
         TKind::Load(_) | TKind::Move(_) | TKind::AddrOf(_) => Vec::new(),
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Callback(_) | TKind::Nil | TKind::Block(..) => Vec::new(),
     }
 }
 

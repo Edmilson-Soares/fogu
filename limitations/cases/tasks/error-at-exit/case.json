@@ -1,0 +1,45 @@
+{
+  "title": "the error of a task that ended is reported whatever ends the program",
+  "level": "blocker",
+  "runs": {
+    "end": {
+      "source": "x.fg",
+      "args": [
+        "end"
+      ]
+    },
+    "exit": {
+      "source": "x.fg",
+      "args": [
+        "exit"
+      ]
+    },
+    "crash": {
+      "source": "x.fg",
+      "args": [
+        "crash"
+      ]
+    },
+    "deadlock": {
+      "source": "x.fg",
+      "args": [
+        "deadlock"
+      ]
+    },
+    "rust": {
+      "source": "x.rs"
+    }
+  },
+  "properties": [
+    "end.err.count('the record was not saved') == 1 and rust.err.count('the record was not saved') == 1",
+    "'out of bounds' in crash.err and 'deadlock' in deadlock.err",
+    "exit.err.count('the record was not saved') == 1",
+    "crash.err.count('the record was not saved') == 1",
+    "deadlock.err.count('the record was not saved') == 1"
+  ],
+  "about": [
+    "crates/fogu-std/src/runtime/handle.rs",
+    "crates/fogu-std/src/runtime/output.rs",
+    "crates/fogu-std/src/system/io.rs"
+  ]
+}

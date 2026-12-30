@@ -1,0 +1,24 @@
+'it'\''s $x' ''
+error: ssh: the host '' is empty
+error: ssh: the host '-oProxyCommand=x' begins with '-', as an option
+error: ssh: the host '-b' begins with '-', as an option
+error: ssh: the user '-l' begins with '-', as an option
+error: ssh: the host 'ho st' has a character that is not of a name
+error: ssh: the host 'host
+' has a character that is not of a name
+error: ssh: the host 'a;b' has a character that is not of a name
+error: ssh: the host '$(x)' has a character that is not of a name
+error: ssh: the port '0' is not between 1 and 65535
+error: ssh: the port '70000' is not between 1 and 65535
+error: ssh: the target 'h:p' has a port that is not a number
+error: ssh: the target '[::1' has no ']'
+error: ssh: the target '[::1]x' is not user@host:port
+error: ssh: the user '' is empty
+error: ssh: the user 'a b' has a character that is not of a name
+error: ssh: the host '-x' begins with '-', as an option
+error: ssh: the file '-i' begins with '-', as an option: write ./ before it
+error: ssh: /no such/key: no such file
+error: ssh: the timeout '0' is not positive
+CONNECTION_REFUSED
+CONNECTION_REFUSED
+NOT_FOUND

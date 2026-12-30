@@ -1,0 +1,3 @@
+fn one(x: int): int { return x + missing_one }
+fn two(x: int): int { return x + missing_two }
+fn main() { print(one(1), two(2)) }

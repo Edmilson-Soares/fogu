@@ -1,0 +1,21 @@
+fn main() {
+    const size = 1600
+    let inside = 0
+    for y in 0..size {
+        const ci = 2.0 * float(y) / float(size) - 1.0
+        for x in 0..size {
+            const cr = 2.0 * float(x) / float(size) - 1.5
+            let zr = 0.0
+            let zi = 0.0
+            let i = 0
+            while i < 100 && zr * zr + zi * zi <= 4.0 {
+                const t = zr * zr - zi * zi + cr
+                zi = 2.0 * zr * zi + ci
+                zr = t
+                i += 1
+            }
+            if i == 100 { inside += 1 }
+        }
+    }
+    print(inside)
+}

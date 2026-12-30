@@ -80,17 +80,3 @@ impl Diagnostic {
         out
     }
 }
-
-pub fn render_all(diags: &[Diagnostic], file: &str, src: &str) -> String {
-    let mut out = String::new();
-    for d in diags {
-        out += &d.render(file, src);
-        out.push('\n');
-    }
-    out += &format!(
-        "aborting due to {} error{}\n",
-        diags.len(),
-        if diags.len() == 1 { "" } else { "s" }
-    );
-    out
-}

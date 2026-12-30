@@ -499,6 +499,8 @@ mod tests {
         Func {
             name: name.into(),
             external: false,
+            live: Vec::new(),
+            fallible: false,
             params: params.to_vec(),
             ret: Ty::I32,
             slots: vec![Ty::I32; nslots],
@@ -510,7 +512,7 @@ mod tests {
 
     /// Optimises a module whose first function is `f`; the IR is verified before and after.
     fn optimized_with(f: Func, others: Vec<Func>) -> (Func, Stats) {
-        let mut m = Module { funcs: std::iter::once(f).chain(others).collect(), strings: vec![] };
+        let mut m = Module { funcs: std::iter::once(f).chain(others).collect(), strings: vec![], files: vec![] };
         verify(&m).unwrap_or_else(|e| panic!("the test built invalid IR: {e}\n{m}"));
         let st = optimize(&mut m);
         verify(&m).unwrap_or_else(|e| panic!("{e}\n{m}"));
@@ -639,6 +641,8 @@ mod tests {
         let putchar = Func {
             name: "putchar".into(),
             external: true,
+            live: Vec::new(),
+            fallible: false,
             params: vec![Ty::I32],
             ret: Ty::I32,
             slots: vec![],

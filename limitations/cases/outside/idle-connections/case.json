@@ -1,0 +1,37 @@
+{
+  "title": "a connection that asks for nothing does not make the others slower",
+  "level": "consolidation",
+  "timeout": 120,
+  "runs": {
+    "fogu_few": {
+      "source": "s.fg",
+      "shell": "python3 \"$CASE/client.py\" 10 \"$EXE\""
+    },
+    "fogu_many": {
+      "source": "s.fg",
+      "shell": "python3 \"$CASE/client.py\" 1000 \"$EXE\""
+    },
+    "rust_few": {
+      "source": "s.rs",
+      "shell": "python3 \"$CASE/client.py\" 10 \"$EXE\""
+    },
+    "rust_many": {
+      "source": "s.rs",
+      "shell": "python3 \"$CASE/client.py\" 1000 \"$EXE\""
+    },
+    "c_few": {
+      "source": "s.c",
+      "shell": "python3 \"$CASE/client.py\" 10 \"$EXE\""
+    },
+    "c_many": {
+      "source": "s.c",
+      "shell": "python3 \"$CASE/client.py\" 1000 \"$EXE\""
+    }
+  },
+  "properties": [
+    "int(rust_many.out) < 4 * int(rust_few.out) + 200",
+    "int(c_many.out) < 4 * int(c_few.out) + 200",
+    "fogu_few.code == 0 and fogu_many.code == 0",
+    "int(fogu_many.out) < 4 * int(fogu_few.out) + 200"
+  ]
+}

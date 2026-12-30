@@ -1,0 +1,224 @@
+// fogu:html - HTML as a page with CSS selectors, text that is safe to show, plain text and Markdown from it, and
+// Jinja templates. A page is read as a browser reads it, so there is no error in what is badly written.
+// What reads the text is in Rust (`base/html.rs`), which keeps the last pages read: nothing to close.
+
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_html_select(source: str, fragment: int, inside: int, css: str, how: int): int
+extern fn fogu_html_children(source: str, fragment: int, of: int): int
+extern fn fogu_html_found(index: int): int
+extern fn fogu_html_parent(source: str, fragment: int, of: int): int
+extern fn fogu_html_element(source: str, fragment: int, number: int): int
+extern fn fogu_html_part(source: str, fragment: int, number: int, what: int): *u8
+extern fn fogu_html_escape(text: str): *u8
+extern fn fogu_html_unescape(text: str): *u8
+extern fn fogu_html_sanitize(text: str, tags: str, add: str, remove: str, attributes: str, comments: int): *u8
+extern fn fogu_html_render(source: str, folder: str, name: str, data: str, escape: int): int
+extern fn fogu_html_check(source: str): int
+extern fn fogu_html_out(): *u8
+extern fn fogu_html_problem(): *u8
+
+const PAGE = -1             // instead of an element
+
+// The fields are for reading. What is inside comes from its document: `doc.text(e)`.
+export struct Element {
+    number: int = 0         // its place among the elements of the document
+    tag: String = ""
+    attrs: map<String, String> = {}
+
+    attr(name: str): String? {
+        if self.attrs.has(name) { return String(self.attrs[name]) }
+        return nil
+    }
+    id(): String { return self.attr("id") ?? "" }
+    classes(): list<String> {
+        let all: list<String> = []
+        for c in (self.attr("class") ?? "").split(" ") { if c != "" { all.push(String(c)) } }
+        return all
+    }
+    hasClass(name: str): bool {
+        for c in self.classes() { if c == name { return true } }
+        return false
+    }
+}
+
+// The fields are for reading: a document is made with `parse` or `fragment`.
+export struct Document {
+    source: String = ""
+    part: int = 0
+
+    // The elements that match, in the order of the text. The error is a selector that is wrong.
+    select(css: str): (list<Element>, error) { return chosen(self, PAGE, css, 0)?, nil }
+    // Only those inside of an element.
+    selectIn(e: &Element, css: str): (list<Element>, error) { return chosen(self, e.number, css, 0)?, nil }
+    // The first one, or nil.
+    find(css: str): (Element?, error) { return first(self, PAGE, css, 1)?, nil }
+    findIn(e: &Element, css: str): (Element?, error) { return first(self, e.number, css, 1)?, nil }
+    // The element itself or the nearest one around it, or nil.
+    closest(e: &Element, css: str): (Element?, error) { return first(self, e.number, css, 2)?, nil }
+
+    parent(e: &Element): Element? {
+        unsafe {
+            const number = fogu_html_parent(self.source, self.part, e.number)
+            if number < 0 { return nil }
+            return element(self, number)
+        }
+    }
+    children(e: &Element): list<Element> {
+        unsafe { return found(self, fogu_html_children(self.source, self.part, e.number)) }
+    }
+
+    // The text inside, in one line.
+    text(e: &Element): String { unsafe { return String(fogu_html_part(self.source, self.part, e.number, 0)) } }
+    // The HTML inside, and with the element itself.
+    html(e: &Element): String { unsafe { return String(fogu_html_part(self.source, self.part, e.number, 1)) } }
+    outerHtml(e: &Element): String { unsafe { return String(fogu_html_part(self.source, self.part, e.number, 2)) } }
+    // As the functions with these names.
+    toText(e: &Element): String { unsafe { return String(fogu_html_part(self.source, self.part, e.number, 3)) } }
+    toMarkdown(e: &Element): String { unsafe { return String(fogu_html_part(self.source, self.part, e.number, 4)) } }
+
+    // "" if it has none.
+    title(): String {
+        const e, bad = self.find("title")
+        if bad != nil { return "" }
+        if e == nil { return "" }
+        const there: Element = e
+        return self.text(&there)
+    }
+}
+
+fn element(doc: &Document, number: int): Element {
+    let e = new Element()
+    e.number = number
+    let read = 0
+    unsafe { read = fogu_html_element(doc.source, doc.part, number) }
+    const words, bad = tree.made(read)
+    if bad != nil { return e }
+    let key = ""
+    let i = 0
+    for w in words.items {
+        if i == 0 {
+            e.tag = String(w.words)
+        } else if i % 2 == 1 {
+            key = String(w.words)
+        } else {
+            e.attrs[key] = String(w.words)
+        }
+        i += 1
+    }
+    return e
+}
+
+fn found(doc: &Document, count: int): list<Element> {
+    let numbers: list<int> = []
+    unsafe { for i in 0..count { numbers.push(fogu_html_found(i)) } }
+    let all: list<Element> = []
+    for n in numbers { all.push(element(doc, n)) }
+    return all
+}
+
+fn chosen(doc: &Document, inside: int, css: str, how: int): (list<Element>, error) {
+    unsafe {
+        const count = fogu_html_select(doc.source, doc.part, inside, css, how)
+        if count < 0 { return nil, error("html: " + String(fogu_html_problem())) }
+        return found(doc, count), nil
+    }
+}
+
+fn first(doc: &Document, inside: int, css: str, how: int): (Element?, error) {
+    let all = chosen(doc, inside, css, how)?
+    if all.len() == 0 { return nil, nil }
+    return all.pop(), nil
+}
+
+// A whole page: what is missing (`html`, `head`, `body`) is there.
+export fn parse(text: str): Document {
+    let doc = new Document()
+    doc.source = String(text)
+    return doc
+}
+
+// A piece of a page, as it is.
+export fn fragment(text: str): Document {
+    let doc = parse(text)
+    doc.part = 1
+    return doc
+}
+
+// A text as HTML, also inside an attribute.
+export fn escape(text: str): String { unsafe { return String(fogu_html_escape(text)) } }
+
+// `&lt;`, `&copy;`, `&#65;`... as the characters that they are.
+export fn unescape(text: str): String { unsafe { return String(fogu_html_unescape(text)) } }
+
+export struct Clean {
+    tags: list<String> = []             // only these; without any, those that are usual in a text
+    addTags: list<String> = []
+    removeTags: list<String> = []       // what they have inside stays
+    attributes: list<String> = []       // in any tag, besides the usual ones
+    comments: bool = false              // keep them
+}
+
+// HTML of anybody, without what runs something: scripts, events (`onclick`), links with `javascript:`.
+export fn sanitize(text: str, options: Clean = new Clean()): String {
+    const o = &options
+    unsafe {
+        return String(fogu_html_sanitize(text, o.tags.join(" "), o.addTags.join(" "), o.removeTags.join(" "), o.attributes.join(" "), o.comments ? 1 : 0))
+    }
+}
+
+// Without the tags: a paragraph has its lines, a list `- `, and the cells of a table a tab between them.
+export fn toText(text: str): String { unsafe { return String(fogu_html_part(text, 0, PAGE, 3)) } }
+
+export fn toMarkdown(text: str): String { unsafe { return String(fogu_html_part(text, 0, PAGE, 4)) } }
+
+// ---- templates ----
+
+// The language is Jinja: `{{ name }}`, `{% if %}`, `{% for x in list %}`, filters, macros. A value is escaped, so
+// that a text cannot become a tag. `{{ text | markdown }}` gives HTML that is safe, and `striptags` plain text.
+export fn render(template: str, data: &json.Json): (String, error) { return rendered(template, "", "", data, true)?, nil }
+
+fn rendered(source: str, folder: str, name: str, data: &json.Json, escape: bool): (String, error) {
+    unsafe {
+        if fogu_html_render(source, folder, name, data.stringify(), escape ? 1 : 0) == 0 { return nil, error("html: " + String(fogu_html_problem())) }
+        return String(fogu_html_out()), nil
+    }
+}
+
+export struct Template {
+    source: String = ""
+    escape: bool = true         // false for what is not HTML
+
+    render(data: &json.Json): (String, error) { return rendered(self.source, "", "", data, self.escape)?, nil }
+}
+
+// The error is a template badly written.
+export fn template(source: str, escape: bool = true): (Template, error) {
+    unsafe { if fogu_html_check(source) == 0 { return nil, error("html: " + String(fogu_html_problem())) } }
+    let t = new Template()
+    t.source = String(source)
+    t.escape = escape
+    return t, nil
+}
+
+// The files of a folder, which `{% extends "base.html" %}`, `include` and `import` find there and nowhere else. They
+// are read each time.
+export struct Templates {
+    folder: String = ""
+    escape: bool = true
+
+    render(name: str, data: &json.Json): (String, error) {
+        if name == "" { return nil, error("html: a template of a folder needs its name") }
+        return rendered("", self.folder, name, data, self.escape)?, nil
+    }
+    // A template that is not a file, and may use the files.
+    renderText(source: str, data: &json.Json): (String, error) { return rendered(source, self.folder, "", data, self.escape)?, nil }
+}
+
+export fn templates(folder: str, escape: bool = true): Templates {
+    let t = new Templates()
+    t.folder = String(folder == "" ? "." : folder)
+    t.escape = escape
+    return t
+}

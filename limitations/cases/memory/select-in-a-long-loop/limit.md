@@ -1,0 +1,1 @@
+`memory(n turns of a select) = memory(1 turn)`: the timeouts that did not fire and the places in the channels that did not answer go when the `select` ends. 1,000,000 turns, with a timeout of one hour and a channel where nobody sends: the same memory as 1,000. Nothing to do.

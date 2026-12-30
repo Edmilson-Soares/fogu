@@ -1,0 +1,38 @@
+[a, b]
+[yes, 2]
+3 [out] [err]
+1 1 2 $X 13 IN
+a; echo b | c $(echo d) *
+'it'\''s $x' it's $x
+0 [] []
+4
+1.txt
+b
+a/1.txt
+a/b/2.txt
+*.txt
+z*
+2
+1
+3.txt
+b
+1 [] [cp: 'a/3.txt' and 'a/3.txt' are the same]
+1 [] [cp: 'a' cannot go inside itself]
+1 [] [rm: 'a' is a folder: it needs -r]
+1 [1
+3.txt] [ls: the option '-Z' is not known]
+[      1 a,       2 b]
+1
+124 [] [the time ended]
+127 [] [no-such-program-here: command not found]
+true
+to the terminal
+true
+error: shell: unterminated single quote
+error: shell: '|' at the end of the command
+error: shell: syntax error near '&&'
+error: shell: '(' (subshells) is not supported
+error: shell: background jobs ('&') are not supported
+error: shell: '>' needs a file name
+error: shell: the code is 4: why
+true

@@ -1,0 +1,6 @@
+import * as process from "fogu:process"
+fn main() {
+    // two names, each one with a zero after it, as `find -print0` writes them
+    const o, err = process.run("printf", ["one\\0two\\0"])
+    if err { print("error") } else { print(o.stdout.len()) }
+}

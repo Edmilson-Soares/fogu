@@ -1,0 +1,19 @@
+{
+  "title": "an error that leaves a function with '?' does not leave its mutex locked",
+  "level": "consolidation",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/left.fg\" -O2 -o \"$WORK/left\" >&2 && exec \"$WORK/left\""
+    },
+    "defer": {
+      "source": "right.fg"
+    },
+    "rust": {
+      "source": "l.rs"
+    }
+  },
+  "properties": [
+    "defer.out == rust.out == 'no data\\nlocked: false\\n'",
+    "fogu.out == rust.out or 'defer m.unlock()' in fogu.err"
+  ]
+}

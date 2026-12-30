@@ -1,0 +1,31 @@
+{
+  "title": "a fatal error at run time says the file and the line",
+  "level": "consolidation",
+  "runs": {
+    "overflow": { "source": "fatal.fg", "args": ["overflow"] },
+    "zero": { "source": "fatal.fg", "args": ["zero"] },
+    "index": { "source": "fatal.fg", "args": ["index"] },
+    "key": { "source": "fatal.fg", "args": ["key"] },
+    "text": { "source": "fatal.fg", "args": ["text"] },
+    "error": { "source": "fatal.fg", "args": ["error"] },
+    "rust_overflow": { "source": "fatal.rs", "args": ["overflow"] },
+    "rust_zero": { "source": "fatal.rs", "args": ["zero"] },
+    "rust_index": { "source": "fatal.rs", "args": ["index"] },
+    "rust_key": { "source": "fatal.rs", "args": ["key"] },
+    "rust_text": { "source": "fatal.rs", "args": ["text"] },
+    "c_overflow": { "shell": "cc -g -fsanitize=undefined -fno-sanitize-recover=all \"$CASE/fatal.c\" -o \"$WORK/fatal\" && \"$WORK/fatal\" overflow" },
+    "c_zero": { "shell": "\"$WORK/fatal\" zero" },
+    "c_index": { "shell": "\"$WORK/fatal\" index" }
+  },
+  "properties": [
+    "all(r.code == 1 and 'error: ' in r.err for r in (overflow, zero, index, key, text, error))",
+    "'fatal.fg:4' in error.err",
+    "'fatal.rs:9:' in rust_overflow.err and 'fatal.rs:10:' in rust_zero.err and 'fatal.rs:11:' in rust_index.err and 'fatal.rs:12:' in rust_key.err and 'fatal.rs:13:' in rust_text.err",
+    "'fatal.c:6:' in c_overflow.err and 'fatal.c:7:' in c_zero.err and 'fatal.c:8:' in c_index.err",
+    "'fatal.fg:12' in overflow.err",
+    "'fatal.fg:13' in zero.err",
+    "'fatal.fg:14' in index.err",
+    "'fatal.fg:15' in key.err",
+    "'fatal.fg:16' in text.err"
+  ]
+}

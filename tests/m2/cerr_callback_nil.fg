@@ -1,0 +1,2 @@
+extern fn each(n: int, f: fn(int): int): int
+fn main() { unsafe { print(each(1, nil)) } }

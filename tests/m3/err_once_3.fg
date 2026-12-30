@@ -1,0 +1,11 @@
+fn run(l: &mut list<int>, z: &mut bytes, n: int) {
+    let j = n  while j >= 0 { print(j) j -= 9223372036854775807 l[0] = j }
+    let s = 0 for i in 0..3 { s += (i + 1) * n }
+}
+
+fn main() {
+    let l = [1, 2, 3]
+    let z = bytes(4)
+    print("before")
+    run(&mut l, &mut z, 9223372036854775807)
+}

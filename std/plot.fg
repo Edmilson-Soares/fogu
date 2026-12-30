@@ -1,0 +1,207 @@
+// fogu:plot - charts: lines, points, areas, bars, histograms and pies, in SVG or in an image.
+
+import * as fs from "fogu:fs"
+import * as image from "fogu:image"
+import * as json from "fogu:json"
+
+extern fn fogu_plot_svg(figure: str): *u8
+extern fn fogu_plot_tick(value: float): *u8
+
+export struct Options {
+    label: String = ""          // in the legend; with none, it is not there
+    color: String = ""          // with none, the next one of ten
+    width: float = 2.0          // of the line
+    dash: bool = false
+    marker: bool = false        // a circle in each point of a line
+    size: float = 4.0           // of the circles
+    opacity: float = 1.0
+}
+
+export struct Figure {
+    title: String = ""
+    xlabel: String = ""
+    ylabel: String = ""
+    width: int = 800
+    height: int = 450
+    dark: bool = false
+    grid: bool = true
+    legend: bool = true
+    background: String = ""
+    // with none, what the values need
+    xmin: float? = nil
+    xmax: float? = nil
+    ymin: float? = nil
+    ymax: float? = nil
+
+    series: int = 0             // how many it has
+    all: json.Json = json.array()
+    names: list<String> = []
+    hlines: json.Json = json.array()
+    vlines: json.Json = json.array()
+    notes: json.Json = json.array()
+    slices: json.Json = json.ofNull()
+
+    // A value that is not finite is not drawn.
+    line(x: list<float>, y: list<float>, options: Options = new Options()) {
+        self.add("line", x, y, &options)?
+        return nil, nil
+    }
+    scatter(x: list<float>, y: list<float>, options: Options = new Options()) {
+        self.add("scatter", x, y, &options)?
+        return nil, nil
+    }
+    area(x: list<float>, y: list<float>, options: Options = new Options()) {
+        self.add("area", x, y, &options)?
+        return nil, nil
+    }
+    // Two of them with the same names are side by side.
+    bar(names: list<String>, values: list<float>, options: Options = new Options()) {
+        let x: list<float> = []
+        for n in names {
+            let at = self.names.index_of(n)
+            if at < 0 {
+                at = self.names.len()
+                self.names.push(String(n))
+            }
+            x.push(float(at))
+        }
+        self.add("bar", x, values, &options)?
+        return nil, nil
+    }
+    // How many values are in each of the `bins` parts.
+    hist(values: list<float>, bins: int = 10, options: Options = new Options()) {
+        if values.len() == 0 || bins < 1 || bins > 10000 { return nil, error("plot: a histogram has values, and from 1 to 10000 bins") }
+        let low = values[0]
+        let high = values[0]
+        for v in values {
+            if v != v || v - v != 0.0 { return nil, error("plot: a histogram needs finite values") }
+            if v < low { low = v }
+            if v > high { high = v }
+        }
+        const span = high > low ? high - low : 1.0
+        let counts: list<float> = []
+        let names: list<String> = []
+        for i in 0..bins {
+            counts.push(0.0)
+            unsafe { names.push(String(fogu_plot_tick(low + span * (float(i) + 0.5) / float(bins)))) }
+        }
+        for v in values {
+            const at = int((v - low) / span * float(bins))
+            counts[at >= bins ? bins - 1 : at] += 1.0
+        }
+        // by their place, and not by their names, that can be the same
+        const first = self.names.len()
+        let x: list<float> = []
+        for i in 0..bins {
+            x.push(float(first + i))
+            self.names.push(String(names[i]))
+        }
+        self.add("bar", x, counts, &options)?
+        return nil, nil
+    }
+    // It takes the place of everything else.
+    pie(names: list<String>, values: list<float>, donut: bool = false) {
+        if names.len() != values.len() { return nil, error("plot: " + String(names.len()) + " names and " + String(values.len()) + " values") }
+        self.slices = json.object()
+        self.slices.set("labels", texts(&names))
+        self.slices.set("values", numbers(&values))
+        self.slices.setBool("donut", donut)
+        return nil, nil
+    }
+    // A line from side to side.
+    hline(y: float, color: str = "#ef4444") { self.hlines.push(mark(y, color)) }
+    vline(x: float, color: str = "#ef4444") { self.vlines.push(mark(x, color)) }
+    // Words at a place of the chart.
+    text(x: float, y: float, words: str) {
+        let n = json.object()
+        n.setFloat("x", x)
+        n.setFloat("y", y)
+        n.setText("text", words)
+        self.notes.push(n)
+    }
+
+    svg(): String {
+        let f = json.object()
+        f.setText("title", self.title)
+        f.setText("xlabel", self.xlabel)
+        f.setText("ylabel", self.ylabel)
+        f.setInt("width", self.width)
+        f.setInt("height", self.height)
+        f.setBool("dark", self.dark)
+        f.setBool("grid", self.grid)
+        f.setBool("legend", self.legend)
+        f.setText("background", self.background)
+        limit(&mut f, "xmin", self.xmin)
+        limit(&mut f, "xmax", self.xmax)
+        limit(&mut f, "ymin", self.ymin)
+        limit(&mut f, "ymax", self.ymax)
+        f.set("series", self.all.clone())
+        f.set("categories", texts(&self.names))
+        f.set("hlines", self.hlines.clone())
+        f.set("vlines", self.vlines.clone())
+        f.set("notes", self.notes.clone())
+        f.set("pie", self.slices.clone())
+        unsafe { return String(fogu_plot_svg(f.stringify())) }
+    }
+    // The letters are those of the fonts that the system has.
+    image(scale: float = 1.0): (image.Image, error) {
+        let o = new image.Svg()
+        o.scale = scale
+        return image.fromSvg(self.svg(), o)?, nil
+    }
+    // As .svg, or as an image: .png, .jpg, .webp… `scale` is for these.
+    save(path: str, scale: float = 2.0) {
+        if path.lower().ends_with(".svg") {
+            const text = self.svg()
+            fs.writeAtomic(path, text)?
+            return nil, nil
+        }
+        const i = self.image(scale)?
+        i.save(path)?
+        return nil, nil
+    }
+
+    add(kind: str, x: list<float>, y: list<float>, o: &Options) {
+        if x.len() != y.len() { return nil, error("plot: " + String(x.len()) + " values for x and " + String(y.len()) + " for y") }
+        let s = json.object()
+        s.setText("kind", kind)
+        s.set("x", numbers(&x))
+        s.set("y", numbers(&y))
+        s.setText("label", o.label)
+        s.setText("color", o.color)
+        s.setFloat("width", o.width)
+        s.setBool("dash", o.dash)
+        s.setBool("marker", o.marker)
+        s.setFloat("size", o.size)
+        s.setFloat("opacity", o.opacity)
+        self.all.push(s)
+        self.series += 1
+        return nil, nil
+    }
+}
+
+fn limit(f: &mut json.Json, key: str, value: float?) {
+    if value == nil { return }
+    f.setFloat(key, value)
+}
+
+fn number(v: float): json.Json { return v - v == 0.0 ? json.ofFloat(v) : json.ofNull() }
+
+fn numbers(all: &list<float>): json.Json {
+    let out = json.array()
+    for v in all { out.push(number(v)) }
+    return out
+}
+
+fn texts(all: &list<String>): json.Json {
+    let out = json.array()
+    for t in all { out.push(json.ofText(t)) }
+    return out
+}
+
+fn mark(at: float, color: str): json.Json {
+    let m = json.object()
+    m.set("at", number(at))
+    m.setText("color", color)
+    return m
+}

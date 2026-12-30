@@ -1,0 +1,9 @@
+# A request cannot be refused before its whole body arrives
+
+- **Property:** `refused(headers)  =>  answered before the body is read`.
+- **0.9.2:** false. `app.use`, the only place for a permission, runs when the body is all in memory. Without permission and without sending the body, the client gets no 401: it gets a 408 when the time of the server ends (here 1.5 s; 30 s if nobody changes it). With `Expect: 100-continue`, which exists to ask first, the server says `100` and asks for the 9 MB. So anyone, with no account, makes the server keep up to 10 MB for each connection for 30 s, and neither the number of connections nor the sum of the bodies has a limit.
+- **What holds:** a `Content-Length` above `maxBody` is refused at once with 413.
+- **Rust and C:** no HTTP in their standard libraries; the two small servers here read the headers, answer, and never read the body, as hyper and nginx do.
+- **Solution:** `app.before(f)`, with `f: fn(&http.Request): (Response?, error)`, called with the headers and an empty body, before `100 Continue`. An answer there is sent with `connection: close`, and then `converse` does what it already does for a 413 (`finish`, and reading a little so that the answer is not lost). In `network/http.rs`, `read_message` is divided in two: the head, and `read_body`; the `Length` stays in the connection between them. In HTTP/2 the request is given at the end of its headers, not of its stream. Besides, `maxBody` for each route. Cost: one more call for each request only when there is a `before`.
+- **Not known:** the memory of many bodies at once was not made a property: on macOS the peak that the system reports for buffers that grow by moving pages is too low to be trusted.
+- **Review:** `app.use` keeps its meaning, so the program changes with the solution and will use `app.before`. The servers in Rust and C have their 401 written by hand: they are an illustration, and no longer a property.

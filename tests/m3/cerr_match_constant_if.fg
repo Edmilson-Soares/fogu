@@ -1,0 +1,4 @@
+const RED = 1
+fn main() {
+    print(match 3 { RED if 1 > 0 => "a", _ => "b" })
+}

@@ -1,0 +1,3 @@
+extern fn told(n: int): int
+extern fn told(n: int): int { return n }
+fn main() {}

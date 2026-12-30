@@ -1,0 +1,45 @@
+2026-12-29 10:05 Tue
+2026-12-29 10:10 Tue
+2027-01-01 03:00 Fri
+2026-12-28 09:30 Mon
+2104-02-29 00:00 Fri
+2026-12-18 00:00 Fri
+2027-01-03 00:00 Sun
+2027-01-01 08:15 Fri
+2026-12-29 10:45 Tue
+2027-01-01 00:00 Fri
+1961-01-01 00:00 Sun
+cron: '' does not have 5 fields: minute, hour, day of the month, month and weekday
+cron: '* * * *' does not have 5 fields: minute, hour, day of the month, month and weekday
+cron: '60' is not valid for the minute (0 to 59)
+cron: '24' is not valid for the hour (0 to 23)
+cron: '0' is not valid for the day of the month (1 to 31)
+cron: '13' is not valid for the month (1 to 12)
+cron: '8' is not valid for the weekday (0 to 7)
+cron: '5-1' is not valid for the minute (0 to 59)
+cron: '*/0' is not valid for the minute (0 to 59)
+cron: 'a' is not valid for the minute (0 to 59)
+cron: '1-2-3' is not valid for the minute (0 to 59)
+cron: '1/2/3' is not valid for the minute (0 to 59)
+cron: 'L' is not valid for the day of the month (1 to 31)
+cron: '0 0 31 2 *' is a date that does not exist
+cron: '0 0 30 2 *' is a date that does not exist
+cron: '@never' does not have 5 fields: minute, hour, day of the month, month and weekday
+cron: '-1' is not valid for the minute (0 to 59)
+cron: '' is not valid for the minute (0 to 59)
+error: cron: an interval has at least 1 millisecond
+[every(10 ms), every(1000000 ms), 0 3 * * *]
+0 0
+true true true 0 true
+1 0
+0 false true
+0 true
+0 false false
+0 true
+0
+inside: 0
+1 true false 0 true
+0 [once]
+[every(10 ms), every(1000000 ms), 0 3 * * *, every(1000000 ms)]
+true true 3
+[] true 0

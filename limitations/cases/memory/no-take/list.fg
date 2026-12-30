@@ -1,0 +1,21 @@
+struct Node {
+    v: int = 0
+    next: list<Node>                               // none or one: the way round of 0.9.2, with a list in each node
+}
+
+struct Stack {
+    head: list<Node>
+    fn push(v: int) {
+        let n = new Node()
+        n.v = v
+        if self.head.len() > 0 { n.next.push(self.head.pop()) }
+        self.head.push(n)
+    }
+}
+
+fn main() {
+    let s = new Stack()
+    for i in 0..3 { s.push(i) }
+    const first = s.head.pop()
+    print(first.v)
+}

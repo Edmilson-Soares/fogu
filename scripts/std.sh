@@ -10,13 +10,14 @@ cd "$here"
 host=$(rustc -vV | sed -n 's/^host: //p')
 all="x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf arm-unknown-linux-musleabihf
 x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
-x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu x86_64-pc-windows-msvc"
+x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu x86_64-pc-windows-msvc wasm32-wasip1"
 # `ring`, the cryptography of TLS, has C and assembly. Can the C compiler of this machine make them? For the
 # other targets it is zig.
 compiles_c() {
     case $1 in
       "$host") ;;
       *-apple-darwin) [ "$(uname -s)" = Darwin ] ;;
+      wasm32-*) ;; # there is no network, and no `ring`
       *) false ;;
     esac
 }
@@ -112,6 +113,8 @@ for t in $targets; do
         export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/target/fogu-std/dlltool" ;;
       *-musl|*-musleabihf) set -- "$@" "$t/libunwind.a=$(rustc --print sysroot)/lib/rustlib/$t/lib/self-contained/libunwind.a" ;;
       *-msvc) flags="-C target-feature=+crt-static" library=$out/fogu_std.lib ;;
+      # and its C library, which no system has
+      wasm32-*) for f in crt1-command.o libc.a; do set -- "$@" "$t/$f=$(rustc --print sysroot)/lib/rustlib/$t/lib/self-contained/$f"; done ;;
     esac
     compiles_c "$t" || use_zig "$t"
     library() { cargo rustc --locked -q -p fogu-std --lib --profile std --crate-type staticlib --target "$t" --target-dir target/fogu-std "$@"; }

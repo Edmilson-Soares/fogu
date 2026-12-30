@@ -1,0 +1,8 @@
+import * as http from "fogu:http"
+import * as process from "fogu:process"
+fn main() {
+    for path in ["whole", "length", "chunk", "chunks", "reset"] {
+        const r, err = http.get("http://" + process.args[0] + "/" + path)
+        if err { print(path, "error") } else { print(path, r.body) }
+    }
+}

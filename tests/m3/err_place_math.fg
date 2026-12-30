@@ -1,0 +1,10 @@
+fn grows(n: int): int {
+    const more = n +
+        1
+    return more * n
+}
+
+fn main() {
+    print(grows(3))
+    print(grows(9223372036854775806))
+}

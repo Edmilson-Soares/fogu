@@ -1,0 +1,17 @@
+struct Share {
+    parts: int
+    fn of(n: int): int {
+        return n / self.parts
+    }
+}
+
+fn share(parts: int): Share {
+    let s = new Share()
+    s.parts = parts
+    return s
+}
+
+fn main() {
+    print(share(2).of(8))
+    print(share(0).of(8))
+}

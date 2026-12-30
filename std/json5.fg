@@ -1,0 +1,86 @@
+// fogu:json5 - JSON for people: comments, commas at the end, keys without quotes. The value is the `Json` of
+// fogu:json: d.text("server.host"). What reads the text is in Rust (`base/json5.rs`).
+
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_json5_read(text: str): int
+extern fn fogu_json5_out_start()
+extern fn fogu_json5_out(): *u8
+extern fn fogu_json5_out_raw(text: str)
+extern fn fogu_json5_out_line(depth: int)
+extern fn fogu_json5_out_text(text: str)
+extern fn fogu_json5_out_key(name: str)
+
+// The `tag` of a `Json`, as in fogu:json.
+const NULL = 0
+const BOOL = 1
+const INT = 2
+const FLOAT = 3
+const TEXT = 4
+const ARRAY = 5
+const OBJECT = 6
+
+// The whole text must be one value. A key that is repeated keeps the last value.
+export fn parse(text: str): (json.Json, error) {
+    let read = 0
+    unsafe { read = fogu_json5_read(text) }
+    return tree.made(read)?, nil
+}
+
+// In one line.
+export fn stringify(value: &json.Json): String { return written(value, -1) }
+// With two spaces for each level.
+export fn pretty(value: &json.Json): String { return written(value, 0) }
+
+fn written(value: &json.Json, depth: int): String {
+    unsafe {
+        fogu_json5_out_start()
+        write(value, depth)
+        return String(fogu_json5_out())
+    }
+}
+
+// `depth`: the level of the lines, or -1 to write everything in one.
+fn write(v: &json.Json, depth: int) {
+    unsafe {
+        if v.tag == NULL { fogu_json5_out_raw("null") }
+        if v.tag == BOOL { fogu_json5_out_raw(v.whole != 0 ? "true" : "false") }
+        if v.tag == INT { fogu_json5_out_raw(str(v.whole)) }
+        if v.tag == FLOAT {
+            if v.number != v.number {
+                fogu_json5_out_raw("NaN")
+            } else if v.number - v.number != 0.0 {
+                fogu_json5_out_raw(v.number > 0.0 ? "Infinity" : "-Infinity")
+            } else {
+                fogu_json5_out_raw(str(v.number))
+            }
+        }
+        if v.tag == TEXT { fogu_json5_out_text(v.words) }
+        if v.tag != ARRAY && v.tag != OBJECT { return }
+        const inner = depth < 0 ? -1 : depth + 1
+        fogu_json5_out_raw(v.tag == ARRAY ? "[" : "{")
+        let first = true
+        for x in v.items {
+            separate(first, inner)
+            first = false
+            write(x, inner)
+        }
+        for k, x in v.fields {
+            separate(first, inner)
+            first = false
+            fogu_json5_out_key(k)
+            fogu_json5_out_raw(depth < 0 ? ":" : ": ")
+            write(x, inner)
+        }
+        if !first && depth >= 0 { fogu_json5_out_line(depth) }
+        fogu_json5_out_raw(v.tag == ARRAY ? "]" : "}")
+    }
+}
+
+fn separate(first: bool, depth: int) {
+    unsafe {
+        if !first { fogu_json5_out_raw(",") }
+        if depth >= 0 { fogu_json5_out_line(depth) }
+    }
+}

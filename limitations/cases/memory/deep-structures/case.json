@@ -1,0 +1,26 @@
+{
+  "title": "a structure of any depth is copied and freed without overflowing the stack",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "source": "deep.fg",
+      "args": [
+        "200000"
+      ],
+      "env": {
+        "FOGU_MEMCHECK": "1"
+      }
+    },
+    "rust": {
+      "source": "deep.rs",
+      "args": [
+        "1000000"
+      ]
+    }
+  },
+  "properties": [
+    "fogu.code == 0 and fogu.out == '399998 399998\\n'",
+    "'fogu: 0 strings live' in fogu.err",
+    "rust.code < 0"
+  ]
+}

@@ -35,7 +35,7 @@ fn processors(): int { unsafe { return fogu_io_cores() } }
 export const args = words()
 
 export struct Info {
-    os: String = systemName()       // "linux", "macos" or "windows"
+    os: String = systemName()       // "linux", "macos", "windows" or "wasi"
     arch: String = processor()      // "x86_64", "aarch64" or "arm"
     cores: int = processors()
     pid: int = own()

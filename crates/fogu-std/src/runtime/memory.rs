@@ -3,20 +3,44 @@
 //! program still held goes with the process.
 
 use super::output::{die, out_of_memory, Stream};
+use super::small::{self, Heap};
 use super::{task, text};
 use crate::per_thread;
 use std::ptr::write_bytes;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// Does the program have the collector of cycles, which asks how much memory is held?
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+/// To ask malloc for the size of each block costs more than what the program does with a small one: only a
+/// program with the collector does it, and none on Apple systems, where malloc keeps the count.
+#[inline(always)]
+fn counting() -> bool {
+    cfg!(not(target_vendor = "apple")) && COUNTING.load(Relaxed)
+}
+
+/// Before the first value of the program.
+pub fn count_held_bytes() {
+    COUNTING.store(true, Relaxed);
+}
 
 /// Memory that is not a value of the program: it is not counted as one, but its bytes are, for the
 /// collector of cycles (`made`): text, bytes and the items of lists that garbage holds count too.
 pub unsafe fn raw(size: usize) -> *mut u8 {
-    let p: *mut u8 = libc::malloc(size.max(1)).cast();
+    raw_on(task::core(), size)
+}
+
+#[inline(always)]
+unsafe fn raw_on(c: *mut task::Core, size: usize) -> *mut u8 {
+    let size = size.max(1);
+    let p: *mut u8 = if size <= small::LARGEST && (*c).small { Heap::take(&raw mut (*c).heap, size) } else { libc::malloc(size).cast() };
     if p.is_null() {
         out_of_memory();
     }
-    let c = task::core();
     (*c).made += size;
-    count_held(usable(p) as isize);
+    if counting() {
+        count_held(usable(p) as isize);
+    }
     p
 }
 
@@ -39,7 +63,7 @@ pub unsafe fn held() -> isize {
         }
         let mut s = Statistics { blocks_in_use: 0, size_in_use: 0, max_size_in_use: 0, size_allocated: 0 };
         malloc_zone_statistics(std::ptr::null_mut(), &mut s);
-        s.size_in_use as isize
+        s.size_in_use as isize + task::held_small()
     }
     #[cfg(not(target_vendor = "apple"))]
     task::held()
@@ -63,6 +87,10 @@ unsafe fn usable(p: *mut u8) -> usize {
     }
     #[cfg(target_vendor = "apple")]
     return 0;
+    #[cfg(not(target_vendor = "apple"))]
+    if small::is_small(p) {
+        return small::size(p);
+    }
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     return libc::malloc_usable_size(p.cast());
     #[cfg(windows)]
@@ -77,35 +105,62 @@ pub unsafe fn raw_zeroed(size: usize) -> *mut u8 {
     p
 }
 
+/// A number of the program as a size. With 32 bits, one that no memory has is a size that is refused, and not its rest.
+pub fn size(n: i64) -> usize {
+    if size_of::<usize>() < 8 && n > isize::MAX as i64 { usize::MAX } else { n as usize }
+}
+
 pub unsafe fn raw_resize<T>(p: *mut T, count: usize) -> *mut T {
     let Some(size) = count.checked_mul(size_of::<T>()).filter(|n| *n < isize::MAX as usize) else { out_of_memory() };
-    let before = usable(p.cast());
+    if small::is_small(p.cast()) {
+        let new = raw(size);
+        new.copy_from_nonoverlapping(p.cast(), size.min(small::size(p.cast())));
+        raw_free(p);
+        return new.cast();
+    }
+    if p.is_null() {
+        return raw(size).cast();
+    }
+    let before = if counting() { usable(p.cast()) } else { 0 };
     let moved: *mut T = libc::realloc(p.cast(), size.max(1)).cast();
     if moved.is_null() {
         out_of_memory();
     }
-    let c = task::core();
-    (*c).made += size;
-    count_held(usable(moved.cast()) as isize - before as isize);
+    (*task::core()).made += size;
+    if counting() {
+        count_held(usable(moved.cast()) as isize - before as isize);
+    }
     moved
 }
 
 pub unsafe fn raw_free<T>(p: *mut T) {
-    count_held(-(usable(p.cast()) as isize));
-    libc::free(p.cast());
+    raw_free_on(task::core(), p.cast());
+}
+
+#[inline(always)]
+unsafe fn raw_free_on(c: *mut task::Core, p: *mut u8) {
+    if counting() {
+        count_held(-(usable(p) as isize));
+    }
+    if small::is_small(p) {
+        Heap::give(&raw mut (*c).heap, p);
+    } else {
+        libc::free(p.cast());
+    }
 }
 
 /// A value of the program, which `drop_value` frees.
 pub unsafe fn value(size: usize) -> *mut u8 {
-    let p = raw(size);
-    (*task::core()).live += 1;
-    p
+    let c = task::core();
+    (*c).live += 1;
+    raw_on(c, size)
 }
 
 pub unsafe fn drop_value<T>(p: *mut T) {
     if !p.is_null() {
-        (*task::core()).live -= 1;
-        raw_free(p);
+        let c = task::core();
+        (*c).live -= 1;
+        raw_free_on(c, p.cast());
     }
 }
 
@@ -229,9 +284,9 @@ pub unsafe extern "C" fn fogu_mem_report() {
         }
         report(format!("fogu: {live} strings live\n"));
     }
+    super::output::finish_output();
     if end.running {
         // a task is still computing: nothing of the program can be freed under it
-        Stream::Out.flush();
         libc::_exit(0);
     }
 }

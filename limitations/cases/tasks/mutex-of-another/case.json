@@ -1,0 +1,20 @@
+{
+  "title": "only the task that locked a mutex unlocks it",
+  "level": "later",
+  "runs": {
+    "fogu": {
+      "source": "m.fg"
+    },
+    "rust": {
+      "source": "m.rs",
+      "compile": true
+    },
+    "c": {
+      "source": "m.c"
+    }
+  },
+  "properties": [
+    "rust.code != 0 and 'cannot be sent between threads' in rust.err and c.out == 'mine: true\\n'",
+    "fogu.out == 'mine: true\\n' or (fogu.code == 1 and 'mutex' in fogu.err)"
+  ]
+}

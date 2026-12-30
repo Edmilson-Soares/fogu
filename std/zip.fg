@@ -1,0 +1,174 @@
+// fogu:zip - archives in ZIP, in tar and in tar.gz, and data in gzip. An archive that is made takes the place of the
+// old one only when it is whole. One that is opened writes nothing outside of its folder, and no more than `maxSize`.
+
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_zip_put(name: str, data: u64)
+extern fn fogu_zip_name(name: str)
+extern fn fogu_zip_data(): u64
+extern fn fogu_zip_write(dest: str, packed: int, append: int, level: int, password: str): int
+extern fn fogu_zip_unzip(src: str, dest: str, password: str, most: int): int
+extern fn fogu_zip_read(src: str, name: str, password: str, most: int): int
+extern fn fogu_zip_list(src: str, tar: int): int
+extern fn fogu_zip_tar(dest: str): int
+extern fn fogu_zip_untar(src: str, dest: str, most: int): int
+extern fn fogu_zip_gzip(data: u64, level: int): int
+extern fn fogu_zip_gunzip(data: u64, most: int): int
+extern fn fogu_zip_file(src: str, dest: str, open: int, level: int, most: int): int
+
+const MOST = 1073741824         // 1 GiB
+
+export struct Options {
+    level: int = 6              // from 0, as it is, to 9, the smallest and the slowest
+    password: String = ""       // AES-256; the names can be read without it
+}
+
+export struct Extract {
+    only: list<String> = []     // these files and folders; with none, all
+    password: String = ""
+    maxSize: int = MOST         // bytes, of all the files: a small archive can hold a lot
+}
+
+export struct Entry {
+    name: String = ""           // a folder ends with '/'
+    size: int = 0
+    packed: int = 0             // bytes in the archive
+    isDir: bool = false
+    encrypted: bool = false
+    modified: String = ""       // "2026-12-29T10:30:00"; a ZIP does not say in what zone
+}
+
+fn good(level: int) {
+    if level < 0 || level > 9 { return nil, error("zip: the level goes from 0 to 9") }
+    return nil, nil
+}
+
+fn size(most: int) {
+    if most < 0 { return nil, error("zip: `maxSize` is less than 0") }
+    return nil, nil
+}
+
+fn texts(all: &json.Json): (list<String>, error) {
+    let out: list<String> = []
+    for i in 0..all.size("")? { out.push(all.text("[" + String(i) + "]")?) }
+    return out, nil
+}
+
+// ---- ZIP ----
+
+// Files, and folders with all that they have. Gives how many files.
+export fn zip(dest: str, sources: list<String>, options: Options = new Options()): (int, error) {
+    good(options.level)?
+    let read = 0
+    unsafe {
+        for s in sources { fogu_zip_name(s) }
+        read = fogu_zip_write(dest, 1, 0, options.level, options.password)
+    }
+    return tree.made(read)?.int("")?, nil
+}
+
+fn put(dest: str, files: &map<String, bytes>, append: int, options: &Options): (int, error) {
+    good(options.level)?
+    let read = 0
+    unsafe {
+        for name, data in files { fogu_zip_put(name, fogu_handle(data)) }
+        read = fogu_zip_write(dest, 0, append, options.level, options.password)
+    }
+    return tree.made(read)?.int("")?, nil
+}
+
+// An archive of what the program has: each name and its bytes. A name that ends with '/' is a folder.
+export fn write(dest: str, files: &map<String, bytes>, options: Options = new Options()): (int, error) { return put(dest, files, 0, &options)?, nil }
+
+// The same, in an archive that exists. A name that is already there is an error.
+export fn add(dest: str, files: &map<String, bytes>, options: Options = new Options()): (int, error) { return put(dest, files, 1, &options)?, nil }
+
+// Gives the files that it wrote. It replaces the ones that have the same name.
+export fn unzip(src: str, dest: str = ".", options: Extract = new Extract()): (list<String>, error) {
+    size(options.maxSize)?
+    let read = 0
+    unsafe {
+        for name in options.only { fogu_zip_name(name) }
+        read = fogu_zip_unzip(src, dest, options.password, options.maxSize)
+    }
+    return texts(&tree.made(read)?)?, nil
+}
+
+fn entries(read: int): (list<Entry>, error) {
+    const all = tree.made(read)?
+    let out: list<Entry> = []
+    for i in 0..all.size("")? {
+        const at = "[" + String(i) + "]"
+        let e = new Entry()
+        e.name = all.text(at + "[0]")?
+        e.size = all.int(at + "[1]")?
+        e.packed = all.int(at + "[2]")?
+        e.isDir = all.bool(at + "[3]")?
+        e.encrypted = all.bool(at + "[4]")?
+        e.modified = all.text(at + "[5]")?
+        out.push(e)
+    }
+    return out, nil
+}
+
+export fn list(src: str): (list<Entry>, error) { unsafe { return entries(fogu_zip_list(src, 0))?, nil } }
+
+// One file of the archive, without writing it: `.text()` makes text of it.
+export fn read(src: str, name: str, password: str = "", maxSize: int = MOST): (bytes, error) {
+    size(maxSize)?
+    unsafe {
+        tree.made(fogu_zip_read(src, name, password, maxSize))?
+        return fogu_own(fogu_zip_data()), nil
+    }
+}
+
+// ---- tar ----
+
+// In gzip if the name ends with .gz or .tgz. Gives how many files.
+export fn tar(dest: str, sources: list<String>): (int, error) {
+    let read = 0
+    unsafe {
+        for s in sources { fogu_zip_name(s) }
+        read = fogu_zip_tar(dest)
+    }
+    return tree.made(read)?.int("")?, nil
+}
+
+// Also in gzip, whatever its name is.
+export fn untar(src: str, dest: str = ".", maxSize: int = MOST): (list<String>, error) {
+    size(maxSize)?
+    unsafe { return texts(&tree.made(fogu_zip_untar(src, dest, maxSize))?)?, nil }
+}
+
+export fn listTar(src: str): (list<Entry>, error) { unsafe { return entries(fogu_zip_list(src, 1))?, nil } }
+
+// ---- gzip ----
+
+export fn gzip(data: &bytes, level: int = 6): (bytes, error) {
+    good(level)?
+    unsafe {
+        tree.made(fogu_zip_gzip(fogu_handle(data), level))?
+        return fogu_own(fogu_zip_data()), nil
+    }
+}
+
+export fn gunzip(data: &bytes, maxSize: int = MOST): (bytes, error) {
+    size(maxSize)?
+    unsafe {
+        tree.made(fogu_zip_gunzip(fogu_handle(data), maxSize))?
+        return fogu_own(fogu_zip_data()), nil
+    }
+}
+
+export fn gzipFile(src: str, dest: str, level: int = 6) {
+    good(level)?
+    unsafe { tree.made(fogu_zip_file(src, dest, 0, level, 0))? }
+    return nil, nil
+}
+
+export fn gunzipFile(src: str, dest: str, maxSize: int = MOST) {
+    size(maxSize)?
+    unsafe { tree.made(fogu_zip_file(src, dest, 1, 0, maxSize))? }
+    return nil, nil
+}

@@ -1,0 +1,23 @@
+// A function that takes a reference stays with its struct in an any: no other one can take its place there
+struct In { v: int = 1 }
+struct S {
+    r: fn(&In): int = fn(x: &In): int { return x.v + 1 }
+    w: fn(&mut In) = fn(x: &mut In) { x.v += 1 }
+    f: fn(int): int = fn(x: int): int { return x * 2 }
+}
+struct T {
+    r: fn(&In): int = fn(x: &In): int { return 100 }
+    f: fn(int): int = fn(x: int): int { return 0 }
+    go(): int { let i = new In(); return self.r(&i) + self.f(1) }
+}
+fn main() {
+    let x: any = new S()
+    let y: any = new T()
+    let i: any = new In()
+    print(x)
+    print(x.r(i), y.go())
+    x.w(i)
+    print(i.v)
+    y.f = x.f
+    print(y.go())
+}

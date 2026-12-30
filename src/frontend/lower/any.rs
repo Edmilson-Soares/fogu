@@ -26,9 +26,11 @@ pub(super) enum Conversion {
 
 /// Can a value of this type be made from an `any`? A struct only goes by reference, so a list, map or
 /// optional of structs cannot.
-fn comes_out(t: Type) -> bool {
+pub(super) fn comes_out(t: Type) -> bool {
     match t {
         Type::Struct(..) | Type::Ref(..) | Type::Ptr(..) | Type::Unit | Type::Unknown => false,
+        // the keys of a map in an `any` are text
+        Type::Map(k, _) if *k != Type::String => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => comes_out(*t),
         Type::Union(members) => members.iter().all(|t| comes_out(*t)),
         // a function that comes out of an `any` turns its result into the type, and its arguments into `any`
@@ -54,9 +56,12 @@ fn argument_comes_out(t: Type) -> bool {
 /// is called with `any` arguments; what does not is a function that stops the program when it is called.
 fn goes_in(t: Type) -> bool {
     match t {
+        Type::Map(k, _) if *k != Type::String => false,
         Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Optional(t) => goes_in(*t),
         Type::Union(members) => members.iter().all(|t| goes_in(*t)),
         Type::Fn(f) => f.params.iter().all(|p| argument_comes_out(*p)) && goes_in(match f.ret { Type::Fallible(t) => *t, t => t }),
+        // it would be a copy, and what the function changes would be lost
+        Type::Ref(..) | Type::Ptr(..) => false,
         _ => true,
     }
 }
@@ -92,7 +97,8 @@ impl FnLower<'_> {
         let id = self.m.funcs.len();
         // registered before its body: a type may refer to itself
         self.m.conversions.insert((what, t), id);
-        self.generate_with(&format!("$any${id}"), params, Ty::I64, |l| {
+        let name = if what == Conversion::See { "$shown$" } else { "$any$" };
+        self.generate_with(&format!("{name}{id}"), params, Ty::I64, |l| {
             let result = body(l);
             l.terminate(Term::Ret(Some(result)));
         });
@@ -175,7 +181,7 @@ impl FnLower<'_> {
             Type::Union(members) => {
                 let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
                     let slot = l.slot(Ty::I64, "$any");
-                    let tag = l.peek(Type::Int, Value::Param(0));
+                    let tag = l.peek_raw(Value::Param(0));
                     l.switch(tag, members, |l, m| {
                         let at = l.field_addr(Value::Param(0), 1);
                         let v = l.peek(m, at);
@@ -198,9 +204,9 @@ impl FnLower<'_> {
                 let callee = self.conversion(Conversion::To, t, vec![Ty::I64], |l| {
                     let from = Value::Param(0);
                     match t {
-                        Type::Map(_, item) => {
+                        Type::Map(key, item) => {
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
-                            l.entries(from, (*item, Type::Any), new.clone(), |l, v| l.to_any(*item, v));
+                            l.entries(from, *key, (*item, Type::Any), new.clone(), |l, v| l.to_any(*item, v));
                             l.wrap(Type::Map(&Type::String, &Type::Any), new)
                         }
                         _ => {
@@ -284,28 +290,34 @@ impl FnLower<'_> {
 
     /// A new list with each element as `body` gives it.
     fn elements(&mut self, from: Value, item: Type, to: Type, body: impl FnOnce(&mut FnLower, Value) -> Value) -> Value {
-        let n = self.rt("fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
+        let n = self.rt("__fogu_list_len", &[Ty::I64], Ty::I64, vec![from.clone()]);
         let new = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
         let list = new.clone();
         self.each(from, |l, _, addr| {
             let v = l.peek(item, addr);
             let v = body(l, v);
-            let addr = l.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
+            let addr = l.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![list]);
             l.poke(to, addr, v);
         });
         new
     }
 
-    /// Puts in the map `new` what `from` has, with each value as `body` gives it.
-    fn entries(&mut self, from: Value, (item, to): (Type, Type), new: Value, body: impl FnOnce(&mut FnLower, Value) -> Value) {
+    /// Puts in the map `new`, whose keys are text, what `from` has, with each value as `body` gives it.
+    fn entries(&mut self, from: Value, from_key: Type, (item, to): (Type, Type), new: Value, body: impl FnOnce(&mut FnLower, Value) -> Value) {
         self.count("fogu_map_len", from.clone(), |l, i| {
-            let key = l.map_key(from.clone(), Type::String, i.clone());
+            let mut key = l.map_key(from.clone(), from_key, i.clone());
+            if from_key != Type::String {
+                key = l.convert(from_key, Type::String, key);
+            }
             let raw = l.raw(Type::String, &key);
             let addr = l.map_value_at(from, i);
             let v = l.peek(item, addr);
             let v = body(l, v);
             let addr = l.rt("fogu_map_put", &[Ty::I64, Ty::I64], Ty::I64, vec![new, raw]);
             l.poke(to, addr, v);
+            if from_key != Type::String {
+                l.free(Type::String, key);
+            }
         });
     }
 
@@ -394,7 +406,7 @@ impl FnLower<'_> {
                 let object = self.rt("fogu_struct_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(3, Ty::I64)]);
                 for (k, v) in [Value::ConstInt(DYNAMIC, Ty::I64), Value::ConstInt(1, Ty::I64), f].into_iter().enumerate() {
                     let addr = self.field_addr(object.clone(), k);
-                    self.poke(Type::Int, addr, v);
+                    self.poke_raw(addr, v);
                 }
                 object
             }
@@ -416,7 +428,7 @@ impl FnLower<'_> {
                             let from = l.rt("fogu_any_to_map", &one, Ty::I64, vec![v, wanted]);
                             let new = l.rt("fogu_map_new", &[Ty::I64], Ty::I64, vec![Value::ConstInt(1, Ty::I64)]);
                             let of = format!(" for a value of {}", texts(t));
-                            l.entries(from, (Type::Any, *item), new.clone(), |l, v| {
+                            l.entries(from, Type::String, (Type::Any, *item), new.clone(), |l, v| {
                                 l.m.asked = of.clone();
                                 l.from_any(*item, v)
                             });
@@ -546,7 +558,11 @@ impl FnLower<'_> {
                 l.terminate(Term::Ret(Some(v)));
                 l.cur = writes;
                 if !comes_out(field) {
-                    let message = l.m.string("the field of a struct that has a struct only changes in a method");
+                    let message = if matches!(field, Type::Fn(_)) || matches!(field, Type::Map(k, _) if *k != Type::String) {
+                        l.m.string(&format!("a field that is {} only changes where its type is known", field.name()))
+                    } else {
+                        l.m.string("the field of a struct that has a struct only changes in a method")
+                    };
                     l.rt("fogu_die_error", &[Ty::Str], Ty::Unit, vec![message]);
                 } else {
                     let v = l.from_any(field, Value::Param(2));
@@ -595,7 +611,7 @@ impl FnLower<'_> {
         let args = self.rt("fogu_list_new", &[Ty::I64], Ty::I64, vec![n]);
         for (k, &p) in signature.params.iter().enumerate() {
             let v = self.wrap(p, Value::Param(k + 1));
-            let addr = self.rt("fogu_list_grow", &[Ty::I64], Ty::I64, vec![args.clone()]);
+            let addr = self.rt("__fogu_list_grow", &[Ty::I64], Ty::I64, vec![args.clone()]);
             self.poke(Type::Any, addr, v);
         }
         let given = self.rt("fogu_any_call", &[Ty::I64, Ty::I64], Ty::I64, vec![f, args.clone()]);
@@ -645,7 +661,7 @@ impl FnLower<'_> {
         self.generate(SEE, |l| {
             l.if_some(|l| {
                 let at = l.field_addr(Value::Param(0), 0);
-                let number = l.peek(Type::Int, at);
+                let number = l.peek_raw(at);
                 let keepers: Vec<_> = l.m.closures.clone().into_iter().filter(|c| c.kept.iter().any(|t| l.holds_any(*t))).collect();
                 for c in keepers {
                     let next = l.when(number.clone(), c.function as i64);
@@ -714,14 +730,14 @@ impl FnLower<'_> {
                 self.rt("fogu_any_seen", &[Ty::I64], Ty::Unit, vec![at]);
             }
             Type::Optional(inner) if t.is_boxed_optional() => {
-                let cell = self.peek(Type::Int, at);
+                let cell = self.peek_raw(at);
                 nonzero(self, cell, &mut |l, cell| l.show_inside(*inner, cell));
             }
             Type::Optional(inner) => self.show_inside(*inner, at),
             Type::Union(members) => {
-                let cell = self.peek(Type::Int, at);
+                let cell = self.peek_raw(at);
                 nonzero(self, cell, &mut |l, cell| {
-                    let tag = l.peek(Type::Int, cell.clone());
+                    let tag = l.peek_raw(cell.clone());
                     l.switch(tag, members, |l, m| {
                         let at = l.field_addr(cell.clone(), 1);
                         l.show_inside(m, at);
@@ -729,11 +745,11 @@ impl FnLower<'_> {
                 });
             }
             Type::List(item) | Type::Array(item, _) => {
-                let list = self.peek(Type::Int, at);
+                let list = self.peek_raw(at);
                 nonzero(self, list, &mut |l, list| l.each(list, |l, _, addr| l.show_inside(*item, addr)));
             }
             Type::Map(_, item) => {
-                let map = self.peek(Type::Int, at);
+                let map = self.peek_raw(at);
                 nonzero(self, map, &mut |l, map| {
                     l.count("fogu_map_len", map.clone(), |l, i| {
                         let addr = l.map_value_at(map, i);
@@ -742,7 +758,7 @@ impl FnLower<'_> {
                 });
             }
             Type::Struct(id, _) => {
-                let handle = self.peek(Type::Int, at);
+                let handle = self.peek_raw(at);
                 nonzero(self, handle, &mut |l, handle| {
                     let see = l.struct_see(id, t);
                     l.call_conversion(see, handle);
@@ -750,7 +766,7 @@ impl FnLower<'_> {
             }
             Type::Fn(_) => {
                 self.closure_see();
-                let object = self.peek(Type::Int, at);
+                let object = self.peek_raw(at);
                 let see = self.address(SEE);
                 self.rt("fogu_any_seen_closure", &[Ty::I64, Ty::I64], Ty::Unit, vec![object, see]);
             }
@@ -760,7 +776,7 @@ impl FnLower<'_> {
 
     /// The end of `main`, before the report of what is still alive.
     pub(super) fn end_of_any(&mut self) {
-        if self.m.externs.keys().any(|f| f.starts_with("fogu_any_")) {
+        if self.m.cycles {
             self.rt("fogu_any_end", &[], Ty::Unit, vec![]);
         }
     }

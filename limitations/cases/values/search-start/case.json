@@ -1,0 +1,16 @@
+{
+  "title": "finding what is at the start of a text does not read the rest",
+  "level": "consolidation",
+  "repeat": 5,
+  "runs": {
+    "n1": { "source": "s.fg", "args": ["80000"] },
+    "n2": { "source": "s.fg", "args": ["160000"] },
+    "rust": { "source": "s.rs", "args": ["160000"] },
+    "c": { "source": "s.c", "args": ["160000"] }
+  },
+  "properties": [
+    "n2.out == rust.out == c.out == '40000\\n'",
+    "rust.cpu < 0.1 and c.cpu < 0.1",
+    "n2.cpu < 3 * n1.cpu or n2.cpu < 0.1"
+  ]
+}

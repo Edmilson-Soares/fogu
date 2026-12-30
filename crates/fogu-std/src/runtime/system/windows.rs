@@ -1,6 +1,6 @@
 //! Windows: each task is a fiber, and the system puts the guard at the end of its stack.
 
-use super::{OVERFLOW, STACK_BYTES};
+use super::{MAIN_OVERFLOW, OVERFLOW, STACK_BYTES};
 use crate::runtime::output::die;
 use crate::runtime::task::{self, Task};
 use std::ffi::{c_int, c_void};
@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 type Fiber = *mut c_void;
 
@@ -32,6 +33,8 @@ extern "system" {
     fn WriteFile(file: *mut c_void, data: *const u8, size: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+    fn CreateThread(attributes: *const c_void, stack: usize, start: unsafe extern "system" fn(*mut c_void) -> u32, parameter: *const c_void, flags: u32, id: *mut u32) -> *mut c_void;
+    fn Sleep(ms: u32);
     fn GetConsoleOutputCP() -> u32;
     fn SetConsoleOutputCP(page: u32) -> i32;
 }
@@ -75,13 +78,58 @@ pub unsafe fn switch(_from: *mut Stack, to: *const Stack) {
 
 unsafe extern "system" fn fault(info: *const ExceptionPointers) -> i32 {
     const STACK_OVERFLOW: u32 = 0xC000_00FD;
-    const STDERR: u32 = -12i32 as u32;
-    if (*(*info).record).code == STACK_OVERFLOW && !task::in_main() {
-        let mut written = 0;
-        WriteFile(GetStdHandle(STDERR), OVERFLOW.as_ptr(), OVERFLOW.len() as u32, &mut written, null_mut());
+    let main = task::in_main();
+    if (*(*info).record).code == STACK_OVERFLOW && (!main || WATCH_MAIN.load(Relaxed)) {
+        let text = if main { MAIN_OVERFLOW } else { OVERFLOW };
+        write_error(text);
+        if main {
+            // what was printed before. Another thread may be in the middle of a write: this does not wait for ever
+            CreateThread(null(), 0, end_soon, null(), 0, null_mut());
+            libc::fflush(null_mut());
+        }
         TerminateProcess(GetCurrentProcess(), 1);
     }
     0 // the next handler
+}
+
+unsafe fn write_error(text: &[u8]) {
+    const STDERR: u32 = -12i32 as u32;
+    let mut written = 0;
+    WriteFile(GetStdHandle(STDERR), text.as_ptr(), text.len() as u32, &mut written, null_mut());
+}
+
+/// Ends the program with this error. The C library may have ended before: a DLL runs what it gave to `atexit` when it
+/// leaves the process, and then `stderr` is closed and `_exit` would wait for that DLL.
+pub fn last_words(text: &[u8]) -> ! {
+    unsafe {
+        write_error(text);
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+    std::process::abort()
+}
+
+unsafe extern "system" fn end_soon(_: *mut c_void) -> u32 {
+    Sleep(2000);
+    TerminateProcess(GetCurrentProcess(), 1);
+    0
+}
+
+static WATCH_MAIN: AtomicBool = AtomicBool::new(false);
+
+unsafe fn handle_faults() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        AddVectoredExceptionHandler(1, fault);
+    });
+}
+
+/// For a program that may overflow its main stack: it says so, and the code is that of the other errors.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_stack_watch() {
+    let mut reserve = 64 * 1024; // so that the handler can run, and write what was printed
+    SetThreadStackGuarantee(&mut reserve);
+    WATCH_MAIN.store(true, Relaxed);
+    handle_faults();
 }
 
 pub unsafe fn watch_stacks(main: *mut Task) {
@@ -89,10 +137,7 @@ pub unsafe fn watch_stacks(main: *mut Task) {
     if (*main).stack.fiber.is_null() {
         die("could not start the tasks");
     }
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        AddVectoredExceptionHandler(1, fault);
-    });
+    handle_faults();
 }
 
 // ---- the output is the same on every system: "\n" alone, and UTF-8 also in the console ----

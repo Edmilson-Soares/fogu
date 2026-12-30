@@ -33,6 +33,9 @@ pub static NAMES: Pool = Pool::new(64);
 /// Each one waits for a program.
 pub static PROGRAMS: Pool = Pool::new(256);
 
+/// The functions of C that the program declares with `extern blocking fn`.
+static FOREIGN: Pool = Pool::new(64);
+
 /// What a thread without work waits before it ends.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -117,6 +120,39 @@ impl Pool {
             }
         }
     }
+}
+
+/// `extern blocking fn`: `call` with these places, of which the first one gets the result, in another thread. With no
+/// other task there is nobody to wait for it, and it is called here. The program may end before the function: the places
+/// and the texts (a bit of `texts` for each place that has one) are copies. The memory of the pointers is of the program.
+///
+/// Safety: `places` has `count` of them, and `call` takes that many.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_c_apart(call: extern "C" fn(*mut u64), places: *mut u64, count: i64, texts: i64) {
+    if !task::has_others() {
+        return call(places);
+    }
+    let given = std::slice::from_raw_parts(places, count as usize);
+    let texts: Vec<Option<std::ffi::CString>> = given
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            // with 32 bits, only half of the place was written
+            let text = *p as usize as *const std::ffi::c_char;
+            (texts >> i & 1 == 1 && !text.is_null()).then(|| std::ffi::CStr::from_ptr(text).to_owned())
+        })
+        .collect();
+    let mut copy = given.to_vec();
+    let result = FOREIGN.call(Effect::Reads, move || {
+        for (place, text) in copy.iter_mut().zip(&texts) {
+            if let Some(text) = text {
+                *place = text.as_ptr() as usize as u64;
+            }
+        }
+        call(copy.as_mut_ptr());
+        copy[0]
+    });
+    *places = result;
 }
 
 /// Before the program ends: what it was writing is written.

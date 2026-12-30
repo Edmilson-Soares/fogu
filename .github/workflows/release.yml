@@ -14,8 +14,73 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
 
-  publish:
+  # The signature of fogu.exe, by SignPath (docs/SIGNING.md). Without the account this is skipped, and the release has no
+  # signature; with it, a release that is not signed is not published.
+  sign:
     needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: fogu-windows-x86_64
+          path: built
+      - name: The executable alone
+        run: |
+          mkdir work
+          (cd built && sha256sum -c ./*.sha256)
+          unzip -q built/*.zip -d work
+          mkdir unsigned && cp work/*/fogu.exe unsigned/
+      - id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-x86_64
+          path: unsigned/fogu.exe
+          if-no-files-found: error
+      # v3.3, by its commit: it receives the token. A person approves each release, so it waits
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: fogu
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: signed
+      - name: The archive again, with the signed executable
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy osslsigncode
+          # it has a signature, and what is under it is the executable that was tested
+          osslsigncode extract-signature -in signed/fogu.exe -out signature.p7
+          osslsigncode remove-signature -in signed/fogu.exe -out bare.exe
+          python3 - unsigned/fogu.exe bare.exe <<'EOF'
+          import struct, sys
+          def content(path):
+              b = bytearray(open(path, "rb").read())
+              pe = struct.unpack_from("<I", b, 0x3C)[0]
+              b[pe + 24 + 64:pe + 24 + 68] = bytes(4)  # the checksum of the header, which a signature changes
+              return bytes(b).rstrip(b"\0")
+          same = content(sys.argv[1]) == content(sys.argv[2])
+          sys.exit(0 if same else "the signed executable is not the one that was built")
+          EOF
+          name=$(basename built/*.zip .zip)
+          cp signed/fogu.exe "work/$name/fogu.exe"
+          mkdir out && (cd work && zip -qr "../out/$name.zip" "$name")
+          cd out && sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-windows-x86_64
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -28,6 +93,12 @@ jobs:
           path: dist
           merge-multiple: true
           pattern: "{fogu-*,vscode}"
+      # in the place of the one without a signature
+      - uses: actions/download-artifact@v8
+        if: needs.sign.result == 'success'
+        with:
+          name: signed-windows-x86_64
+          path: dist
 
       - name: The tag is the version of the compiler
         run: |

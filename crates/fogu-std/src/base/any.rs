@@ -90,6 +90,7 @@ pub unsafe extern "C" fn fogu_any_method(v: Any, name: Str, args: i64) -> Any {
         Value::List(l) | Value::Pair(l) => of_list(v, l, &method, &args),
         Value::Map(m) => of_map(v, m, &method, &args),
         Value::Bytes(b) => of_bytes(v, b, &method, &args),
+        Value::Weak(w) if method == "get" => Some(weak::get(w)),
         _ => None,
     };
     let found = match found {
@@ -123,7 +124,14 @@ fn int(i: i64) -> Any {
 unsafe fn of_text(s: Str, method: &str, args: &Args) -> Option<Any> {
     // what the functions of `base/text.rs` leave there
     let out = || new_text(text::bytes(methods::fogu_text_out()));
-    let parts = |n: i64| new_list(&(0..n).map(|i| new_text(text::bytes(methods::fogu_text_item(i)))).collect::<Vec<_>>());
+    // each text of the list goes to its value
+    let parts = |fill: &dyn Fn(i64)| {
+        let list = list::fogu_list_new(0);
+        fill(list);
+        let all: Vec<Any> = items(list).iter().map(|s| fogu_any_text(*s as Str)).collect();
+        list::fogu_list_free(list);
+        new_list(&all)
+    };
     Some(match method {
         "len" => int(text::fogu_str_len(s)),
         "upper" | "lower" => {
@@ -134,9 +142,9 @@ unsafe fn of_text(s: Str, method: &str, args: &Args) -> Option<Any> {
             methods::fogu_text_trim(s, (method != "trim_end").into(), (method != "trim_start").into());
             out()
         }
-        "split" => parts(methods::fogu_text_split(s, args.text(0))),
-        "lines" => parts(methods::fogu_text_lines(s)),
-        "chars" => parts(methods::fogu_text_chars(s)),
+        "split" => parts(&|to| methods::fogu_text_split(s, args.text(0), to)),
+        "lines" => parts(&|to| methods::fogu_text_lines(s, to)),
+        "chars" => parts(&|to| methods::fogu_text_chars(s, to)),
         "contains" => bool(methods::fogu_text_find(s, args.text(0)) >= 0),
         "starts_with" => bool(methods::fogu_text_starts(s, args.text(0)) != 0),
         "ends_with" => bool(methods::fogu_text_ends(s, args.text(0)) != 0),
@@ -351,13 +359,19 @@ unsafe fn sort(l: i64, args: &Args) -> Any {
     new_list(&all)
 }
 
-/// A copy that shares nothing that can change; what is twice inside is copied once.
+/// A copy that shares nothing that can change; what is twice inside is copied once. A weak reference to what was copied
+/// leads to the copy: a child of the new tree has the new parent.
 unsafe fn deep_clone(v: Any) -> Any {
     let mut copies: HashMap<Any, Any> = HashMap::new();
     let mut whole = retain(v);
     let mut pending = vec![&raw mut whole];
+    let mut weaks: Vec<*mut Any> = Vec::new();
     while let Some(place) = pending.pop() {
         let old = *place;
+        if matches!(read(old), Value::Weak(_)) {
+            weaks.push(place);
+            continue;
+        }
         if !matches!(read(old), Value::List(_) | Value::Pair(_) | Value::Map(_) | Value::Bytes(_)) {
             continue;
         }
@@ -371,6 +385,12 @@ unsafe fn deep_clone(v: Any) -> Any {
             }
         };
         fogu_any_release(old);
+    }
+    for place in weaks {
+        let Value::Weak(w) = read(*place) else { continue };
+        if let Some(copy) = copies.get(&weak::target(w)) {
+            fogu_any_release(place.replace(weak::fogu_any_weak(*copy)));
+        }
     }
     whole
 }

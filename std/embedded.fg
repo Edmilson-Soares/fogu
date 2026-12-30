@@ -1,0 +1,124 @@
+// fogu:embedded - files that travel inside the program. The path is written in the call and starts at the folder of
+// the source: the compiler reads the file, and what is not there is an error of the compiler, not of the program.
+// The compiler gives each function the number of what was asked in place of the path.
+
+extern fn fogu_embedded_archive(): *u8
+extern fn fogu_embedded_find(archive: *u8, name: str): int
+extern fn fogu_embedded_from(archive: *u8, name: str): int
+extern fn fogu_embedded_count(archive: *u8): int
+extern fn fogu_embedded_name(archive: *u8, i: int): *u8
+extern fn fogu_embedded_size(archive: *u8, i: int): int
+extern fn fogu_embedded_data(archive: *u8, i: int): u64
+extern fn fogu_embedded_is_text(archive: *u8, i: int): int
+extern fn fogu_embedded_extract(archive: *u8, mount: str, path: str): int
+extern fn fogu_embedded_out(): *u8
+extern fn fogu_embedded_problem(): *u8
+
+fn place(name: str): int { unsafe { return fogu_embedded_find(fogu_embedded_archive(), name) } }
+fn data(i: int): bytes { unsafe { return fogu_own(fogu_embedded_data(fogu_embedded_archive(), i)) } }
+fn nameOf(i: int): String { unsafe { return String(fogu_embedded_name(fogu_embedded_archive(), i)) } }
+
+fn extracted(mount: str, path: str): (String, error) {
+    unsafe {
+        if fogu_embedded_extract(fogu_embedded_archive(), mount, path) == 0 { return nil, error(String(fogu_embedded_problem())) }
+        return String(fogu_embedded_out()), nil
+    }
+}
+
+// `a//b/./c` is `a/b/c`. Nothing is outside the folder: `..` is kept, and no file has it.
+fn clean(path: str): String {
+    let parts: list<String> = []
+    for p in path.split("/") { if p != "" && p != "." { parts.push(String(p)) } }
+    return parts.join("/")
+}
+
+// embedded.text("notes.txt"): a file that is text.
+export fn text(file: int): String { return data(place(`${file}/`)).text() }
+
+// embedded.bytes("logo.png"): any file.
+fn content(file: int): bytes { return data(place(`${file}/`)) }
+export { content as bytes }
+
+// embedded.folder("public"): every file of a folder.
+export fn folder(number: int): Folder { return named(number) }
+
+// embedded.project(): what "embed" in fogu.json and --embed choose, from the folder of the project.
+export fn project(number: int): Folder { return named(number) }
+
+// embedded.asset("public"): the path of a file or a folder on the disk, for what only takes a path. It is written there
+// the first time, in a folder of this run, which goes away with the program.
+export fn asset(number: int, name: str): (String, error) { return extracted(`${number}/`, name)?, nil }
+
+fn named(number: int): Folder {
+    let f = new Folder()
+    f.mount = `${number}/`
+    return f
+}
+
+// The fields are for reading: `embedded.folder` makes one.
+export struct Folder {
+    mount: String = ""
+
+    // Text; the error is a file that is not there, or that is not text.
+    readText(path: str): (String, error) {
+        const i = place(self.mount + clean(path))
+        if i < 0 { return nil, error(`embedded: there is no file '${path}'`, "ENOENT") }
+        unsafe { if fogu_embedded_is_text(fogu_embedded_archive(), i) == 0 { return nil, error(`embedded: '${path}' is not text`) } }
+        return data(i).text(), nil
+    }
+    readBytes(path: str): (bytes, error) {
+        const i = place(self.mount + clean(path))
+        if i < 0 { return nil, error(`embedded: there is no file '${path}'`, "ENOENT") }
+        return data(i), nil
+    }
+    // A file or a folder.
+    exists(path: str): bool { return self.isFile(path) || self.isDir(path) }
+    isFile(path: str): bool { return clean(path) != "" && place(self.mount + clean(path)) >= 0 }
+    isDir(path: str): bool { return self.below(clean(path)).len() > 0 }
+    // In bytes.
+    size(path: str): (int, error) {
+        const i = place(self.mount + clean(path))
+        if i < 0 { return nil, error(`embedded: there is no file '${path}'`, "ENOENT") }
+        unsafe { return fogu_embedded_size(fogu_embedded_archive(), i), nil }
+    }
+    // Every file, in the order of the names.
+    files(): list<String> { return self.below("") }
+    // The names in a folder, without what is inside of its folders.
+    list(path: str = ""): (list<String>, error) {
+        const inside = clean(path)
+        const all = self.below(inside)
+        if all.len() == 0 { return nil, error(`embedded: there is no folder '${path}'`, "ENOENT") }
+        const skip = if inside == "" { 0 } else { len(inside) + 1 }
+        let names: list<String> = []
+        for file in all {
+            const name = file.slice(skip).split("/")[0]
+            if names.len() == 0 || names[names.len() - 1] != name { names.push(String(name)) }
+        }
+        return names, nil
+    }
+    // A folder inside this one.
+    sub(path: str): (Folder, error) {
+        const inside = clean(path)
+        if !self.isDir(inside) { return nil, error(`embedded: there is no folder '${path}'`, "ENOENT") }
+        let f = new Folder()
+        f.mount = if inside == "" { String(self.mount) } else { `${self.mount}${inside}/` }
+        return f, nil
+    }
+    // The path on the disk of a file or a folder: see `embedded.asset`.
+    asset(path: str = ""): (String, error) { return extracted(self.mount, clean(path))?, nil }
+
+    below(inside: str): list<String> {
+        const prefix = if inside == "" { String(self.mount) } else { `${self.mount}${inside}/` }
+        const skip = len(self.mount)
+        let all: list<String> = []
+        unsafe {
+            const archive = fogu_embedded_archive()
+            for i in fogu_embedded_from(archive, prefix)..fogu_embedded_count(archive) {
+                const name = nameOf(i)
+                if !name.starts_with(prefix) { break }
+                all.push(String(name.slice(skip)))
+            }
+        }
+        return all
+    }
+}

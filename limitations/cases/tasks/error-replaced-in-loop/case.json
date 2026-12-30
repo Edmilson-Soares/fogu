@@ -1,0 +1,23 @@
+{
+  "title": "an error that a loop replaces was checked first",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "shell": "\"$FOGU\" build \"$CASE/r.fg\" -O2 -o \"$WORK/r\" >&2 && exec \"$WORK/r\""
+    },
+    "checked": {
+      "source": "checked.fg"
+    },
+    "rust": {
+      "source": "r.rs"
+    }
+  },
+  "properties": [
+    "'record 0 was not saved' in checked.out and 'record 0 was not saved' in rust.out",
+    "'all saved' not in fogu.out",
+    "fogu.code == 0 or 'before it is checked' in fogu.err"
+  ],
+  "about": [
+    "src/frontend/check.rs"
+  ]
+}

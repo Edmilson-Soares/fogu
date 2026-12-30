@@ -1,0 +1,11 @@
+fn run(l: &mut list<int>, n: int) {
+    let i = 0
+    let j = n
+    while i != j { l[i] = l[j] i += 1 j -= 1 }
+}
+
+fn main() {
+    let l = [1, 2, 3, 4]
+    print("before")
+    run(&mut l, 3)
+}

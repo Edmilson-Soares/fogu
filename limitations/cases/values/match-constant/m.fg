@@ -1,0 +1,12 @@
+const RED = 1
+const GREEN = 2
+
+fn name(x: int): String {
+    return match x {
+        RED => "red"
+        GREEN => "green"
+        _ => "other"
+    }
+}
+
+fn main() { print(name(1), name(2), name(3)) }

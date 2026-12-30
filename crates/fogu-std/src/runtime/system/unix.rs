@@ -1,6 +1,6 @@
 //! Linux and macOS: each stack has a guard below, which catches the overflow.
 
-use super::{OVERFLOW, STACK_BYTES};
+use super::{MAIN_OVERFLOW, OVERFLOW, STACK_BYTES};
 use crate::runtime::task::{self, Task};
 use std::arch::naked_asm;
 use std::ffi::{c_int, c_void};
@@ -150,6 +150,14 @@ unsafe fn first(top: *mut u64) -> *mut u64 {
     at
 }
 
+/// Ends the program with this error, without the C library, which may have ended before.
+pub fn last_words(text: &[u8]) -> ! {
+    unsafe {
+        libc::write(2, text.as_ptr().cast(), text.len());
+        libc::_exit(1)
+    }
+}
+
 unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: *mut c_void) {
     let at = (*info).si_addr() as usize;
     let mut t = task::all();
@@ -167,8 +175,11 @@ unsafe extern "C" fn fault(signal: c_int, info: *mut libc::siginfo_t, _context: 
     // the main stack, under `fogu test` (`watch_main_stack`)
     let (low, high) = (MAIN_LOW.load(Relaxed), MAIN_HIGH.load(Relaxed));
     if low != 0 && at < high && at + 1024 * 1024 >= low && at <= low + GUARD_BYTES {
-        const MAIN: &[u8] = b"error: stack overflow\n";
-        libc::write(2, MAIN.as_ptr().cast(), MAIN.len());
+        libc::write(2, MAIN_OVERFLOW.as_ptr().cast(), MAIN_OVERFLOW.len());
+        // what was printed before. If the stack ended in the middle of a write, this may never end: the alarm does it
+        libc::signal(libc::SIGALRM, libc::SIG_DFL);
+        libc::alarm(2);
+        libc::fflush(null_mut());
         libc::_exit(1);
     }
     // another fault: it happens again, and ends the program as before
@@ -192,6 +203,19 @@ pub unsafe fn watch_main_stack() {
     MAIN_HIGH.store(top + 1024 * 1024, Relaxed);
     MAIN_LOW.store(top.saturating_sub(limit.rlim_cur as usize), Relaxed);
     watch_stacks(null_mut());
+}
+
+/// Does this process have a function with that name? For the compiler, that runs the program in its own.
+pub fn is_loaded(name: &std::ffi::CStr) -> bool {
+    !unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) }.is_null()
+}
+
+/// For a program that may overflow its stack: it says so, and the code is that of the other errors.
+#[no_mangle]
+pub unsafe extern "C" fn fogu_stack_watch() {
+    if MAIN_LOW.load(Relaxed) == 0 {
+        watch_main_stack();
+    }
 }
 
 /// The signal runs on a stack of its own, one for each thread: the one of the task has no room.

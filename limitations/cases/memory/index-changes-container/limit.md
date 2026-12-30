@@ -1,0 +1,8 @@
+# The index of an element frees the list that is being read
+
+- **Property:** in `a[i]`, `&a[i]` and `m.remove(k)`, with `v` the container reached by `a`: `v is alive when the element is looked up`. The compiler refuses the program, or the element comes from the container that exists after `i`.
+- **0.9.2:** false, in safe code that `check` accepts. `l[0][swap(&mut l, &mut keep)]` prints 92, a number of **another list**; with `&a[cut()]` the reference that is kept points to freed memory. Under Guard Malloc both end with a segmentation fault. The same happens with a plain list, a `map`, `bytes`, a field (`self.a.x[self.cut()]`), a checked `T?`, and `m.remove(f())`, with a `&mut` argument, a method or a function inside a function.
+- **Cause:** `own.rs` checks the index before the container (`TKind::Index`, `IndexAddr`, `KeyAt`, `Remove`: `expr(i)` and then `part(o)` or `change(o)`), and a call gives back what it borrowed when it ends. `lower.rs` does the opposite: it loads the container, then runs the index, then reads.
+- **Rust:** refused, E0502. **C:** accepted, use after free.
+- **Solution:** in `own.rs`, the order of the generated code: `part(o)` (or `part_address`) first, then `expr(i)` with the owners of `o` in `borrowed`, also when the element is a number (today `part` marks them only for what has an owner). `&mut l` inside the index is then a conflict, as it already is in `m.get(f(&mut m), 0)`. Four places, nothing at run time. Cost: `a[a.pop()]`, which is right today because the list itself is not freed, is refused too, as in Rust: put the index in a variable first.
+- **Not known:** how many published programs have an index that changes its own list; the tests of the repository will say.

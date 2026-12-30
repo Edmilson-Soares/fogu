@@ -1,0 +1,16 @@
+[Products, A first]
+[{"id":1,"product":"Café","price":4.5,"stock":true,"more":null},{"id":2,"product":"=1+1","price":0.8,"stock":false,"more":"[1,2]"},{"id":"9007199254740993","product":null,"price":null,"stock":null,"more":null}]
+Café 0.8
+[["total",5.3],[null,7]]
+["id","product","price","stock","more"]
+[Products, A first]
+[Sheet1] [{"a":1,"b":2},{"a":null,"b":3}]
+[Nothing] []
+[{"a":1,"a_2":2,"col3":3,"a_2_2":4}]
+/shop.xlsx: there is no sheet 'Nope' (it has: Products, A first)
+/gone.xlsx: No such file or directory
+true
+'a/b' is not a name for a sheet: from 1 to 31 characters, with none of [ ] : * ? / \ and no ' at the ends
+'Sheet1': the rows are not a list
+a workbook has one sheet or more
+2

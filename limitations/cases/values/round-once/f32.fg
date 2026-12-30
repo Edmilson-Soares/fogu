@@ -1,0 +1,11 @@
+fn main() {
+    // 2^53 + 2^29 + 1: just above the middle of two float32
+    const n = 9007199791611905
+    print(int(float32(n)))
+    print(int(float32(-n)))
+    print(int(float32(u64(n))))
+    // just above the middle of 1 + 2^-23 and 1 + 2^-22, and just below that of 1 and 1 + 2^-23
+    print(int((float(float32("1.00000017881393432617187501")) - 1.0) * 8388608.0))
+    print(int((float(float32("1.00000005960464477539062499")) - 1.0) * 8388608.0))
+    print(int((float(float32("1.00000005960464477539062501")) - 1.0) * 8388608.0))
+}

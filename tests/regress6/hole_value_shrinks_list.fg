@@ -1,0 +1,7 @@
+// the value of an element replaces the list by a shorter one: the place is looked up in the new list
+fn main() {
+    let lines = ["one", "two"]
+    fn flush(): String { lines = [String(lines[0])]; return "three" }
+    lines[1] = flush()
+    print(lines)
+}

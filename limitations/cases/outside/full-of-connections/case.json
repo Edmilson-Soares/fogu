@@ -1,0 +1,6 @@
+{
+  "title": "a server without descriptors answers again when the idle connections reach their time",
+  "level": "blocker",
+  "runs": { "fogu": { "source": "s.fg", "shell": "exec python3 \"$CASE/client.py\" \"$EXE\"" } },
+  "properties": ["fogu.code == 0", "fogu.out == 'before True\\nafter True\\n'"]
+}

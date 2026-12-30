@@ -2,10 +2,22 @@
 
 pub mod io;
 pub mod log;
+// WebAssembly has no other programs and no signals: `src/frontend/wasm.rs` refuses what needs them
+#[cfg(not(target_family = "wasm"))]
 pub mod process;
+#[cfg(not(target_family = "wasm"))]
+pub mod shell;
+#[cfg(not(target_family = "wasm"))]
 pub mod signal;
+#[cfg(not(target_family = "wasm"))]
+pub mod ssh;
+pub mod zip;
 
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
+#[cfg(target_os = "wasi")]
+use std::os::wasi::ffi::OsStringExt;
 use std::io::Error;
 
 /// Why it failed, in the words of the system: without the number, which no one reads.
@@ -42,16 +54,16 @@ pub fn code(e: &Error) -> &'static str {
 
 /// A name of the program for the system. On Windows the names are UTF-16 there.
 pub fn name(text: &[u8]) -> OsString {
-    #[cfg(unix)]
-    return std::os::unix::ffi::OsStringExt::from_vec(text.to_vec());
-    #[cfg(not(unix))]
+    #[cfg(any(unix, target_os = "wasi"))]
+    return OsStringExt::from_vec(text.to_vec());
+    #[cfg(not(any(unix, target_os = "wasi")))]
     String::from_utf8_lossy(text).into_owned().into()
 }
 
 /// And back: on Windows with `/`.
 pub fn path_text(path: impl Into<OsString>) -> Vec<u8> {
-    #[cfg(unix)]
-    return std::os::unix::ffi::OsStringExt::into_vec(path.into());
-    #[cfg(not(unix))]
+    #[cfg(any(unix, target_os = "wasi"))]
+    return OsStringExt::into_vec(path.into());
+    #[cfg(not(any(unix, target_os = "wasi")))]
     path.into().to_string_lossy().replace('\\', "/").into_bytes()
 }

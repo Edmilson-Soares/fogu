@@ -1,0 +1,16 @@
+struct Config { name: String = "" }
+
+let config = new Config()
+
+fn reload() { config.name = "changed" }
+
+fn show(name: str) {
+    reload()
+    print(name)
+}
+
+fn main() {
+    config.name = "original " + str(1)
+    let r = &config.name
+    show(*r)
+}

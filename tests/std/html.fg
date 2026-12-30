@@ -1,0 +1,82 @@
+import * as fs from "fogu:fs"
+import * as html from "fogu:html"
+import * as json from "fogu:json"
+import { pid } from "fogu:process"
+
+// The element that has to be there.
+fn one(e: html.Element?): html.Element {
+    if e == nil { return new html.Element() }
+    return e
+}
+
+fn failed(r: String?, e: error): String { return e == nil ? "no error" : String(e.message.split("\n")[0]) }
+
+fn main() {
+    // the page and the selectors
+    const doc = html.parse("<html><head><title> My  Page </title></head><body><div id='main' class='box  big'><ul><li><a href='/a'>A <b>one</b></a></li><li><a href='/b'>B</a></li></ul><p>Tom &amp; Jerry</p></div></body></html>")
+    print(doc.title())
+    for a in doc.select("li > a")? { print(doc.text(a), a.attr("href"), a.tag) }
+    const main = one(doc.find("#main")?)
+    print(main.id(), main.classes(), main.hasClass("big"), main.hasClass("small"), main.attrs)
+    const b = one(doc.findIn(&main, "b")?)
+    print(doc.outerHtml(&one(doc.closest(&b, "li")?)), doc.closest(&b, "table")? == nil, one(doc.closest(&b, "b")?).tag)
+    const p = one(doc.findIn(&main, "p")?)
+    print(doc.html(&p), doc.text(&p), doc.children(&main).len(), doc.children(&main)[0].tag, one(doc.parent(&main)).tag)
+    print(doc.find(".nope")? == nil, one(doc.find("a")?).attr("title") == nil, doc.selectIn(&main, "a")?.len(), doc.parent(&one(doc.find("html")?)) == nil)
+    const part = html.fragment("<td>cell</td><i>x</i>")
+    print(part.text(&one(part.find("i")?)), part.title() == "")
+    const _, bad = doc.select("li >")
+    print(bad != nil)
+
+    // text that is safe
+    print(html.escape("<a href=\"x\">'&'</a>"))
+    print(html.unescape("&lt;b&gt; &amp;amp; &#65;&#x42; &copy; &bogus; & x <i>  y"))
+    print(html.sanitize("<p onclick='x()'>hi<script>alert(1)</script><a href='javascript:x'>l</a><!-- c --></p>"))
+    let only = new html.Clean()
+    only.tags = ["b"]
+    print(html.sanitize("<p>a <b>b</b> <i>c</i></p>", only))
+    let more = new html.Clean()
+    more.addTags = ["style", "x-tag"]
+    more.removeTags = ["b"]
+    more.attributes = ["class", "rel"]
+    more.comments = true
+    print(html.sanitize("<b>t</b><style>a{}</style><x-tag class=k on=1></x-tag><a href=/x rel=me>l</a><!--c-->", more))
+
+    // text and Markdown
+    print(html.toText("<h1>Title</h1><p>Hello   <b>world</b>.<br>Line 2</p><ul><li>a</li><li>b</li></ul><script>x</script><table><tr><td>1</td><td>2</td></tr></table>"))
+    print(html.toMarkdown("<h2>Hi</h2><p>Some <strong>bold</strong>, <em>it</em> and <a href='https://x.io'>link</a> <code>x</code></p><ol><li>one</li><li>two</li></ol><pre><code class='language-rs'>fn main() {\n}</code></pre><blockquote><p>q</p></blockquote><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><img src='i.png' alt='pic'>"))
+
+    // templates
+    const data = json.parse("{\"name\": \"<Ana>\", \"n\": 2, \"ok\": true, \"none\": null, \"md\": \"*x* <script>1</script>\", \"people\": [{\"name\": \"ana\"}, {\"name\": \"bob\"}]}")?
+    print(html.render("<p title=\"{{ name }}\">{{ name }}</p>{% if n > 1 %}many{% endif %} {{ ok }} [{{ none }}{{ missing }}] {{ n + 0.5 }}", &data)?)
+    print(html.render("{% for p in people %}{{ loop.index }}={{ p.name | upper }} {% endfor %}{{ md | markdown }}{{ '<b>k</b>' | striptags }}", &data)?)
+    print(html.template("Hi {{ name }}", false)?.render(&data)?)
+    const where = fs.tempDir() + "/fogu-html-" + String(pid)
+    fs.mkdir(where)?
+    fs.writeText(where + "/base.html", "<main>{% block body %}{% endblock %}</main>")?
+    fs.writeText(where + "/page.html", "{% extends \"base.html\" %}{% block body %}<h1>{{ name }}</h1>{% endblock %}")?
+    const files = html.templates(where)
+    print(files.render("page.html", &data)?)
+    print(files.renderText("{% extends \"base.html\" %}{% block body %}inline {{ name }}{% endblock %}", &data)?)
+    const r1, e1 = html.render("{% if %}", &data)
+    print(failed(r1, e1))
+    const r2, e2 = files.render("missing.html", &data)
+    print(failed(r2, e2))
+    const r3, e3 = files.render("../secret.html", &data)
+    print(failed(r3, e3))
+    const r4, e4 = html.render("{{ name.x.y }}", &data)
+    print(failed(r4, e4))
+    const r5, e5 = html.render("{% macro m() %}{{ m() }}{% endmacro %}{{ m() }}", &data)
+    print(failed(r5, e5))
+    const _, e6 = html.template("{{ a")
+    print(e6 != nil)
+    fs.removeAll(where)?
+
+    // what no person writes
+    const deep = "<div>".repeat(20000) + "end"
+    print(html.toText(deep), html.toMarkdown(deep), html.sanitize(deep).len() > 100000)
+    const d = html.parse(deep)
+    print(d.select("div")?.len(), d.html(&one(d.find("div")?)).len() > 100000)
+    for i in 0..20 { if html.parse("<p>" + String(i)).select("p")?.len() != 1 { print("lost") } }
+    print(html.parse("").title() == "", html.toText("") == "")
+}

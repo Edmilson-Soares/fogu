@@ -1,0 +1,5 @@
+extern fn no_such_function(x: i32): i32
+fn main() {
+    print("start")
+    unsafe { print(no_such_function(1)) }
+}

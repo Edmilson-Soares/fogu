@@ -1,0 +1,50 @@
+import * as markdown from "fogu:markdown"
+
+const doc = "---\ntitle: Hello\ntags: [a, b]\n---\n# Intro\n\nSome *emphasis*, **bold**, ~~gone~~ and `code`.\n\n## Install\n\n- [x] done\n- [ ] todo\n  1. nested\n\n```fogu\nprint(1)\n```\n\n| a | b |\n|:--|--:|\n| 1 | 2 |\n\nA note[^1] and ![logo](/l.png \"Logo\").\n\n[^1]: The footnote.\n\n## Install\n"
+
+fn main() {
+    // the block on top
+    const page = markdown.frontmatter(doc)?
+    print(page.meta.stringify(), page.body.starts_with("# Intro"))
+    const t = markdown.frontmatter("+++\ntitle = \"T\"\n+++\nbody")?
+    print(t.meta.stringify(), t.body)
+    const none = markdown.frontmatter("just text")?
+    print(none.meta.stringify(), none.body)
+    print(markdown.frontmatter("---\n---\nx")?.meta.stringify())
+    const _, bad = markdown.frontmatter("---\na: [1\n---\n")
+    print(bad != nil)
+
+    // headings
+    for h in markdown.headings(doc)? { print(h.level, h.text, h.id) }
+    print(markdown.toc(doc))
+    print(markdown.toc(doc, 2))
+    print(markdown.toc("# a\n# [b]\\\\\n### c", 1, 2))
+    print(markdown.slug("Hello, World! 2026"), markdown.slug("Olá, Mundo"))
+
+    // HTML
+    let ids = new markdown.Options()
+    ids.headingIds = true
+    print(markdown.toHtml("# Hi\n\nSome *text* ~~x~~ and `c`.\n\n- [x] done\n- [ ] todo\n\n```fogu\nprint(1 < 2)\n```\n\n# Hi\n", ids))
+    print(markdown.toHtml("# No ids").trim())
+    let safe = new markdown.Options()
+    safe.sanitize = true
+    print(markdown.toHtml("<script>x</script>\n\n[a](javascript:alert(1)) <b>b</b> [c](JaVa\tScript:x) ![d](data:text/html,x) ![e](data:image/png;base64,AA==) <javascript:x> [f](https://a.b)", safe))
+    let plain = new markdown.Options()
+    plain.gfm = false
+    print(markdown.toHtml("~~x~~", plain.clone()).trim())
+    plain.smart = true
+    print(markdown.toHtml("\"a\" -- b", plain).trim())
+
+    // plain text
+    print(markdown.toText(doc))
+
+    // the tree
+    const nodes = markdown.parse("# Hi *there*\n\n- a\n- [b](/x \"T\")\n\n```py\nx = 1\n```\n\n> [!NOTE]\n> n\n\n---\na  \nb <i>c</i>\n")?
+    for n in nodes.items { print(n.stringify()) }
+    const table = markdown.parse("| a | b |\n|:--|--:|\n| 1 | 2 |\n")?
+    print(table.get("[0].align")?.stringify(), table.bool("[0].children[0].header")?, table.text("[0].children[1].children[1].children[0].text")?)
+
+    // what no person writes
+    print(markdown.toText(">".repeat(20000) + " deep"), markdown.toHtml(">".repeat(20000) + " deep").len() > 100000, markdown.parse(">".repeat(20000) + " deep")?.size("")?)
+    print(markdown.headings("# a\n".repeat(20000))?.len(), markdown.toHtml("") == "", markdown.parse("")?.stringify())
+}

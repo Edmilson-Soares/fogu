@@ -15,7 +15,7 @@ fn main() {
 
 | | |
 |---|---|
-| `fogu:std` | `cli` `crypto` `csv` `events` `grpc` `http` `io` `json` `jwt` `log` `math` `net` `password` `protobuf` `regex` `signal` `sync` `time` `tls` `toml` `websocket` |
+| `fogu:std` | `cli` `cron` `crypto` `csv` `events` `excel` `grpc` `html` `http` `image` `io` `json` `json5` `jwt` `log` `markdown` `math` `net` `password` `plot` `protobuf` `regex` `security` `shell` `signal` `socketio` `ssh` `sync` `time` `tls` `toml` `types` `webrtc` `websocket` `webview` `xml` `yaml` `zip` |
 | `fogu:io` | `fs` `path` `process` `system`, also `fogu:fs`, `fogu:path`, `fogu:process` and `fogu:system` |
 | `fogu:net` | `tcp` `udp`, also `fogu:net/tcp` and `fogu:net/udp` |
 | `fogu:process` | `stdin` `stdout` `stderr` (and `io`, with the three) |
@@ -24,7 +24,7 @@ Only what a program uses goes into it: with `import std` the executable has the 
 
 ## How stable each module is
 
-In every 0.9.x the functions of this page keep their name, their types and their meaning; only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
+In every 0.9.x the functions of this page keep their name, their types and their meaning, but for the [experimental modules](#experimental-modules); only a defect changes one, and the notes of the version say so. This is not 1.0: a later version may change the language, and its notes will say how to go from one to the other.
 
 | Module | What it does not have | What may change in a later 0.9.x |
 |---|---|---|
@@ -44,6 +44,12 @@ In every 0.9.x the functions of this page keep their name, their types and their
 | `fogu:test` | `expect` for durations, mocks, coverage | matchers are added |
 | `fogu:time` | named zones (`America/Sao_Paulo`) | — |
 | `fogu:tls` | the newest one: its functions had less use than the others. It does not look at the `keyUsage` of a server certificate | the options |
+
+### Experimental modules
+
+These 18 are new in 0.9.3 and **experimental**: `fogu:json5`, `fogu:yaml`, `fogu:xml`, `fogu:markdown`, `fogu:html`, `fogu:embedded`, `fogu:cron`, `fogu:shell`, `fogu:ssh`, `fogu:security`, `fogu:zip`, `fogu:excel`, `fogu:image`, `fogu:plot`, `fogu:types`, `fogu:socketio`, `fogu:webview` and `fogu:webrtc`.
+
+They work and have tests, but no program outside the project has used them yet. A later 0.9.x may change the name, the types or the meaning of their functions, and its notes will say so. If a program depends on one, keep to one version of Fogu until you have read the notes of the next.
 
 ## How a module is made
 
@@ -88,7 +94,7 @@ Methods, with the names of Fogu 0.8; no import. Positions are of characters, and
 | `l.push(x)` `l.pop()` `l.len()` `l.contains(x)` `l.index_of(x)` `l.join(sep)` `l.first()` `l.last()` | `first` and `last` are `nil` if the list is empty |
 | `l.slice(start)` `l.slice(start, end)` `l.reverse()` `l.concat(other)` | a new list |
 | `l.map(f)` `l.filter(f)` `l.each(f)` | `map` and `filter` give a new list |
-| `l.sort()` `l.sort((a, b) => a.age - b.age)` | a new list; equal elements keep their order. Without a function, for numbers, `char` and text |
+| `l.sort()` `l.sort((a, b) => a.age - b.age)` | a new list; equal elements keep their order. Without a function, for numbers, `char` and text; every NaN goes to the end. The function gives any number: below 0, `a` comes first |
 | `l.find(f)` `l.find_index(f)` `l.any(f)` `l.all(f)` | `nil` or -1 if there is none |
 | `l.reduce((acc, x) => acc + x, 0)` | |
 | `x.clone()` | a copy of a list, a map or a struct with everything inside it; only channels and functions are shared |
@@ -214,7 +220,7 @@ fn main() {
 | `child(&fields)` | a `Logger` with the same functions, also `child`, which adds the fields (`map<String, String>`) to each line, in the order of their names |
 | `setLevel(level)` `level()` | `trace` `debug` `info` `warn` `error` `off`. Until a program says it, that of `FOGU_LOG`, or `info` |
 | `setFormat(format)` | `text` or `json`, an object in each line. Until a program says it, `json` if `FOGU_LOG_FORMAT` is `json` |
-| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail |
+| `setOutput(to)` | `stderr` (how it starts), `stdout` or the path of a file, where the lines are added; its folder is created. It can fail. A line that later cannot be written to the file, for example with the disk full, does not stop the program: it is lost, and the first time a message goes to stderr |
 | `setTime(show)` | whether the lines start with the date, in UTC |
 
 - What a message or a field has cannot start another line or give orders to the terminal: its control characters are written as `\n` or `\u001b`, and so are the marks that change the order of the text.
@@ -261,7 +267,7 @@ Differences from Fogu 0.8: the cells are always text (`int(cell)` and `float(cel
 | `abs(x)` `min(a, b)` `max(a, b)` `clamp(x, lo, hi)` | any number type, the same for all arguments; `min` and `max` ignore a NaN if the other one is a number |
 | `sign(x): int` | -1, 0 or 1 |
 | `floor(x)` `ceil(x)` `trunc(x)` `round(x)` | `float` to `int`; `round` takes halves away from zero |
-| `roundTo(x, digits)` `fract(x)` `lerp(a, b, t)` | `digits` may be negative |
+| `roundTo(x, digits)` `fract(x)` `lerp(a, b, t)` | `digits` may be negative. Halves go away from zero, after `x * 10^digits` is computed as a float: `roundTo(2.675, 2)` is 2.68 |
 | `sqrt` `cbrt` `pow(x, y)` `hypot(x, y)` | |
 | `sin` `cos` `tan` `asin` `acos` `atan` `atan2(y, x)` `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` `degrees` `radians` | |
 | `exp` `exp2` `expm1` `log` `log2` `log10` `log1p` | `log` is the natural logarithm |
@@ -294,12 +300,13 @@ Names are UTF-8 and paths are written with `/`, also on Windows, where `\` is ac
 | `readText(path)` `readLines(path)` | `(String, error)`, `(list<String>, error)`; the lines have no endings (`\n` or `\r\n`) |
 | `writeText(path, text)` `append(path, text)` | `writeText` creates the file or replaces it |
 | `writePrivate(path, data)` | as `writeAtomic`, and a new file can only be read by its user (on Windows, what its folder says); so can one that takes the place of a link |
-| `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose |
+| `writeAtomic(path, text)` | the same as `writeText`, but the file has the old text or the new one, never a part, even if the power goes. For what a program cannot lose. Through a link, the file that it names changes, and the link stays |
 | `fsync(path)` `sync(path)` | when it returns, what was written to the file is on the disk. Of a folder, its names: after a new file or a `move` |
 | `exists` `isFile` `isDir` | `bool`; links are followed |
 | `readBytes(path)` `writeBytes(path, data)` | any file, such as an image. `data`, also in `append` and `writeAtomic`, can be `bytes` or text |
 | `stat(path)` | `(Stat, error)`: `size`, `isFile`, `isDir`, `modified` (ms since 1970) |
 | `list(path)` `glob(pattern)` | the names inside a folder, or the paths like `src/*.fg`, sorted |
+| `find(pattern)` | `(list<String>, error)`: as `glob`, and an error if it could not look in one of the folders. `glob` gives what it found, and tells the first problem in `stderr`. A folder that does not exist is not a problem |
 | `mkdir(path)` | and those above it; an existing folder is not an error |
 | `remove(path)` `removeAll(path)` | `remove`: a file or an empty folder. A link is removed, not what it points to |
 | `copy(from, to)` `move(from, to)` | `copy` is for files; what `to` had is replaced |
@@ -324,14 +331,16 @@ On Windows `safeJoin` also refuses the names that do not open a file of that nam
 | | |
 |---|---|
 | `run(program, args)` | `(Output, error)`: `ok`, `code`, `stdout`, `stderr`, `timedOut`. A code that is not 0 is not an error. No shell reads the arguments; on Windows `.bat` and `.cmd` are refused, because they cannot receive any argument safely |
+| `runBytes(program, args)` | `(BytesOutput, error)`: the same, with `stdout` and `stderr` in `bytes`. A text has no zero byte, and `run` gives an error for an output that has one |
 | `exec(program, args)` | the same, but what the program writes goes to the terminal as it happens |
 | `spawn(program, args)` | `(Process, error)`, at once: `pid`, `isRunning()`, `wait()` (the code), `kill()` |
 | `shell(command)` | as `run`, with `sh -c` or `cmd /C`. Never with text from outside |
-| `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `exec()` or `spawn()` |
+| `new Command(program, args)` | with `cwd`, `env` (more variables), `input` (text for its input) and `timeout` (ms, then it is ended), and then `run()`, `runBytes()`, `exec()` or `spawn()` |
 | `env(name): String?` `setEnv(name, value)` `unsetEnv(name)` `environment()` | `environment` is a `map<str, String>` |
 | `args` `pid` `os` `arch` | constants. `os`: `linux`, `macos`, `windows`; `arch`: `x86_64`, `aarch64`, `arm`; `args`: `fogu run app.fg -- a b`, without the name of the program |
-| `cwd()` `chdir(path)` `execPath()` `exit(code)` | |
-| `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end |
+| `cwd()` `chdir(path)` `execPath()` `exit(code)` | a program that ends, or calls `exit(0)`, when what it printed could not all be written ends with an error and the code 1. The system keeps 8 bits of a code: one that is not 0 and would be 0 there, as 256, is 255 |
+| `stdin.readLine()` `stdin.read()` `stdin.readAll()` | a line, or what arrived; `nil` at the end. They read text: an input with a zero byte ends the program with an error |
+| `stdin.readBytes()` | all the input, with any bytes |
 | `stdout.write(text)` `stdout.writeLine(text)` | and the same in `stderr` |
 | `on(name, f)` `off(name)` `emit(name, data)` | signals and events: those of `fogu:signal` |
 | `stdin.isTerminal()` | and in `stdout` and `stderr`: to know if there is someone to ask, or if colours make sense |
@@ -432,7 +441,7 @@ fn main() {
 - The memory of all of them together is limited to 2 GiB, or 256 MiB in a 32-bit system. `limitMemory` makes it less: a machine with little memory, or a container, needs it, because a hash that comes from outside may ask for all that the limit allows. Also refused: `memory * time` above 8 GiB, scrypt with `n` = 1, `p` above 64 or 8 GiB of work, a bcrypt cost above 20, and more than 20 million iterations.
 - bcrypt only looks at 72 bytes. A longer password is an error in `hash` and `false` in `verify`; with a pepper there is no limit.
 
-Not yet: `strength`, which in Fogu 0.8 estimates how long a password resists.
+`strength` of Fogu 0.8, which estimates how long a password resists, is `security.passwordStrength` here.
 
 ## `fogu:http`
 
@@ -645,7 +654,7 @@ There is no `fogu:web`: a web application is an `http.server()`.
 | `web.json` `web.text` `web.html` `web.redirect` | `http.json` `http.text` `http.html` `http.redirect` |
 | `app.listen(address)` | `app.listen(address)`, and `app.listenTls` for HTTPS |
 
-Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, files in a form, and events from the server. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
+Not in `http.server()` yet: `use` for one part of the paths, `after`, `onError`, `static`, a `handler()` to test without the network, signed cookies, and files in a form. For `app.ws` there is [`fogu:websocket`](#foguwebsocket).
 
 ## `fogu:websocket`
 
@@ -961,6 +970,782 @@ It reads TOML 1.0. The value is the `Json` of `fogu:json`, with its paths and it
 ### Differences from Fôgu 0.8
 
 Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `toml.read(path)` and `toml.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`. `stringify` gives an error instead of stopping the program when the value is not a table. A date keeps the text as it is written: Fôgu 0.8 writes it again in one form.
+
+## `fogu:json5`
+
+*Experimental: it may change in a later 0.9.x.*
+
+JSON for the files that people write: comments, a comma at the end, keys without quotes, texts between `'` and in several lines, `0x1F`, `.5`, `+1`, `Infinity` and `NaN` ([JSON5](https://spec.json5.org)).
+
+```
+import * as json5 from "fogu:json5"
+
+fn main() {
+    const d = json5.parse("{ name: 'app', port: 0x1F90, /* ok */ tags: ['a', 'b',], }")?
+    print(d.text("name")?, d.int("port")?, d.text("tags[1]")?)
+    print(json5.stringify(&d))
+}
+```
+
+```
+app 8080 b
+{name:"app",port:8080,tags:["a","b"]}
+```
+
+The value is the `Json` of `fogu:json`, with its paths and its methods.
+
+| | |
+|---|---|
+| `json5.parse(text)` | `(json.Json, error)`: the whole text must be one value; the error says the line and column |
+| `json5.stringify(&value)` `json5.pretty(&value)` | `String`, in one line or with two spaces for each level. A key has quotes only if it needs them |
+
+- A whole number that does not fit in 64 bits is a float, as in `fogu:json`; one as `1e999` is an error. A key that is repeated keeps the last value.
+- Unlike in JSON, `NaN` and the infinities are written, and read again.
+- Limits: 200 levels, and no zero character in a text, as in `fogu:json`.
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order. `json5.read(path)` and `json5.write(path, value)` are `fs.readText` and `fs.writeText` with `parse` and `stringify`.
+
+## `fogu:yaml`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as yaml from "fogu:yaml"
+
+fn main() {
+    const d = yaml.parse("name: app\nserver:\n  ports: [8080, 8443]\nusers:\n  - name: Ana\n")?
+    print(d.text("name")?, d.int("server.ports[1]")?, d.text("users[0].name")?)
+    print(yaml.stringify(&d))
+}
+```
+
+```
+app 8443 Ana
+name: app
+server:
+  ports:
+    - 8080
+    - 8443
+users:
+  - name: Ana
+```
+
+It reads YAML 1.2, with its core schema. The value is the `Json` of `fogu:json`, with its paths and its methods.
+
+| | |
+|---|---|
+| `yaml.parse(text)` | `(json.Json, error)`: the text has one document; an empty one is `null`. The error says the line and column |
+| `yaml.parseAll(text)` | `(json.Json, error)`: an array with the documents that `---` separates |
+| `yaml.stringify(&value)` | `String`, one value in each line, ready for a file |
+
+- `yes`, `no`, `on` and `off` are texts, and so is a date, as YAML 1.2 says: only `true` and `false` are `bool`. `stringify` puts quotes in those texts, so that a program with the older YAML 1.1 reads the same.
+- `012` is 12, `0o14` and `0xC` too. A whole number that does not fit in 64 bits is a text: it may be an identifier, and a float would lose digits.
+- A key is the text that is written, also `1:` and `true:`. A key that is repeated is an error, and so is one that is a list or a map.
+- `&name` and `*name` work: each `*name` is a copy. All of them together may add up to 1,000,000 values, because a few lines of aliases of aliases could fill the memory. `<<` is a key like any other: YAML 1.2 does not merge maps.
+- `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq` and `!!map` are checked. Any other tag, as `!Ref`, is an error: ignoring it would lose what it says.
+- Limits: 200 levels, and no zero character in a text, as in `fogu:json`. Comments are not kept.
+
+Fôgu 0.8 gives maps and lists; here the value is that of `fogu:json`, and its keys keep their order.
+
+## `fogu:cron`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as cron from "fogu:cron"
+import * as time from "fogu:time"
+
+fn backup() { print("backup") }
+
+fn main() {
+    cron.schedule("0 3 * * *", backup)?         // each day at 3:00, in UTC
+    const beat = cron.every(10, fn() { print("beat") })?
+    while beat.runs() < 3 {
+        cron.tick()
+        time.sleep(5)
+    }
+}
+```
+
+| | |
+|---|---|
+| `cron.every(ms, f)` | `(Job, error)`: runs `f` each `ms` milliseconds, by a clock that nobody changes |
+| `cron.schedule(expression, f)` | `(Job, error)`: runs `f` at the dates of the expression, in UTC |
+| `cron.next(expression, ms)` | `(int, error)`: the first instant after `ms` that the expression gives, without any job |
+| `cron.tick()` | runs the jobs whose time has come; how many |
+| `cron.list()` `cron.clear()` | the names of the jobs; takes all of them out |
+| `cron.stop()` `cron.start()` `cron.restart()` `cron.reset()` `cron.running()` | for all the jobs |
+| `job.stop()` `job.start()` `job.restart()` `job.reset()` `job.running()` | for one. `start` after `stop` waits from now; `restart` always does; `reset` also puts `runs()` at 0 |
+| `job.name()` `job.runs()` `job.remove()` `job.removed()` | |
+
+- The jobs run where the program calls `tick()`, one after the other. A job never runs twice at once, and one that is late runs once, not once for each time that it missed. A `tick()` with nothing to do only compares two numbers.
+- An expression has five fields: minute, hour, day of the month, month and weekday. Each one is `*`, `n`, `a-b` or a list of them with commas, with `/step` or not. Months and weekdays also have names (`JAN`, `MON-FRI`), and Sunday is 0 or 7. `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly` are known. If both the day of the month and the weekday are written, one of them is enough, as in the `cron` of Unix.
+- An expression that is not valid is an error when the job is added, and so is a date that never comes, as `0 0 31 2 *`.
+
+## `fogu:xml`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as xml from "fogu:xml"
+
+fn main() {
+    const d = xml.parse("<feed lang=\"pt\"><item id=\"1\">Olá &amp; adeus</item></feed>")?
+    print(d.text("attrs.lang")?, d.text("children[0].attrs.id")?, d.text("children[0].text")?)
+    let note = xml.element("note", "1 < 2")
+    print(xml.stringify(&note)?)
+}
+```
+
+```
+pt 1 Olá & adeus
+<note>1 &lt; 2</note>
+```
+
+| | |
+|---|---|
+| `xml.parse(text)` | `(json.Json, error)`: the root element. The error says the line and column |
+| `xml.stringify(&element)` | `(String, error)`, in one line |
+| `xml.pretty(&element)` | `(String, error)`, with the declaration and each element in its line |
+| `xml.element(name, text)` | an element with nothing else, to build one |
+
+- An element is an object with `name`, `attrs` (an object of texts), `children` (its elements, and its texts as text, in order) and `text` (its own texts joined, without those of the elements inside it).
+- Space that only separates elements, as the lines of a file written for people, is not a value. In an element that has text, all the space is kept, and `pretty` does not add any.
+- To write, only `name` is needed. `text` counts when there are no `children`. An attribute can be a number or a `bool`; `null` is an empty text.
+- An error, and never another text: a name or a character that XML does not have, two attributes with the same name, more than one root, an element that does not end, more than 200 levels.
+- Nothing outside the text is read. A `DOCTYPE` is passed over, and what it declares does not exist: `&name;` is only known for `lt`, `gt`, `amp`, `quot` and `apos`, so neither an external entity nor one that grows without end does anything.
+- Comments and processing instructions are left out. Prefixes stay in the names (`x:id`), and their addresses are not looked up. The text is UTF-8, whatever its declaration says.
+
+## `fogu:markdown`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as markdown from "fogu:markdown"
+
+fn main() {
+    const text = "---\ntitle: Notes\n---\n# Hello, World!\n\nSome **bold** text.\n"
+    print(markdown.toHtml(text).trim())
+    print(markdown.toText(text))
+    for h in markdown.headings(text)? { print(h.level, h.text, h.id) }
+    print(markdown.frontmatter(text)?.meta.text("title")?)
+}
+```
+
+```
+<h1>Hello, World!</h1>
+<p>Some <strong>bold</strong> text.</p>
+Hello, World!
+
+Some bold text.
+1 Hello, World! hello-world
+Notes
+```
+
+| | |
+|---|---|
+| `markdown.toHtml(text, options?)` | `String` |
+| `markdown.toText(text)` | `String`, without the marks |
+| `markdown.parse(text)` | `(json.Json, error)`: the blocks, an array of objects with `type` and `children` |
+| `markdown.headings(text)` | `(list<Heading>, error)`: `level`, `text` and `id`, its anchor |
+| `markdown.toc(text, from = 1, to = 6)` | `String`: a list in Markdown with links to the headings of those levels |
+| `markdown.slug(text)` | the anchor of a heading, as GitHub makes it |
+| `markdown.frontmatter(text)` | `(Page, error)`: `meta`, the block on top as a `json.Json`, and `body`, the rest |
+
+- `Options`: `gfm` (`true`: tables, struck text, tasks, footnotes, alerts), `sanitize`, `headingIds` (each heading with its anchor) and `smart` (curved quotes and long dashes).
+- **For text that is not yours, use `sanitize`.** Markdown lets HTML through: with it, that HTML is shown as text, and a link that runs something (`javascript:`) goes nowhere.
+- The block on top is YAML between `---`, or TOML between `+++`. The other functions leave it out.
+
+## `fogu:embedded`
+
+*Experimental: it may change in a later 0.9.x.*
+
+Files that travel inside the program: the executable needs nothing beside it.
+
+```fogu
+import * as embedded from "fogu:embedded"
+
+fn main() {
+    print(embedded.text("notes.txt"))
+    const logo = embedded.bytes("logo.png")
+    const site = embedded.folder("public")
+    print(len(logo), site.files(), site.readText("index.html")?)
+}
+```
+
+| Function | What it gives |
+|---|---|
+| `text(path)` | a file of text (UTF-8), as `String` |
+| `bytes(path)` | any file, as `bytes` |
+| `folder(path)` | a `Folder` with every file below that folder |
+| `project()` | a `Folder` with the files that `"embed"` and `--embed` choose, from the folder of the project |
+| `asset(path)` | `(String, error)`: the path of the file or folder on the disk, for what only takes a path |
+
+The compiler reads the files, with `fogu run` and with `fogu build`. So the path is written in the call, between quotes; it starts at the folder of the source file; and a file that is not there is an error of the compiler. It cannot leave the project (the folder with `fogu.json`) or the package, neither with `..` nor through a link.
+
+A `Folder` is read from memory, with paths that the program may work out: `readText(path)`, `readBytes(path)`, `size(path)`, `exists(path)`, `isFile(path)`, `isDir(path)`, `files()` (every file), `list(path)` (the names in one folder), `sub(path)` (a folder in it) and `asset(path)`.
+
+### Which files
+
+`folder`, and a folder or a pattern in `"embed"`, leave out the names that start with `.` (such as `.env`), `node_modules`, `fogu_modules` and `target`. A file with its own name always goes in. In `fogu.json`, or once for each `--embed` of `fogu --compile`:
+
+```json
+{ "embed": ["public", "templates/*.html", "data/**"] }
+```
+
+`*` and `?` are part of a name, and `**` any number of folders. Anybody with the executable can read what is inside: no passwords or keys.
+
+### Limits
+
+- 256 MiB in all. The same file, asked twice, is there once.
+- `text`, `bytes` and `readBytes` give a copy, which uses memory.
+- `asset` writes in a folder of this run, in the temporary folder of the system, which only this user can open. It goes away when the program ends; if the system kills the program, it stays.
+- `--watch` does not see a change in an embedded file that is not `.fg`.
+
+### Differences from Fogu 0.8
+
+`Fogu.asset(path)` is `embedded.project().asset(path)`, and gives `(String, error)`. There, every file was written to the disk when the program started; here only what `asset` is asked for. `"exclude"` does not exist, and tests and examples inside a chosen folder are not left out.
+
+## `fogu:html`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as html from "fogu:html"
+import * as json from "fogu:json"
+
+fn main() {
+    const doc = html.parse("<ul><li><a href='/a'>First</a></li><li><a href='/b'>Second</a></li></ul>")
+    for a in doc.select("li > a")? { print(doc.text(a), a.attr("href") ?? "") }
+    print(html.sanitize("<p onclick='x()'>hi<script>alert(1)</script></p>"))
+    print(html.render("<p>Hi {{ name }}</p>", &json.parse("{\"name\": \"<Ana>\"}")?)?)
+}
+```
+
+```
+First /a
+Second /b
+<p>hi</p>
+<p>Hi &lt;Ana&gt;</p>
+```
+
+| | |
+|---|---|
+| `html.parse(text)` | a `Document`: a whole page, read as a browser does. `html.fragment(text)` reads a piece |
+| `doc.select(css)`, `doc.selectIn(e, css)` | `(list<Element>, error)`: those that match, in the page or inside an element |
+| `doc.find(css)`, `doc.findIn(e, css)` | `(Element?, error)`: the first one |
+| `doc.closest(e, css)` | `(Element?, error)`: the element itself, or the nearest one around it |
+| `doc.parent(e)`, `doc.children(e)` | `Element?`, `list<Element>` |
+| `doc.text(e)`, `doc.html(e)`, `doc.outerHtml(e)` | the text in one line; the HTML inside; the HTML with the element |
+| `doc.toText(e)`, `doc.toMarkdown(e)`, `doc.title()` | `String` |
+| `e.tag`, `e.attrs`, `e.attr(name)`, `e.id()`, `e.classes()`, `e.hasClass(name)` | of an element |
+| `html.escape(text)`, `html.unescape(text)` | `String` |
+| `html.sanitize(text, options?)` | HTML of anybody without scripts, events or links that run something |
+| `html.toText(text)`, `html.toMarkdown(text)` | `String` |
+| `html.render(template, &data)` | `(String, error)`: a Jinja template; `data` is a `json.Json` |
+| `html.template(text, escape = true)` | `(Template, error)`: checked now, and then `t.render(&data)` |
+| `html.templates(folder, escape = true)` | `Templates`: `render(name, &data)` and `renderText(text, &data)` |
+
+- There is no error in HTML that is badly written: it is completed, as a browser does. The error of a function with `css` is a selector that is wrong.
+- An `Element` is a copy of the tag and the attributes, with its place in the document. It is only good for the document that it came from.
+- `Clean`, for `sanitize`: `tags` (only these), `addTags`, `removeTags` (what they have inside stays), `attributes` (in any tag) and `comments`. Adding `script` or `style` lets them through: do it only for text that is yours.
+- In a template, each value is escaped. `{{ text | markdown }}` gives HTML that was sanitized, and `striptags` plain text. A value that does not exist prints nothing. With `escape = false`, for what is not HTML, nothing is escaped.
+- `{% extends %}`, `include` and `import` find files only in the folder of `html.templates`, never outside it. The files are read at each `render`.
+
+## `fogu:shell`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as shell from "fogu:shell"
+
+fn main() {
+    print(shell.text("echo b a c | tr ' ' '\\n' | sort | head -n 2")?.lines())
+    let options = new shell.Options()
+    options.env = { "NAME": "x; echo y" }
+    print(shell.text("echo $NAME", options)?)          // the value is only text
+    const out = shell.run("false || exit 3")?
+    print(out.ok(), out.code)
+}
+```
+
+```
+[a, b]
+x; echo y
+false 3
+```
+
+| | |
+|---|---|
+| `shell.run(line, options?)` | `(Output, error)`: `code`, `stdout`, `stderr` and `ok()`. A code that is not 0 is not an error |
+| `shell.exec(line, options?)` | the same, but the output goes to the terminal as it happens |
+| `shell.text(line, options?)`, `shell.lines(...)`, `shell.parse(...)` | the output as `String`, as its lines that are not empty, or as a `json.Json`. Here a code that is not 0 is an error |
+| `shell.quote(text)` | the text as one word of a line |
+| `shell.which(name)` | `String?`: where a program is |
+
+- `Options`: `cwd`, `env` (more variables), `input` (for the first command), `timeout` (milliseconds; after it the code is 124) and `native`.
+- A line has pipes, `&&`, `||`, `;`, `>`, `>>`, `2>`, `2>>`, `&>`, `2>&1`, `>&2`, `<`, `$NAME`, `${NAME}`, `$?`, `$(...)`, `NAME=value`, quotes, `\\`, `*`, `?`, `~` and `#`. There are no subshells `( )`, background jobs (`&`), `if`, loops or functions: a line with one is an error, and never something else.
+- **Text from outside goes in `env`**, and is read as `$NAME`: it stays one word, whatever it has. `quote` is for when that is not possible.
+- These commands are inside, the same on Windows: `echo cat ls pwd cd mkdir rm cp mv touch grep head tail wc sort uniq cut tr tee basename dirname which env export true false exit sleep seq`. They have the usual options, and one that they do not know is an error. `grep` takes the patterns of `fogu:regex`. With `native = false`, those of the system are used.
+- `rm` never removes the root of the disk, the folder of the user, the current folder, or a folder that has one of them inside.
+- A command ends before the next one of its pipe starts, and its output stays in memory in between: a command that never ends, as `yes`, needs a `timeout`.
+
+## `fogu:ssh`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as ssh from "fogu:ssh"
+
+fn main() {
+    let o = new ssh.Options()
+    o.key = "~/.ssh/id_ed25519"
+    const s = ssh.connect("deploy@example.com", o)?
+
+    const r = s.run("uname -s; exit 3")?
+    print(r.ok(), r.code, r.stdout.trim())          // false 3 Linux
+
+    s.upload("dist/app", "/opt/app/app")?
+    s.download("/var/log/app.log", "app.log")?
+
+    const db = s.forward(0, "localhost", 5432)?     // the database of that computer, here
+    print("127.0.0.1:" + String(db.port), db.isOpen())
+    db.close()
+}
+```
+
+| | |
+|---|---|
+| `ssh.connect(target, options?)` | `(Ssh, error)`. The target is `"user@host:port"`; an IPv6 address with a port goes in `[ ]`. It connects once, to know that the host, the user and the key are good |
+| `s.run(command, options?)` | `(Output, error)`: `code`, `stdout`, `stderr` and `ok()`. A code that is not 0 is not an error; what stops the connection is |
+| `s.runBytes(command, options?)` | the same, for an output that may not be text |
+| `s.upload(from, to)`, `s.download(from, to)` | a file, or a folder with what it has. As with `cp -r`, if the destination is a folder that exists it goes inside, with its name |
+| `s.forward(port, host, hostPort, bind?)` | `(Tunnel, error)`: a port of this computer that leads to `host:hostPort`, as the other one sees it |
+| `s.reverse(port, host, hostPort, bind?)` | `(Tunnel, error)`: a port of the other computer that leads to `host:hostPort`, as this one sees it |
+| `t.port` `t.target` `t.isOpen()` `t.close()` | the port where the tunnel listens (with 0, a free one was chosen), and where it leads |
+| `ssh.quote(text)` | the text as one word of a command, for a Unix shell |
+
+- `Options`: `user`, `port`, `key` (the file of a private key; then no other is tried), `knownHosts`, `config` (another file than `~/.ssh/config`; `"none"` reads no file), `jump` (through this host, as `"user@host:port"`), `jumpKey`, `timeout` (milliseconds to connect, 10000) and `program` (where `ssh` is). `RunOptions`: `input` and `timeout`.
+- **It needs the OpenSSH client** (`ssh`, and `sftp` for the copies). macOS, Windows 10 and most Linux systems have it. Its keys, its agent and `~/.ssh/config` are used.
+- **A host that is not in `known_hosts`, or whose key changed, is always refused**, with the code `HOST_KEY`: there is no option to accept it. Connect once with `ssh` in a terminal, or put there a key that you checked.
+- Nothing asks in the terminal. **There is no password**: use a key; one with a passphrase, through the agent. OpenSSH has no safe way to receive a password from a program.
+- `run` takes one line, that the shell of the other computer reads. **A text from outside goes through `quote`**: `s.run("ls -- " + ssh.quote(name))?`. `quote` is not for a Windows server.
+- The code 255 is always an error, because `ssh` uses it to say that the connection failed: a command that ends with 255 is not told apart.
+- After its `timeout`, `run` stops waiting, with `TIMED_OUT`; the command may go on in the other computer.
+- Each `run`, each copy and each tunnel is a connection of its own, so an `Ssh` has nothing to close. The other tasks go on while one waits.
+- A tunnel ends with `close()`, or when the program ends, however it ends. Leaving the variable does not close it. If the connection is lost, `isOpen()` is false, and it does not connect again.
+- A tunnel listens on 127.0.0.1; `"*"` in `bind` is every address. For `reverse`, the server decides (`GatewayPorts`).
+- Codes: `HOST_KEY`, `NOT_AUTHENTICATED`, `NOT_VALID` (an argument that was refused, such as a host that begins with `-`), `SSH` (anything else that `ssh` said), and [those of files and network](#the-codes-of-errors).
+- Not here: a shell that stays open, a terminal (`pty`), and mounting a folder. Fogu 0.8 had them.
+
+## `fogu:security`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as security from "fogu:security"
+
+fn main() {
+    print(security.isPrivate("127.1")?, security.inCidr("10.1.2.3", "10.0.0.0/8")?)
+    let limit = new security.RateLimiter(5.0, 2.0)          // 5 a second, 2 at once
+    print(limit.allow("1.2.3.4"), limit.allow("1.2.3.4"), limit.allow("1.2.3.4"))
+    const secret = security.totpSecret()?
+    print(security.verifyTotp(secret, security.totp(secret)?)?)
+    print(security.passwordStrength("password")?.score)
+}
+```
+
+```
+true true
+true true false
+true
+0
+```
+
+| | |
+|---|---|
+| `security.isPrivate(ip)` | `(bool, error)`: an address that is not of the public internet, also in the forms that hide one (`127.1`, `0x7f000001`, `::ffff:10.0.0.1`) |
+| `security.inCidr(ip, range)`, `security.cidr(range)`, `security.hosts(range, limit = 65536)` | `(bool, error)`, `(Range, error)`, `(list<String>, error)` |
+| `new security.RateLimiter(rate, burst)` | `allow(key, cost = 1.0)`, `remaining(key)`, `wait(key)` in seconds |
+| `security.totpSecret()`, `security.totp(secret, options?)`, `security.verifyTotp(secret, code, options?)` | codes of two steps (RFC 6238); `Totp` has `step`, `digits`, `window` and `at` |
+| `security.otpauthUrl(secret, account, issuer = "")` | what an application of codes reads |
+| `security.passwordStrength(password, words = [])` | `(Strength, error)`: `score` from 0 to 4, `guesses` as a power of 10, `warning` and `suggestions` |
+| `security.scanSecrets(text)`, `security.scanFiles(path)` | what looks like a key or a password, with its line; only the ends of it are shown. `scanFiles` also gives what it did not read |
+| `security.headers(url, &headers, &cookies)` | `Headers`: a grade from A+ to F, what is missing and what is weak, from an answer of `fogu:http` |
+| `security.certificate(address, ca = "", timeout = 10000)` | `(Tls, error)`: the certificate, and whether it is valid and why not |
+| `security.openPorts(host, "22,80,8000-8100", timeout = 500)` | `(list<int>, error)` |
+
+- **Look only at machines that you may test.** `openPorts` opens a connection to each port, and whoever runs the machine sees it.
+- To refuse the private addresses in what a user asks for, take the IP with `net.resolve`, check it, and connect to that IP: a name can give another address the second time.
+- A code of two steps is good only once: keep the last one that was used, and limit the attempts.
+- A grade, a score or a search with no result does not say that something is safe. `scanSecrets` knows the usual forms, and not every secret.
+- There are no DNS questions by kind of record, as MX or TXT. `net.resolve` gives the addresses of a name.
+- Hashes, signatures and comparisons are in `fogu:crypto`, passwords in `fogu:password`, and certificates for development in `fogu:tls`.
+
+## `fogu:zip`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as fs from "fogu:fs"
+import * as zip from "fogu:zip"
+
+fn main() {
+    zip.write("notes.zip", &{ "a.txt": bytes("one"), "more/b.txt": bytes("two") })?
+    for e in zip.list("notes.zip")? { print(e.name, e.size) }
+    print(zip.read("notes.zip", "more/b.txt")?.text())
+    print(zip.unzip("notes.zip", "notes")?.len(), fs.exists("notes/more/b.txt"))
+}
+```
+
+```
+a.txt 3
+more/b.txt 3
+two
+2 true
+```
+
+| | |
+|---|---|
+| `zip.zip(dest, sources, options?)` | `(int, error)`: files, and folders with all that they have; how many files |
+| `zip.write(dest, &files, options?)`, `zip.add(dest, &files, options?)` | the same from a `map<String, bytes>`, in a new archive or in one that exists. A name that ends with `/` is a folder |
+| `zip.unzip(src, dest = ".", options?)` | `(list<String>, error)`: the files that it wrote. `Extract` has `only`, `password` and `maxSize` |
+| `zip.list(src)`, `zip.read(src, name, password = "", maxSize = 1 GiB)` | `(list<Entry>, error)`, `(bytes, error)` |
+| `zip.tar(dest, sources)`, `zip.untar(src, dest = ".", maxSize = 1 GiB)`, `zip.listTar(src)` | tar, in gzip if the name ends with `.gz` or `.tgz` |
+| `zip.gzip(&data, level = 6)`, `zip.gunzip(&data, maxSize = 1 GiB)` | `(bytes, error)` |
+| `zip.gzipFile(src, dest, level = 6)`, `zip.gunzipFile(src, dest, maxSize = 1 GiB)` | an error |
+
+- `Options` has `level`, from 0 to 9, and `password`: AES-256. With a password, the names of the files can still be read.
+- An archive that is made takes the place of the old one only when it is whole.
+- An archive that is opened writes nothing outside of `dest`: a name with `..`, a complete path or a link that leaves the folder is an error. It replaces the files that have the same name.
+- `maxSize` is of all the files together: a small archive can hold a lot. If an archive ends with an error in the middle, the files that came before stay.
+
+## `fogu:excel`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as excel from "fogu:excel"
+import * as json from "fogu:json"
+
+fn main() {
+    const rows = json.parse("[{\"product\": \"Café\", \"price\": 4.5}, {\"product\": \"Pão\", \"price\": 0.8}]")?
+    excel.write("shop.xlsx", &rows, "Products")?
+    print(excel.sheets("shop.xlsx")?)
+    print(excel.read("shop.xlsx")?.text("[1].product")?)
+}
+```
+
+```
+[Products]
+Pão
+```
+
+| | |
+|---|---|
+| `excel.sheets(path)` | `(list<String>, error)` |
+| `excel.read(path, sheet = "")` | `(Json, error)`: a list with a map for each row, with the names of the first one. With no name, the first sheet |
+| `excel.rows(path, sheet = "")` | a list with a list for each row |
+| `excel.readAll(path)` | a map with each sheet |
+| `excel.write(path, &rows, sheet = "Sheet1")`, `excel.writeAll(path, &sheets)` | an error. `.xlsx` |
+
+- It reads `.xlsx`, `.xlsm`, `.xlsb`, `.xls` and `.ods`. Rows with nothing are left out.
+- A date is text: `"2026-12-29"`, `"2026-12-29T10:30:00"`, or `"10:30:00"` for a time. When it writes, text stays text, and it is never a formula nor a date.
+- Of a formula, it gives the value that the program that wrote the file kept there. It does not calculate.
+- An int with more than 53 bits is written as text, because Excel would round it.
+
+## `fogu:image`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as image from "fogu:image"
+
+fn main() {
+    let img = image.create(320, 200, "#1e293b")?
+    let style = new image.Style()
+    style.fill = "#f97316"
+    style.radius = 12.0
+    img.rect(20.0, 20.0, 120.0, 80.0, style)?
+    img.save("card.png")?
+    const small = image.open("card.png")?.resize(160)?.grayscale()?
+    print(small.width, small.height)
+    small.save("small.webp")?
+}
+```
+
+```
+160 100
+```
+
+| | |
+|---|---|
+| `image.create(width, height, background = "transparent")`, `image.open(path)`, `image.decode(&data)`, `image.fromSvg(source, options?)` | `(Image, error)` |
+| `image.info(path)`, `image.rgba(color)`, `image.measure(words, letters?)` | `(Info, error)`, `(list<int>, error)`, `(Size, error)` |
+| `resize(width, height = 0, options?)`, `crop(x, y, width, height)`, `rotate(degrees, background = "")`, `flipH()`, `flipV()` | another image |
+| `grayscale()`, `invert()`, `blur(radius)`, `sharpen(radius, threshold)`, `brightness(n)`, `contrast(n)`, `hue(degrees)`, `saturate(times)`, `opacity(n)` | another image |
+| `fill(color)`, `rect`, `circle`, `ellipse`, `polygon` with a `Style`; `line`, `path` with a color and a width | draw on this one |
+| `text(words, x, y, letters?)`, `paste(&top, x, y, opacity = 1.0)`, `getPixel(x, y)`, `setPixel(x, y, color)` | |
+| `save(path, quality = 85, background = "white")`, `encode(format = "png", …)`, `dataUrl(format = "png")` | png, jpg, webp, gif, bmp, ico, tiff |
+| `image.gif(&frames, loops = 0)`, `image.frames(&data)` | a GIF with movement, from and to a list of `Frame` |
+
+- A color is `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"rgb(1, 2, 3)"`, `"rgba(1, 2, 3, 0.5)"` or a name, as `"orange"`.
+- `width`, `height` and `pixels` are of the program: the pixels are `bytes`, with red, green, blue and alpha.
+- WebP is written without loss, and `quality` is only for jpg.
+- Letters come from the fonts of the system, so an image with words can be different in another machine. `font` can be the file of one.
+- An SVG does not read other files. An image has at most 268,435,456 pixels.
+
+## `fogu:plot`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as plot from "fogu:plot"
+
+fn main() {
+    let fig = new plot.Figure()
+    fig.title = "Sales"
+    let year = new plot.Options()
+    year.label = "2026"
+    fig.line([1.0, 2.0, 3.0], [10.0, 14.0, 9.0], year)?
+    fig.save("sales.svg")?
+    fig.save("sales.png")?
+    print(fig.series)
+}
+```
+
+```
+1
+```
+
+| | |
+|---|---|
+| `new plot.Figure()` | `title`, `xlabel`, `ylabel`, `width`, `height`, `dark`, `grid`, `legend`, `background`, `xmin`, `xmax`, `ymin`, `ymax` |
+| `line(x, y, options?)`, `scatter(…)`, `area(…)` | an error, if `x` and `y` do not have the same size |
+| `bar(names, values, options?)`, `hist(values, bins = 10, options?)`, `pie(names, values, donut = false)` | the same |
+| `hline(y, color)`, `vline(x, color)`, `text(x, y, words)` | |
+| `svg()`, `image(scale = 1.0)`, `save(path, scale = 2.0)` | `String`, `(Image, error)`, an error |
+
+- `Options` has `label`, `color`, `width`, `dash`, `marker`, `size` and `opacity`.
+- A value that is not finite is not drawn. A histogram does not take one.
+
+## `fogu:types`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as json from "fogu:json"
+import * as types from "fogu:types"
+
+fn main() {
+    const signup = types.object({
+        "name": types.text().min(1).max(40),
+        "age": types.integer().min(0).optional(),
+        "role": types.oneOf(["admin", "user"]).orElse(json.ofText("user"))
+    })
+    print(signup.parse(&json.parse("{\"name\": \"Ana\"}")?)?.stringify())
+    const _, bad = signup.parse(&json.parse("{\"name\": \"\", \"age\": \"x\"}")?)
+    print(bad)
+}
+```
+
+```
+{"name":"Ana","role":"user"}
+error: types: name: needs 1 character or more, and has 0; age: is a text, and not an int
+```
+
+| | |
+|---|---|
+| `types.text()`, `types.integer()`, `types.number()`, `types.boolean()`, `types.anything()` | a `Schema` |
+| `types.listOf(schema)`, `types.mapOf(schema)`, `types.object(fields)`, `types.oneOf(texts)`, `types.either(schemas)` | of other ones |
+| `min(n)`, `max(n)` | the value of an int; how many characters or values of a text, a list or a map |
+| `between(least, most)` | of a number |
+| `matches(pattern, name = "")`, `email()`, `url()`, `uuid()`, `date()` | the form of the whole text |
+| `optional()`, `nullable()`, `orElse(json)`, `strict()` | it can be missing; it can be null; what it is when it is missing; no other fields |
+| `schema.parse(&json)` | `(Json, error)`: only the fields of the schema, or an error with the code `NOT_VALID` and every problem |
+| `schema.parseTexts(&json)` | the same when all the values are text, as in a query or a form |
+| `schema.problems(&json)`, `schema.accepts(&json)` | `list<String>`, `bool` |
+
+- Each method gives another schema, and the one that it is called on does not change.
+- `email()` and `url()` only see the form.
+
+## `fogu:socketio`
+
+*Experimental: it may change in a later 0.9.x.*
+
+```
+import * as http from "fogu:http"
+import * as json from "fogu:json"
+import * as socketio from "fogu:socketio"
+
+fn main() {
+    const io = socketio.server()
+    io.onConnect(fn(socket) {
+        socket.join("lobby")
+        socket.on("chat", fn(e) {
+            e.from().room("lobby").emit("chat", &e.json())
+            e.reply(&json.ofText("sent"))?
+            return nil
+        })
+        return nil
+    })
+    const app = http.server()
+    io.attach(&app)
+    app.listen("127.0.0.1:0")?
+
+    const said = chan<String>(1)
+    const client = socketio.connect("http://" + app.addr())?
+    client.on("chat", fn(e) { said <- e.text()? return nil })
+    print(client.ask("chat", &json.ofText("hello"))?.stringify(), <-said)
+}
+```
+
+```
+"sent" hello
+```
+
+| | |
+|---|---|
+| `socketio.server(options?)` | `onConnect(call, namespace = "/")`, `attach(&app)`, `to(room)`, `emit(name, &json)`, `sockets()`, `close()` |
+| `socketio.connect(url, options?)` | `(Socket, error)`: a client. `ClientOptions` has `path`, `namespace`, `auth`, `headers`, `timeout`, `ca` and `insecure` |
+| `on(name, call)`, `onDisconnect(call)` | what to do when an event arrives, and when it ends |
+| `emit(name, &json)`, `emitAll(name, &list)`, `emitFiles(name, &json, &files)` | an error, if the socket is closed |
+| `ask(name, &json, limit = 10000)` | `(Json, error)`: waits for the answer |
+| `join(room)`, `leave(room)`, `rooms()`, `room(name)`, `to(room)`, `broadcast()` | in the server. `room` is all of them, `to` all but this one |
+| `auth()`, `set(key, text)`, `get(key)`, `isConnected()`, `disconnect()` | |
+| `Event` | `name`, `args`, `files`, `from()`, `json(at = 0)`, `text(at = 0)`, `reply(&json)` |
+
+- It is for the clients and the servers of protocol 5, that is, of versions 3 and 4 of the library. The server speaks with long polling and with WebSocket; the client only with WebSocket.
+- A page of another host connects only if its address is in `origins`.
+- The functions of a socket run one at a time, in the order in which the events came. The error of one goes to the errors of the program.
+- With an error from `onConnect`, the client is refused, and it has the message. Do not wait there for an answer of the client: it is not in yet.
+- The client does not connect again by itself, and a server does not share its rooms with another process.
+- All of it runs on the first core.
+
+## `fogu:webview`
+
+*Experimental: it may change in a later 0.9.x.*
+
+A browser that the program drives: pages that need JavaScript, what they show, clicks, images and PDF. It uses the Chrome, Edge or Chromium of the system, and the language brings none: `find()` says which one there is.
+
+```ts
+import * as fs from "fogu:fs"
+import * as webview from "fogu:webview"
+
+fn main() {
+    let browser = webview.launch()?
+    defer browser.close()
+    let page = browser.page("https://example.com")?
+    print(page.title()?, page.text("h1")?)
+    fs.writeBytes("page.png", page.screenshot({ fullPage: true })?)?
+    fs.writeBytes("page.pdf", page.pdf()?)?
+}
+```
+
+| Function | What it does |
+|---|---|
+| `webview.launch(options?)` | `(Browser, error)`: starts a browser. `options`: `path`, `headless` (true), `width` (1280), `height` (800), `args`, `timeout` (30000 ms, for the start and for each thing that a page does) |
+| `webview.find()` | `String?`: the browser that `launch` uses: `FOGU_CHROME`, or the first one in the usual places |
+| `webview.render(url, options?)` | `(String, error)`: the HTML after the JavaScript ran, with a browser only for it |
+| `browser.page(url?)` | `(Page, error)`: a new page, loaded |
+| `browser.close()` | ends it and takes its profile away |
+| `page.goto(url)` `page.setHtml(source)` | goes there and waits until it is loaded; shows a page of the program |
+| `page.title()` `page.url()` `page.html()` `page.text(selector?)` | `(String, error)`: as they are now |
+| `page.eval(code)` | `(json.Json, error)`: the value of an expression in JavaScript; of a promise, what comes from it |
+| `page.on(selector, code)` | the same, with the element in `e` |
+| `page.waitFor(selector, ms?)` | until it is in the page |
+| `page.click(selector)` `page.fill(selector, text)` `page.press(key)` | with the mouse and the keyboard, as a person does |
+| `page.screenshot(options?)` | `(bytes, error)`: `selector`, `fullPage`, `format` (`png`, `jpeg`, `webp`) |
+| `page.pdf(landscape?)` | `(bytes, error)`: in A4 |
+| `page.call(method, params)` | any other command of the DevTools protocol |
+
+- A selector that is not in the page is an error with the code `NOT_FOUND`; what takes longer than `timeout` is one with `TIMED_OUT`.
+- **`eval` and `on` run what they receive**: a text from outside goes there with `json.ofText(text).stringify()`, never joined to the code. `text`, `click`, `fill` and `waitFor` do it for their selectors.
+- Each browser has a profile of its own, new, in the temporary folder: it has nothing of the browser of the user, and goes away with `close()`. A program that ends without `close()` leaves the browser running.
+- While it runs, the browser listens to commands on a port of `127.0.0.1`: another program of the same machine that finds the port can drive it.
+- As root on Linux, as in many containers, Chrome only starts with `args: ["--no-sandbox"]`, which takes away its protection from the pages: only for pages of the program.
+- One task uses a page at a time. It is a tool to read and test pages, and not a window for an application.
+
+## `fogu:webrtc`
+
+*Experimental: it may change in a later 0.9.x.*
+
+Channels of data straight between two programs, or a program and a browser, also when each one is behind a router. There is no sound nor image. The two sides first have to exchange a description, by any way that they have; two ways are here: a room in a WebSocket, and a request of HTTP.
+
+```ts
+import * as webrtc from "fogu:webrtc"
+
+fn main() {
+    const a = webrtc.peer()?
+    const b = webrtc.peer()?
+    const chat = a.channel("chat")?
+    a.take(b.answer(a.offer()?)?)?      // each description goes to the other side
+    const other = b.accept(5000)?
+    chat.send("hello")?
+    const m = other.next(5000)?
+    if m != nil { print(other.label, m.text) }
+    a.close()
+    b.close()
+}
+```
+
+With a server between them, and a browser:
+
+```ts
+import * as http from "fogu:http"
+import * as signal from "fogu:signal"
+import * as webrtc from "fogu:webrtc"
+
+fn echo(c: &webrtc.Channel): error {
+    while true {
+        const m = c.next()?
+        if m == nil { break }
+        c.send("echo: " + m.text)?
+    }
+    return nil
+}
+
+fn main() {
+    const app = http.server()
+    webrtc.signaling(&app, "/rtc")          // rooms, and /rtc/client.js
+    webrtc.serve(&app, "/call", echo)       // each POST with an offer has a channel with `echo`
+    app.listen("127.0.0.1:8080")?
+    signal.wait()
+}
+```
+
+```html
+<script src="/rtc/client.js"></script>
+<script type="module">
+    const call = await FoguRTC.connectHttp("/call")         // or FoguRTC.connect("/rtc", "room")
+    call.channel.onmessage = e => console.log(e.data)
+    call.send("hello")
+</script>
+```
+
+| Function | What it does |
+|---|---|
+| `webrtc.peer(options?)` | `(Peer, error)`. `options`: `hosts` (its own addresses), `port` (of UDP), `stun` (servers that say what address the internet sees), `patience` (15000 ms that a connection may be lost for) |
+| `peer.channel(label, options?)` | `(Channel, error)`: a new channel, before or after the two are connected. `options`: `ordered` (true), `retransmits` or `lifetime` (for messages that may be lost), `protocol` |
+| `peer.accept(ms?)` | `(Channel, error)`: the next one that the other side opened |
+| `peer.offer()` `peer.answer(offer)` `peer.take(answer)` | who calls makes an offer, the other one answers it, and the answer comes back |
+| `peer.candidate(text)` | another address of the other side |
+| `peer.wait(ms?)` `peer.state()` `peer.problem()` | until they are connected; `new`, `connecting`, `connected`, `disconnected` or `closed`; why it ended |
+| `peer.close()` | waits up to 2 s for what was sent to arrive, and ends |
+| `channel.send(text)` `sendBytes` `sendJson` | from 1 byte to 256 KiB; waits while 1 MiB has not arrived. An empty message is an error, but one from a browser arrives |
+| `channel.next(ms?)` | `(Message?, error)`, as in `fogu:websocket`; `nil` at the end |
+| `channel.ready(ms?)` `channel.isOpen()` `channel.close()` `channel.peer()` | until the other side has it; whether it does; ends it after what was sent; its peer |
+| `webrtc.signaling(app, path, options?)` | rooms in a WebSocket. `options.origins` as in `websocket.upgrade` |
+| `webrtc.connect(url, room, options?)` | `(Channel, error)`: with the other one that goes to the same room |
+| `webrtc.serve(app, path, call, options?)` `webrtc.connectHttp(url, options?)` | the same with a POST: `call` receives the channel in a task, and the peer ends with it |
+| `webrtc.client()` | the JavaScript for the browser |
+
+- **Every peer has to be closed**: it goes on until then, also when nothing in the program has it. `connect` and `connectHttp` give a channel, and `channel.peer().close()` ends all of it.
+- With no `stun`, only two sides that reach each other's addresses connect: the same machine, the same network, or one with a public address. A server of STUN sees the address of who asks, so none is used unless the program says which.
+- There is no TURN: two sides behind routers that change the port for each destination do not connect.
+- The channels are encrypted, and each description has the print of its side. **So who carries the descriptions can put itself in the middle**: `signaling` and `serve` belong behind HTTPS, and a room has no password. Who may enter one is for the program to check before.
+- What arrives and is not read is kept, up to 64 MiB for each peer; with more, the peer ends. A peer has at most 1024 channels.
+- `Peer` and `Channel` only have a number: `share()` gives the same one to another task.
 
 ## `fogu:regex`
 
@@ -1341,13 +2126,14 @@ fn main() {
 | | |
 |---|---|
 | `WaitGroup()` | `add(n)` and `add()`, `done()`, `wait()` until the count is zero, `count` |
-| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served |
+| `Mutex()` | `lock()` `unlock()` `tryLock()` `locked`; first come, first served. `with(f)` runs `f` with the lock and always unlocks (below) |
 | `Semaphore(n)` | a mutex for `n` tasks: `acquire()` `tryAcquire()` `release()` `available` `size` |
 | `Once()` | `do(f)` calls `f` the first time only, and the others do not wait for it; `done` |
 | `Atomic(value)` | `get()` `set(v)` `compareAndSwap(old, new)`; `add(n)` and `add()`, only for `int`, give the new value. Also `load()` and `store(v)`. `Atomic()` starts at 0 |
 | `Worker(f)` | runs `f` beside the program, one call at a time: `call(...)` waits for `(T, error)`; `close()` `closed` `queued` (`docs/WORKER.md`) |
 | `Channel<T>(n)` | the same as `chan<T>(n)` |
 | `Cancel()` | asks tasks to stop: `cancel()`, `cancelAfter(ms)`; in the task, `cancelled`, `sleep(ms)`, which is `false` if it was cancelled first, `wait()`, and `done`, a channel for `select` |
+| `group(stop, body)` | launches tasks, waits for all of them and gives their failures (below) |
 
 - They are shared like channels: passing one to a function or a task does not move it, and a `const` with one can be used by tasks of any core. Their types are `sync.Mutex`, `sync.Atomic<int>`, and so on.
 - Who waits gives its turn to the other tasks, and never stops a core. When all the tasks wait, the program ends with the same error as with channels.
@@ -1367,6 +2153,46 @@ const task = fg poll("https://example.com", stop)
 stop.cancelAfter(30s)
 <-task
 ```
+
+### A group of tasks
+
+*Since 0.9.3, and experimental, as `Mutex.with`: a later 0.9.x may change them.* The reasons and the limits are in `STRUCTURED.md`.
+
+```
+fn sizes(urls: list<String>): (int, error) {
+    const stop = sync.Cancel()
+    const total = sync.Atomic(0)
+    sync.group(stop, (g) => {
+        for url in urls {
+            g.run(() => {
+                if stop.cancelled { return nil }
+                total.add(size(url)?)
+                return nil
+            })
+        }
+        return nil
+    })?
+    return total.get(), nil
+}
+```
+
+- When `group` returns, every task of `g.run` has ended, also if the body left before with a `?` or an error.
+- The function of `g.run`, and the body, return `error`: `nil` if all went well. The first failure cancels `stop`, and the tasks that look at it return. Nothing is ended by force.
+- The error of `group` has the code of the first failure and the text of all: `disk full; no route`. As any error, it cannot be ignored.
+- `g` is only for the body and the functions that it calls: a task cannot have it. For a group inside another, a task calls `sync.group`, with the same `stop` or with its own.
+- A limit of time is `stop.cancelAfter(5s)`; a limit of tasks at a time, a `Semaphore`.
+
+`m.with(f)` is `lock`, `f` and `unlock`, also when `f` fails. `f` returns `error`, which is the result:
+
+```
+m.with(() => {
+    const text = read()?        // leaves with the mutex unlocked
+    total.set(text.len())
+    return nil
+})?
+```
+
+For a function that gives a value, `m.lock()` and `defer m.unlock()` do the same.
 
 ## `fogu:time`
 

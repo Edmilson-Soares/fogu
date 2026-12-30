@@ -1,13 +1,14 @@
 //! `any`: a value whose type is known only here. One word: an int of 63 bits (`...1`), `nil`, `false`,
 //! `true`, or the address of a `Node` with the rest. A node is shared with a number of references, which is
 //! atomic only for what a global `const` froze: no other node is ever in two cores (`frontend/cores.rs`). A value
-//! inside itself is freed by `cycles.rs`. Lists and maps are those of the language,
+//! inside itself is freed by `cycles.rs`, which only the programs that may make one have. Lists and maps are those of the language,
 //! `list<any>` and `map<str, any>`; the keys of a map are seen in alphabetical order.
 //!
 //! The functions that the compiler calls borrow their arguments and give a new reference, except those
 //! that say `takes`.
 
 pub mod cycles;
+pub mod weak;
 
 use crate::per_thread;
 use super::bytes::{self, fogu_bytes_copy, fogu_bytes_free};
@@ -34,6 +35,8 @@ pub struct Node {
     frozen: Frozen,
     /// Its place in the list of `cycles.rs`, from 1, or 0.
     suspect: u32,
+    /// `weak.rs` has to know when it is freed.
+    watched: bool,
     value: Value,
 }
 
@@ -67,6 +70,8 @@ pub enum Value {
     Function(*mut Function),
     Struct(*mut Object),
     Channel(*mut Object),
+    /// `weak(v)`.
+    Weak(*mut weak::Watch),
 }
 
 /// A function that takes and gives `any`.
@@ -131,6 +136,7 @@ impl Value {
             Value::Function(_) => "fn",
             Value::Struct(_) => "struct",
             Value::Channel(_) => "chan",
+            Value::Weak(_) => "weak",
         }
     }
 
@@ -215,7 +221,7 @@ pub unsafe fn make(v: Value) -> Any {
         _ => {}
     }
     let n: *mut Node = value(size_of::<Node>()).cast();
-    n.write(Node { references: AtomicI64::new(1), frozen: Frozen::No, suspect: 0, value: v });
+    n.write(Node { references: AtomicI64::new(1), frozen: Frozen::No, suspect: 0, watched: false, value: v });
     n as Any
 }
 
@@ -300,9 +306,14 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
     while let Some(v) = next {
         let n = node(v);
         if !n.is_null() && count(n, -1) > 0 {
-            cycles::suspect(n);
+            if let Some(collector) = cycles::collector() {
+                (collector.suspect)(n);
+            }
         } else if !n.is_null() {
-            cycles::forget(n);
+            forget(n);
+            if (*n).watched {
+                weak::freed(n);
+            }
             let value = (*n).value;
             inside(value, &mut |place| freeing.1.push(*place));
             match value {
@@ -318,6 +329,7 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
                     ((*o).end)((*o).handle);
                     drop_value(o);
                 }
+                Value::Weak(w) => weak::end(w),
                 Value::Nil | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Duration(_) => {}
             }
             drop_value(n);
@@ -325,7 +337,16 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
         next = freeing.1.pop();
     }
     freeing.0 = false;
-    cycles::measure();
+    if let Some(collector) = cycles::collector() {
+        (collector.measure)();
+    }
+}
+
+/// The collector, if there is one, may have the node among those that it will look at.
+unsafe fn forget(n: *mut Node) {
+    if let Some(collector) = cycles::collector() {
+        (collector.forget)(n);
+    }
 }
 
 /// What a `const` receives never changes again, nor what is inside; what its closures keep only for a
@@ -348,7 +369,7 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
         if let Some(v) = pending.pop() {
             let n = node(v);
             if !n.is_null() && !matches!((*n).frozen, f if f == wanted || f == Frozen::Global) {
-                cycles::forget(n);
+                forget(n);
                 (*n).frozen = wanted;
                 match (*n).value {
                     Value::Struct(o) => {
@@ -358,6 +379,8 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
                         }
                         add(cycles::shown((*o).see, (*o).handle), &mut pending, &mut closures)
                     }
+                    // any core may read it: it keeps what it leads to, which never changes either
+                    Value::Weak(w) if wanted == Frozen::Global => pending.extend(weak::keep(w)),
                     Value::Function(f) if (*f).object != 0 && wanted == Frozen::Global => closures.push(((*f).object, (*f).see)),
                     value => inside(value, &mut |place| pending.push(*place)),
                 }
@@ -391,7 +414,7 @@ pub unsafe fn shallow(v: Any) -> Any {
         Value::Float(f) => make(Value::Float(f)),
         Value::Duration(ns) => make(Value::Duration(ns)),
         Value::Int(i) => make(Value::Int(i)),
-        Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) => retain(v),
+        Value::Nil | Value::Bool(_) | Value::Function(_) | Value::Struct(_) | Value::Channel(_) | Value::Weak(_) => retain(v),
     }
 }
 
@@ -699,9 +722,9 @@ fn cannot_convert(v: Any, to: &str) -> ! {
 pub unsafe extern "C" fn fogu_any_convert_int(v: Any) -> i64 {
     match read(v) {
         Value::Int(i) => i,
-        Value::Float(f) => number::fogu_float_to_int(f),
+        Value::Float(f) => number::fogu_float_to_int(f, null()),
         Value::Bool(b) => b.into(),
-        Value::Text(s) => number::fogu_str_to_int(s),
+        Value::Text(s) => number::fogu_str_to_int(s, null()),
         _ => cannot_convert(v, "int"),
     }
 }
@@ -710,7 +733,7 @@ pub unsafe extern "C" fn fogu_any_convert_float(v: Any) -> f64 {
     match read(v) {
         Value::Int(i) => i as f64,
         Value::Float(f) => f,
-        Value::Text(s) => number::fogu_str_to_float(s),
+        Value::Text(s) => number::fogu_str_to_float(s, null()),
         _ => cannot_convert(v, "float"),
     }
 }
@@ -798,6 +821,7 @@ unsafe fn write_inside(v: Any, out: &mut Vec<u8>) {
             Value::Bytes(b) => out.extend_from_slice(bytes::preview(b).as_bytes()),
             Value::Function(_) => out.extend_from_slice(b"<fn>"),
             Value::Channel(_) => out.extend_from_slice(b"<chan>"),
+            Value::Weak(_) => out.extend_from_slice(b"<weak>"),
             Value::Struct(o) if again => out.extend_from_slice(&[&shown((*o).name)[..], b"{...}"].concat()),
             Value::Struct(o) => {
                 *open.entry(v).or_insert(0) += 1;
@@ -857,6 +881,7 @@ pub unsafe extern "C" fn fogu_any_typeof(v: Any) -> Str {
         Value::Function(_) => c"fn",
         Value::Struct(_) => c"struct",
         Value::Channel(_) => c"chan",
+        Value::Weak(_) => c"weak",
     }
     .as_ptr()
 }
@@ -946,6 +971,7 @@ unsafe fn equal_all(a: Any, b: Any, held: &mut Vec<Any>) -> bool {
                 same
             }
             (Channel(x), Channel(y)) => (*x).handle == (*y).handle,
+            (Weak(x), Weak(y)) => weak::same(x, y),
             _ => false,
         };
         if !same {
@@ -996,9 +1022,9 @@ pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
         (Duration(a), Duration(b)) if symbol == '/' => (a as f64, b as f64),
         (Duration(a), Int(b)) if matches!(symbol, '*' | '/') => return make(Duration(whole(symbol, a, b))),
         (Int(a), Duration(b)) if symbol == '*' => return make(Duration(whole(symbol, a, b))),
-        (Duration(a), Float(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a as f64 * b))),
-        (Duration(a), Float(b)) if symbol == '/' => return make(Duration(number::fogu_float_to_int(a as f64 / b))),
-        (Float(a), Duration(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a * b as f64))),
+        (Duration(a), Float(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a as f64 * b, null()))),
+        (Duration(a), Float(b)) if symbol == '/' => return make(Duration(number::fogu_float_to_int(a as f64 / b, null()))),
+        (Float(a), Duration(b)) if symbol == '*' => return make(Duration(number::fogu_float_to_int(a * b as f64, null()))),
         (Text(a), Text(b)) if symbol == '+' => return make(Text(text::fogu_str_concat(a, b))),
         (List(a), List(b)) if symbol == '+' => {
             let all: Vec<Any> = items(a).iter().chain(items(b)).map(|v| retain(*v)).collect();
@@ -1021,7 +1047,7 @@ pub unsafe extern "C" fn fogu_any_binary(a: Any, b: Any, symbol: i64) -> Any {
 
 fn whole(symbol: char, a: i64, b: i64) -> i64 {
     if matches!(symbol, '/' | '%') && b == 0 {
-        fogu_panic(0);
+        fogu_panic(0, null());
     }
     let result = match symbol {
         '+' => a.checked_add(b),
@@ -1029,10 +1055,10 @@ fn whole(symbol: char, a: i64, b: i64) -> i64 {
         '*' => a.checked_mul(b),
         '/' => a.checked_div(b),
         '%' => Some(a.wrapping_rem(b)),
-        _ => Some(number::fogu_ipow(a, b)),
+        _ => Some(number::fogu_ipow(a, b, null())),
     };
     result.unwrap_or_else(|| {
-        fogu_panic(1);
+        fogu_panic(1, null());
         0
     })
 }
@@ -1182,7 +1208,7 @@ pub unsafe extern "C" fn fogu_any_index(v: Any, key: Any) -> Any {
     match (read(v), read(key)) {
         (Value::Map(_), Value::Text(name)) => fogu_any_field(v, name),
         (Value::List(l) | Value::Pair(l), Value::Int(i)) => retain(items(l)[position(i, items(l).len())]),
-        (Value::Bytes(b), Value::Int(i)) => make(Value::Int(bytes::fogu_bytes_get(b, i))),
+        (Value::Bytes(b), Value::Int(i)) => make(Value::Int(bytes::fogu_bytes_get(b, i, null()))),
         (Value::Text(s), Value::Int(i)) => {
             let all: Vec<char> = String::from_utf8_lossy(text::bytes(s)).chars().collect();
             new_text(all[position(i, all.len())].to_string())
@@ -1202,7 +1228,7 @@ pub unsafe extern "C" fn fogu_any_set_index(v: Any, key: Any, x: Any) {
         }
         (Value::Bytes(b), Value::Int(i)) => {
             change(v);
-            bytes::fogu_bytes_set(b, i, fogu_any_to_int(x, 0, 255, c"a byte".as_ptr()));
+            bytes::fogu_bytes_set(b, i, fogu_any_to_int(x, 0, 255, c"a byte".as_ptr()), null());
         }
         (v, key) => die(format!("cannot set an index '{}' of '{}'", key.name(), v.name())),
     }

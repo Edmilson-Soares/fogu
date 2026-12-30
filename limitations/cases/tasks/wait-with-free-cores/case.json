@@ -1,0 +1,22 @@
+{
+  "title": "with free cores, a time that ends wakes who waits, although another task computes",
+  "level": "blocker",
+  "runs": {
+    "fogu": {
+      "source": "w.fg",
+      "env": {
+        "FOGU_CORES": "4"
+      }
+    },
+    "rust": {
+      "source": "w.rs"
+    }
+  },
+  "properties": [
+    "fogu.code == 0 and rust.out == '0\\n'",
+    "fogu.out == '0\\n'"
+  ],
+  "about": [
+    "crates/fogu-std/src/runtime/task.rs"
+  ]
+}

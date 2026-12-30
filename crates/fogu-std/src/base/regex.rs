@@ -7,6 +7,7 @@
 
 use crate::buffer::Buffer;
 use crate::per_thread;
+use crate::runtime::memory::size;
 use crate::runtime::text::{bytes, Str};
 
 /// Bytes of a pattern.
@@ -1076,7 +1077,7 @@ pub unsafe extern "C" fn fogu_regex_problem() -> Str {
 #[no_mangle]
 pub unsafe extern "C" fn fogu_regex_name(pattern: Str, group: i64) -> Str {
     let state = STATE.get();
-    let name = program(&mut state.kept, bytes(pattern)).as_ref().ok().and_then(|p| p.names.get((group - 1) as usize));
+    let name = program(&mut state.kept, bytes(pattern)).as_ref().ok().and_then(|p| p.names.get(size(group - 1)));
     state.out.set(name.map_or("", |n| n.as_str()));
     state.out.pointer()
 }
@@ -1139,7 +1140,7 @@ unsafe fn part(index: i64, group: usize) -> Str {
 /// The text of group `group` of match `index`; 0 is all the match. Empty if the group took no part.
 #[no_mangle]
 pub unsafe extern "C" fn fogu_regex_part(index: i64, group: i64) -> Str {
-    part(index, group.max(0) as usize)
+    part(index, size(group.max(0)))
 }
 
 /// The same for the group that has the name number `name`, from 0.
@@ -1209,12 +1210,35 @@ pub unsafe extern "C" fn fogu_regex_escape(text: Str) -> Str {
     let state = STATE.get();
     state.out.0.clear();
     for &c in bytes(text) {
-        if b"\\.+*?()|[]{}^$#&-~".contains(&c) {
+        if SPECIAL.contains(&c) {
             state.out.0.push(b'\\');
         }
         state.out.0.push(c);
     }
     state.out.pointer()
+}
+
+/// A pattern for the rest of the library, in any thread.
+pub struct Matcher {
+    program: Program,
+    machine: Machine,
+}
+
+impl Matcher {
+    pub fn new(pattern: &str) -> Result<Matcher, String> {
+        Ok(Matcher { program: compile(pattern.as_bytes())?, machine: Machine::new() })
+    }
+
+    pub fn is_match(&mut self, text: &str) -> bool {
+        self.machine.search(&self.program, text.as_bytes(), 0, 0, false)
+    }
+}
+
+const SPECIAL: &[u8] = b"\\.+*?()|[]{}^$#&-~";
+
+/// The pattern of a text that is only itself.
+pub fn escape_text(text: &str) -> String {
+    text.chars().flat_map(|c| (c.is_ascii() && SPECIAL.contains(&(c as u8))).then_some('\\').into_iter().chain([c])).collect()
 }
 
 #[cfg(test)]

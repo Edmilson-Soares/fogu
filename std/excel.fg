@@ -1,0 +1,51 @@
+// fogu:excel - the rows of a workbook: .xlsx, .xlsm, .xlsb, .xls and .ods are read, and .xlsx is written.
+
+import * as fs from "fogu:fs"
+import * as json from "fogu:json"
+import * as tree from "fogu:json/tree"
+
+extern fn fogu_excel_sheets(path: str): int
+extern fn fogu_excel_read(path: str, sheet: str, header: int, every: int): int
+extern fn fogu_excel_make(data: str): u64
+
+// The names of its sheets, in order.
+export fn sheets(path: str): (list<String>, error) {
+    let read = 0
+    unsafe { read = fogu_excel_sheets(path) }
+    const all = tree.made(read)?
+    let out: list<String> = []
+    for i in 0..all.size("")? { out.push(all.text("[" + String(i) + "]")?) }
+    return out, nil
+}
+
+// A list with a map for each row, with the names of the first one. `sheet`: "" is the first. A date is text, as
+// "2026-12-29" or "2026-12-29T10:30:00"; a cell with nothing is null; of a formula, the value that Excel kept.
+export fn read(path: str, sheet: str = ""): (json.Json, error) { unsafe { return tree.made(fogu_excel_read(path, sheet, 1, 0))?, nil } }
+
+// A list with a list for each row: the first one is a row as the others.
+export fn rows(path: str, sheet: str = ""): (json.Json, error) { unsafe { return tree.made(fogu_excel_read(path, sheet, 0, 0))?, nil } }
+
+// A map: each sheet, and what `read` gives of it.
+export fn readAll(path: str): (json.Json, error) { unsafe { return tree.made(fogu_excel_read(path, "", 1, 1))?, nil } }
+
+// `rows`: a list of maps, whose names are the first row; or of lists. Text is always text, and never a formula.
+export fn write(path: str, rows: &json.Json, sheet: str = "Sheet1") {
+    let all = json.object()
+    all.set(sheet, rows.clone())
+    writeAll(path, &all)?
+    return nil, nil
+}
+
+// `sheets`: a map with the rows of each sheet.
+export fn writeAll(path: str, sheets: &json.Json) {
+    let file: bytes = bytes("")
+    unsafe {
+        const made = fogu_excel_make(sheets.stringify())
+        if made == 0 {
+            tree.made(0)?
+        }
+        file = fogu_own(made)
+    }
+    fs.writeAtomic(path, &file)?
+    return nil, nil
+}

@@ -1,0 +1,7 @@
+import * as process from "fogu:process"
+
+fn main() {
+    const s = process.args[0]
+    const all = s.chars()
+    print(s.len() == len(all), (s.len() == 0) == (s == ""), s.slice(0, 1) + s.slice(1) == s, all.join("") == s)
+}

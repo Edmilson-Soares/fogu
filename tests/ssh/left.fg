@@ -1,0 +1,21 @@
+// A program that leaves a tunnel open: it ends with the program (scripts/ssh.sh).
+import * as fs from "fogu:fs"
+import * as process from "fogu:process"
+import * as ssh from "fogu:ssh"
+import { sleep } from "fogu:time"
+
+fn main() {
+    const dir = process.env("SSH_TEST_DIR") ?? ""
+    let o = new ssh.Options()
+    o.key = dir + "/mine"
+    o.knownHosts = dir + "/known"
+    o.config = "none"
+    const port = int(process.env("SSH_TEST_PORT") ?? "0")
+    const s = ssh.connect("127.0.0.1:" + String(port), o)?
+    const t = s.forward(0, "127.0.0.1", port)?
+    print(t.port)
+    const how = process.args[0]
+    if how == "exit" { process.exit(3) }
+    if how == "fail" { fs.readText(dir + "/not there")? }
+    if how != "return" { sleep(30000) }
+}

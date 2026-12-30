@@ -1,0 +1,2 @@
+extern fn each(f: fn(str): int)
+fn main() {}

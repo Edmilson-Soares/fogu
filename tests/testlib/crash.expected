@@ -75,6 +75,7 @@ crash/crash.test.fg
   ok    before the crashes
   FAIL  runtime error
         error: index 3 out of bounds (length 1)
+          at crash.test.fg:11
   FAIL  expectation
         written before
         error: crash/crash.test.fg:15: expected 1 to be 2
@@ -134,11 +135,11 @@ crash/hooktasks.test.fg
   ok    innocent too
 crash/interrupted.test.fg
   FAIL  starts a task
-        error: crash/interrupted.test.fg:13: expected 1 to be -1
+        error: crash/interrupted.test.fg:16: expected 1 to be -1
         in a task (fg) that the test started, which failed after the test had ended
   ok    g > g1
   FAIL  starts another task
-        error: crash/interrupted.test.fg:13: expected 2 to be -1
+        error: crash/interrupted.test.fg:16: expected 2 to be -1
         in a task (fg) that the test started, which failed after the test had ended
   ok    h > h1
 crash/late.test.fg
@@ -170,6 +171,7 @@ crash/taskends.test.fg
   ok    innocent 1
   FAIL  a task with a runtime error
         error: index 3 out of bounds (length 1)
+          at taskends.test.fg:15
         in a task (fg) that the test started, which failed after the test had ended
   ok    innocent 2
   FAIL  a task that exits
@@ -187,5 +189,6 @@ crash/tasks.test.fg
 crash/top.test.fg
   FAIL  (the top level of the file)
         error: index 3 out of bounds (length 1)
+          at top.test.fg:5
 
 84 passed, 38 failed

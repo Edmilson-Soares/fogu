@@ -176,6 +176,15 @@ pub(super) fn binary(op: BinOp, a: TExpr, b: TExpr, span: Span) -> R<TExpr> {
     })
 }
 
+/// `weak(x)`: leads to `x` and does not keep it.
+pub(super) fn weak(v: TExpr, span: Span) -> R<TExpr> {
+    if v.ty != Type::Any {
+        return Err(Diagnostic::new(format!("'weak' takes an any, got {}", v.ty.name()), span)
+            .with_note("a typed value has one owner, and is freed with it: const node: any = { ... }, and then weak(node)"));
+    }
+    Ok(any_call("weak", vec![v], Type::Any, span))
+}
+
 /// `int(x)` and the others, with an `any`.
 pub(super) fn convert(name: &str, target: Option<Type>, a: TExpr, span: Span) -> R<TExpr> {
     let made = |op, ty| any_call(op, vec![a.clone()], ty, span);
@@ -354,9 +363,11 @@ impl Checker<'_> {
                     found.push(i);
                     all[i as usize].fields.iter().for_each(|f| structs(f.1, all, found));
                 }
-                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) => structs(*t, all, found),
+                Type::Optional(t) | Type::List(t) | Type::Array(t, _) | Type::Map(_, t) | Type::Fallible(t) | Type::Chan(t) => structs(*t, all, found),
                 Type::Union(members) => members.iter().for_each(|t| structs(*t, all, found)),
                 Type::Fn(f) => {
+                    // one that came out of an `any` is called with values that go into one
+                    f.params.iter().for_each(|t| structs(*t, all, found));
                     let ret = if let Type::Fallible(t) = f.ret { *t } else { f.ret };
                     structs(ret, all, found);
                 }
@@ -395,6 +406,8 @@ impl Checker<'_> {
                 if let Some((function, _)) = callable.then(|| self.instantiate(f, types, params[0].span).ok()).flatten() {
                     let value = if let Type::Fallible(t) = self.functions[function].ret { *t } else { self.functions[function].ret };
                     if value == Type::Unit || convertible(value) {
+                        // who calls it receives an `any`
+                        structs(value, &infos, &mut found);
                         class.methods.push(Method { name, function, mutable });
                     }
                 }
