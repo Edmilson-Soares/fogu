@@ -1,7 +1,7 @@
 //! `any`: a value whose type is known only here. One word: an int of 63 bits (`...1`), `nil`, `false`,
 //! `true`, or the address of a `Node` with the rest. A node is shared with a number of references, which is
 //! atomic only for what a global `const` froze: no other node is ever in two cores (`frontend/cores.rs`). A value
-//! inside itself is freed by `cycles.rs`. Lists and maps are those of the language,
+//! inside itself is freed by `cycles.rs`, which only the programs that may make one have. Lists and maps are those of the language,
 //! `list<any>` and `map<str, any>`; the keys of a map are seen in alphabetical order.
 //!
 //! The functions that the compiler calls borrow their arguments and give a new reference, except those
@@ -300,9 +300,11 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
     while let Some(v) = next {
         let n = node(v);
         if !n.is_null() && count(n, -1) > 0 {
-            cycles::suspect(n);
+            if let Some(collector) = cycles::collector() {
+                (collector.suspect)(n);
+            }
         } else if !n.is_null() {
-            cycles::forget(n);
+            forget(n);
             let value = (*n).value;
             inside(value, &mut |place| freeing.1.push(*place));
             match value {
@@ -325,7 +327,16 @@ pub unsafe extern "C" fn fogu_any_release(v: Any) {
         next = freeing.1.pop();
     }
     freeing.0 = false;
-    cycles::measure();
+    if let Some(collector) = cycles::collector() {
+        (collector.measure)();
+    }
+}
+
+/// The collector, if there is one, may have the node among those that it will look at.
+unsafe fn forget(n: *mut Node) {
+    if let Some(collector) = cycles::collector() {
+        (collector.forget)(n);
+    }
 }
 
 /// What a `const` receives never changes again, nor what is inside; what its closures keep only for a
@@ -348,7 +359,7 @@ pub unsafe extern "C" fn fogu_any_freeze(v: Any, global: i64) {
         if let Some(v) = pending.pop() {
             let n = node(v);
             if !n.is_null() && !matches!((*n).frozen, f if f == wanted || f == Frozen::Global) {
-                cycles::forget(n);
+                forget(n);
                 (*n).frozen = wanted;
                 match (*n).value {
                     Value::Struct(o) => {

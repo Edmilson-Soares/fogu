@@ -2,7 +2,7 @@
 
 Summary of the specification proposed on 2026-12-16. It replaces, where there is conflict, `PLAN.md`.
 
-**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector** for typed values: ownership frees them. Only programs that use objects (`any`) also have a small collector, for the cycles between them ([DYNAMIC.md](DYNAMIC.md)). It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
+**Fogu** is a static language, compiled to native code, with ownership, pointers and its own runtime, **without a Garbage Collector** for typed values: ownership frees them. Only a program that may put an object (`any`) inside another that was there before also has a small collector, for the cycles between them ([DYNAMIC.md](DYNAMIC.md)); the compiler leaves it out of the others. It takes the syntax and the libraries of Fogu 0.8, which was dynamic and interpreted; the goal of v0.9 is to run what those programs do, with the native architecture of this compiler.
 
 ## Program
 

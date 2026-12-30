@@ -4,6 +4,7 @@
 mod fogu_test;
 mod check;
 mod cli;
+mod cycles;
 mod dev;
 mod embedded;
 mod gen;
