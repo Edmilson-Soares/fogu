@@ -18,7 +18,7 @@ Each one is a small program, run 1,000 and 100,000 times, with `FOGU_MEMCHECK=1`
 | an `any` waiting in the buffer of a channel that it has | **leaks**: 200 MB after 100,000 |
 | the same with typed values: a struct, or a closure, in a channel that it has | **leaks**: 160 MB after 100,000 (`limitations/cases/memory/channel-cycle`) |
 | a function that came out of an `any` as a typed `fn`, kept in a typed field of what it keeps | **leaks**: 15 values each |
-| a typed struct or list in itself | cannot be made: a value has one owner |
+| a typed struct or list in itself | no cycle: a value has one owner. But `n.next = n` and `n.f = fn() { return n.v }` are accepted, and the program ends with a signal: a defect, older than this |
 | `sync.Mutex` and the others in themselves | cannot be made: what is in their channel is a permit |
 | tasks | a handle cannot be stored, so no cycle; a task that waits for ever keeps what it has until the program ends |
 
@@ -49,7 +49,7 @@ How it was tried: `tests/compiler/cycles.rs` has 20 forms that may make a cycle 
 
 ## Proved: what the collector costs
 
-The runtime before this change (every program with an `any` had the collector) against 0.9.3 with it, `-O2`, at least 5 runs of each. Processor time is the least of the runs that were made side by side.
+The runtime before this change (every program with an `any` had the collector) against 0.9.3 with it, `-O2`, 5 runs of each. Processor time is the least of the runs that were made side by side.
 
 | Program | | before | now |
 |---|---|---|---|
@@ -62,7 +62,7 @@ The runtime before this change (every program with an `any` had the collector) a
 | | executable | 325,344 bytes | the same |
 | 1,000,000 garbage cycles (it still has the collector) | instructions | 6.80 G | 7.01 G |
 
-A program that keeps the collector takes about 3% more instructions than before in the worst of these, because it is now called through an address. The same programs with the collector stopped, to know what it takes where it is needed: 1,000,000 garbage cycles, 1.16 s and 291 MB without it against 1.99 s and 15 MB; 200,000 live cycles and 500,000 garbage ones, 0.83 s and 236 MB against 3.73 s and 136 to 161 MB.
+A program that keeps the collector takes about 3% more instructions than before in the worst of these, because it is now called through an address. With the collector stopped, to know what it takes where it is needed (3 runs of each): 1,000,000 garbage cycles, 1.16 s and 291 MB without it against 1.99 s and 15 MB; 200,000 live cycles and 500,000 garbage ones, 0.83 s and 236 MB against 3.73 s and 136 to 161 MB.
 
 
 - **Pauses.** A collection of 10,000 suspects takes 3 to 7 ms. With 200,000 live rows that are cycles, the longest took 230 to 300 ms: it walks what is alive. Nothing else of that core runs meanwhile.
