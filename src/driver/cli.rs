@@ -72,6 +72,9 @@ OPTIONS:
     --json                     with check: the error as one line of JSON in stdout, for editors
     --stdin                    with check: the text of <file> comes from stdin (it may not be saved yet)
     --lib                      with check: the file is a module or a library, without main
+    --effects                  with check, experimental: what each function and each package may use (files,
+                               network, processes, environment, clock, randomness, C, unsafe), and how it
+                               gets there. It is not a sandbox. With --json: one line of JSON
     --cores <n | all>          first, or after `run`: how many cores the tasks may use (also FOGU_CORES)
     --stats                    print Fogu IR / LLVM IR metrics, pass statistics and phase times (stderr)
 PASSES (default: Fogu optimiser + SSA, i.e. fold/forward/DCE, then pruned mem2reg):
@@ -121,6 +124,8 @@ struct Opts {
     library: bool,
     json: bool,
     types: bool,
+    /// docs/EFFECTS.md
+    effects: bool,
     stdin: bool,
     /// For `fogu test`: the function that takes the place of `main`.
     test: Option<String>,
@@ -144,6 +149,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut fogu_opt, mut ssa, mut gvn, mut sccp, mut stats) = (false, false, false, false, false);
     let (mut no_opt, mut no_ssa) = (false, false);
     let mut target = None;
+    let mut effects = false;
     let (mut library, mut json, mut types, mut stdin, mut test, mut program_args) = (false, false, false, false, None, Vec::new());
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -159,9 +165,10 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--no-opt" => no_opt = true,
             "--stats" => stats = true,
             "--test" if cmd == "jit" => test = Some(it.next().ok_or("`--test` needs a name")?.clone()),
-            "--json" | "--types" | "--stdin" | "--lib" if cmd != "check" => return Err(format!("`{a}` is only for `fogu check`")),
+            "--json" | "--types" | "--stdin" | "--lib" | "--effects" if cmd != "check" => return Err(format!("`{a}` is only for `fogu check`")),
             "--json" => json = true,
             "--types" => types = true,
+            "--effects" => effects = true,
             "--stdin" => stdin = true,
             "--lib" => library = true,
             "--" if runs => program_args = it.by_ref().cloned().collect(),
@@ -214,7 +221,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         gvn,
         sccp,
     };
-    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, stdin, test, args: program_args })
+    Ok(Opts { cmd, run, input, code: None, output, target, opt, emit, passes, stats, library, json, types, effects, stdin, test, args: program_args })
 }
 
 fn finish(result: Result<u8, String>) -> ExitCode {
@@ -567,6 +574,20 @@ fn execute(opts: &Opts) -> Result<u8, String> {
         None if opts.library => Start::Library,
         None => Start::Main,
     };
+    if opts.effects {
+        // with `--json`, a program with an error gives that error, as without `--effects`
+        match crate::frontend::effects(&src, &file, start) {
+            Ok((report, took)) => {
+                print!("{}", if opts.json { report.json() + "\n" } else { report.text() });
+                if opts.stats {
+                    eprintln!("[stats] time (ms)       : effects={:.2}", took.as_secs_f64() * 1000.0);
+                }
+                return Ok(0);
+            }
+            Err(e) if !opts.json => return Err(e),
+            Err(_) => {}
+        }
+    }
     if opts.json {
         let (report, types) = crate::frontend::diagnose(&src, &file, start);
         if let Some(report) = &report {

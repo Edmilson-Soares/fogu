@@ -49,6 +49,8 @@ A program also leaves behind what it does not use of the standard modules writte
 
 A program with errors in several functions shows the first one of each, at most 20: `check.rs` stops at an error, and then checks the functions whose parameters all have a type as if that one was right. A function with a parameter without a type is only checked where it is called. `fogu check --json` prints the first error, and with `--types` also the names of the file where they are used, with the types that the checker found: those before an error are there too. `fogu modules` prints the source of the standard modules. With both, the VS Code extension (`editors/vscode/src/types.ts`) knows what can come after a dot, so it always describes the installed version.
 
+`fogu check --effects` (`src/frontend/effects.rs`, `docs/EFFECTS.md`) reads the typed tree after all the checks, and nothing else does: a compilation never runs it. A new `extern fn fogu_*` of a standard module needs a line in its table `NATIVE`, or `cargo test --lib` fails.
+
 ## Tests
 
 | | |

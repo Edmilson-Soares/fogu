@@ -93,6 +93,16 @@ impl Sources {
         (s, local)
     }
 
+    /// The names of the files, in the order in which they were read.
+    pub fn paths(&self) -> Vec<&str> {
+        self.0.iter().map(|s| &s.path[..]).collect()
+    }
+
+    /// Which of them has this place.
+    pub fn file(&self, span: Span) -> usize {
+        self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0)
+    }
+
     /// `file:line`.
     pub fn place(&self, span: Span) -> String {
         let i = self.0.iter().rposition(|s| s.base <= span.start).unwrap_or(0);
